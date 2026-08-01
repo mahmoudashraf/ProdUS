@@ -3189,7 +3189,8 @@ public class LoomAIIntegrationService {
                 Search these vector spaces before the final answer when they can answer service, package, scanner, AI capability, or evidence-template details: %s.
                 Use exact product, service, scanner, stable-code, and finding terms from the question as retrieval terms.
                 When matching indexed records are found, return source basis metadata/sources and cite their titles or stable codes in the answer.
-                If no indexed source matches, state that no indexed source matched and continue from page facts.
+                If no indexed source matches, do not use retrieval or vector-store jargon.
+                Say "I do not have a saved ProdUS source for that exact part yet" only when the missing source matters, then continue from page facts.
 
                 User/page question:
                 """.formatted(String.join(", ", vectorSpaces)).trim();
@@ -3965,7 +3966,7 @@ public class LoomAIIntegrationService {
                 body.path("result").path("answer"),
                 body.path("result").path("safeSummary")
         );
-        return blank(answer) ? "LoomAI returned an empty answer." : answer;
+        return ownerFriendlyAssistantText(blank(answer) ? "LoomAI returned an empty answer." : answer);
     }
 
     private String normalizedSafeSummary(JsonNode body) {
@@ -3975,7 +3976,17 @@ public class LoomAIIntegrationService {
                 body.path("result").path("safeSummary"),
                 body.path("result").path("answer")
         );
-        return blank(safeSummary) ? "LoomAI returned an empty answer." : safeSummary;
+        return ownerFriendlyAssistantText(blank(safeSummary) ? "LoomAI returned an empty answer." : safeSummary);
+    }
+
+    private String ownerFriendlyAssistantText(String value) {
+        if (blank(value)) {
+            return "";
+        }
+        return value.replaceFirst(
+                "(?is)^\\s*No relevant indexed source matched(?:\\s+(?:for|your)\\s+request)?(?:\\s+regarding\\s+[^.\\n]+)?\\.\\s*",
+                "I do not have a saved ProdUS source for that exact part yet. "
+        );
     }
 
     private double normalizedConfidence(JsonNode body) {
