@@ -3986,7 +3986,10 @@ public class LoomAIIntegrationService {
         return value.replaceFirst(
                 "(?is)^\\s*No relevant indexed source matched(?:\\s+(?:for|your)\\s+request)?(?:\\s+regarding\\s+[^.\\n]+)?\\.\\s*",
                 "I do not have a saved ProdUS source for that exact part yet. "
-        );
+        ).replaceAll("(?i)indexed context", "saved ProdUS context")
+                .replaceAll("(?i)indexed source", "saved ProdUS source")
+                .replaceAll("(?i)retrieval context", "saved ProdUS context")
+                .replaceAll("(?i)evidence-based guidance", "source-backed guidance");
     }
 
     private double normalizedConfidence(JsonNode body) {
