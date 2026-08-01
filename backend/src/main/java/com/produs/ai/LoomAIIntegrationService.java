@@ -3735,26 +3735,37 @@ public class LoomAIIntegrationService {
 
     private AssistantQueryResponse assistantQueryResponse(ProviderJsonResponse response, String fallbackConversationId) {
         JsonNode body = response.body();
+        String type = textOr(body, "type", "INFORMATION_PROVIDED");
+        String answer = normalizedAnswer(body);
+        String safeSummary = normalizedSafeSummary(body);
+        String errorCode = normalizedFailureCode(firstText(body.path("errorCode"), body.path("result").path("errorCode")), type);
+        String reason = normalizedFailureCode(firstText(body.path("reason"), body.path("result").path("reason")), type);
+        String fallbackReason = normalizedFailureCode(firstText(
+                body.path("fallbackReason"),
+                body.path("errorCode"),
+                body.path("result").path("fallbackReason")
+        ), type);
+        boolean success = normalizedAssistantSuccess(body, type, answer, safeSummary, fallbackReason, errorCode);
         return new AssistantQueryResponse(
                 "LOOMAI",
                 normalizedResponseMode(body),
-                boolOr(body, "success", true),
-                textOr(body, "type", "INFORMATION_PROVIDED"),
-                normalizedAnswer(body),
-                normalizedSafeSummary(body),
+                success,
+                type,
+                answer,
+                safeSummary,
                 conversationId(body, fallbackConversationId),
                 normalizedConfidence(body),
-                jsonList(firstArray(body, "sources")),
+                safeAssistantSources(firstArray(body, "sources")),
                 jsonList(firstArray(body, "documents")),
                 jsonList(firstArray(body, "attachments")),
                 jsonList(firstArray(body, "actions")),
                 suggestionList(body),
-                jsonObject(firstObject(body, "ragResponse")),
-                jsonObject(firstObject(body, "metadata")),
+                safeAssistantRagResponse(firstObject(body, "ragResponse")),
+                safeAssistantMetadata(firstObject(body, "metadata")),
                 jsonList(firstArray(body, "documentUsage")),
-                firstText(body.path("fallbackReason"), body.path("errorCode"), body.path("result").path("fallbackReason")),
-                firstText(body.path("errorCode"), body.path("result").path("errorCode")),
-                firstText(body.path("reason"), body.path("result").path("reason")),
+                fallbackReason,
+                errorCode,
+                reason,
                 boolOr(body, "retryable", false),
                 response.providerRequestId()
         );
@@ -4146,6 +4157,178 @@ public class LoomAIIntegrationService {
         List<Map<String, Object>> values = new ArrayList<>();
         node.forEach(item -> values.add(objectMapper.convertValue(item, Map.class)));
         return values;
+    }
+
+    private List<Map<String, Object>> safeAssistantSources(JsonNode node) {
+        if (!node.isArray()) {
+            return List.of();
+        }
+        List<Map<String, Object>> values = new ArrayList<>();
+        node.forEach(item -> {
+            if (item != null && item.isObject()) {
+                values.add(safeAssistantSource(item));
+            }
+        });
+        return values;
+    }
+
+    private Map<String, Object> safeAssistantSource(JsonNode source) {
+        Map<String, Object> safe = new LinkedHashMap<>();
+        JsonNode content = parsedSourceContent(source);
+        JsonNode metadata = source.path("metadata");
+        putText(safe, "id", firstText(source.path("id"), metadata.path("id"), content.path("id")), FIELD_LIMIT);
+        putText(safe, "title", firstText(source.path("title"), content.path("title"), metadata.path("title")), FIELD_LIMIT);
+        putText(safe, "type", firstText(source.path("type"), source.path("sourceType"), content.path("type"), metadata.path("vectorSpace")), FIELD_LIMIT);
+        putText(safe, "source", firstText(source.path("source"), metadata.path("knowledgeSourceAttributionLabel")), FIELD_LIMIT);
+        putNumber(safe, "score", firstNumber(source.path("score"), source.path("similarity")));
+        putNumber(safe, "similarity", firstNumber(source.path("similarity"), source.path("score")));
+        putText(safe, "excerpt", sourceExcerpt(source, content), SUMMARY_LIMIT);
+        Map<String, Object> safeMetadata = safeAssistantSourceMetadata(metadata, content.path("metadata"));
+        if (!safeMetadata.isEmpty()) {
+            safe.put("metadata", safeMetadata);
+        }
+        return safe;
+    }
+
+    private JsonNode parsedSourceContent(JsonNode source) {
+        String content = firstText(source.path("content"), source.path("text"));
+        if (blank(content)) {
+            return objectMapper.createObjectNode();
+        }
+        try {
+            JsonNode parsed = objectMapper.readTree(content);
+            return parsed.isObject() ? parsed : objectMapper.createObjectNode();
+        } catch (Exception ignored) {
+            return objectMapper.createObjectNode();
+        }
+    }
+
+    private String sourceExcerpt(JsonNode source, JsonNode parsedContent) {
+        String parsedBody = firstText(parsedContent.path("body"), parsedContent.path("summary"), parsedContent.path("description"));
+        if (!blank(parsedBody)) {
+            return parsedBody;
+        }
+        String content = firstText(source.path("content"), source.path("text"), source.path("excerpt"), source.path("highlightedContent"));
+        if (blank(content)) {
+            return "";
+        }
+        return content.startsWith("{") ? "" : content;
+    }
+
+    private Map<String, Object> safeAssistantSourceMetadata(JsonNode... metadataNodes) {
+        Map<String, Object> safe = new LinkedHashMap<>();
+        for (JsonNode metadata : metadataNodes) {
+            if (metadata == null || !metadata.isObject()) {
+                continue;
+            }
+            putText(safe, "recordType", metadata.path("recordType"), FIELD_LIMIT);
+            putText(safe, "vectorSpace", metadata.path("vectorSpace"), FIELD_LIMIT);
+            putText(safe, "stableCode", metadata.path("stableCode"), FIELD_LIMIT);
+            putText(safe, "slug", metadata.path("slug"), FIELD_LIMIT);
+            putText(safe, "category", metadata.path("category"), FIELD_LIMIT);
+            putText(safe, "serviceLayer", metadata.path("serviceLayer"), FIELD_LIMIT);
+            putText(safe, "timelineRange", metadata.path("timelineRange"), FIELD_LIMIT);
+            putText(safe, "priceRange", metadata.path("priceRange"), FIELD_LIMIT);
+            putText(safe, "budgetRange", metadata.path("budgetRange"), FIELD_LIMIT);
+            if (metadata.path("humanReviewRequired").isBoolean()) {
+                safe.put("humanReviewRequired", metadata.path("humanReviewRequired").asBoolean());
+            }
+        }
+        return safe;
+    }
+
+    private Map<String, Object> safeAssistantRagResponse(JsonNode node) {
+        if (!node.isObject()) {
+            return Map.of();
+        }
+        Map<String, Object> safe = new LinkedHashMap<>();
+        putText(safe, "status", node.path("status"), FIELD_LIMIT);
+        putText(safe, "answer", node.path("answer"), SUMMARY_LIMIT);
+        JsonNode sources = firstArray(node, "sources");
+        if (sources.isArray() && !sources.isEmpty()) {
+            safe.put("sources", safeAssistantSources(sources));
+        }
+        return safe;
+    }
+
+    private Map<String, Object> safeAssistantMetadata(JsonNode node) {
+        if (!node.isObject()) {
+            return Map.of();
+        }
+        Map<String, Object> safe = new LinkedHashMap<>();
+        putText(safe, "providerRequestId", firstText(node.path("providerRequestId"), node.path("requestId")), FIELD_LIMIT);
+        JsonNode policy = node.path("orchestrationPolicy");
+        if (policy.isObject()) {
+            Map<String, Object> safePolicy = new LinkedHashMap<>();
+            putText(safePolicy, "mode", policy.path("mode"), FIELD_LIMIT);
+            if (!safePolicy.isEmpty()) {
+                safe.put("orchestrationPolicy", safePolicy);
+            }
+        }
+        return safe;
+    }
+
+    private boolean normalizedAssistantSuccess(
+            JsonNode body,
+            String type,
+            String answer,
+            String safeSummary,
+            String fallbackReason,
+            String errorCode
+    ) {
+        boolean providerSuccess = boolOr(body, "success", true);
+        if (providerSuccess) {
+            return true;
+        }
+        return !blank(firstNonBlank(answer, safeSummary))
+                && blank(fallbackReason)
+                && blank(errorCode)
+                && nonFailureStatus(type);
+    }
+
+    private String normalizedFailureCode(String value, String responseType) {
+        if (blank(value)) {
+            return null;
+        }
+        String normalized = value.trim();
+        if (nonFailureStatus(normalized) || normalized.equalsIgnoreCase(nullToEmpty(responseType))) {
+            return null;
+        }
+        return normalized;
+    }
+
+    private boolean nonFailureStatus(String value) {
+        if (blank(value)) {
+            return false;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT).replace('-', '_').replace(' ', '_');
+        return Set.of(
+                "INFORMATION_PROVIDED",
+                "ANSWER_PROVIDED",
+                "ANSWER_READY",
+                "READY",
+                "REVIEW",
+                "COMPLETE",
+                "COMPLETED",
+                "SUCCESS"
+        ).contains(normalized);
+    }
+
+    private void putText(Map<String, Object> target, String key, JsonNode node, int maxLength) {
+        putText(target, key, node == null || !node.isTextual() ? null : node.asText(), maxLength);
+    }
+
+    private void putText(Map<String, Object> target, String key, String value, int maxLength) {
+        String safe = safePublicText(value, maxLength);
+        if (!safe.isBlank()) {
+            target.put(key, safe);
+        }
+    }
+
+    private void putNumber(Map<String, Object> target, String key, JsonNode node) {
+        if (node != null && node.isNumber()) {
+            target.put(key, node.asDouble());
+        }
     }
 
     private Map<String, Object> jsonObject(JsonNode node) {
