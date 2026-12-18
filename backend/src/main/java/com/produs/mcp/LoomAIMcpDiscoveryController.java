@@ -1,17 +1,23 @@
 package com.produs.mcp;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.produs.ai.LoomAIToolAllowlist;
 import com.produs.ai.LoomAIToolAllowlist.ToolDefinition;
+import com.produs.review.ReviewMcp;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.LinkedHashMap;
@@ -23,6 +29,8 @@ import java.util.Map;
 public class LoomAIMcpDiscoveryController {
 
     private final LoomAIMcpToolService toolService;
+    private final ReviewMcp review;
+    private final ObjectMapper mapper;
 
     @Value("${produs.mcp.require-auth:${PRODUS_MCP_REQUIRE_AUTH:false}}")
     private boolean requireAuth;
@@ -35,6 +43,7 @@ public class LoomAIMcpDiscoveryController {
 
     @GetMapping("/loomai/tool-allowlist")
     public ResponseEntity<Map<String, Object>> allowlist(@RequestHeader(value = "X-MCP-API-KEY", required = false) String providedApiKey) {
+        if (review.connection(providedApiKey)) return review.allowlist();
         ResponseEntity<Map<String, Object>> unauthorized = unauthorizedIfRequired(providedApiKey);
         if (unauthorized != null) {
             return unauthorized;
@@ -55,14 +64,21 @@ public class LoomAIMcpDiscoveryController {
         ));
     }
 
-    @PostMapping("/mcp")
+    @PostMapping(value = "/mcp", consumes = {"application/json", "application/*+json"})
     public ResponseEntity<Map<String, Object>> mcp(
             @RequestHeader(value = "X-MCP-API-KEY", required = false) String providedApiKey,
-            @RequestBody(required = false) Map<String, Object> request
-    ) {
+            HttpServletRequest http, HttpServletResponse response
+    ) throws IOException {
+        if (review.connection(providedApiKey)) return review.handle(http, response);
         ResponseEntity<Map<String, Object>> unauthorized = unauthorizedIfRequired(providedApiKey);
         if (unauthorized != null) {
             return unauthorized;
+        }
+        Map<String, Object> request;
+        try {
+            request = http.getContentLengthLong() == 0 ? null : mapper.readValue(http.getInputStream(), new TypeReference<>() {});
+        } catch (JsonProcessingException malformed) {
+            return ResponseEntity.badRequest().build();
         }
         Object id = request == null ? null : request.get("id");
         String method = request == null ? "" : String.valueOf(request.getOrDefault("method", ""));
@@ -86,11 +102,11 @@ public class LoomAIMcpDiscoveryController {
         error.put("code", -32601);
         error.put("message", "Method is not available during discovery");
 
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("jsonrpc", "2.0");
-        response.put("id", id);
-        response.put("error", error);
-        return ResponseEntity.ok(response);
+        Map<String, Object> failure = new LinkedHashMap<>();
+        failure.put("jsonrpc", "2.0");
+        failure.put("id", id);
+        failure.put("error", error);
+        return ResponseEntity.ok(failure);
     }
 
     @SuppressWarnings("unchecked")
