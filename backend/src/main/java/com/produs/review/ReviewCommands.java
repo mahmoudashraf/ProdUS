@@ -107,7 +107,7 @@ public class ReviewCommands {
                         || requested.size() != 1 || !grants.evidenceProgress(grant).canSteer())) status = "rejected";
                 else {
                     if (grant.source()) {
-                        phase = SourceReadiness.phase(text(args, "instruction", 2048));
+                        phase = sourcePhase(grant, text(args, "instruction", 2048));
                     } else if (config.synthetic() && config.getCodexSnapshot() != null) {
                         phase = CodexReadiness.phase(text(args, "instruction", 2048));
                     }
@@ -147,6 +147,26 @@ public class ReviewCommands {
                 values(?,?,?,?,?,?,?)
                 """, ref, command, digest, json(result), pendingRefs, revision, pendingRefs == null ? null : phase);
         return result;
+    }
+
+    private String sourcePhase(Grant grant, String instruction) {
+        if (grant.revision() != 2 || grant.watermark() != 2) return SourceReadiness.phase(instruction);
+        // Under the grant lock, require the actual first topic's result and its decision event.
+        var rows = db.query("""
+                select c.cli_phase,c.command_id,e.payload from review_commands c
+                join review_pilot_calls p on p.job_id=? and p.step=c.revision and p.cli_phase=c.cli_phase
+                join review_events e on e.grant_ref=c.grant_ref and e.seq=p.step
+                where c.grant_ref=? and c.revision=2 and c.pending_refs is null
+                  and p.state='received' and p.finding is not null
+                """, (rs,i) -> {
+            var event = object(rs.getString(3));
+            if (!grant.jobId().equals(event.get("jobId")) || !"observation".equals(event.get("type"))
+                    || !(event.get("data") instanceof Map<?,?> data) || !Boolean.TRUE.equals(data.get("decisionRequired"))
+                    || !rs.getString(2).equals(data.get("respondingToCommandId"))) throw conflict();
+            return rs.getString(1);
+        }, grant.jobId(), grant.grantRef());
+        if (rows.size() != 1) throw conflict();
+        return SourceReadiness.finalPhase(instruction, rows.getFirst());
     }
 
     // The locked grant fixes the snapshot. Inventory is event 1, and every subsequent

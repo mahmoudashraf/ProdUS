@@ -1116,7 +1116,8 @@ class ReviewIntegrationTest {
             UUID thread = null;
             for (int i=0; i<3; i++) {
                 var msg = manager.next(i, events);
-                if (i > 0 && !manager.connected()) msg.put("instruction", topics.get(i-1));
+                if (i > 0 && !manager.connected()) msg.put("instruction",
+                        i == 1 ? topics.getFirst() : "Continue the approved review. " + "x".repeat(245));
                 var receipt = sourceTool(i==0?"start":"steer",msg);
                 assertThat(receipt).containsEntry("status",i==0?"accepted":"applied");
                 assertThat(sourceTool(i==0?"start":"steer",msg)).isEqualTo(receipt);

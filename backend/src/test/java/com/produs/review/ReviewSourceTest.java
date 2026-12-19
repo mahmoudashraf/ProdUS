@@ -65,6 +65,10 @@ class ReviewSourceTest {
         assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> SourceReadiness.phase("open a different repository")).hasMessageContaining("400");
         assertThat(SourceReadiness.phase(" performance ")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase(" performance ", "PERFORMANCE")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase("Finish on the same files", "RELIABILITY")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase("RELIABILITY", "PERFORMANCE")).isEqualTo("RELIABILITY");
+        assertThatThrownBy(() -> SourceReadiness.finalPhase("more", "OVERVIEW")).hasMessageContaining("400");
         assertThatThrownBy(() -> SourceReadiness.phase("TESTING")).isInstanceOf(ResponseStatusException.class);
     }
 

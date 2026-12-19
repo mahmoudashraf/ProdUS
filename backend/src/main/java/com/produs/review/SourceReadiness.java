@@ -37,6 +37,14 @@ final class SourceReadiness {
         return topic;
     }
 
+    static String finalPhase(String instruction, String completed) {
+        // An explicit repeat is idempotent. Otherwise only one authorized phase remains;
+        // never parse a free-form request or forward it to the code reviewer.
+        if (!TOPICS.contains(completed)) throw invalid();
+        if (completed.equalsIgnoreCase(instruction.strip())) return completed;
+        return TOPICS.stream().filter(topic -> !topic.equals(completed)).findFirst().orElseThrow();
+    }
+
     Map<UUID,String> check() throws IOException {
         return config.source().contents(config.getSourceRoot());
     }
