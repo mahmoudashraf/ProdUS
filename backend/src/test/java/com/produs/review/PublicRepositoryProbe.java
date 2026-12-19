@@ -6,8 +6,11 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
+import static com.produs.review.ReviewJson.object;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Explicit operator check only. No model, checkout of a working tree, or application credentials. */
@@ -24,12 +27,24 @@ class PublicRepositoryProbe {
         UUID job = UUID.randomUUID();
         try {
             var tree = checkout.open(job, true, () -> true);
-            var index = new RepositoryExplorer(checkout, job, () -> true, tree);
-            assertFalse(index.catalog().isEmpty());
-            assertFalse(index.index(1).isEmpty());
+            var explorer = new RepositoryExplorer(checkout, job, () -> true, tree);
+            var sample = object(explorer.call("repo_find", Map.of("query","","content",false)));
+            var matches = (List<?>) sample.get("matches");
+            assertFalse(matches.isEmpty());
+            for (var match : matches) {
+                if (!explorer.canRead()) break;
+                var path = ((Map<?,?>) match).get("path");
+                var window = object(explorer.call("repo_read", Map.of("path",path,"startLine",1)));
+                if (window.containsKey("error")) continue;
+                assertEquals(1, window.get("file"));
+                assertEquals(path, explorer.files().getFirst().path());
+                assertTrue(window.get("code") instanceof String code && !code.isBlank());
+                break;
+            }
+            assertTrue(explorer.hasReads());
             assertEquals(tree, checkout.open(job, false, () -> true));
-            System.out.printf("Public repository: %d source files, %d large files, %d eligible files on %d pages%n",
-                    scan.files(), scan.hotspots().size(), tree.size(), index.pageCount());
+            System.out.printf("Public repository: %d source files, %d large files, %d eligible files%n",
+                    scan.files(), scan.hotspots().size(), tree.size());
         } finally {
             checkout.remove(job);
         }

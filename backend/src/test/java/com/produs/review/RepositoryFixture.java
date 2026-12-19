@@ -49,23 +49,23 @@ record RepositoryFixture(Path path, String revision, String name) {
         assertThat(body).contains(revision).doesNotContain("never-send", "credentials.ts", "README.md",
                 "other.ts", "vendor/", path.toString(), name.equals("orders") ? "invoices" : "orders");
         if (number > 3) assertThat(body).contains("Late limit");
-        String answer;
-        if (number % 3 == 1) {
-            assertThat(body).contains("repository_reads","3 c.ts").doesNotContain("export const show","data.readAll");
-            answer = json(Map.of("reads", List.of(Map.of("id",3,"start",1))));
-        } else if (number % 3 == 2) {
-            assertThat(body).contains("repository_reads","export const show",name+"()").doesNotContain("data.readAll");
-            answer = json(Map.of("reads", List.of(Map.of("id",2,"start",1))));
+        Map<String,Object> message;
+        if (number % 3 != 0) {
+            boolean initial = number % 3 == 1;
+            if (initial) assertThat(body).contains("repo_read","repo_find").doesNotContain("export const show","data.readAll");
+            else assertThat(body).contains("function_call_output","export const show", name+"()").doesNotContain("data.readAll");
+            message = Map.of("type","function_call","call_id","call_"+number,"status","completed",
+                    "name","repo_read","arguments",json(Map.of("path",initial ? "c.ts" : "b.ts","startLine",1)));
         } else {
             assertThat(body).contains("source_readiness","data.readAll","export const show");
             var issue = ReviewSourceTest.issue();
             issue.put("file",2);
             issue.put("line",2);
             if (number == 6) issue.put("title","Unbounded rows");
-            answer = json(Map.of("findings",number == 9 ? List.of() : List.of(issue)));
+            String answer = json(Map.of("findings",number == 9 ? List.of() : List.of(issue)));
+            message = Map.of("role","assistant","type","message","status","completed",
+                    "content",List.of(Map.of("type","output_text","text",answer)));
         }
-        var message = Map.of("role","assistant","type","message","status","completed",
-                "content",List.of(Map.of("type","output_text","text",answer)));
         return Optional.of(json(Map.of("status","completed","model",CodexReadiness.MODEL,"output",List.of(message),
                 "usage",Map.of("input_tokens",1100,"output_tokens",80))).getBytes(UTF_8));
     }

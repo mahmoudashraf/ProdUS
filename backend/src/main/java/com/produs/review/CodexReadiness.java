@@ -93,8 +93,16 @@ final class CodexReadiness {
     }
 
     record Result(UUID thread, String finding, int inputTokens, int outputTokens) {}
-    record Turn(String phase, String finding) {}
-    record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
+    record Turn(String phase, String finding, String instruction) {
+        Turn(String phase, String finding) {
+            this(phase, finding, null);
+        }
+    }
+    record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+                String instruction) {
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
+            this(job, thread, phase, previous, files, focus, null);
+        }
         Task(UUID job, UUID thread, String phase, List<Turn> previous) {
             this(job, thread, phase, previous, List.of(), List.of());
         }

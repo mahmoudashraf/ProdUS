@@ -144,6 +144,7 @@ final class RepositoryCheckout {
 
     void remove(UUID job) throws IOException {
         FileSystemUtils.deleteRecursively(directory(job));
+        FileSystemUtils.deleteRecursively(root.resolve(job.toString()));
     }
 
     // A job may be cancelled or the worker restarted while waiting for the next steering receipt.
@@ -151,10 +152,10 @@ final class RepositoryCheckout {
         long cutoff = System.currentTimeMillis() - TimeUnit.HOURS.toMillis(1);
         try (var dirs = Files.newDirectoryStream(root, "repo-*")) {
             for (Path dir : dirs) {
-                if (dir.getFileName().toString().matches("repo-[a-f0-9-]{36}")
+                if (dir.getFileName().toString().matches("repo-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
                         && Files.isDirectory(dir, NOFOLLOW_LINKS)
                         && Files.getLastModifiedTime(dir, NOFOLLOW_LINKS).toMillis() < cutoff)
-                    FileSystemUtils.deleteRecursively(dir);
+                    remove(UUID.fromString(dir.getFileName().toString().substring(5)));
             }
         }
     }

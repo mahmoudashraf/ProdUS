@@ -9,28 +9,33 @@ import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 class ReviewSourceTest {
     @Test
-    void modelReadSelectionUsesGlobalIdsFromOnlyTheCurrentPage() {
+    void exactPathReadsReachTheWholeSnapshotButNotPartialPaths() throws IOException {
         var tree = new ArrayList<RepositoryCheckout.Blob>();
         for (int i=0;i<400;i++) tree.add(new RepositoryCheckout.Blob("src/production/Service"+i+".java","blob",512));
-        var explorer = new RepositoryExplorer(null, UUID.randomUUID(), () -> true, tree);
-        assertThat(explorer.pageCount()).isGreaterThan(1);
-        var rows = explorer.index(2).lines().toList();
-        var schema = explorer.readSchema(2, false);
-        var fields = object(json(object(json(schema.get("items"))).get("properties")));
-        var id = object(json(fields.get("id")));
-        assertThat(id).containsEntry("minimum",Integer.parseInt(rows.getFirst().split(" ")[0]))
-                .containsEntry("maximum",Integer.parseInt(rows.getLast().split(" ")[0]));
-        assertThat(schema).containsEntry("minItems",1).containsEntry("maxItems",2);
-        assertThat(explorer.readSchema(2,true)).containsEntry("minItems",1);
-        assertThatThrownBy(() -> explorer.read(2,"{\"reads\":[{\"id\":1,\"start\":1}]}",false))
-                .isInstanceOf(ResponseStatusException.class);
+        var checkout = mock(RepositoryCheckout.class);
+        var job = UUID.randomUUID();
+        BooleanSupplier active = () -> true;
+        var last = tree.getLast();
+        when(checkout.lines(job,last,active)).thenReturn(List.of("first();","last();"));
+        var explorer = new RepositoryExplorer(checkout,job,active,tree);
+        assertThat(object(explorer.call("repo_find",Map.of("query","Service399.java","content",false))))
+                .containsEntry("matches",List.of(Map.of("path",last.path())));
+        assertThat(object(explorer.call("repo_read",Map.of("path","Service399.java","startLine",2))))
+                .containsKey("error");
+        assertThat(explorer.hasReads()).isFalse();
+        assertThat(object(explorer.call("repo_read",Map.of("path",last.path(),"startLine",2))))
+                .containsEntry("file",1).containsEntry("path",last.path()).containsEntry("code","2: last();\n");
+        assertThat(explorer.files().getFirst().lines()).containsExactly("","last();");
     }
 
     @Test
@@ -53,11 +58,10 @@ class ReviewSourceTest {
         var tree = good.open(job,true,()->true);
         assertThat(tree).extracting(RepositoryCheckout.Blob::path).containsExactly("a.ts","b.ts","c.ts");
         var explorer = new RepositoryExplorer(good,job,()->true,tree);
-        assertThatThrownBy(() -> explorer.read(1,"{\"reads\":[{\"id\":4,\"start\":1}]}",false))
-                .hasMessageContaining("403");
-        explorer.read(1,"{\"reads\":[{\"id\":2,\"start\":1}]}",false);
-        assertThat(explorer.readSchema(1,true)).containsEntry("minItems",0);
-        assertThat(json(explorer.excerpts("PERFORMANCE"))).doesNotContain("never-send").contains("readAll");
+        assertThat(object(explorer.call("repo_read",Map.of("path","other.ts","startLine",1)))).containsKey("error");
+        var window = explorer.call("repo_read",Map.of("path","b.ts","startLine",1));
+        assertThat(window).doesNotContain("never-send").contains("2: export function orders","readAll");
+        assertThat(object(window)).containsEntry("file",1).containsEntry("nextLine",61).containsEntry("totalLines",67);
         var issue = issue();
         for (int line : List.of(1,67)) {
             issue.put("line",line);
@@ -65,6 +69,9 @@ class ReviewSourceTest {
                     json(Map.of("findings",List.of(issue))),10,10),"OVERVIEW",repo.revision(),explorer.files(),List.of(1)))
                     .hasMessageContaining("400");
         }
+        var followUp = object(explorer.call("repo_read",Map.of("path","b.ts","startLine",67)));
+        assertThat(followUp).containsEntry("file",1).doesNotContainKey("nextLine");
+        assertThat(explorer.files().getFirst().lines().get(66)).startsWith("function unrequested");
         good.remove(job);
         assertThatThrownBy(() -> good.open(job,false,()->true)).hasMessageContaining("403");
     }

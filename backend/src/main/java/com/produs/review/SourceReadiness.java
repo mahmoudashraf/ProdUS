@@ -98,7 +98,7 @@ final class SourceReadiness {
             "recommendation",200, "verify",160, "service",80);
     private static final List<String> LEVELS = List.of("high","medium","low");
 
-    static byte[] request(List<Map<String,String>> transcript, List<Integer> focus) {
+    static Map<String,Object> format(List<Integer> focus) {
         var fields = new TreeMap<String,Object>();
         fields.put("file", Map.of("type","integer","enum",focus));
         fields.put("line", Map.of("type","integer","minimum",1));
@@ -108,7 +108,11 @@ final class SourceReadiness {
         var item = Map.of("type","object","additionalProperties",false,"properties",fields,"required",fields.keySet());
         var schema = Map.of("type","object","additionalProperties",false,"required",List.of("findings"),
                 "properties", Map.of("findings",Map.of("type","array","maxItems",2,"items",item)));
-        var format = Map.of("type","json_schema","name","source_readiness","strict",true,"schema",schema);
+        return Map.of("type","json_schema","name","source_readiness","strict",true,"schema",schema);
+    }
+
+    static byte[] request(List<Map<String,String>> transcript, List<Integer> focus) {
+        var format = format(focus);
         byte[] body = json(Map.of("model",MODEL, "store",false, "service_tier","default",
                 "max_output_tokens",OUTPUT_LIMIT, "reasoning",Map.of("effort","none"),
                 "text",Map.of("format",format), "input",transcript, "instructions","""

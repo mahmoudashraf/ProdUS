@@ -18,7 +18,7 @@ import static com.produs.review.CodexReadiness.*;
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Per-job CLI home. The CLI has a one-use loopback credential, not the provider key. */
+/** Per-job CLI home. The CLI has a loopback credential, not the provider key. */
 final class CodexSession {
     private final Path binary;
     private final Path root;
@@ -117,6 +117,15 @@ final class CodexSession {
                 }
             }
         }
+    }
+
+    Process startRepositoryServer(Path home, int port, String token) throws IOException {
+        var builder = new ProcessBuilder(command(port,null,true))
+                .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().clear();
+        builder.environment().putAll(Map.of("HOME",home.toString(), "CODEX_HOME",home.toString(),
+                "PATH","/usr/local/bin:/usr/bin:/bin", "PRODUS_LOCAL_RELAY",token));
+        return builder.start();
     }
 
     private List<String> command(int port, UUID thread, boolean evidence) {

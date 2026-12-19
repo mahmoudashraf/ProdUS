@@ -1,6 +1,7 @@
 package com.produs.review;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.util.*;
 import java.util.function.BooleanSupplier;
 
@@ -8,15 +9,17 @@ import static com.produs.review.ReviewJson.*;
 import static com.produs.review.ReviewRepository.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Per-turn index and sparse line map. A citation cannot address an unread or redacted line. */
+/** Per-turn snapshot and sparse line map. A citation cannot address an unread or redacted line. */
 final class RepositoryExplorer {
+    // Checkout paths are at most 200 ASCII characters. Even with line numbers, 16 hits fit in 4 KiB.
+    private static final int MATCH_LIMIT = 16;
+    private static final int SEARCH_FILES = 32;
+    private static final int SEARCH_BYTES = 1024 * 1024;
     private final RepositoryCheckout checkout;
     private final UUID job;
     private final BooleanSupplier active;
     private final List<RepositoryCheckout.Blob> tree;
-    private final List<List<Integer>> pages = new ArrayList<>();
-    private final Map<Integer, List<String>> seen = new LinkedHashMap<>();
-    private final List<Map<String,Object>> windows = new ArrayList<>();
+    private final Map<String, SourceReadiness.File> seen = new LinkedHashMap<>();
     private int remaining = CODE_BYTES;
     private int attempts;
 
@@ -25,102 +28,153 @@ final class RepositoryExplorer {
         this.checkout = checkout;
         this.job = job;
         this.active = active;
-        this.tree = tree;
-        int size = 0;
-        for (int i = 0; i < tree.size(); i++) {
-            int length = tree.get(i).path().length() + 24;
-            if (size == 0 || size + length > INDEX_BYTES) {
-                pages.add(new ArrayList<>());
-                size = 0;
+        this.tree = List.copyOf(tree);
+    }
+
+    static List<Map<String,Object>> tools() {
+        return List.of(
+                Map.of("name","repo_find", "description",
+                        "Literal search. content=false: match eligible paths (empty query samples folders). "
+                                + "content=true: search filtered source for a nonblank query; return paths and first matching line numbers.",
+                        "inputSchema",Map.of("type","object", "additionalProperties",false,
+                                "required",List.of("query","content"), "properties",Map.of(
+                                        "query",Map.of("type","string","maxLength",200),
+                                        "content",Map.of("type","boolean")))),
+                Map.of("name","repo_read", "description",
+                        "Read up to " + WINDOW + " lines from an exact snapshot path, starting at line 1 or later. "
+                                + "Cite the returned file number and shown lines. " + READS + " reads per turn.",
+                        "inputSchema",Map.of("type","object", "additionalProperties",false,
+                                "required",List.of("path","startLine"), "properties",Map.of(
+                                        "path",Map.of("type","string","minLength",1,"maxLength",200),
+                                        "startLine",Map.of("type","integer","minimum",1)))));
+    }
+
+    boolean hasReads() { return !seen.isEmpty(); }
+
+    boolean canRead() { return attempts < READS && remaining > 0; }
+
+    synchronized String call(String name, Map<String,Object> arguments) throws IOException {
+        if (!active.getAsBoolean()) throw denied();
+        if (arguments == null) return json(Map.of("error","Expected an argument object."));
+        if ("repo_find".equals(name)) {
+            if (arguments.size() != 2 || !(arguments.get("query") instanceof String query) || query.length() > 200
+                    || !(arguments.get("content") instanceof Boolean content)
+                    || content && query.isBlank())
+                return json(Map.of("error","Use query (up to 200 characters) and content (boolean). "
+                        + "Content search needs a nonblank query."));
+            return find(query, content);
+        }
+        if (!"repo_read".equals(name)) return json(Map.of("error","Use repo_find or repo_read."));
+        if (arguments.size() != 2 || !(arguments.get("path") instanceof String path) || path.length() > 200 || path.isBlank()
+                || !(arguments.get("startLine") instanceof Integer start) || start < 1)
+            return json(Map.of("error","Use an exact path and a positive integer startLine."));
+        if (!canRead()) return json(Map.of("error","Read limit reached for this turn."));
+        // Only a blob from the pinned checkout may reach the reader, never a caller-supplied path or oid.
+        for (var blob : tree) {
+            if (blob.path().equals(path)) return json(window(blob, start));
+        }
+        return json(Map.of("error","Unknown path. Use an exact path from repo_find."));
+    }
+
+    private List<RepositoryCheckout.Blob> sample() {
+        if (tree.size() <= MATCH_LIMIT) return tree;
+        var folders = new LinkedHashMap<String,RepositoryCheckout.Blob>();
+        for (var blob : tree) {
+            String path = blob.path();
+            folders.putIfAbsent(path.substring(0, path.lastIndexOf('/') + 1), blob);
+        }
+        // Spread over distinct folders first, then fill any spare slots across the whole snapshot.
+        var sample = new LinkedHashSet<RepositoryCheckout.Blob>();
+        for (var pool : List.of(List.copyOf(folders.values()), tree)) {
+            for (int i = 0; i < MATCH_LIMIT && sample.size() < MATCH_LIMIT; i++)
+                sample.add(pool.get(i * (pool.size() - 1) / (MATCH_LIMIT - 1)));
+        }
+        return List.copyOf(sample);
+    }
+
+    private String find(String query, boolean content) throws IOException {
+        var matches = new ArrayList<Map<String,Object>>();
+        var candidates = query.isEmpty() ? sample() : tree;
+        int scanned = 0, bytes = 0;
+        boolean truncated = candidates.size() < tree.size();
+        for (var blob : candidates) {
+            if (matches.size() == MATCH_LIMIT
+                    || content && (scanned == SEARCH_FILES || bytes + blob.bytes() > SEARCH_BYTES)) {
+                truncated = true;
+                break;
             }
-            pages.getLast().add(i + 1);
-            size += length;
-        }
-    }
-
-    int pageCount() { return pages.size(); }
-
-    Map<String,Object> readSchema(int page, boolean followUp) {
-        if (page < 1 || page > pages.size()) throw denied();
-        var ids = pages.get(page - 1);
-        var fields = Map.of("id", Map.of("type","integer","minimum",ids.getFirst(),"maximum",ids.getLast()),
-                "start",Map.of("type","integer","minimum",1));
-        // The index is paged, but IDs remain global. Avoid empty turns even after an empty first range.
-        return Map.of("type","array","minItems",followUp && !seen.isEmpty() ? 0 : 1,"maxItems",READS/2,
-                "items",Map.of("type","object","additionalProperties",false,"required",List.of("id","start"),
-                        "properties",fields));
-    }
-
-    String catalog() {
-        var catalog = new StringBuilder();
-        for (int i = 0; i < pages.size(); i++) {
-            var range = pages.get(i);
-            catalog.append(i+1).append(": ").append(tree.get(range.getFirst()-1).path())
-                    .append(" ... ").append(tree.get(range.getLast()-1).path()).append('\n');
-        }
-        if (catalog.length() > INDEX_BYTES) throw invalid();
-        return catalog.toString();
-    }
-
-    String index(int page) {
-        if (page > pages.size() || page < 1) throw denied();
-        var index = new StringBuilder();
-        for (int id : pages.get(page-1)) {
-            var blob = tree.get(id-1);
-            index.append(id).append(" ").append(blob.path()).append(" ").append(blob.bytes()).append('\n');
-        }
-        return index.toString();
-    }
-
-    void read(int page, String decision, boolean followUp) throws IOException {
-        var data = object(decision);
-        if (data.size() != 1 || !(data.get("reads") instanceof List<?> reads)
-                || reads.size() > READS/2 || reads.isEmpty() && !followUp) throw invalid();
-        for (Object item : reads) {
-            var request = object(json(item));
-            int id = positive(request, "id");
-            int start = positive(request, "start");
-            if (request.size() != 2 || !pages.get(page-1).contains(id) || ++attempts > READS) throw denied();
-            var blob = tree.get(id-1);
-            var source = checkout.lines(job, blob, active);
-            if (start > source.size()) continue;
-            var prior = seen.get(id);
-            var lines = prior == null ? new ArrayList<>(Collections.nCopies(source.size(), "")) : prior;
-            var snippet = new StringBuilder();
-            int allowance = Math.min(remaining, CODE_BYTES / READS);
-            for (int i = start - 1; i < Math.min(source.size(), start - 1 + WINDOW); i++) {
-                String line = source.get(i);
-                if (line.isBlank() || !lines.get(i).isEmpty()) continue;
-                String numbered = (i+1) + ": " + line + "\n";
-                int bytes = numbered.getBytes(UTF_8).length;
-                if (bytes > allowance) break;
-                snippet.append(numbered);
-                remaining -= bytes;
-                allowance -= bytes;
-                lines.set(i, line);
+            if (!content) {
+                if (blob.path().contains(query)) matches.add(Map.of("path",blob.path()));
+                continue;
             }
-            if (snippet.isEmpty()) continue;
-            seen.put(id, lines);
-            windows.add(Map.of("file", new ArrayList<>(seen.keySet()).indexOf(id)+1, "id",id,
-                    "path", blob.path(), "totalLines",source.size(), "code",snippet.toString()));
+            scanned++;
+            bytes += blob.bytes();
+            var lines = filteredLines(blob);
+            for (int i = 0; i < lines.size(); i++) {
+                if (lines.get(i).contains(query)) {
+                    matches.add(Map.of("path",blob.path(), "line",i + 1));
+                    break;
+                }
+            }
         }
+        if (!active.getAsBoolean()) throw denied();
+        return json(Map.of("matches",matches, "truncated",truncated));
+    }
+
+    private List<String> filteredLines(RepositoryCheckout.Blob blob) throws IOException {
+        try {
+            return checkout.lines(job, blob, active);
+        } catch (CharacterCodingException unreadable) {
+            // A source extension does not guarantee UTF-8 text.
+            return List.of();
+        }
+    }
+
+    private Map<String,Object> window(RepositoryCheckout.Blob blob, int start) throws IOException {
+        attempts++;
+        var source = filteredLines(blob);
+        if (!active.getAsBoolean()) throw denied();
+        if (source.isEmpty()) return Map.of("error","No readable source. Choose another path.");
+        if (start > source.size()) return Map.of("error","Start beyond end of file.", "totalLines",source.size());
+        var file = seen.get(blob.path());
+        if (file == null) file = new SourceReadiness.File(seen.size()+1, blob.path(),
+                new ArrayList<>(Collections.nCopies(source.size(), "")));
+        var snippet = new StringBuilder();
+        int allowance = Math.min(remaining, CODE_BYTES / READS);
+        int i = start - 1;
+        for (; i < Math.min(source.size(), start - 1 + WINDOW); i++) {
+            String line = source.get(i);
+            if (line.isBlank() || !file.lines().get(i).isEmpty()) continue;
+            String numbered = (i+1) + ": " + line + "\n";
+            // Charge escaped UTF-8, excluding the two JSON string delimiters, before making a line citable.
+            int bytes = json(numbered).getBytes(UTF_8).length - 2;
+            if (bytes > allowance) break;
+            snippet.append(numbered);
+            remaining -= bytes;
+            allowance -= bytes;
+            file.lines().set(i, line);
+        }
+        if (snippet.isEmpty()) return Map.of("error","No new readable lines here. Try another range or path.",
+                "totalLines",source.size());
+        seen.put(blob.path(), file);
+        var result = new LinkedHashMap<String,Object>();
+        result.put("file",file.number());
+        result.put("path",blob.path());
+        result.put("totalLines",source.size());
+        result.put("code",snippet.toString());
+        if (i < source.size()) result.put("nextLine",i + 1);
+        return result;
     }
 
     List<SourceReadiness.File> files() {
-        List<SourceReadiness.File> files = new ArrayList<>();
-        seen.forEach((id, lines) -> files.add(new SourceReadiness.File(files.size()+1, tree.get(id-1).path(), lines)));
-        if (files.isEmpty()) throw invalid();
-        return files;
-    }
-
-    Map<String,String> excerpts(String topic) {
-        return Map.of("role","user","content",json(Map.of("topic",topic,"sources",windows)));
+        if (!hasReads()) throw invalid();
+        return List.copyOf(seen.values());
     }
 
     void validate(String finding) {
         if (RepositoryCheckout.sensitive(finding)) throw invalid();
-        for (var lines : seen.values()) {
-            for (String line : lines) {
+        for (var file : seen.values()) {
+            for (String line : file.lines()) {
                 if (line.strip().length() >= 16 && finding.contains(line.strip())) throw invalid();
             }
         }

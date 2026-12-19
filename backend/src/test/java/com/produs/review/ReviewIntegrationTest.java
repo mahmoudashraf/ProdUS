@@ -1288,7 +1288,7 @@ class ReviewIntegrationTest {
         createSnapshot();
         var second = runRepository(RepositoryFixture.create(root,"invoices"), homes);
         assertThat(first).isNotEqualTo(second);
-        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isEqualTo(2); }
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
     }
 
     private UUID runRepository(RepositoryFixture repo, Path homes) throws Exception {
@@ -1342,7 +1342,7 @@ class ReviewIntegrationTest {
             for (int i=0; i<3; i++) {
                 var cmd = manager.next(i,events);
                 if (i > 0 && !manager.connected()) cmd.put("instruction", repo.name().equals("orders")
-                        ? "Continue with the next check. never-send-this-instruction" : i == 1 ? "RELIABILITY" : "PERFORMANCE");
+                        ? "Continue with the next check. Focus on reliability of the order flow." : i == 1 ? "RELIABILITY" : "PERFORMANCE");
                 var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
                 assertThat(receipt).containsEntry("status",i == 0 ? "accepted" : "applied").containsEntry("jobRevision",i+1);
                 assertThat(sourceTool(i == 0 ? "start" : "steer",cmd)).isEqualTo(receipt);
@@ -1371,7 +1371,7 @@ class ReviewIntegrationTest {
                 }
                 if (i == 2) assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
                 assertDecision(events.getLast(), i < 2 ? (String)cmd.get("commandId") : null);
-                assertThat(json(events)).doesNotContain("export const","data.readAll","never-send");
+                assertThat(json(events)).doesNotContain("export const","data.readAll","never-send","Focus on reliability of the order flow.");
                 var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
                 if (thread != null) assertThat(actual).isEqualTo(thread);
                 thread = actual;
