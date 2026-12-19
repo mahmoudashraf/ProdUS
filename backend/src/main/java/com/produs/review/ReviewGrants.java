@@ -51,6 +51,14 @@ class ReviewGrants {
     }
 
     boolean available() {
+        if (config.pilot()) {
+            return config.pilotConfigured() && config.isStartsEnabled() && config.isDeliveryEnabled()
+                    && db.queryForObject("""
+                    select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
+                    and scope_hash=? and last_seen>? and reserved_micros+?<=ceiling_micros
+                    """, Integer.class, config.getPilotId(), config.getBindingId(), config.pilotScope(),
+                    System.currentTimeMillis() - 30_000, PilotReviewWorker.RESERVATION) == 1;
+        }
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
                 """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) == 1;
@@ -58,6 +66,12 @@ class ReviewGrants {
 
     @Transactional
     public Map<String, Object> issue(User user, Approval approval) {
+        return issue(user, approval, false);
+    }
+
+    @Transactional
+    public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview) {
+        if (config.pilot() != approveSyntheticReview) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
         requireAdmission();
         List<UUID> ids = approval.evidenceIds();
@@ -96,6 +110,7 @@ class ReviewGrants {
 
     Snapshot verify(Grant grant) {
         if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
+        if (config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
         Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
                 refs(grant.evidenceIds()).stream().map(UUID::fromString).toList());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
@@ -117,10 +132,12 @@ class ReviewGrants {
 
     // The snapshot covers only owner-approved, joined scanner facts. Neither source nor raw artifact is read.
     private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids) {
+        if (config.pilot() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
+                || !config.getSyntheticEvidenceIds().containsAll(ids))) throw denied();
         List<Fact> rows = named.query("""
                 select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
                        t.normalized_count, e.redaction_status, e.updated_at
-                """ + ELIGIBLE + """
+                """ + ELIGIBLE + (config.pilot() ? " and e.redaction_status='REDACTED' " : "") + """
                 and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
                 (rs, n) -> new Fact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
@@ -131,7 +148,10 @@ class ReviewGrants {
         if (rows.size() != ids.size()) throw denied();
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);
-        return new Snapshot("s-" + hash(json(List.of(ref, product, scan, rows))), facts);
+        String snapshot = config.pilot()
+                ? "ai-" + hash(json(List.of(ref, product, scan, rows, config.pilotScope())))
+                : "s-" + hash(json(List.of(ref, product, scan, rows)));
+        return new Snapshot(snapshot, facts);
     }
 
     @Transactional

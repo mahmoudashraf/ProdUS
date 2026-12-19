@@ -17,10 +17,12 @@ import { useState } from 'react';
 import { dateLabel, type EvidenceChoice, type ReviewSelection } from './reviewModel';
 
 export default function ReviewSelectionForm({
+  syntheticReview,
   choices,
   pending,
   onStart,
 }: {
+  syntheticReview: boolean;
   choices: EvidenceChoice[];
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
@@ -65,6 +67,7 @@ export default function ReviewSelectionForm({
           scanId: scan,
           evidenceIds: selected,
           approveReadOnlyReview: true,
+          ...(syntheticReview ? { approveSyntheticReview: true } : {}),
         });
       }}
     >
@@ -141,8 +144,10 @@ export default function ReviewSelectionForm({
         </Box>
       </Box>
       <Typography color="text.secondary">
-        LoomAI receives the selected evidence types, severity, confidence and redaction status. No
-        source code, files or finding descriptions are shared. The review won&apos;t change your
+        {syntheticReview
+          ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
+          : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}
+        No source code, files or finding descriptions are shared. The review won&apos;t change your
         findings.
       </Typography>
       <FormControlLabel
@@ -153,7 +158,11 @@ export default function ReviewSelectionForm({
             onChange={event => setApproved(event.target.checked)}
           />
         }
-        label="I approve one read-only review of this selection."
+        label={
+          syntheticReview
+            ? 'I approve one read-only review of this test data with OpenAI and LoomAI.'
+            : 'I approve one read-only review of this selection.'
+        }
       />
       <Button
         type="submit"

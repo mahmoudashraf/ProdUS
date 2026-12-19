@@ -9,6 +9,8 @@ import org.springframework.stereotype.Component;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.List;
+import java.util.UUID;
 
 @Getter
 @Setter
@@ -29,6 +31,10 @@ public class ReviewProperties {
     private String specialist;
     private boolean progressEnabled;
     private boolean workerEnabled;
+    private boolean openaiEnabled;
+    private String pilotId;
+    private UUID syntheticScanId;
+    private List<UUID> syntheticEvidenceIds = List.of();
     private boolean deliveryEnabled;
     private String bindingId;
     private String applicationSubject;
@@ -41,6 +47,22 @@ public class ReviewProperties {
 
     @Value("${produs.mcp.api-key:}")
     private String ordinaryKey;
+
+    boolean pilot() {
+        return openaiEnabled || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+    }
+
+    boolean pilotConfigured() {
+        return bound() && ReviewJson.validId(pilotId) && syntheticScanId != null
+                && !syntheticEvidenceIds.isEmpty() && syntheticEvidenceIds.size() <= ReviewJson.MAX_REFS
+                && syntheticEvidenceIds.stream().distinct().count() == syntheticEvidenceIds.size();
+    }
+
+    String pilotScope() {
+        if (!pilotConfigured()) throw ReviewJson.denied();
+        return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject, syntheticScanId,
+                syntheticEvidenceIds.stream().sorted().toList(), OpenAiEvidenceClient.MODEL)));
+    }
 
     boolean bound() {
         return ReviewJson.validId(bindingId) && applicationSubject != null && !applicationSubject.isBlank()
@@ -63,7 +85,8 @@ public class ReviewProperties {
     }
 
     public boolean ownerReady() {
-        return ownerEnabled && ready() && backendSecret(backendApiKey) && backendSecret(assertionSigningKey)
+        return ownerEnabled && !openaiEnabled && (!pilot() || pilotConfigured()) && ready()
+                && backendSecret(backendApiKey) && backendSecret(assertionSigningKey)
                 && !backendApiKey.equals(assertionSigningKey)
                 && ReviewJson.validId(tenantId) && ReviewJson.validId(customerId) && ReviewJson.validId(deploymentId)
                 && ReviewJson.validId(connectionId) && issuer != null && !issuer.isBlank()

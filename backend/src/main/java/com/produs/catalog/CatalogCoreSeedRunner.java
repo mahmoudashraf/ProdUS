@@ -10,6 +10,8 @@ import org.springframework.stereotype.Component;
 @Slf4j
 @Component
 @Profile("!test")
+@org.springframework.boot.autoconfigure.condition.ConditionalOnProperty(
+        name = "produs.review.openai-enabled", havingValue = "false", matchIfMissing = true)
 @RequiredArgsConstructor
 public class CatalogCoreSeedRunner implements ApplicationRunner {
 

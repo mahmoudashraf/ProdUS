@@ -28,7 +28,7 @@ public class ReviewEvents {
 
     @Transactional
     public void executeNext() {
-        if (!config.isWorkerEnabled() || !config.bound()) return;
+        if (!config.isWorkerEnabled() || !config.bound() || config.pilot()) return;
         long now = System.currentTimeMillis();
         // Heartbeat only from the private scheduler; API nodes need no scanner privileges.
         if (db.update("update review_workers set last_seen=? where binding_id=? and application_subject=?",
@@ -38,6 +38,7 @@ public class ReviewEvents {
         }
         var due = db.queryForList("""
                 select grant_ref from review_grants where binding_id=? and application_subject=? and next_step<=?
+                and snapshot_ref not like 'ai-%'
                 order by next_step limit 1 for update skip locked
                 """, String.class, config.getBindingId(), config.getApplicationSubject(), now);
         if (due.isEmpty()) return;
@@ -80,6 +81,11 @@ public class ReviewEvents {
             db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?", ref, step.getKey());
         }
 
+        scheduleNext(grant, now);
+    }
+
+    void scheduleNext(Grant grant, long now) {
+        String ref = grant.grantRef();
         // Reserve time for delivery and reconciliation even with a short host deadline.
         long next = now + Math.min(STEER_WINDOW_MS, (grant.deadline() - now) * 2 / 3);
         db.update("""
@@ -89,7 +95,7 @@ public class ReviewEvents {
                 """, ref, now, next, ref);
     }
 
-    private void stop(String ref, String state) {
+    void stop(String ref, String state) {
         db.update("update review_grants set job_state=?,next_step=null where grant_ref=?", state, ref);
     }
 

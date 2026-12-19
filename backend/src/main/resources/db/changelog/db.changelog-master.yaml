@@ -71,3 +71,5 @@ databaseChangeLog:
       file: db/changelog/V035__loomai_review.sql
   - include:
       file: db/changelog/V036__owner_review_requests.sql
+  - include:
+      file: db/changelog/V037__review_pilot_budget.sql
