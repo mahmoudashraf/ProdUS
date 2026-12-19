@@ -16,6 +16,24 @@ import static org.assertj.core.api.Assertions.*;
 
 class ReviewSourceTest {
     @Test
+    void modelReadSelectionUsesGlobalIdsFromOnlyTheCurrentPage() {
+        var tree = new ArrayList<RepositoryCheckout.Blob>();
+        for (int i=0;i<400;i++) tree.add(new RepositoryCheckout.Blob("src/production/Service"+i+".java","blob",512));
+        var explorer = new RepositoryExplorer(null, UUID.randomUUID(), () -> true, tree);
+        assertThat(explorer.pageCount()).isGreaterThan(1);
+        var rows = explorer.index(2).lines().toList();
+        var schema = explorer.readSchema(2, false);
+        var fields = object(json(object(json(schema.get("items"))).get("properties")));
+        var id = object(json(fields.get("id")));
+        assertThat(id).containsEntry("minimum",Integer.parseInt(rows.getFirst().split(" ")[0]))
+                .containsEntry("maximum",Integer.parseInt(rows.getLast().split(" ")[0]));
+        assertThat(schema).containsEntry("minItems",1).containsEntry("maxItems",2);
+        assertThat(explorer.readSchema(2,true)).containsEntry("minItems",1);
+        assertThatThrownBy(() -> explorer.read(2,"{\"reads\":[{\"id\":1,\"start\":1}]}",false))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void repositoryBindingCannotReuseAnExportOrMoveToAnotherCommit(@TempDir Path root) throws Exception {
         var repo = RepositoryFixture.create(root,"orders");
         var source = UUID.randomUUID();
@@ -38,6 +56,7 @@ class ReviewSourceTest {
         assertThatThrownBy(() -> explorer.read(1,"{\"reads\":[{\"id\":4,\"start\":1}]}",false))
                 .hasMessageContaining("403");
         explorer.read(1,"{\"reads\":[{\"id\":2,\"start\":1}]}",false);
+        assertThat(explorer.readSchema(1,true)).containsEntry("minItems",0);
         assertThat(json(explorer.excerpts("PERFORMANCE"))).doesNotContain("never-send").contains("readAll");
         var issue = issue();
         for (int line : List.of(1,67)) {

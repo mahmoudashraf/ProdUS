@@ -40,6 +40,17 @@ final class RepositoryExplorer {
 
     int pageCount() { return pages.size(); }
 
+    Map<String,Object> readSchema(int page, boolean followUp) {
+        if (page < 1 || page > pages.size()) throw denied();
+        var ids = pages.get(page - 1);
+        var fields = Map.of("id", Map.of("type","integer","minimum",ids.getFirst(),"maximum",ids.getLast()),
+                "start",Map.of("type","integer","minimum",1));
+        // The index is paged, but IDs remain global. Avoid empty turns even after an empty first range.
+        return Map.of("type","array","minItems",followUp && !seen.isEmpty() ? 0 : 1,"maxItems",READS/2,
+                "items",Map.of("type","object","additionalProperties",false,"required",List.of("id","start"),
+                        "properties",fields));
+    }
+
     String catalog() {
         var catalog = new StringBuilder();
         for (int i = 0; i < pages.size(); i++) {
