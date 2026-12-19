@@ -47,10 +47,13 @@ class ReviewGrants {
 
     void requireAdmission() {
         if (!config.ready() || !config.isStartsEnabled()) throw denied();
-        if (!config.isDeliveryEnabled() || db.queryForObject("""
+        if (!available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
+    }
+
+    boolean available() {
+        return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
-                """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) != 1)
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
+                """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) == 1;
     }
 
     @Transactional
@@ -99,11 +102,7 @@ class ReviewGrants {
         return snapshot;
     }
 
-    // The snapshot covers only owner-approved, joined scanner facts. Neither source nor raw artifact is read.
-    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids) {
-        List<Fact> rows = named.query("""
-                select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
-                       t.normalized_count, e.redaction_status, e.updated_at
+    static final String ELIGIBLE = """
                 from scanner_evidence_items e
                 join product_profiles p on e.product_profile_id=p.id
                 join scan_runs r on r.id=e.scan_run_id and r.product_profile_id=p.id
@@ -111,10 +110,18 @@ class ReviewGrants {
                 join tool_runs t on t.id=e.tool_run_id and t.scan_run_id=r.id
                 join normalized_findings f on f.id=e.finding_id and f.product_profile_id=p.id
                      and f.scan_run_id=r.id and f.tool_run_id=t.id and f.evidence_item_id=e.id
-                where p.id=:product and p.owner_id=:owner and r.id=:scan and r.status='COMPLETED'
+                where p.id=:product and p.owner_id=:owner and r.status='COMPLETED'
                      and r.cancel_requested=false and t.status='COMPLETED' and s.authorization_status='AUTHORIZED'
-                     and s.owner_id=:owner and e.redaction_status in ('NONE','REDACTED') and e.id in (:ids)
-                order by e.id
+                     and s.owner_id=:owner and e.redaction_status in ('NONE','REDACTED')
+                """;
+
+    // The snapshot covers only owner-approved, joined scanner facts. Neither source nor raw artifact is read.
+    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids) {
+        List<Fact> rows = named.query("""
+                select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
+                       t.normalized_count, e.redaction_status, e.updated_at
+                """ + ELIGIBLE + """
+                and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
                 (rs, n) -> new Fact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                         ScannerEvidenceItem.EvidenceType.valueOf(rs.getString(4)),

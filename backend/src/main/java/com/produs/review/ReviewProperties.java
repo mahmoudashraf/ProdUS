@@ -17,6 +17,16 @@ import java.security.MessageDigest;
 public class ReviewProperties {
     private boolean enabled;
     private boolean startsEnabled;
+    private boolean ownerEnabled;
+    private String backendApiKey;
+    private String assertionSigningKey;
+    private String issuer;
+    private String audience;
+    private String tenantId;
+    private String customerId;
+    private String deploymentId;
+    private String connectionId;
+    private String specialist;
     private boolean progressEnabled;
     private boolean workerEnabled;
     private boolean deliveryEnabled;
@@ -50,6 +60,20 @@ public class ReviewProperties {
     private boolean secret(String value) {
         return value != null && !value.isBlank() && value.equals(value.strip()) && value.length() >= 32
                 && !value.equals(ordinaryKey == null ? "" : ordinaryKey.strip());
+    }
+
+    public boolean ownerReady() {
+        return ownerEnabled && ready() && backendSecret(backendApiKey) && backendSecret(assertionSigningKey)
+                && !backendApiKey.equals(assertionSigningKey)
+                && ReviewJson.validId(tenantId) && ReviewJson.validId(customerId) && ReviewJson.validId(deploymentId)
+                && ReviewJson.validId(connectionId) && issuer != null && !issuer.isBlank()
+                && audience != null && !audience.isBlank() && specialist != null
+                && specialist.matches("[A-Za-z0-9_.:-]{1,128}@[0-9]{1,10}");
+    }
+
+    private boolean backendSecret(String value) {
+        return secret(value) && value.matches("[!-~]{32,512}") && !value.equals(mcpKey)
+                && !value.equals(workerSecret) && !value.equals(runtimeSecret);
     }
 
     public boolean reviewConnection(String key) {

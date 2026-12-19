@@ -1,0 +1,134 @@
+export const reviewPath = '/scanner/reviews';
+
+export type EvidenceChoice = {
+  evidenceId: string;
+  scanId: string;
+  scanDate: string;
+  title: string;
+  severity: string;
+  confidence: string;
+};
+
+export type ReviewOptions = {
+  available: boolean;
+  choices: EvidenceChoice[];
+  recent: {
+    ref: string;
+    scanId: string;
+    expiresAt: number;
+    outcome: string | null;
+    selected: number;
+    started: boolean;
+  }[];
+};
+
+export type ReviewSelection = {
+  requestId: string;
+  scanId: string;
+  evidenceIds: string[];
+  approveReadOnlyReview: true;
+};
+
+type ReviewEvent = {
+  type: 'progress' | 'proposal' | 'final';
+  cursor: string;
+  status?: string;
+  proposalId?: string;
+  revision?: number;
+  evidenceRefs?: string[];
+  summary?: string;
+  message?: string;
+  progress?: number;
+  total?: number;
+  coverage?: string[];
+  gaps?: string[];
+};
+
+export type ReviewReport = {
+  productId: string;
+  scanId: string;
+  ref: string;
+  started: boolean;
+  status?: string;
+  outcome: string | null;
+  deadline: number | null;
+  expiresAt: number;
+  stopping?: boolean;
+  cancelRequested?: boolean;
+  stopUnconfirmed?: boolean;
+  awaitingFinal?: boolean;
+  delayed?: boolean;
+  offline?: boolean;
+  revision?: number;
+  inputRequestId?: string;
+  questions?: string[];
+  jobState: string;
+  evidenceIds: string[];
+  evidence: Record<string, string>;
+  timeline: ReviewEvent[];
+};
+
+export const dateLabel = (date: string | number) =>
+  new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function stepUpdate(event?: ReviewEvent) {
+  const { progress, total, status, message, summary } = event ?? {};
+  const percent =
+    progress != null && total && total > 0 && progress >= 0 && progress <= total
+      ? Math.round((progress / total) * 100)
+      : null;
+  const label =
+    status === 'dispatching'
+      ? 'Contacting the review worker'
+      : status === 'observation'
+        ? 'Evidence received'
+        : status === 'completed'
+          ? 'Evidence collection finished'
+          : '';
+  return { percent, description: message || summary || label };
+}
+
+export function reviewProgress(review: ReviewReport) {
+  const proposals = new Map<string, ReviewEvent>();
+  let progress: ReviewEvent | undefined;
+  let final: ReviewEvent | undefined;
+  for (const event of review.timeline) {
+    if (event.type === 'proposal' && event.proposalId) proposals.set(event.proposalId, event);
+    if (event.type === 'progress') progress = event;
+    if (event.type === 'final') final = event;
+  }
+  const pastDeadline = !!review.deadline && Date.now() >= review.deadline;
+  const paused = review.status === 'PAUSED' || review.status === 'WAITING_FOR_INPUT';
+  const needsRecovery =
+    !review.started || review.offline || review.delayed || review.awaitingFinal || pastDeadline;
+  const state = () => {
+    if (review.outcome === 'completed') return 'Review complete';
+    if (review.outcome === 'cancelled')
+      return review.stopUnconfirmed ? 'Worker stop not confirmed' : 'Review cancelled';
+    if (review.outcome === 'failed') return 'Review failed';
+    if (review.outcome === 'partial') return 'Review incomplete';
+    if (review.outcome === 'expired') return 'Review expired';
+    if (!review.started) return 'Start not confirmed';
+    if (review.offline) return 'Showing saved updates';
+    if (review.stopping)
+      return review.cancelRequested ? 'Cancellation requested' : 'Review stopping';
+    if (review.awaitingFinal) return 'Waiting for the final assessment';
+    if (pastDeadline) return 'Time limit reached';
+    if (review.inputRequestId) return 'LoomAI has a question';
+    if (paused) return 'Review paused';
+    if (review.jobState === 'completed') return 'Preparing the assessment';
+    if (['failed', 'expired', 'cancelled'].includes(review.jobState))
+      return 'Worker stopped. Waiting for the final assessment';
+    if (review.jobState === 'running') return 'Reviewing selected evidence';
+    return 'Starting review';
+  };
+  return {
+    title: state(),
+    proposals: [...proposals.values()],
+    final,
+    step: stepUpdate(progress),
+    needsRecovery,
+    busy:
+      !review.outcome && !review.stopping && !paused && !review.inputRequestId && !needsRecovery,
+  };
+}

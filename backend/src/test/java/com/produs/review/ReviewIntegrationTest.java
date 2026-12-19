@@ -39,6 +39,12 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "produs.review.enabled=true", "produs.review.starts-enabled=true", "produs.review.worker-enabled=true",
         "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
         "produs.review.application-subject=produs-backend", "produs.review.runtime-origin=https://runtime.invalid",
+        "produs.review.owner-enabled=true", "produs.review.connection-id=connection",
+        "produs.review.specialist=workflow-manager@1", "produs.review.issuer=test-issuer",
+        "produs.review.audience=dep-test", "produs.review.deployment-id=dep-test",
+        "produs.review.tenant-id=tenant", "produs.review.customer-id=customer",
+        "produs.review.backend-api-key=test-application-backend-key-0000001",
+        "produs.review.assertion-signing-key=test-assertion-signing-key-0000002",
         "produs.review.runtime-key-id=runtime", "produs.review.worker-key-id=worker",
         "produs.review.runtime-secret=" + ReviewIntegrationTest.RUNTIME,
         "produs.review.worker-secret=" + ReviewIntegrationTest.WORKER,
@@ -48,7 +54,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@Sql(scripts = "/db/changelog/V035__loomai_review.sql", executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+@Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql"},
+        executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
     static final String WORKER = "test-worker-secret-for-events-only-02";
@@ -65,6 +72,7 @@ class ReviewIntegrationTest {
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
     @MockBean ReviewDelivery delivery;
+    @MockBean ReviewRuntimeClient runtime;
     @Autowired UserRepository users;
     @Autowired ProductProfileRepository products;
     @Autowired ScanSourceRepository sources;
@@ -79,9 +87,11 @@ class ReviewIntegrationTest {
     private String ref;
     private String evidence;
     private String deadline;
+    private static final String REVIEWS = "/api/scanner/reviews";
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        when(runtime.target()).thenReturn("test-target");
         config.setStartsEnabled(true);
         config.setDeliveryEnabled(true);
         db.update("delete from review_grants");
@@ -139,6 +149,117 @@ class ReviewIntegrationTest {
         ref = (String) grant.get("reviewGrantRef");
         evidence = (String) ((List<?>) grant.get("evidenceScope")).getFirst();
         deadline = Instant.now().plusSeconds(900).toString();
+    }
+
+    private Map<String, Object> selection() {
+        var request = new HashMap<>(approval);
+        request.put("requestId", UUID.randomUUID());
+        return request;
+    }
+
+    private Map<String, Object> startReview(Map<String, Object> request) throws Exception {
+        return object(mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    @Test
+    void ownerApprovalAndRecoveryUseOneGrantEvenAfterLostReceipt() throws Exception {
+        var request = selection();
+        mvc.perform(as(owner, get(REVIEWS).param("productId", request.get("productId").toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.choices[0].severity").value("HIGH"))
+                .andExpect(jsonPath("$.recent").isEmpty());
+        request.put("approveReadOnlyReview", false);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        mvc.perform(as(owner, post(REVIEWS + "/" + ref + "/recover"))).andExpect(status().isForbidden());
+        verify(runtime, never()).start(any());
+        request.put("approveReadOnlyReview", true);
+        var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1, "unknown", "private");
+        when(runtime.start(any())).thenThrow(ReviewRuntimeClient.unavailable()).thenReturn(summary);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isBadGateway());
+        var first = startReview(request);
+        String path = REVIEWS + "/" + first.get("ref");
+        assertThat(first).containsEntry("started", true).doesNotContainKeys("runId", "unknown");
+        when(runtime.status("run")).thenReturn(summary);
+        assertThat(startReview(request)).containsEntry("ref", first.get("ref"));
+        verify(runtime, times(2)).start(argThat(g -> g.grantRef().equals(first.get("ref"))));
+        assertThat(count("review_grants")).isEqualTo(2); // includes the separate pilot grant
+        request.put("scanId", UUID.randomUUID());
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        var other = users.save(User.builder().role(User.UserRole.ADMIN).email(UUID.randomUUID()+"@example.invalid").build());
+        mvc.perform(as(other, get(path))).andExpect(status().isForbidden());
+        mvc.perform(as(other, get(REVIEWS).param("productId", request.get("productId").toString())))
+                .andExpect(status().isForbidden());
+        for (var suffix : List.of("/input", "/cancel", "/recover"))
+            mvc.perform(as(other, post(path + suffix)).contentType("application/json").content("{}"))
+                    .andExpect(status().isForbidden());
+        db.update("update tool_runs set normalized_count=3 where scan_run_id=?", approval.get("scanId"));
+        mvc.perform(as(owner, get(path))).andExpect(status().isForbidden());
+        verify(runtime, times(1)).status(any());
+    }
+
+    @Test
+    void ownerControlsUseRuntimeRevisionAndDoNotClaimSuccessfulCancellation() throws Exception {
+        when(runtime.start(any())).thenReturn(Map.of("runId","run", "status","WAITING_FOR_INPUT",
+                "revision",4,"inputRequestId","q1","questions", List.of("Which area?")));
+        var review = startReview(selection());
+        assertThat(review).containsEntry("inputRequestId","q1").containsEntry("revision",4);
+        var path = REVIEWS + "/" + review.get("ref");
+        config.setStartsEnabled(false);
+        when(runtime.input("run", 3, "q1", "Bookings")).thenThrow(conflict());
+        when(runtime.input("run", 4, "q1", "Bookings")).thenReturn(Map.of("runId","run","status","RUNNING","revision",5));
+        for (int revision : List.of(3,4))
+            mvc.perform(as(owner, post(path + "/input")).contentType("application/json")
+                    .content(json(Map.of("expectedRevision",revision,"inputRequestId","q1","answer","Bookings"))))
+                    .andExpect(status().is(revision == 3 ? 409 : 202));
+        when(runtime.cancel("run",5)).thenReturn(Map.of("runId","run","status","RUNNING","revision",6,
+                "stop","CANCEL_REQUESTED","remoteCancellation","unconfirmed"));
+        mvc.perform(as(owner, post(path + "/cancel")).contentType("application/json").content("{\"expectedRevision\":5}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.stopping").value(true))
+                .andExpect(jsonPath("$.cancelRequested").value(true))
+                .andExpect(jsonPath("$.stopUnconfirmed").value(true))
+                .andExpect(jsonPath("$.outcome").doesNotExist());
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",7,
+                "stop","EVENT_GAP")).thenThrow(ReviewRuntimeClient.unavailable());
+        mvc.perform(as(owner, get(path))).andExpect(status().isOk()).andExpect(jsonPath("$.cancelRequested").value(false));
+        mvc.perform(as(owner, get(path))).andExpect(status().isOk()).andExpect(jsonPath("$.offline").value(true));
+        mvc.perform(as(owner, delete(OWNER + "/" + review.get("ref")))).andExpect(status().isOk());
+        mvc.perform(as(owner, get(path))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void replayRequiresMatchingRunAndReconcilesCallbackWithReceipt() throws Exception {
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef", saved.snapshotRef());
+            evidence = "e-" + hash(ref + ":" + ((List<?>) approval.get("evidenceIds")).getFirst()).substring(0,32);
+            commands.execute(ReviewTool.START, start());
+            worker.executeNext();
+            return Map.of("runId", "run", "status","RUNNING", "revision",1);
+        });
+        String path = REVIEWS + "/" + startReview(selection()).get("ref");
+        var wrong = proposal(1, "provisional");
+        wrong.put("reviewGrantRef", "other");
+        when(runtime.events("run","")).thenReturn(Map.of("runId","run","cursor","c1","events",List.of(wrong)));
+        mvc.perform(as(owner, post(path + "/recover"))).andExpect(status().isConflict());
+        assertThat(count("review_outputs")).isZero();
+        mvc.perform(signed(OUTPUT, proposal(1,"provisional"))).andExpect(status().isAccepted());
+        var last = output("final","end");
+        last.put("status","partial");
+        last.put("coverage",List.of(evidence));
+        last.put("gaps",List.of("Missing context"));
+        last.put("proposals",List.of(Map.of("id","p","revision",2)));
+        when(runtime.events("run","")).thenReturn(Map.of("runId","run","cursor","end","events",
+                List.of(proposal(1,"provisional"), proposal(2,"revised"), last)));
+        for (int i = 0; i < 2; i++)
+            mvc.perform(as(owner, post(path + "/recover"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.timeline.length()").value(3))
+                    .andExpect(jsonPath("$.timeline[1].status").value("revised"))
+                    .andExpect(jsonPath("$.outcome").value("partial"));
+        assertThat(count("review_outputs")).isEqualTo(3);
     }
 
     @Test

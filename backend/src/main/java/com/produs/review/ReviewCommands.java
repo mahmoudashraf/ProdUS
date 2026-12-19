@@ -35,8 +35,8 @@ public class ReviewCommands {
         } catch (DateTimeParseException | ArithmeticException ex) {
             throw invalid();
         }
-        if (deadline > grant.expiresAt() || grant.jobId() != null &&
-                (!run.equals(grant.runId()) || !delegation.equals(grant.delegationId()) || deadline != grant.deadline()))
+        if (deadline > grant.expiresAt() || grant.runId() != null && !run.equals(grant.runId())
+                || grant.jobId() != null && (!delegation.equals(grant.delegationId()) || deadline != grant.deadline()))
             throw denied();
         if (args.containsKey("jobId") && !id(args, "jobId").equals(grant.jobId())) throw denied();
 
@@ -65,7 +65,7 @@ public class ReviewCommands {
         switch (tool) {
             case START -> {
                 grants.requireAdmission();
-                if (jobId != null) throw conflict();
+                if (jobId != null || grant.outcome() != null) throw conflict();
                 text(args, "instruction", 2048);
                 var approved = checked.scope();
                 Object scope = args.get("evidenceScope");

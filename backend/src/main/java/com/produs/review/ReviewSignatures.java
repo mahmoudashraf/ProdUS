@@ -43,6 +43,10 @@ class ReviewSignatures {
 
     static String sign(String secret, String method, String path, String timestamp, String nonce, byte[] body) {
         String input = String.join("\n", method.toUpperCase(Locale.ROOT), path, timestamp, nonce, hash(body));
+        return hmac(secret, input);
+    }
+
+    static String hmac(String secret, String input) {
         try {
             Mac mac = Mac.getInstance("HmacSHA256");
             mac.init(new SecretKeySpec(secret.getBytes(UTF_8), "HmacSHA256"));

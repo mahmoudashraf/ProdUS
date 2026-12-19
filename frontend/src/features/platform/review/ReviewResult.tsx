@@ -1,0 +1,329 @@
+'use client';
+
+import KeyboardBackspaceOutlined from '@mui/icons-material/KeyboardBackspaceOutlined';
+import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
+import {
+  Alert,
+  Box,
+  Button,
+  Divider,
+  LinearProgress,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+
+import { deleteJson, getJson, postJson } from '../api';
+import { Surface } from '../PlatformComponents';
+
+import {
+  dateLabel,
+  reviewPath,
+  reviewProgress,
+  type EvidenceChoice,
+  type ReviewReport,
+} from './reviewModel';
+
+type Control = {
+  action: 'input' | 'cancel' | 'recover' | 'revoke';
+  body: object;
+};
+
+export default function ReviewResult({
+  productId,
+  reviewRef,
+  choices,
+  onBack,
+}: {
+  productId: string;
+  reviewRef: string;
+  choices: EvidenceChoice[];
+  onBack: () => void;
+}) {
+  const client = useQueryClient();
+  const key = ['owner-review', productId, reviewRef];
+  const path = reviewPath + '/' + encodeURIComponent(reviewRef);
+  const control = useMutation({
+    onMutate: () => client.cancelQueries({ queryKey: key }),
+    mutationFn: async ({ action, body }: Control) => {
+      if (action === 'revoke') {
+        await deleteJson('/scanner/review-grants/' + encodeURIComponent(reviewRef));
+        return null;
+      }
+      return postJson<ReviewReport, object>(path + '/' + action, body);
+    },
+    onSuccess: data => {
+      if (data) client.setQueryData(key, data);
+      else onBack();
+    },
+    onError: () => client.invalidateQueries({ queryKey: key }),
+    retry: false,
+  });
+  const report = useQuery({
+    queryKey: key,
+    queryFn: () => getJson<ReviewReport>(path),
+    enabled: !control.isPending,
+    staleTime: 1000,
+    refetchInterval: query => {
+      const { data } = query.state;
+      if (
+        !data?.started ||
+        (data.outcome && !data.stopUnconfirmed) ||
+        query.state.error ||
+        Date.now() >= data.expiresAt
+      )
+        return false;
+      return data.offline || data.awaitingFinal || data.stopUnconfirmed ? 15000 : 5000;
+    },
+    retry: false,
+    gcTime: 0,
+  });
+  const review = report.data;
+  const [expired, setExpired] = useState(false);
+  const expiresAt = review?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt) return;
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [expiresAt]);
+  return (
+    <Surface>
+      <Stack spacing={2} sx={{ overflowWrap: 'anywhere' }}>
+        <Button
+          size="small"
+          startIcon={<KeyboardBackspaceOutlined />}
+          onClick={onBack}
+          sx={{ alignSelf: 'flex-start' }}
+        >
+          All reviews
+        </Button>
+        {report.isLoading ? (
+          <LinearProgress aria-label="Loading review" />
+        ) : expired || (review && Date.now() >= review.expiresAt) ? (
+          <Alert severity="info">This approval has expired.</Alert>
+        ) : !review ||
+          report.isError ||
+          review.productId !== productId ||
+          review.ref !== reviewRef ? (
+          <Alert
+            severity="warning"
+            action={<Button onClick={() => report.refetch()}>Retry</Button>}
+          >
+            Review unavailable. The approval may have expired or the evidence may have changed.
+          </Alert>
+        ) : (
+          <Assessment
+            review={review}
+            choices={choices}
+            pending={control.isPending}
+            submit={request => control.mutate(request)}
+          />
+        )}
+        {control.isError && (
+          <Alert severity="warning">
+            Your request wasn&apos;t confirmed. Check the latest status before trying again.
+          </Alert>
+        )}
+      </Stack>
+    </Surface>
+  );
+}
+
+function Assessment({
+  review,
+  choices,
+  submit,
+  pending,
+}: {
+  review: ReviewReport;
+  choices: EvidenceChoice[];
+  submit: (request: Control) => void;
+  pending: boolean;
+}) {
+  const { step, proposals, final, title, needsRecovery, busy } = reviewProgress(review);
+  const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
+  const canControl =
+    !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
+  return (
+    <>
+      <Box role="status">
+        <Typography variant="h3">{title}</Typography>
+        <Typography color="text.secondary" mt={0.5}>
+          {review.evidenceIds.length} selected · Available until {dateLabel(review.expiresAt)}
+        </Typography>
+        {busy && (
+          <LinearProgress
+            aria-label="Current step progress"
+            sx={{ mt: 2 }}
+            {...(step.percent !== null
+              ? { variant: 'determinate', value: step.percent }
+              : { variant: 'indeterminate' })}
+          />
+        )}
+        {busy && (step.description || step.percent !== null) && (
+          <Typography mt={1}>
+            {step.description || 'Current step'}
+            {step.percent !== null && ` · ${step.percent}% of this step`}
+          </Typography>
+        )}
+      </Box>
+      {final && (
+        <Stack spacing={1}>
+          <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+          {final.coverage && (
+            <Typography color="text.secondary">
+              Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
+              findings
+            </Typography>
+          )}
+          {!!final.gaps?.length && (
+            <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
+          )}
+        </Stack>
+      )}
+      {review.stopUnconfirmed ? (
+        <Alert severity="warning">LoomAI hasn&apos;t confirmed that the worker has stopped.</Alert>
+      ) : (
+        review.stopping &&
+        !review.outcome && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
+      )}
+      {review.status === 'PAUSED' &&
+        !review.inputRequestId &&
+        !review.outcome &&
+        !review.stopping && (
+          <Alert severity="warning">
+            LoomAI paused without asking a question. No further review is confirmed.
+          </Alert>
+        )}
+      {canControl && review.inputRequestId && (
+        <ReviewAnswer
+          key={review.inputRequestId}
+          pending={pending}
+          questions={review.questions ?? []}
+          onSend={answer =>
+            submit({
+              action: 'input',
+              body: {
+                answer,
+                expectedRevision: review.revision,
+                inputRequestId: review.inputRequestId,
+              },
+            })
+          }
+        />
+      )}
+      {!review.outcome && needsRecovery && (
+        <Box>
+          <Typography color="text.secondary" mb={1}>
+            {review.started
+              ? 'Some updates may be missing.'
+              : 'Retrying uses the original approval and selection.'}
+          </Typography>
+          <Button
+            variant="outlined"
+            disabled={pending}
+            startIcon={<RefreshOutlined />}
+            onClick={() => submit({ action: 'recover', body: {} })}
+          >
+            {review.started ? 'Recover updates' : 'Retry approved start'}
+          </Button>
+          {(!review.started || review.offline) && (
+            <Box mt={2}>
+              <Typography variant="body2" color="text.secondary">
+                Withdrawing approval blocks further access, including access to this report. It does
+                not confirm a remote stop.
+              </Typography>
+              <Button
+                color="error"
+                disabled={pending}
+                onClick={() => submit({ action: 'revoke', body: {} })}
+              >
+                Withdraw approval
+              </Button>
+            </Box>
+          )}
+        </Box>
+      )}
+      <Divider />
+      <Typography variant="h5">AI suggestions</Typography>
+      {proposals.length === 0 && (
+        <Typography color="text.secondary">
+          {final
+            ? 'No suggestions were returned. This does not establish launch readiness.'
+            : 'No suggestions yet.'}
+        </Typography>
+      )}
+      {proposals.map(item => (
+        <Stack key={item.proposalId} spacing={0.5}>
+          <Typography variant="body2" fontWeight={600} color="text.secondary">
+            {item.status} · Version {item.revision}
+          </Typography>
+          <Typography>{item.summary}</Typography>
+          {item.evidenceRefs?.map(ref => (
+            <Typography key={ref} variant="body2" color="text.secondary">
+              Evidence: {names.get(review.evidence[ref] ?? '') ?? 'Selected scan finding'}
+            </Typography>
+          ))}
+        </Stack>
+      ))}
+      <Box component="details">
+        <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
+          Selected findings
+        </Typography>
+        {review.evidenceIds.map(id => (
+          <Typography key={id} mt={1}>
+            {names.get(id) ?? 'Selected scan finding'}
+          </Typography>
+        ))}
+      </Box>
+      {canControl && (
+        <Button
+          color="error"
+          sx={{ alignSelf: 'flex-start' }}
+          disabled={pending}
+          onClick={() => submit({ action: 'cancel', body: { expectedRevision: review.revision } })}
+        >
+          Cancel review
+        </Button>
+      )}
+    </>
+  );
+}
+
+function ReviewAnswer({
+  questions,
+  pending,
+  onSend,
+}: {
+  questions: string[];
+  pending: boolean;
+  onSend: (answer: string) => void;
+}) {
+  const [answer, setAnswer] = useState('');
+  return (
+    <Stack spacing={1}>
+      {[...new Set(questions)].map(question => (
+        <Typography key={question}>{question}</Typography>
+      ))}
+      <TextField
+        multiline
+        minRows={2}
+        label="Your answer to LoomAI"
+        value={answer}
+        onChange={event => setAnswer(event.target.value)}
+        disabled={pending}
+        slotProps={{ htmlInput: { maxLength: 4096 } }}
+      />
+      <Button
+        variant="contained"
+        disabled={!answer.trim() || pending}
+        sx={{ alignSelf: 'flex-start' }}
+        onClick={() => onSend(answer.trim())}
+      >
+        Send answer
+      </Button>
+    </Stack>
+  );
+}

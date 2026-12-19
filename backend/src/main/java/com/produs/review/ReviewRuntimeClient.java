@@ -1,0 +1,135 @@
+package com.produs.review;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Component;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.*;
+
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/** The review binding is independent of the end-user chat deployment and provider credentials. */
+@Component
+class ReviewRuntimeClient {
+    private static final String RUNS = "/api/worker-runs/v1/runs";
+    private static final int MAX_RESPONSE = 2 * 1024 * 1024;
+    private static final String OBJECTIVE = "Review the approved scanner inventory. Request severity and confidence "
+            + "for the observed evidence while the job is active. Reconcile coverage after completion. "
+            + "Explain what the owner should check next and identify any missing evidence. Do not infer launch readiness.";
+    private final ReviewProperties config;
+    private final HttpClient http;
+
+    @Autowired
+    ReviewRuntimeClient(ReviewProperties config) {
+        this(config, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
+                .followRedirects(HttpClient.Redirect.NEVER).build());
+    }
+
+    ReviewRuntimeClient(ReviewProperties config, HttpClient http) {
+        this.config = config;
+        this.http = http;
+    }
+
+    String target() {
+        return hash(json(List.of(config.getRuntimeOrigin().toString(), config.getDeploymentId(), config.getCustomerId(),
+                config.getTenantId(), config.getBindingId(), config.getApplicationSubject(), config.getConnectionId(),
+                config.getSpecialist(), config.getIssuer(), config.getAudience(), OBJECTIVE)));
+    }
+
+    Map<String, Object> start(ReviewGrants.Grant grant) {
+        return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
+                "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),
+                "snapshotRef", grant.snapshotRef(), "objective", OBJECTIVE));
+    }
+
+    Map<String, Object> status(String run) {
+        return exchange("read", path(run), null, null);
+    }
+
+    Map<String, Object> events(String run, String after) {
+        return exchange("read", path(run) + "/events?after=" + URLEncoder.encode(after, UTF_8), null, null);
+    }
+
+    Map<String, Object> input(String run, int revision, String question, String answer) {
+        return exchange("input", path(run) + "/input", "input:" + hash(json(List.of(run, question, revision))),
+                Map.of("inputRequestId", question, "expectedRevision", revision, "answer", answer));
+    }
+
+    Map<String, Object> cancel(String run, int revision) {
+        return exchange("cancel", path(run) + "/cancel", "cancel:" + hash(json(List.of(run, revision))),
+                Map.of("expectedRevision", revision, "reason", "Product owner requested cancellation."));
+    }
+
+    private String path(String run) {
+        if (!validId(run)) throw invalid();
+        return RUNS + "/" + run;
+    }
+
+    private String assertion(String operation) {
+        var scopes = new TreeSet<>(Set.of("worker:" + operation));
+        if (operation.equals("start")) {
+            scopes.add("specialist:" + config.getSpecialist());
+            scopes.add("action:worker_record_proposal");
+            for (String tool : List.of("start", "steer", "status", "cancel")) {
+                String digest = hash(config.getConnectionId() + "\nprodus.review." + tool);
+                scopes.add("action:mcp_" + digest.substring(0, 24));
+            }
+        }
+        String claims = json(Map.ofEntries(
+                Map.entry("sub", config.getApplicationSubject()), Map.entry("subjectType", "TRUSTED_BACKEND"),
+                Map.entry("callerType", "TRUSTED_BACKEND"), Map.entry("authMode", "PRIVATE_RUNTIME_BACKEND_MEDIATED"),
+                Map.entry("tenantId", config.getTenantId()), Map.entry("deploymentId", config.getDeploymentId()),
+                Map.entry("customerId", config.getCustomerId()), Map.entry("iss", config.getIssuer()),
+                Map.entry("aud", config.getAudience()), Map.entry("scopes", scopes),
+                Map.entry("exp", Instant.now().plusSeconds(operation.equals("start") ? 900 : 90).toString())));
+        String segment = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.getBytes(UTF_8));
+        return "Bearer rpa1." + segment + "." + ReviewSignatures.hmac(config.getAssertionSigningKey(), segment);
+    }
+
+    private Map<String, Object> exchange(String operation, String path, String key, Map<String, Object> body) {
+        if (!config.ownerReady()) throw denied();
+        var request = HttpRequest.newBuilder(config.getRuntimeOrigin().resolve(path))
+                .timeout(Duration.ofSeconds(20)).header("Accept", "application/json")
+                .header("X-AIFABRIC-RUNTIME-API-KEY", config.getBackendApiKey())
+                .header("X-AIFABRIC-RUNTIME-AUTHORIZATION", assertion(operation));
+        if (body != null) {
+            byte[] bytes = json(body).getBytes(UTF_8);
+            if (bytes.length > 16384) throw invalid();
+            request.header("Idempotency-Key", key).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(bytes));
+        }
+        try {
+            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
+            try (var stream = response.body()) {
+                int status = response.statusCode();
+                if (status == 409) throw conflict();
+                if (status != (body == null ? 200 : 202)) throw unavailable();
+                byte[] bytes = stream.readNBytes(MAX_RESPONSE + 1);
+                if (bytes.length > MAX_RESPONSE) throw unavailable();
+                try {
+                    return object(bytes);
+                } catch (ResponseStatusException invalidJson) {
+                    throw unavailable();
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw unavailable();
+        } catch (IOException failure) {
+            throw unavailable();
+        }
+    }
+
+    static ResponseStatusException unavailable() {
+        return new ResponseStatusException(HttpStatus.BAD_GATEWAY, "Review service did not confirm this request");
+    }
+}

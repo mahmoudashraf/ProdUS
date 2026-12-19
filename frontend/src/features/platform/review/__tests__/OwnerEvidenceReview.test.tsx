@@ -1,0 +1,218 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { deleteJson, getJson, postJson } from '../../api';
+import OwnerEvidenceReview from '../OwnerEvidenceReview';
+import { reviewProgress, type ReviewReport } from '../reviewModel';
+
+jest.mock('../../api', () => ({ getJson: jest.fn(), postJson: jest.fn(), deleteJson: jest.fn() }));
+const get = jest.mocked(getJson);
+const post = jest.mocked(postJson);
+const expiresAt = Date.now() + 3600000;
+const options = {
+  available: true,
+  choices: ['Bookings', 'Invoices'].map((title, index) => ({
+    evidenceId: 'id' + index,
+    scanId: 'scan',
+    scanDate: '2026-12-19T01:00:00',
+    title,
+    severity: 'HIGH',
+    confidence: 'HIGH',
+  })),
+  recent: [],
+};
+const report: ReviewReport = {
+  ref: 'approved',
+  productId: 'product',
+  scanId: 'scan',
+  started: true,
+  jobState: 'completed',
+  expiresAt,
+  deadline: null,
+  revision: 2,
+  evidenceIds: ['id0'],
+  evidence: { a: 'id0' },
+  outcome: null,
+  timeline: [
+    {
+      type: 'proposal',
+      cursor: '1',
+      proposalId: 'p',
+      revision: 1,
+      status: 'provisional',
+      summary: 'First draft',
+    },
+    {
+      type: 'proposal',
+      cursor: '2',
+      proposalId: 'p',
+      revision: 2,
+      status: 'revised',
+      summary: 'Updated advice',
+      evidenceRefs: ['a'],
+    },
+  ],
+};
+function show(enabled = true) {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OwnerEvidenceReview productId="product" enabled={enabled} loading={false} />
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+  Object.defineProperty(crypto, 'randomUUID', {
+    configurable: true,
+    value: jest.fn().mockReturnValueOnce('request-key').mockReturnValue('new-key'),
+  });
+});
+
+test('no review API request when disabled', () => {
+  show(false);
+  expect(get).not.toHaveBeenCalled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('shows an in-call update without inventing a total or completing the review', async () => {
+  const progress = { type: 'progress' as const, cursor: 'c1', status: 'dispatching', progress: 1 };
+  const running = { ...report, jobState: 'running', timeline: [progress] };
+  get
+    .mockResolvedValueOnce({ ...options, recent: [{ ref: 'approved', selected: 1, expiresAt }] })
+    .mockResolvedValue(running);
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  await screen.findByText('Contacting the review worker');
+  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+  const measured = reviewProgress({ ...running, timeline: [{ ...progress, total: 4 }] });
+  expect(measured.step.percent).toBe(25);
+  expect(measured.title).toBe('Reviewing selected evidence');
+  expect(measured.final).toBeUndefined();
+});
+
+test('changing the selection clears approval, and a retry reuses the same request', async () => {
+  get.mockResolvedValue(options);
+  post.mockRejectedValue(new Error('Lost start response'));
+  show();
+  const start = await screen.findByRole('button', { name: 'Start AI review' });
+  const approval = screen.getByRole('checkbox', { name: /I approve/ });
+  expect(start).toBeDisabled();
+  expect(approval).toBeDisabled();
+  fireEvent.click(screen.getByText('Bookings'));
+  fireEvent.click(approval);
+  expect(start).toBeEnabled();
+  fireEvent.click(screen.getByText('Invoices'));
+  expect(approval).not.toBeChecked();
+  expect(start).toBeDisabled();
+  fireEvent.click(approval);
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  fireEvent.click(start);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(post.mock.calls[0]).toEqual(post.mock.calls[1]);
+  expect(post).toHaveBeenCalledWith('/scanner/reviews', {
+    productId: 'product',
+    requestId: 'request-key',
+    evidenceIds: ['id0', 'id1'],
+    scanId: 'scan',
+    approveReadOnlyReview: true,
+  });
+});
+
+test('answers use the current question and revision; cancellation is not a confirmed stop', async () => {
+  const question = { ...report, inputRequestId: 'q1', questions: ['Which feature?'] };
+  get.mockImplementation(async url => (url.includes('?productId') ? options : question));
+  post
+    .mockResolvedValueOnce(question)
+    .mockResolvedValueOnce({ ...report, revision: 3 })
+    .mockResolvedValueOnce({
+      ...report,
+      revision: 4,
+      stopping: true,
+      cancelRequested: true,
+      stopUnconfirmed: true,
+    });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  await screen.findByText('Which feature?');
+  expect(screen.queryByText('First draft')).not.toBeInTheDocument();
+  expect(screen.getByText('Updated advice')).toBeInTheDocument();
+  expect(screen.getByText('Evidence: Bookings')).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText('Your answer to LoomAI'), {
+    target: { value: 'Bookings' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
+  await screen.findByText('Preparing the assessment');
+  expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/input', {
+    expectedRevision: 2,
+    inputRequestId: 'q1',
+    answer: 'Bookings',
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel review' }));
+  await screen.findByText('Cancellation requested');
+  expect(screen.getByText(/confirmed that the worker has stopped/)).toBeInTheDocument();
+  expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/cancel', { expectedRevision: 3 });
+  expect(screen.queryByText('Review cancelled')).not.toBeInTheDocument();
+});
+
+test('withdraws approval without retrying an uncertain start', async () => {
+  get
+    .mockResolvedValueOnce({
+      ...options,
+      recent: [{ ref: 'approved', selected: 1, expiresAt, started: false }],
+    })
+    .mockResolvedValueOnce({ ...report, started: false, timeline: [], revision: undefined })
+    .mockResolvedValue(options);
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  fireEvent.click(await screen.findByRole('button', { name: 'Withdraw approval' }));
+  await screen.findByText('Choose findings');
+  expect(deleteJson).toHaveBeenCalledWith('/scanner/review-grants/approved');
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('a saved final cannot outlive its approval or imply a confirmed remote stop', async () => {
+  get
+    .mockResolvedValueOnce({ ...options, recent: [{ ref: 'approved', selected: 1, expiresAt }] })
+    .mockImplementation(async () => ({
+      ...report,
+      expiresAt: Date.now() + 350,
+      outcome: 'cancelled',
+      stopUnconfirmed: true,
+    }));
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  await screen.findByText('Worker stop not confirmed');
+  expect(screen.getByText('Updated advice')).toBeInTheDocument();
+  await screen.findByText('This approval has expired.');
+  expect(screen.queryByText('Updated advice')).not.toBeInTheDocument();
+});
+
+test('reopens the review and recovers missing results without a new grant', async () => {
+  get
+    .mockResolvedValueOnce({
+      ...options,
+      available: false,
+      recent: [{ ref: 'approved', selected: 1, expiresAt }],
+    })
+    .mockResolvedValue({ ...report, awaitingFinal: true });
+  post.mockResolvedValueOnce({
+    ...report,
+    outcome: 'partial',
+    timeline: [
+      ...report.timeline,
+      { type: 'final', gaps: ['Missing context'], summary: 'Limited coverage' },
+    ],
+  });
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  fireEvent.click(await screen.findByRole('button', { name: 'Recover updates' }));
+  await screen.findByText('Review incomplete');
+  expect(screen.getByText(/Missing context/)).toBeInTheDocument();
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/recover', {});
+  expect(reviewProgress(report).title).not.toBe('Review complete');
+});

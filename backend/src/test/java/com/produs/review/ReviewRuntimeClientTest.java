@@ -1,0 +1,120 @@
+package com.produs.review;
+
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.ByteArrayInputStream;
+import java.net.URI;
+import java.net.http.*;
+import java.time.Instant;
+import java.util.*;
+
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ReviewRuntimeClientTest {
+    private final ReviewProperties config = new ReviewProperties();
+    private final HttpClient http = mock(HttpClient.class);
+    private final ReviewRuntimeClient client = new ReviewRuntimeClient(config, http);
+
+    ReviewRuntimeClientTest() {
+        config.setEnabled(true);
+        config.setOwnerEnabled(true);
+        config.setApplicationSubject("produs-backend");
+        config.setRuntimeOrigin(URI.create("https://runtime.invalid"));
+        config.setRuntimeSecret(ReviewIntegrationTest.RUNTIME);
+        config.setRuntimeKeyId("runtime");
+        config.setWorkerSecret(ReviewIntegrationTest.WORKER);
+        config.setWorkerKeyId("worker");
+        config.setMcpKey(ReviewIntegrationTest.MCP);
+        config.setBackendApiKey("synthetic-backend-authentication-01");
+        config.setAssertionSigningKey("synthetic-assertion-signing-key-02");
+        config.setBindingId("binding");
+        config.setTenantId("tenant");
+        config.setCustomerId("customer");
+        config.setDeploymentId("deployment");
+        config.setAudience("deployment");
+        config.setIssuer("private");
+        config.setConnectionId("connection");
+        config.setSpecialist("workflow-manager@1");
+    }
+
+    @Test
+    void disabledOrMisconfiguredCannotSend() {
+        assertThat(new ReviewProperties().ownerReady()).isFalse();
+        config.setOwnerEnabled(false);
+        assertThatThrownBy(() -> client.status("run")).isInstanceOf(ResponseStatusException.class);
+        config.setOwnerEnabled(true);
+        config.setBackendApiKey(config.getMcpKey());
+        assertThatThrownBy(() -> client.status("run")).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> client.status("../other")).isInstanceOf(ResponseStatusException.class);
+        verifyNoInteractions(http);
+    }
+
+    @Test
+    @SuppressWarnings({"unchecked","rawtypes"})
+    void fixedRuntimeRoutesWithTrustedBackendIdentityAndNarrowScopes() throws Exception {
+        HttpResponse response = mock(HttpResponse.class);
+        when(response.statusCode()).thenReturn(202,202,200,200,202,202,302);
+        when(response.body()).thenAnswer(call -> new ByteArrayInputStream("{}".getBytes(UTF_8)));
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        when(http.send(requests.capture(), any())).thenReturn(response);
+        var grant = mock(ReviewGrants.Grant.class);
+        when(grant.grantRef()).thenReturn("grant");
+        when(grant.snapshotRef()).thenReturn("snapshot");
+        when(grant.bindingId()).thenReturn("binding");
+        client.start(grant);
+        client.start(grant);
+        client.status("run");
+        client.events("run","a+b/c");
+        client.input("run", 4, "q", "answer");
+        client.cancel("run", 5);
+        assertThatThrownBy(() -> client.status("run")).hasMessageContaining("502");
+        var calls = requests.getAllValues();
+        assertThat(calls.get(0).headers().firstValue("Idempotency-Key")).contains("start:grant")
+                .isEqualTo(calls.get(1).headers().firstValue("Idempotency-Key"));
+        assertThat(calls.get(3).uri().getRawQuery()).isEqualTo("after=a%2Bb%2Fc");
+        var operations = List.of("start","start","read","read","input","cancel","read");
+        for (int i = 0; i < calls.size(); i++) {
+            var call = calls.get(i);
+            assertThat(call.uri().toString()).startsWith("https://runtime.invalid/api/worker-runs/v1/runs");
+            assertThat(call.headers().firstValue("X-AIFABRIC-RUNTIME-API-KEY")).contains(config.getBackendApiKey());
+            var token = call.headers().firstValue("X-AIFABRIC-RUNTIME-AUTHORIZATION").orElseThrow().split("\\.");
+            assertThat(token[0]).isEqualTo("Bearer rpa1");
+            assertThat(token[2]).isEqualTo(ReviewSignatures.hmac(config.getAssertionSigningKey(), token[1]));
+            var claims = object(Base64.getUrlDecoder().decode(token[1]));
+            assertThat(claims).containsEntry("sub","produs-backend").containsEntry("subjectType","TRUSTED_BACKEND")
+                    .containsEntry("callerType","TRUSTED_BACKEND").containsEntry("tenantId","tenant")
+                    .containsEntry("authMode","PRIVATE_RUNTIME_BACKEND_MEDIATED").doesNotContainKey("sessionId");
+            long ttl = Instant.parse((String) claims.get("exp")).getEpochSecond() - Instant.now().getEpochSecond();
+            var scopes = new TreeSet<>(Set.of("worker:" + operations.get(i)));
+            if (i < 2) {
+                assertThat(ttl).isBetween(890L,900L);
+                scopes.add("action:worker_record_proposal");
+                scopes.add("specialist:workflow-manager@1");
+                for (String tool : List.of("start","steer","status","cancel"))
+                    scopes.add("action:mcp_" + hash("connection\nprodus.review." + tool).substring(0,24));
+            } else assertThat(ttl).isBetween(80L,90L);
+            assertThat(claims.get("scopes")).isEqualTo(List.copyOf(scopes));
+            if (call.bodyPublisher().isPresent()) {
+                var publisher = call.bodyPublisher().orElseThrow();
+                var buffer = new java.io.ByteArrayOutputStream();
+                publisher.subscribe(new java.util.concurrent.Flow.Subscriber<>() {
+                    public void onSubscribe(java.util.concurrent.Flow.Subscription sub) { sub.request(Long.MAX_VALUE); }
+                    public void onNext(java.nio.ByteBuffer data) { byte[] b = new byte[data.remaining()]; data.get(b); buffer.writeBytes(b); }
+                    public void onError(Throwable error) { throw new AssertionError(error); }
+                    public void onComplete() {}
+                });
+                var payload = object(buffer.toByteArray());
+                if (i < 2) assertThat(payload).containsOnlyKeys("objective","bindingRef","reviewGrantRef","snapshotRef")
+                        .containsEntry("bindingRef","binding").containsEntry("reviewGrantRef","grant").containsEntry("snapshotRef","snapshot");
+                else if (i == 4) assertThat(payload).containsExactlyInAnyOrderEntriesOf(
+                        Map.of("answer","answer","inputRequestId","q","expectedRevision",4));
+                else assertThat(payload).containsOnlyKeys("expectedRevision","reason").containsEntry("expectedRevision",5);
+            }
+        }
+    }
+}
