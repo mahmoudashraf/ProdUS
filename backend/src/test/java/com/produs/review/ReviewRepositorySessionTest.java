@@ -30,8 +30,10 @@ class ReviewRepositorySessionTest {
             int step = (n-1)/4;
             assertThat(body).contains("brain-directive-"+step).doesNotContain(homes.toString(),"never-send","CODEX_HOME");
             if ((n-1)%4==0) {
-                var find = Map.of("type","function_call","call_id","call_find_"+step,"status","completed",
-                        "name","repo_find","arguments",json(Map.of("query","c.ts","content",false)));
+                var find = new HashMap<String,Object>(Map.of("type","function_call","call_id","call_find_"+step,
+                        "name","repo_find","arguments",json(Map.of("query","c.ts","content",false))));
+                if (step == 1) find.put("status",null);
+                if (step == 2) find.put("status","completed");
                 return Optional.of(json(Map.of("status","completed","model",MODEL,"output",List.of(find),
                         "usage",Map.of("input_tokens",225,"output_tokens",40))).getBytes(UTF_8));
             }

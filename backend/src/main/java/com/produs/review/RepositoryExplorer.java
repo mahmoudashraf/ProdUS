@@ -22,6 +22,7 @@ final class RepositoryExplorer {
     private final Map<String, SourceReadiness.File> seen = new LinkedHashMap<>();
     private int remaining = CODE_BYTES;
     private int attempts;
+    private volatile int windows;
 
     RepositoryExplorer(RepositoryCheckout checkout, UUID job, BooleanSupplier active,
                        List<RepositoryCheckout.Blob> tree) {
@@ -53,25 +54,35 @@ final class RepositoryExplorer {
 
     boolean canRead() { return attempts < READS && remaining > 0; }
 
+    int deliveredWindows() { return windows; }
+
+    static boolean validArguments(String name, Map<String,Object> args) {
+        if (args.size() != 2) return false;
+        return switch (name) {
+            case "repo_find" -> args.get("query") instanceof String query && query.length() <= 200
+                    && args.get("content") instanceof Boolean content && (!content || !query.isBlank());
+            case "repo_read" -> args.get("path") instanceof String path && !path.isBlank() && path.length() <= 200
+                    && args.get("startLine") instanceof Integer start && start > 0;
+            default -> false;
+        };
+    }
+
     synchronized String call(String name, Map<String,Object> arguments) throws IOException {
         if (!active.getAsBoolean()) throw denied();
         if (arguments == null) return json(Map.of("error","Expected an argument object."));
         if ("repo_find".equals(name)) {
-            if (arguments.size() != 2 || !(arguments.get("query") instanceof String query) || query.length() > 200
-                    || !(arguments.get("content") instanceof Boolean content)
-                    || content && query.isBlank())
+            if (!validArguments(name,arguments))
                 return json(Map.of("error","Use query (up to 200 characters) and content (boolean). "
                         + "Content search needs a nonblank query."));
-            return find(query, content);
+            return find((String)arguments.get("query"), (Boolean)arguments.get("content"));
         }
         if (!"repo_read".equals(name)) return json(Map.of("error","Use repo_find or repo_read."));
-        if (arguments.size() != 2 || !(arguments.get("path") instanceof String path) || path.length() > 200 || path.isBlank()
-                || !(arguments.get("startLine") instanceof Integer start) || start < 1)
+        if (!validArguments(name,arguments))
             return json(Map.of("error","Use an exact path and a positive integer startLine."));
         if (!canRead()) return json(Map.of("error","Read limit reached for this turn."));
         // Only a blob from the pinned checkout may reach the reader, never a caller-supplied path or oid.
         for (var blob : tree) {
-            if (blob.path().equals(path)) return json(window(blob, start));
+            if (blob.path().equals(arguments.get("path"))) return json(window(blob, (Integer)arguments.get("startLine")));
         }
         return json(Map.of("error","Unknown path. Use an exact path from repo_find."));
     }
@@ -157,6 +168,7 @@ final class RepositoryExplorer {
         if (snippet.isEmpty()) return Map.of("error","No new readable lines here. Try another range or path.",
                 "totalLines",source.size());
         seen.put(blob.path(), file);
+        windows++;
         var result = new LinkedHashMap<String,Object>();
         result.put("file",file.number());
         result.put("path",blob.path());

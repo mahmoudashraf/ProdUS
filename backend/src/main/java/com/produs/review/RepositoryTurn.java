@@ -38,7 +38,9 @@ final class RepositoryTurn {
     private final Set<String> calls = new HashSet<>();
     private Map<String,Object> pending;
     private String finalText;
-    private int inputTokens, outputTokens, requestBytes;
+    private int requestBytes;
+    private volatile int inputTokens, outputTokens;
+    private volatile int replies, accepted, written, dispatched, returned;
     private volatile String stage = "thread";
 
     RepositoryTurn(OpenAiEvidenceClient provider, Task task, ReviewRepository target, RepositoryExplorer explorer,
@@ -79,9 +81,14 @@ final class RepositoryTurn {
                 if (!MODEL.equals(request.get("model")) || !(request.get("input") instanceof List<?> items)
                         || !hasBrief(items)) throw denied();
                 byte[] response = next();
+                stage = "stream-write";
                 exchange.getResponseHeaders().set("Content-Type","text/event-stream");
                 exchange.sendResponseHeaders(200,response.length);
-                exchange.getResponseBody().write(response);
+                try (var body = exchange.getResponseBody()) {
+                    body.write(response);
+                }
+                if (pending != null) written++;
+                stage = pending == null ? "await-final" : "await-cli-tool";
             } catch (RuntimeException | IOException failed) {
                 if (exchange.getResponseCode()==-1) exchange.sendResponseHeaders(400,-1);
             }
@@ -137,21 +144,38 @@ final class RepositoryTurn {
                 || !(reply.get("output") instanceof List<?> items) || !active.getAsBoolean()) throw invalid();
         inputTokens += in;
         outputTokens += out;
+        replies++;
         var actions = items.stream().filter(i -> i instanceof Map<?,?> m && "function_call".equals(m.get("type"))).toList();
         Map<String,?> item;
         if (!actions.isEmpty()) {
-            stage = "tool-request";
+            stage = "tool-count";
             if (actions.size()!=1 || !request.containsKey("tools")) throw denied();
+            stage = "tool-companion";
             for (Object part : items) {
                 if (part==actions.getFirst()) continue;
                 if (!(part instanceof Map<?,?> metadata) || !"reasoning".equals(metadata.get("type"))
                         || metadata.get("status")!=null && !"completed".equals(metadata.get("status"))) throw denied();
             }
             var call = object(json(actions.getFirst()));
-            String name = id(call,"name"), key = id(call,"call_id"), args = text(call,"arguments",2048);
-            if (RepositoryExplorer.tools().stream().noneMatch(t->name.equals(t.get("name")))
-                    || !calls.add(key) || !"completed".equals(call.get("status"))) throw denied();
+            stage = "tool-status";
+            // Only the item status is optional. The enclosing response must have completed.
+            if (call.get("status") != null && !"completed".equals(call.get("status"))) throw denied();
+            stage = "tool-context";
+            if (call.get("namespace") != null
+                    || call.get("async") != null && !Boolean.FALSE.equals(call.get("async"))
+                    || call.get("caller") != null && !Map.of("type","direct").equals(call.get("caller"))) throw denied();
+            stage = "tool-name";
+            String name = id(call,"name");
+            if (RepositoryExplorer.tools().stream().noneMatch(t->name.equals(t.get("name")))) throw denied();
+            stage = "tool-id";
+            String key = id(call,"call_id");
+            stage = "tool-arguments";
+            String args = text(call,"arguments",2048);
+            if (!RepositoryExplorer.validArguments(name,object(args))) throw denied();
+            stage = "tool-duplicate";
+            if (!calls.add(key)) throw denied();
             pending = Map.of("type","function_call","call_id",key,"name",name,"arguments",args);
+            accepted++;
             item = pending;
         } else {
             try {
@@ -164,15 +188,21 @@ final class RepositoryTurn {
             item = Map.of("type","message","role","assistant","content",List.of(
                     Map.of("type","output_text","text",finalText,"annotations",List.of())));
         }
+        stage = "stream-build";
         return stream(item,in,out);
     }
 
     synchronized String tool(Map<?,?> call) throws IOException {
-        stage = "tool-dispatch";
-        if (pending==null || !active.getAsBoolean() || !pending.get("name").equals(call.get("tool"))
+        stage = "cli-tool-match";
+        if (pending==null || accepted != written || !active.getAsBoolean() || !pending.get("name").equals(call.get("tool"))
                 || !pending.get("call_id").equals(call.get("callId"))
+                || call.get("namespace") != null
                 || !object((String)pending.get("arguments")).equals(call.get("arguments"))) throw denied();
+        stage = "tool-dispatch";
+        dispatched++;
         String result = explorer.call((String)pending.get("name"),object((String)pending.get("arguments")));
+        returned++;
+        stage = "tool-result";
         transcript.add(pending);
         transcript.add(Map.of("type","function_call_output","call_id",pending.get("call_id"),"output",result));
         pending = null;
@@ -216,9 +246,17 @@ final class RepositoryTurn {
         return sse.toString().getBytes(UTF_8);
     }
 
+    record Diagnostics(String stage, int replies, int accepted, int written, int dispatched, int returned,
+                       int readWindows, int inputTokens, int outputTokens) {}
+
+    // Never wait on the tool lock for timeout diagnostics. No provider-controlled text.
+    Diagnostics diagnostics() {
+        return new Diagnostics(stage,replies,accepted,written,dispatched,returned,explorer.deliveredWindows(),
+                inputTokens,outputTokens);
+    }
+
     void diagnose() {
         System.getLogger(getClass().getName()).log(System.Logger.Level.WARNING,
-                "Repository turn incomplete at {0}; tools {1}; confirmed input/output tokens {2}/{3}",
-                stage,calls.size(),inputTokens,outputTokens);
+                "Repository turn incomplete: {0}", diagnostics());
     }
 }
