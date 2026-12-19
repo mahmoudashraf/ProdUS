@@ -194,6 +194,15 @@ RETURNING binding_id,pilot_id,reserved_micros,ceiling_micros;
   accepted/applied receipt status and jobRevision when the 4096-character
   envelope allows. These are hints, never new permissions. Scope and command
   receipts from Runtime remain authoritative.
+- When a decision is due, the signed observation's **data object**, outside
+  model text, has `decisionRequired: true` and `respondingToCommandId` matching
+  the accepted start or applied steer. This applies to the owner evidence
+  inventory if no steer is pending, and to the source overview and first
+  focused check. The second focused check must leave both PERFORMANCE and
+  RELIABILITY covered. Other events omit both fields. A replay preserves the
+  original event and receipt identity; it does not request another decision
+  if that command has already been answered. Neither field enters the CLI
+  history or grants additional calls, time or access.
 - Each turn resumes the stored thread UUID with validated history. The CLI
   receives numbered code, not a shell or unrestricted checkout. The relay
   sends a tool-free Responses request (gpt-5.4-mini for source; gpt-4o-mini
