@@ -45,9 +45,22 @@ export default function EvidencePriorities({
           <Typography>
             <strong>Next step:</strong> {latest.check}
           </Typography>
-          <Typography color="text.secondary" variant="body2">
-            Based on saved findings only. This does not confirm the issue is still present.
-          </Typography>
+          {latest.advice ? (
+            <Stack spacing={0.75} sx={{ overflowWrap: 'anywhere' }}>
+              <Typography variant="h6">Suggested fix</Typography>
+              <Typography>{latest.advice.fix}</Typography>
+              <Typography>
+                <strong>How to check:</strong> {latest.advice.verification}
+              </Typography>
+              <Typography color="text.secondary" variant="body2">
+                {latest.advice.limitation} Codex reviewed saved details only. No changes were made.
+              </Typography>
+            </Stack>
+          ) : (
+            <Typography color="text.secondary" variant="body2">
+              Based on saved findings only. This does not confirm the issue is still present.
+            </Typography>
+          )}
           {evidenceUpdates.length > 1 && (
             <Box component="details">
               <Typography component="summary" sx={{ cursor: 'pointer' }}>

@@ -21,7 +21,7 @@ ENV SPRING_PROFILES_ACTIVE=prod
 EXPOSE 8080
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
 
-FROM eclipse-temurin:21-jre-jammy AS private-worker
+FROM eclipse-temurin:21-jre-jammy AS worker-base
 WORKDIR /app
 RUN groupadd -g 10001 produs && useradd -M -u 10001 -g 10001 produs \
     && install -d -o produs -g produs -m 0700 /review/sessions
@@ -31,13 +31,15 @@ USER 10001:10001
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=55", "-jar", "app.jar"]
 
 # Supply a reviewed native Linux executable via an isolated BuildKit named context.
-FROM private-worker AS source-worker
+FROM worker-base AS private-worker
 ENV HOME=/review/sessions
 ARG CODEX_SHA256
 COPY --from=cli --chmod=0555 /codex /usr/local/bin/codex
 RUN test "${#CODEX_SHA256}" = 64 && printf '%s' "$CODEX_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
     && printf '%s  %s\n' "$CODEX_SHA256" /usr/local/bin/codex | sha256sum -c - \
     && codex --version
+
+FROM private-worker AS source-worker
 
 # Only repository reviewers need Git. The file-only worker image stays unchanged.
 FROM source-worker AS repository-worker

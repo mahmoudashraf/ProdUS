@@ -27,7 +27,7 @@ class OwnerReviewStore {
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
-                     boolean approveOwnerEvidence, boolean approveRepositoryReview) {}
+                     boolean approveOwnerEvidence, boolean approveRepositoryReview, boolean approveSecurityGuidance) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode,
                   boolean archived) {}
@@ -126,14 +126,16 @@ class OwnerReviewStore {
                 String.class, owner.getId(), selection.requestId());
         if (!existing.isEmpty()) {
             Grant grant = owned(owner, existing.getFirst());
-            if (grant.mode() != mode || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
+            if (grant.mode() != mode || grant.securityGuidance() != selection.approveSecurityGuidance()
+                    || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             return grant;
         }
         if (config.isConnectedRepositories())
             ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), config.admissionReservation(mode));
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
-                selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence());
+                selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence(),
+                selection.approveSecurityGuidance());
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);

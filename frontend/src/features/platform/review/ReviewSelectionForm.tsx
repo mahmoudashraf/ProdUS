@@ -77,7 +77,7 @@ export default function ReviewSelectionForm({
           scanId: scan,
           evidenceIds: selected,
           approveReadOnlyReview: true,
-          ...(ownerEvidence ? { approveOwnerEvidence: true } : {}),
+          ...(ownerEvidence ? { approveOwnerEvidence: true, approveSecurityGuidance: true } : {}),
           ...(syntheticReview ? { approveSyntheticReview: true } : {}),
           ...(codexSnapshot ? { approvedCodexSnapshot: codexSnapshot } : {}),
         });
@@ -167,7 +167,7 @@ export default function ReviewSelectionForm({
       ) : (
         <Typography color="text.secondary">
           {ownerEvidence
-            ? 'OpenAI and LoomAI prioritize your selection, then take a closer look at one finding. They use evidence type, finding status, severity, confidence and redaction status. For file-size findings they also receive the size in bytes.'
+            ? 'OpenAI and LoomAI prioritize your selection and review one finding in detail. They use evidence type, status, severity, confidence, redaction status and file size when relevant. For a security finding, Codex also uses its category to suggest a fix and how to check it.'
             : syntheticReview
               ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
               : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}

@@ -1,7 +1,7 @@
 name: Verify and package owner review
 on:
   push:
-    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review]
+    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill]
 
 permissions:
   contents: read
@@ -27,8 +27,9 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/artifact"
           cp backend/target/produs-backend-*.jar "$RUNNER_TEMP/artifact/app.jar"
+          jar --create --file "$RUNNER_TEMP/artifact/probe.jar" -C backend/target/test-classes com/produs/review/ReviewWorkerSmoke.class -C backend/target/test-classes 'com/produs/review/ReviewWorkerSmoke$1.class'
           cd "$RUNNER_TEMP/artifact"
-          sha256sum app.jar > SHA256SUMS
+          sha256sum app.jar probe.jar > SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: tested-backend
@@ -127,20 +128,6 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-      - name: Publish the evidence-only worker
-        id: evidence
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          file: backend/Dockerfile.review
-          target: private-worker
-          build-contexts: artifact=${{ runner.temp }}/artifact
-          platforms: linux/amd64
-          push: true
-          tags: ghcr.io/${{ github.repository_owner }}/produs-evidence-worker:${{ github.sha }}
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
       - name: Verify the pinned Linux CLI in a separate build context
         working-directory: ${{ runner.temp }}
         run: |
@@ -151,6 +138,35 @@ jobs:
           mkdir cli
           tar -xzf cli.tgz -C cli --strip-components=4 package/vendor/x86_64-unknown-linux-musl/bin/codex
           printf '%s  %s\n' edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 cli/codex | sha256sum -c -
+      - name: Confirm the skill loads in two disposable offline Linux jobs
+        run: |
+          docker buildx build --load --platform linux/amd64 -f backend/Dockerfile.review \
+            --target private-worker --build-context artifact="$RUNNER_TEMP/artifact" \
+            --build-context cli="$RUNNER_TEMP/cli" \
+            --build-arg CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 \
+            -t produs-evidence:smoke backend
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /review/sessions:uid=10001,gid=10001,mode=0700,size=32m --tmpfs /tmp:size=32m \
+            -v "$RUNNER_TEMP/artifact/probe.jar:/probe.jar:ro" --entrypoint java produs-evidence:smoke \
+            -Dloader.path=/probe.jar -Dloader.main=com.produs.review.ReviewWorkerSmoke \
+            -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher
+      - name: Publish the evidence worker with the same verified CLI and no Git
+        id: evidence
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: private-worker
+          build-contexts: |
+            artifact=${{ runner.temp }}/artifact
+            cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-evidence-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Publish the scoped source worker without customer files or credentials
         id: source
         uses: docker/build-push-action@v6

@@ -39,11 +39,13 @@ class PilotReviewWorker {
     private final OpenAiEvidenceClient provider;
     private CodexReadiness codex;
     private CodexSession connectedSession;
+    private CodexSession evidenceSession;
     @Value("${server.port:8080}")
     private int serverPort;
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
-                        List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository) {}
+                        List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository,
+                        SecurityDetail.Category securityCategory) {}
 
     @PostConstruct
     void validateRole() {
@@ -51,7 +53,11 @@ class PilotReviewWorker {
                 || config.isOwnerEnabled() || config.isDeliveryEnabled() || config.isStartsEnabled() || scanner.isWorkerEnabled()
                 || scanner.isSchedulerEnabled() || !provider.ready())
             throw new IllegalStateException("Evidence pilot requires an isolated, configured private worker");
-        if (config.isConnectedRepositories()) {
+        if (config.isOwnerEvidenceEnabled()) {
+            evidenceSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
+                    java.nio.file.Path.of("/review/sessions"));
+            if (!evidenceSession.ready()) throw new IllegalStateException("Finding review needs local Codex");
+        } else if (config.isConnectedRepositories()) {
             connectedSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
                     java.nio.file.Path.of("/review/sessions"), 65);
             if (!connectedSession.ready() || !java.nio.file.Files.isExecutable(java.nio.file.Path.of("/usr/bin/git")))
@@ -65,7 +71,8 @@ class PilotReviewWorker {
     @Scheduled(fixedDelayString = "${produs.review.poll-ms:2000}")
     void poll() {
         if (!provider.ready() || (config.getCodexSnapshot() != null) != (codex != null)
-                || connectedSession != null && !connectedSession.ready() || codex != null && !codex.ready()) return;
+                || connectedSession != null && !connectedSession.ready() || codex != null && !codex.ready()
+                || evidenceSession != null && !evidenceSession.ready()) return;
         long now = System.currentTimeMillis();
         String scope = config.pilotScope(config.workerMode());
         String heartbeat = config.sourceReview() ? """
@@ -94,7 +101,10 @@ class PilotReviewWorker {
                     () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null))) : Optional.<CodexReadiness.Result>empty();
             tx.executeWithoutResult(status -> finish(call, null, result.orElse(null)));
         } else {
-            var response = provider.review(call.signals(), call.command() != null);
+            var response = call.securityCategory() == null ? provider.review(call.signals(), call.command() != null)
+                    : new SecurityDetail(evidenceSession, provider).review(UUID.fromString(call.job()),
+                            call.signals().getFirst(), call.securityCategory(),
+                            () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
             tx.executeWithoutResult(status -> finish(call, response.orElse(null), null));
             if (call.step() == 2 && config.isOwnerEvidenceEnabled()) {
                 // Publish the terminal event only after the detail transaction has committed.
@@ -173,7 +183,9 @@ class PilotReviewWorker {
             }
             return null;
         }
-        int requiredMillis = config.sourceReview() ? 70_000 : codex == null ? 16_000 : 24_000;
+        SecurityDetail.Category category = grant.securityGuidance() && step == 2
+                ? snapshot.facts().get(keys.getFirst()).securityCategory() : null;
+        int requiredMillis = config.sourceReview() ? 70_000 : codex == null && category == null ? 16_000 : 24_000;
         if (grant.deadline() - now < requiredMillis || !grant.scope().containsAll(keys) || keys.isEmpty()) {
             fail(grant, "Insufficient time or evidence for a review.");
             return null;
@@ -216,7 +228,7 @@ class PilotReviewWorker {
                 """, grant.jobId(), step, now, reserve, task == null ? null : task.phase());
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
         return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
-                connectedSession == null ? null : grants.connectedSource(grant));
+                connectedSession == null ? null : grants.connectedSource(grant), category);
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {
@@ -253,8 +265,12 @@ class PilotReviewWorker {
         }
         String finding = result == null ? null : result.finding();
         if (config.isOwnerEvidenceEnabled() && decision != null) {
-            finding = ReviewJson.json(Map.of("focus",call.keys().get(decision.focus()-1),
-                    "reason",decision.reason(),"check",decision.check().description));
+            var saved = new LinkedHashMap<String,Object>();
+            saved.put("focus",call.keys().get(decision.focus()-1));
+            saved.put("reason",decision.reason());
+            saved.put("check",decision.check().description);
+            if (decision.advice() != null) saved.put("advice",decision.advice());
+            finding = ReviewJson.json(saved);
         }
         int updated = db.update("""
                 update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?
@@ -262,7 +278,9 @@ class PilotReviewWorker {
                 """, state, input, output, grant == null ? null : finding, call.job(), call.step());
         if (grant == null || updated != 1) return;
         if (failed) {
-            fail(grant, "AI evidence review failed or returned an invalid result. No automatic retry.");
+            fail(grant, call.securityCategory() == null
+                    ? "AI evidence review failed or returned an invalid result. No automatic retry."
+                    : "The security review could not be confirmed. No fix was suggested or applied.");
             return;
         }
         if (result != null) {
@@ -351,8 +369,11 @@ class PilotReviewWorker {
                     : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()))
                     + (signal.fileBytes() == null ? "" : ", file size=" + signal.fileBytes() + " bytes");
         }).collect(Collectors.joining("; "));
+        var advice = decision.advice();
         return rows + ". AI priority: " + call.keys().get(decision.focus() - 1)
-                + " (" + decision.reason() + "). " + decision.check().description;
+                + " (" + decision.reason() + "). " + decision.check().description
+                + (advice == null ? "" : " Saved category: " + call.securityCategory()
+                + ". Unconfirmed, metadata only. Conditional fix and verification: " + ReviewJson.json(advice));
     }
 
     private void fail(Grant grant, String message) {
