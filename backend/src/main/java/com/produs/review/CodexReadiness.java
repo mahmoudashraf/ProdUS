@@ -167,13 +167,8 @@ final class CodexReadiness {
                 || !(response.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer input) || input <= 0 || input > maxInput
                 || !(usage.get("output_tokens") instanceof Integer output) || output <= 0 || output > maxOutput
-                || !(response.get("output") instanceof List<?> items) || items.size()!=1
-                || !(items.getFirst() instanceof Map<?,?> item) || !"message".equals(item.get("type"))
-                || !"assistant".equals(item.get("role")) || !"completed".equals(item.get("status"))
-                || !(item.get("content") instanceof List<?> parts) || parts.size()!=1
-                || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
-                || !(part.get("text") instanceof String result)) throw invalid();
-        return new Answer(result, input, output);
+                || response.get("incomplete_details") != null) throw invalid();
+        return new Answer(OpenAiEvidenceClient.completedText(response.get("output")), input, output);
     }
 
     static Answer parse(byte[] reply, String phase, String document) {

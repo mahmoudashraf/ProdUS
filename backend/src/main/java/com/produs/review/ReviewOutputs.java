@@ -67,7 +67,8 @@ class ReviewOutputs {
                 if (evidence.isEmpty() && ("provisional".equals(status) || "revised".equals(status))) throw denied();
                 if (duplicateRevision(ref, proposal, revision, request))
                     return Map.of("cursor", cursor, "disposition", "duplicate");
-                if (!grant.active() && !"completed".equals(grant.jobState())) throw conflict();
+                if (!grant.active() && !"completed".equals(grant.jobState())
+                        && !observedBeforeFailure(grant, evidence)) throw conflict();
             }
             case "progress" -> {
                 envelope(request, PROGRESS);
@@ -110,6 +111,24 @@ class ReviewOutputs {
                     """, status, ref);
         }
         return Map.of("cursor", cursor, "disposition", "stored");
+    }
+
+    // A late provisional output precedes the final cancellation on replay. Only allow
+    // references from a confirmed observation of this job. Failure can never satisfy completion.
+    private boolean observedBeforeFailure(Grant grant, List<String> refs) {
+        if (!"failed".equals(grant.jobState()) || grant.outcome() != null || refs.isEmpty()) return false;
+        Set<String> seen = new HashSet<>();
+        for (String payload : db.queryForList("""
+                select payload from review_events where grant_ref=? and seq<? and delivery='stored'
+                    and receipt_id is not null
+                """, String.class, grant.grantRef(), grant.watermark())) {
+            var event = object(payload);
+            if ("observation".equals(event.get("type")) && grant.jobId().equals(event.get("jobId"))
+                    && grant.runId().equals(event.get("runId")) && grant.snapshotRef().equals(event.get("snapshotRef"))
+                    && event.get("data") instanceof Map<?,?> data)
+                seen.addAll(evidence(data.get("evidenceRefs"), grant.scope()));
+        }
+        return seen.containsAll(refs);
     }
 
     // A transport cursor may change on replay. A proposal body at a given revision cannot.

@@ -161,7 +161,24 @@ final class RepositoryReadiness {
             stage = operation + "-provider";
             var reply = provider.requestOnce(request, Math.min(seconds, maxOutput == 300 ? 10 : 28)).orElseThrow();
             stage = operation + "-response";
-            var answer = output(reply,110_000 - input,maxOutput);
+            Answer answer;
+            try {
+                answer = output(reply,110_000 - input,maxOutput);
+            } catch (RuntimeException rejected) {
+                var value = object(reply);
+                if ("incomplete".equals(value.get("status"))) stage += "-incomplete";
+                else if (!"completed".equals(value.get("status")) || value.get("error") != null) stage += "-failed";
+                else if (!MODEL.equals(value.get("model")) && !(MODEL+"-2026-03-17").equals(value.get("model"))) stage += "-model";
+                else if (value.get("output") instanceof List<?> items) {
+                    stage += "-usage";
+                    try {
+                        OpenAiEvidenceClient.completedText(items);
+                    } catch (RuntimeException shape) {
+                        stage = operation + "-message-shape";
+                    }
+                }
+                throw rejected;
+            }
             input += answer.input();
             output += answer.output();
             if (!current.getAsBoolean()) throw denied();
