@@ -120,6 +120,28 @@ class OpenAiEvidenceClient {
         return Optional.empty();
     }
 
+    // Only the single completed assistant message is evidence. Reasoning is never
+    // persisted or forwarded. A tool request, refusal or ambiguous message is not a result.
+    static String completedText(Object output) {
+        if (!(output instanceof List<?> items)) throw invalid();
+        String result = null;
+        for (var item : items) {
+            if (!(item instanceof Map<?,?> message)) throw invalid();
+            if ("reasoning".equals(message.get("type"))) {
+                if (message.get("status") != null && !"completed".equals(message.get("status"))) throw invalid();
+                continue;
+            }
+            if (result != null || !"message".equals(message.get("type")) || !"assistant".equals(message.get("role"))
+                    || !"completed".equals(message.get("status"))
+                    || !(message.get("content") instanceof List<?> parts) || parts.size() != 1
+                    || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
+                    || !(part.get("text") instanceof String value) || value.isBlank()) throw invalid();
+            result = value;
+        }
+        if (result == null) throw invalid();
+        return result;
+    }
+
     Decision parse(byte[] body, int count) {
         var response = object(body);
         if (!"completed".equals(response.get("status")) || response.get("error") != null
@@ -127,13 +149,8 @@ class OpenAiEvidenceClient {
                 || !(response.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer input) || input <= 0 || input > 128000
                 || !(usage.get("output_tokens") instanceof Integer output) || output <= 0 || output > MAX_OUTPUT
-                || !(response.get("output") instanceof List<?> items) || items.size() != 1
-                || !(items.getFirst() instanceof Map<?,?> message) || !"message".equals(message.get("type"))
-                || !"assistant".equals(message.get("role")) || !"completed".equals(message.get("status"))
-                || !(message.get("content") instanceof List<?> parts) || parts.size() != 1
-                || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
-                || !(part.get("text") instanceof String value)) throw invalid();
-        var result = object(value);
+                || response.get("incomplete_details") != null) throw invalid();
+        var result = object(completedText(response.get("output")));
         int focus = positive(result, "focus");
         if (focus > count || result.size() != 3) throw invalid();
         return new Decision(focus, Reason.valueOf(id(result, "reason")),

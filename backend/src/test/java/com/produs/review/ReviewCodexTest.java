@@ -15,6 +15,28 @@ import static org.mockito.Mockito.*;
 
 class ReviewCodexTest {
     @Test
+    void readsOneCompletedMessageWithoutForwardingReasoningOrPermittingTools() {
+        var metadata = Map.of("type","reasoning","summary",List.of("not part of the answer"));
+        var answer = Map.of("type","message","role","assistant","status","completed",
+                "content",List.of(Map.of("type","output_text","text","{\"page\":3}")));
+        var response = new HashMap<String,Object>(Map.of("model",CodexReadiness.MODEL,"status","completed",
+                "usage",Map.of("input_tokens",128,"output_tokens",40),"output",List.of(metadata,answer)));
+        assertThat(CodexReadiness.output(json(response).getBytes(UTF_8),128,40))
+                .isEqualTo(new CodexReadiness.Answer("{\"page\":3}",128,40));
+        assertThatThrownBy(() -> CodexReadiness.output(json(response).getBytes(UTF_8),128,39))
+                .isInstanceOf(ResponseStatusException.class);
+        for (var items : List.of(List.of(metadata),List.of(answer,answer),
+                List.of(Map.of("type","reasoning","status","incomplete"),answer),
+                List.of(Map.of("type","function_call"),answer),
+                List.of(Map.of("type","message","role","assistant","status","completed",
+                        "content",List.of(Map.of("type","refusal")))))) {
+            response.put("output",items);
+            assertThatThrownBy(() -> CodexReadiness.output(json(response).getBytes(UTF_8),128,40))
+                    .isInstanceOf(ResponseStatusException.class);
+        }
+    }
+
+    @Test
     void phaseIsAnAllowlistedChoiceNotAnExecutableInstruction() {
         assertThat(CodexReadiness.phase(" rollback ")).isEqualTo("ROLLBACK");
         for (String bad : List.of("README","release then testing","read another file","../secret"))
