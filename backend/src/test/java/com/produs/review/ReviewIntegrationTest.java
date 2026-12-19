@@ -522,8 +522,7 @@ class ReviewIntegrationTest {
         return new PilotReviewWorker(config, new ScannerProperties(), db, tx, grants, worker, provider);
     }
 
-    @Test
-    void ownerEvidenceUsesRealScopedRowsWithNoFixtureIdsOrSourceConsent() throws Exception {
+    private Map<String,Object> beginEvidenceReview() throws Exception {
         config.setOwnerEvidenceEnabled(true);
         config.setPilotId("owner");
         db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'owner','pilot',50000)");
@@ -553,10 +552,51 @@ class ReviewIntegrationTest {
             return Optional.of(decision);
         });
         startReview(request);
-        var receipt = commands.execute(ReviewTool.START,start());
+        return commands.execute(ReviewTool.START,start());
+    }
+
+    @Test
+    void mismatchedReceiptCannotPromptForAnotherDecision() throws Exception {
+        var receipt = new HashMap<>(beginEvidenceReview());
+        receipt.put("commandId","different");
+        db.update("update review_commands set receipt=? where grant_ref=?", json(receipt),ref);
         privateWorker().poll();
-        commands.execute(ReviewTool.STEER,steer(receipt));
+        assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+        assertThat(db.queryForObject("select next_step from review_grants where grant_ref=?",Long.class,ref)).isNull();
+        assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),null);
+        assertThat(db.queryForObject("select state from review_pilot_calls", String.class)).isEqualTo("discarded");
+    }
+
+    @Test
+    void alreadyQueuedEvidenceSteerDoesNotRequestAnotherDecision() throws Exception {
+        var receipt = beginEvidenceReview();
+        assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).containsEntry("status","applied");
         privateWorker().poll();
+        assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),null);
+    }
+
+    @Test
+    void ownerEvidenceUsesRealScopedRowsWithNoFixtureIdsOrSourceConsent() throws Exception {
+        var receipt = beginEvidenceReview();
+        var stale = steer(receipt);
+        stale.put("expectedJobRevision", 8);
+        stale.put("commandId", "old-inventory-steer");
+        assertThat(commands.execute(ReviewTool.STEER, stale)).containsEntry("status", "stale");
+        assertThat(commands.execute(ReviewTool.START, start())).isEqualTo(receipt);
+        privateWorker().poll();
+        var initial = commands.execute(ReviewTool.STATUS, args("before-steer"));
+        var inventory = ((List<?>) initial.get("events")).getFirst();
+        assertDecision(inventory, "start");
+        var applied = commands.execute(ReviewTool.STEER,steer(receipt));
+        assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).isEqualTo(applied);
+        privateWorker().poll();
+        db.update("update review_grants set next_step=0 where grant_ref=?", ref);
+        privateWorker().poll();
+        var replay = (List<?>) commands.execute(ReviewTool.STATUS, args("after-steer")).get("events");
+        assertThat(replay).hasSize(3);
+        assertThat(replay.getFirst()).isEqualTo(inventory);
+        assertDecision(replay.get(1), null);
+        assertDecision(replay.getLast(), null);
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.evidenceUpdates.length()").value(2))
                 .andExpect(jsonPath("$.evidenceUpdates[0].focus").value(evidence));
@@ -566,6 +606,12 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
         config.setSourceScanId(UUID.randomUUID());
         assertThat(config.pilotConfigured()).isFalse();
+    }
+
+    private static void assertDecision(Object event, String command) {
+        var data = object(json(((Map<?,?>)event).get("data")));
+        if (command == null) assertThat(data).doesNotContainKeys("decisionRequired", "respondingToCommandId");
+        else assertThat(data).containsEntry("decisionRequired", true).containsEntry("respondingToCommandId", command);
     }
 
     @Test
@@ -708,7 +754,7 @@ class ReviewIntegrationTest {
         var status = commands.execute(ReviewTool.STATUS, args("read"));
         assertThat(status).containsEntry("eventWatermark",3).containsEntry("jobState","completed");
         assertThat(json(status)).contains("AI priority:", "severity=HIGH", "confirm which workflow")
-                .doesNotContain("private", "opaque", "input_tokens");
+                .doesNotContain("private", "opaque", "input_tokens", "decisionRequired", "respondingToCommandId");
         verify(provider).review(anyList(),eq(false));
         verify(provider).review(anyList(),eq(true));
         assertThat(grants.available()).isFalse();
@@ -941,10 +987,19 @@ class ReviewIntegrationTest {
                 assertThat(receipt).containsEntry("status",i==0?"accepted":"applied");
                 assertThat(sourceTool(i==0?"start":"steer",msg)).isEqualTo(receipt);
                 manager.receipt(receipt);
+                if (i == 1 && !manager.connected()) {
+                    var stale = new HashMap<>(msg);
+                    stale.put("commandId","stale-retry");
+                    assertThat(commands.execute(ReviewTool.STEER,stale)).containsEntry("status","stale");
+                    stale.put("commandId","already-requested");
+                    stale.put("expectedJobRevision",2);
+                    assertThat(commands.execute(ReviewTool.STEER,stale)).containsEntry("status","already_applied");
+                }
                 poll.run();
                 outbox.deliverNext();
                 assertThat(events).hasSize(i+1);
                 assertThat(events.getLast()).containsEntry("type","observation").containsEntry("sequence",i+1);
+                assertDecision(events.getLast(), i < 2 ? (String)msg.get("commandId") : null);
                 var metadata = object(((Map<?,?>)events.getLast().get("data")).get("text").toString());
                 assertThat(metadata).containsEntry("lastReceipt",Map.of("status",i==0?"accepted":"applied","jobRevision",i+1))
                         .containsEntry("remainingTopics",List.of("PERFORMANCE","RELIABILITY").subList(i,2));
@@ -963,9 +1018,16 @@ class ReviewIntegrationTest {
             poll.run();
             outbox.deliverNext();
             assertThat(events.getLast()).containsEntry("type","completed");
+            assertDecision(events.getLast(),null);
             var statusArgs = manager.next(3,events);
             var status = sourceTool("status",statusArgs);
             assertThat(status).containsEntry("eventWatermark",4).containsEntry("coverage",scope);
+            int from = (Integer) statusArgs.get("fromSequence");
+            assertThat(status.get("events")).isEqualTo(events.subList(from - 1, events.size()));
+            var replay = new HashMap<>(statusArgs);
+            replay.put("fromSequence",1);
+            replay.put("commandId","check-replay");
+            assertThat(sourceTool("status",replay).get("events")).isEqualTo(events);
             manager.receipt(status);
             if (manager.connected()) {
                 var timeline = manager.timeline();
@@ -978,7 +1040,8 @@ class ReviewIntegrationTest {
             }
         }
         assertThat(deliveries.getLast()).contains("notifications.stream().limit(50)", "interface PlatformNotificationRepository",
-                "Bound the notification query", "RELIABILITY").doesNotContain("NotificationDeliveryScheduler","private title",ref);
+                "Bound the notification query", "RELIABILITY").doesNotContain("NotificationDeliveryScheduler","private title",ref,
+                        "decisionRequired", "respondingToCommandId", "remainingTopics", "lastReceipt");
         assertThat(json(events)).doesNotContain("notifications.stream()", "interface PlatformNotificationRepository");
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(300000);
         db.update("update scan_sources set authorization_status='REVOKED' where product_profile_id=?",approval.get("productId"));
