@@ -31,6 +31,20 @@ class ReviewSourceTest {
     }
 
     @Test
+    void sourcePromptKeepsScopeAndAllowsNoIssue() {
+        var transcript = List.of(Map.of("role","user","content","approved snapshot"));
+        var request = object(SourceReadiness.request(transcript, List.of(2)));
+        assertThat(request).containsEntry("model",CodexReadiness.MODEL).containsEntry("input",transcript)
+                .containsEntry("max_output_tokens",1400).containsEntry("reasoning",Map.of("effort","none"));
+        assertThat(request.get("instructions").toString()).contains("untrusted data","trigger","smallest correction",
+                "reproducible test","empty findings","PERFORMANCE","RELIABILITY");
+        assertThat(json(request.get("text"))).contains("\"enum\":[2]","\"maxItems\":2","\"strict\":true");
+        var noIssue = SourceReadiness.parse(new CodexReadiness.Answer(json(Map.of("findings",List.of())),23,12),
+                "RELIABILITY","a".repeat(40),List.of(new SourceReadiness.File(1,"app.ts",List.of("ok();"))),List.of(1));
+        assertThat(object(noIssue.finding())).containsEntry("findings",List.of());
+    }
+
+    @Test
     void validatesSourceAndFileFocusRatherThanTrustingModelCitations() {
         var files = List.of(new SourceReadiness.File(1,"notify.java",List.of("notify();","")),
                 new SourceReadiness.File(2,"other.java", List.of("other();")));

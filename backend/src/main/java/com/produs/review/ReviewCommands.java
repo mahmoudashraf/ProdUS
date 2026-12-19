@@ -73,22 +73,26 @@ public class ReviewCommands {
                 Object scope = args.get("evidenceScope");
                 var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
                 if (selected.isEmpty()) throw invalid();
-                if (grant.source()) {
+                int prepaid = 0;
+                if (grant.source() || grant.ownerEvidence()) {
                     if (selected.size() != approved.size()) throw denied();
                     selected = approved;
-                    // Reserve all three turns atomically, once per accepted job. Never reclaim ambiguous spend.
-                    int budget = 3 * SourceReadiness.RESERVATION;
+                    // Commit the whole allowance with the job and its immutable start receipt.
+                    int budget = config.admissionReservation(grant.mode());
+                    String scopeColumn = grant.source() ? "source_scope_hash" : "scope_hash";
                     if (db.update("""
                             update review_pilot_budget set reserved_micros=reserved_micros+?
-                            where singleton=1 and source_scope_hash=? and reserved_micros+?<=ceiling_micros
-                            """, budget, config.pilotScope(grant.mode()), budget) != 1) throw conflict();
+                            where singleton=1 and pilot_id=? and binding_id=? and %s=? and reserved_micros+?<=ceiling_micros
+                            """.formatted(scopeColumn), budget, config.getPilotId(), grant.bindingId(),
+                            config.pilotScope(grant.mode()), budget) != 1) throw conflict();
+                    if (grant.ownerEvidence()) prepaid = budget;
                 }
                 jobId = UUID.randomUUID().toString();
                 revision = 1;
                 db.update("""
                         update review_grants set run_id=?,delegation_id=?,job_id=?,deadline=?,job_state='running',
-                        revision=1,scope_refs=?,next_step=? where grant_ref=?
-                        """, run, delegation, jobId, deadline, json(selected), System.currentTimeMillis(), ref);
+                        revision=1,scope_refs=?,evidence_reserved_micros=?,next_step=? where grant_ref=?
+                        """, run, delegation, jobId, deadline, json(selected), prepaid, System.currentTimeMillis(), ref);
                 status = "accepted";
             }
             case STEER -> {
@@ -99,6 +103,8 @@ public class ReviewCommands {
                 int expected = positive(args, "expectedJobRevision");
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
+                else if (grant.ownerEvidence() && (revision != 1 || grant.watermark() != 1
+                        || requested.size() != 1 || !grants.evidenceProgress(grant).canSteer())) status = "rejected";
                 else {
                     if (grant.source()) {
                         phase = SourceReadiness.phase(text(args, "instruction", 2048));
@@ -173,7 +179,9 @@ public class ReviewCommands {
         result.put("status", state);
         result.put("jobState", state);
         result.put("eventWatermark", grant.watermark());
-        result.put("coverage", "completed".equals(state) ? grant.scope() : List.of());
+        // Coverage here is the inventory, not a claim of a detailed check for every item.
+        boolean complete = "completed".equals(state) && (!grant.ownerEvidence() || grants.evidenceComplete(grant));
+        result.put("coverage", complete ? grant.scope() : List.of());
         String lookup = args.containsKey("lookupCommandId") ? id(args, "lookupCommandId") : null;
         var receipts = db.query("""
                 select receipt from review_commands where grant_ref=? order by revision,command_id

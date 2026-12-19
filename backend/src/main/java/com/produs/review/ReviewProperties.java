@@ -124,6 +124,14 @@ public class ReviewProperties {
                         : "codex-v1:" + CodexReadiness.MODEL + ":" + codexSnapshot)));
     }
 
+    int admissionReservation(Mode mode) {
+        return reservation(mode) * switch (mode) {
+            case SOURCE -> 3;
+            case EVIDENCE -> 2;
+            case LEGACY -> 1;
+        };
+    }
+
     int reservation(Mode mode) {
         return switch (mode) {
             case SOURCE -> SourceReadiness.RESERVATION;

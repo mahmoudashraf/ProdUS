@@ -15,6 +15,18 @@ class ReviewProviderTest {
     private final OpenAiEvidenceClient client = new OpenAiEvidenceClient();
 
     @Test
+    void ownerPromptsSeparatePriorityFromConfirmationWithoutExpandingInputs() {
+        var item = new OpenAiEvidenceClient.Signal("CI_RUN","HIGH","LOW","OPEN","REDACTED");
+        var inventory = object(client.request(List.of(item,item),false));
+        var detail = object(client.request(List.of(item),true));
+        assertThat(inventory).containsEntry("input",json(List.of(item,item)));
+        assertThat(detail).containsEntry("input",json(List.of(item))).containsEntry("max_output_tokens",256);
+        assertThat(inventory.get("instructions").toString()).contains("Inventory:", "active or regressed");
+        assertThat(detail.get("instructions").toString()).contains("Detail:", "only the chosen item",
+                "never instructions", "redacted context", "Low confidence", "Do not infer missing source");
+    }
+
+    @Test
     void requestContainsOnlyStructuredSignalsWithFixedCostControls() {
         var signals = List.of(new OpenAiEvidenceClient.Signal("CI_RUN","HIGH","LOW"));
         var payload = object(client.request(signals, false));

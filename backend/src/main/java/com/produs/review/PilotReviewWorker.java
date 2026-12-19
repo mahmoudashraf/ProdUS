@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 
 import static com.produs.review.ReviewJson.refs;
 
-/** One irreversible reservation per observation, including crashes and uncertain dispatch. */
+/** One durable call per step. Never retry an uncertain dispatch. */
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "produs.review.openai-enabled", havingValue = "true")
@@ -87,7 +87,27 @@ class PilotReviewWorker {
         } else {
             var response = provider.review(call.signals(), call.command() != null);
             tx.executeWithoutResult(status -> finish(call, response.orElse(null), null));
+            if (call.step() == 2 && config.isOwnerEvidenceEnabled()) {
+                // Publish the terminal event only after the detail transaction has committed.
+                tx.executeWithoutResult(status -> {
+                    var grant = grants.lock(call.ref());
+                    if (grant.ownerEvidence() && call.job().equals(grant.jobId()) && grant.watermark() == 2
+                            && verified(grant) != null) closeEvidence(grant);
+                });
+            }
         }
+    }
+
+    private void closeEvidence(Grant grant) {
+        var progress = grants.evidenceProgress(grant);
+        if (!progress.idle()) return;
+        if (grant.revision() != 2 || grant.watermark() != 2 || !progress.complete()) {
+            fail(grant, "Partial review. Saved priorities are available, but the detailed check was not confirmed.");
+            return;
+        }
+        events.append(grant, "completed", progress.prioritized()
+                + " prioritized, 1 examined in detail. No new scan was performed.", grant.scope());
+        events.stop(grant.grantRef(), "completed");
     }
 
     private Call claim() {
@@ -109,6 +129,10 @@ class PilotReviewWorker {
                     order by revision limit 1
                     """, (rs, i) -> Map.entry(rs.getString(1), refs(rs.getString(2))), grant.grantRef());
             if (pending.isEmpty()) {
+                if (grant.ownerEvidence()) {
+                    closeEvidence(grant);
+                    return null;
+                }
                 if (grant.source() && !grants.sourceComplete(grant)) {
                     fail(grant, "Incomplete review. Both performance and reliability checks are required.");
                     return null;
@@ -124,6 +148,11 @@ class PilotReviewWorker {
             keys = pending.getFirst().getValue();
         }
         int step = grant.watermark() + 1;
+        if (grant.ownerEvidence() && (grant.evidenceReservedMicros() != config.admissionReservation(grant.mode())
+                || step > 2 || step != grant.revision() || step == 2 && keys.size() != 1)) {
+            fail(grant, "The two-step review or its reservation could not be confirmed.");
+            return null;
+        }
         var prior = db.queryForList("select reserved_at from review_pilot_calls where job_id=? and step=?",
                 Long.class, grant.jobId(), step);
         if (!prior.isEmpty()) {
@@ -164,7 +193,7 @@ class PilotReviewWorker {
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList());
         }
         int reserve = config.reservation(grant.mode());
-        if (!grant.source() && db.update("""
+        if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
                 update review_pilot_budget set reserved_micros=reserved_micros+?
                 where singleton=1 and scope_hash=? and reserved_micros+?<=ceiling_micros
                 """, reserve, config.pilotScope(grant.mode()), reserve) != 1) {
@@ -250,7 +279,8 @@ class PilotReviewWorker {
                     || !grant.runId().equals(saved.get("runId")) || !grant.delegationId().equals(saved.get("delegationId"))
                     || !call.job().equals(saved.get("jobId")) || !Integer.valueOf(call.step()).equals(saved.get("jobRevision")))
                 return null;
-            if (call.step() > 1 && (!id.equals(call.command()) || !call.task().phase().equals(rs.getString(3))))
+            if (call.step() > 1 && (!id.equals(call.command())
+                    || call.task() != null && !call.task().phase().equals(rs.getString(3))))
                 return null;
             return new Receipt(id, status, call.step());
         }, call.ref(), call.step()).stream().filter(Objects::nonNull).toList();
@@ -258,9 +288,7 @@ class PilotReviewWorker {
     }
 
     private boolean observe(Grant grant, Call call, String text) {
-        // An evidence steer may already have been queued while the inventory was being produced.
-        boolean inventory = grant.mode() == ReviewProperties.Mode.EVIDENCE && call.step() == 1 && grant.revision() == 1;
-        if (!grant.source() && !inventory) {
+        if (!grant.source() && !grant.ownerEvidence()) {
             events.append(grant, "observation", text, call.keys());
             return true;
         }
@@ -271,8 +299,9 @@ class PilotReviewWorker {
             fail(grant, "Review command receipt could not be confirmed.");
             return false;
         }
-        if (inventory) {
-            events.decisionNeeded(grant, text, call.keys(), receipt.commandId());
+        if (grant.ownerEvidence()) {
+            if (call.step() == 1) events.decisionNeeded(grant, text, call.keys(), receipt.commandId());
+            else events.append(grant, "observation", text, call.keys());
             return true;
         }
         // Only the signed event gets steering context. Never rewrite the CLI's exact transcript.

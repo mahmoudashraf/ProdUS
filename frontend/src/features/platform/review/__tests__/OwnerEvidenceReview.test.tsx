@@ -319,7 +319,7 @@ test('answers use the current question and revision; cancellation is not a confi
     target: { value: 'Bookings' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-  await screen.findByText('Preparing the assessment');
+  await screen.findByText('Checks finished. Preparing your recommendation');
   expect(screen.getByText(/The checks finished/)).toBeInTheDocument();
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/input', {
@@ -347,6 +347,80 @@ test('withdraws approval without retrying an uncertain start', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Withdraw approval' }));
   await screen.findByText('Choose findings');
   expect(deleteJson).toHaveBeenCalledWith('/scanner/review-grants/approved');
+  expect(post).not.toHaveBeenCalled();
+});
+
+function openSaved(result: Partial<ReviewReport>) {
+  get
+    .mockResolvedValueOnce({
+      ...options,
+      ownerEvidence: true,
+      recent: [{ ref: 'approved', selected: 2, mode: 'EVIDENCE', expiresAt }],
+    })
+    .mockResolvedValue({
+      ...report,
+      evidence: { a: 'id0', b: 'id1' },
+      evidenceIds: ['id0', 'id1'],
+      ...result,
+    });
+  show();
+  return screen.findByText(/2 findings/).then(button => fireEvent.click(button));
+}
+
+const first = { step: 1, focus: 'a', reason: 'SEVERITY', check: 'Check the older booking.' };
+
+test('saved review separates inventory and detail and leads with the latest priority', async () => {
+  await openSaved({
+    prioritizedCount: 2,
+    detailCount: 1,
+    outcome: 'completed',
+    evidenceUpdates: [
+      first,
+      { step: 2, focus: 'b', reason: 'LIMITED_CONTEXT', check: 'Confirm invoice timing.' },
+    ],
+    timeline: [{ type: 'final', cursor: '3', status: 'completed', coverage: ['a', 'b'] }],
+  });
+  await screen.findByText('Review complete');
+  expect(screen.getByText('2 items prioritized, 1 examined in detail')).toBeInTheDocument();
+  expect(screen.getByText(/Confirm invoice timing/)).toBeVisible();
+  expect(screen.getByText(/More context needed/)).toBeVisible();
+  expect(screen.queryByText(/Evidence received for/)).not.toBeInTheDocument();
+  expect(screen.getByText(/older booking/)).not.toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('preserves priorities when a detailed result is missing, even on an old completed report', async () => {
+  await openSaved({
+    prioritizedCount: 2,
+    detailCount: 0,
+    evidenceUpdates: [first],
+    outcome: 'completed',
+  });
+  await screen.findByText('Review incomplete');
+  expect(screen.getByText(/detailed check is missing/)).toBeVisible();
+  expect(screen.getByText(/older booking/)).toBeVisible();
+  expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
+});
+
+test('completion in progress needs no owner intervention and delayed state cannot ask for internal status', async () => {
+  const pending = { ...report, deadline: Date.now() + 60000, status: 'RUNNING' };
+  expect(reviewProgress(pending)).toMatchObject({
+    needsOwner: false,
+    needsRecovery: false,
+    busy: false,
+    title: 'Checks finished. Preparing your recommendation',
+  });
+  await openSaved({
+    ...pending,
+    status: 'PAUSED',
+    inputRequestId: 'q3',
+    questions: ['Latest worker status?'],
+    delayed: true,
+  });
+  await screen.findByText('Checking for missing updates');
+  expect(screen.queryByText('Latest worker status?')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText('Your answer to LoomAI')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Recover updates' })).toBeEnabled();
   expect(post).not.toHaveBeenCalled();
 });
 

@@ -80,6 +80,8 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  prioritizedCount?: number;
+  detailCount?: number;
   evidenceUpdates?: { step: number; focus: string; reason: string; check: string }[];
   source?: ReviewSource;
   sourceUpdates?: SourceUpdate[];
@@ -140,15 +142,31 @@ export function reviewProgress(review: ReviewReport) {
   const pastDeadline = !!review.deadline && Date.now() >= review.deadline;
   const paused = review.status === 'PAUSED' || review.status === 'WAITING_FOR_INPUT';
   const workerFinished = ['completed', 'failed', 'expired', 'cancelled'].includes(review.jobState);
+  const needsOwner =
+    !!review.inputRequestId &&
+    !!review.questions?.some(question => question.trim()) &&
+    !review.delayed &&
+    !review.offline &&
+    !pastDeadline &&
+    !review.awaitingFinal;
+  const preparing =
+    review.jobState === 'completed' && !paused && !review.inputRequestId && !!review.deadline;
   const needsRecovery =
     !review.started ||
     review.offline ||
     review.delayed ||
     review.awaitingFinal ||
     pastDeadline ||
-    (workerFinished && !review.stopping && !review.inputRequestId);
+    (!needsOwner &&
+      !review.stopping &&
+      ((workerFinished && !preparing) || !!review.inputRequestId));
   const state = () => {
     if (review.outcome === 'completed') {
+      if (
+        review.detailCount === 0 ||
+        (review.prioritizedCount != null && review.prioritizedCount < review.evidenceIds.length)
+      )
+        return 'Review incomplete';
       return review.source && (review.sourceUpdates?.length ?? 0) < 3
         ? 'Some checks were missed'
         : 'Review complete';
@@ -164,9 +182,10 @@ export function reviewProgress(review: ReviewReport) {
       return review.cancelRequested ? 'Cancellation requested' : 'Review stopping';
     if (pastDeadline) return 'Time limit reached';
     if (review.awaitingFinal) return 'Final assessment not received';
-    if (review.inputRequestId) return 'LoomAI has a question';
+    if (needsOwner) return 'LoomAI has a question';
+    if (review.delayed || review.inputRequestId) return 'Checking for missing updates';
     if (paused) return 'Review paused';
-    if (review.jobState === 'completed') return 'Preparing the assessment';
+    if (review.jobState === 'completed') return 'Checks finished. Preparing your recommendation';
     if (['failed', 'expired', 'cancelled'].includes(review.jobState))
       return 'Worker stopped. Waiting for the final assessment';
     if (review.jobState === 'running')
@@ -179,7 +198,13 @@ export function reviewProgress(review: ReviewReport) {
     final,
     step: stepUpdate(progress),
     needsRecovery,
+    needsOwner,
     busy:
-      !review.outcome && !review.stopping && !paused && !review.inputRequestId && !needsRecovery,
+      !workerFinished &&
+      !review.outcome &&
+      !review.stopping &&
+      !paused &&
+      !review.inputRequestId &&
+      !needsRecovery,
   };
 }

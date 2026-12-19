@@ -12,6 +12,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -30,13 +31,17 @@ class ReviewGrants {
     record Grant(String grantRef, String bindingId, String applicationSubject, UUID ownerId, UUID productId,
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
-                 String scopeRefs, int watermark, String outcome, String reviewMode) {
+                 String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros) {
         Mode mode() {
             return Mode.valueOf(reviewMode);
         }
 
         boolean source() {
             return mode() == Mode.SOURCE;
+        }
+
+        boolean ownerEvidence() {
+            return mode() == Mode.EVIDENCE;
         }
 
         List<String> scope() {
@@ -75,7 +80,7 @@ class ReviewGrants {
                     select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
                     and reserved_micros+?<=ceiling_micros and
                     """ + heartbeat, Integer.class, config.getPilotId(), config.getBindingId(),
-                    config.reservation(mode) * (source ? 3 : 1), config.pilotScope(mode), System.currentTimeMillis() - 30_000) == 1;
+                    config.admissionReservation(mode), config.pilotScope(mode), System.currentTimeMillis() - 30_000) == 1;
         }
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
@@ -118,6 +123,38 @@ class ReviewGrants {
     }
 
     record Authorized(Grant grant, List<String> scope) {}
+
+    record EvidenceProgress(int prioritized, int detailed, boolean idle, boolean fullInventory) {
+        boolean canSteer() { return fullInventory && detailed == 0 && idle; }
+        boolean complete() { return fullInventory && detailed == 1 && idle; }
+    }
+
+    // A receipt is not a result. Count only persisted observations mirrored by received calls.
+    EvidenceProgress evidenceProgress(Grant grant) {
+        if (!grant.ownerEvidence() || grant.jobId() == null) return new EvidenceProgress(0, 0, false, false);
+        boolean idle = db.queryForObject("""
+                select not exists(select 1 from review_commands where grant_ref=? and pending_refs is not null)
+                    and not exists(select 1 from review_pilot_calls where job_id=? and state='reserved')
+                """, Boolean.class, grant.grantRef(), grant.jobId());
+        var scope = grant.scope();
+        int prioritized = 0;
+        var detailed = new HashSet<String>();
+        for (var payload : db.queryForList("""
+                select e.payload from review_events e join review_pilot_calls c on c.job_id=? and c.step=e.seq
+                where e.grant_ref=? and c.state='received' and c.finding is not null order by e.seq
+                """, String.class, grant.jobId(), grant.grantRef())) {
+            var event = object(payload);
+            if (!"observation".equals(event.get("type")) || !(event.get("data") instanceof Map<?,?> data)) continue;
+            var seen = evidence(data.get("evidenceRefs"), scope);
+            if (Integer.valueOf(1).equals(event.get("sequence"))) prioritized = seen.size();
+            else detailed.addAll(seen);
+        }
+        return new EvidenceProgress(prioritized, detailed.size(), idle, prioritized > 0 && prioritized == scope.size());
+    }
+
+    boolean evidenceComplete(Grant grant) {
+        return grant.revision() == 2 && grant.watermark() >= 2 && evidenceProgress(grant).complete();
+    }
 
     boolean sourceComplete(Grant grant) {
         return grant.revision() == 3 && db.queryForObject("""

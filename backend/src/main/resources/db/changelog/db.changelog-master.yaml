@@ -77,3 +77,5 @@ databaseChangeLog:
       file: db/changelog/V038__review_cli_turns.sql
   - include:
       file: db/changelog/V039__review_modes.sql
+  - include:
+      file: db/changelog/V040__review_evidence_reservation.sql

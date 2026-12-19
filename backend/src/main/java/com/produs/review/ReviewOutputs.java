@@ -84,6 +84,7 @@ class ReviewOutputs {
                 if (request.containsKey("gaps")) strings(request.get("gaps"));
                 if ("completed".equals(status) && (!"completed".equals(grant.jobState())
                         || grant.source() && !grants.sourceComplete(grant)
+                        || grant.ownerEvidence() && !grants.evidenceComplete(grant)
                         || strings(request.get("coverage")).size() != grant.scope().size()
                         || !strings(request.get("gaps")).isEmpty()
                         || grant.deadline() <= System.currentTimeMillis())) throw conflict();

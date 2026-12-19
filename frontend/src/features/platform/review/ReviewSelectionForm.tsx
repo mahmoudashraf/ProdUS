@@ -161,7 +161,7 @@ export default function ReviewSelectionForm({
       ) : (
         <Typography color="text.secondary">
           {ownerEvidence
-            ? 'OpenAI and LoomAI use the selected evidence types, finding status, severity, confidence and redaction status to help you decide what to check next.'
+            ? 'OpenAI and LoomAI prioritize your selection, then take a closer look at one finding. They use evidence type, finding status, severity, confidence and redaction status.'
             : syntheticReview
               ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
               : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}

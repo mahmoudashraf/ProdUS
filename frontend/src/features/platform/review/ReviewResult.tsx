@@ -18,6 +18,7 @@ import { useEffect, useState } from 'react';
 import { deleteJson, getJson, postJson } from '../api';
 import { Surface } from '../PlatformComponents';
 
+import EvidencePriorities from './EvidencePriorities';
 import {
   dateLabel,
   reviewPath,
@@ -143,7 +144,7 @@ function Assessment({
   submit: (request: Control) => void;
   pending: boolean;
 }) {
-  const { step, proposals, final, title, needsRecovery, busy } = reviewProgress(review);
+  const { step, proposals, final, title, needsRecovery, needsOwner, busy } = reviewProgress(review);
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
   const canControl =
@@ -154,8 +155,14 @@ function Assessment({
         <Typography variant="h3">{title}</Typography>
         <Typography color="text.secondary" mt={0.5}>
           {review.evidenceIds.length}{' '}
-          {review.source ? (review.evidenceIds.length === 1 ? 'file' : 'files') : 'items'} selected
-          · Available until {dateLabel(review.expiresAt)}
+          {review.source
+            ? review.evidenceIds.length === 1
+              ? 'file'
+              : 'files'
+            : review.evidenceIds.length === 1
+              ? 'finding'
+              : 'findings'}{' '}
+          selected · Available until {dateLabel(review.expiresAt)}
         </Typography>
         {busy && (
           <LinearProgress
@@ -176,7 +183,7 @@ function Assessment({
       {final && (
         <Stack spacing={1}>
           <Typography>{final.summary || 'No assessment was returned.'}</Typography>
-          {final.coverage && (
+          {final.coverage && review.prioritizedCount == null && (
             <Typography color="text.secondary">
               Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
               {review.source ? 'files' : 'findings'}
@@ -201,7 +208,7 @@ function Assessment({
             LoomAI paused without asking a question. No further review is confirmed.
           </Alert>
         )}
-      {canControl && review.inputRequestId && (
+      {canControl && needsOwner && review.inputRequestId && (
         <ReviewAnswer
           key={review.inputRequestId}
           pending={pending}
@@ -252,30 +259,7 @@ function Assessment({
           )}
         </Box>
       )}
-      {review.evidenceUpdates && (
-        <Stack spacing={1} aria-live="polite">
-          <Typography variant="h5" fontWeight={600}>
-            What to check first
-          </Typography>
-          {review.evidenceUpdates.length === 0 && (
-            <Typography>
-              {review.outcome ? 'No priorities were returned.' : 'Waiting for the first result.'}
-            </Typography>
-          )}
-          {review.evidenceUpdates.map(update => (
-            <Box key={update.step}>
-              <Typography variant="body2" color="text.secondary">
-                {update.step === 1 ? 'First look' : 'Follow-up'} ·{' '}
-                {update.reason.toLowerCase().replaceAll('_', ' ')}
-              </Typography>
-              <Typography fontWeight={600}>
-                {names.get(review.evidence[update.focus] ?? '') ?? 'Selected finding'}
-              </Typography>
-              <Typography>{update.check}</Typography>
-            </Box>
-          ))}
-        </Stack>
-      )}
+      {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
       {review.source ? (
         <SourceObservations
           source={review.source}

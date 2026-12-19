@@ -67,7 +67,14 @@ class OwnerReviewStore {
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = db.query("""
-                select grant_ref,scan_id,expires_at,outcome,evidence_ids,run_id,review_mode from review_grants
+                select grant_ref,scan_id,expires_at,
+                    case when review_mode='EVIDENCE' and outcome in ('completed','failed')
+                        and exists (select 1 from review_pilot_calls c where c.job_id=g.job_id
+                            and step=1 and state='received' and finding is not null)
+                        and not exists (select 1 from review_pilot_calls c where c.job_id=g.job_id
+                            and step=2 and state='received' and finding is not null)
+                    then 'partial' else outcome end,
+                    evidence_ids,run_id,review_mode from review_grants g
                 where owner_id=? and product_id=? and owner_target=? and not revoked and expires_at>?
                 order by expires_at desc
                 """, (rs, i) -> new Recent(rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3),
@@ -169,6 +176,13 @@ class OwnerReviewStore {
                 view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());
                 if (updates.size() < 3 && "completed".equals(grant.outcome())) view.put("outcome", "partial");
             } else if (grant.mode() == Mode.EVIDENCE) {
+                var progress = grants.evidenceProgress(grant);
+                view.put("prioritizedCount", progress.prioritized());
+                view.put("detailCount", progress.detailed());
+                if (progress.prioritized() > 0 && progress.detailed() == 0
+                        && ("completed".equals(grant.outcome()) || "failed".equals(grant.outcome()))) {
+                    view.put("outcome", "partial");
+                }
                 var priorities = new ArrayList<Map<String,Object>>();
                 for (String update : updates) {
                     var priority = object(update);

@@ -97,8 +97,10 @@ public class ReviewEvents {
         String ref = grant.grantRef();
         // Reserve time for delivery and reconciliation even with a short host deadline.
         long remaining = grant.deadline() - now;
-        long next = now + (grant.source() ? sourceDelay(grant.watermark() + 1, remaining)
-                : Math.min(STEER_WINDOW_MS, remaining * 2 / 3));
+        long delay = grant.source() ? sourceDelay(grant.watermark() + 1, remaining)
+                : Math.min(STEER_WINDOW_MS, remaining * 2 / 3);
+        // Detail is the last evidence call. Leave a durable, immediately due close if the worker restarts.
+        long next = grant.ownerEvidence() && grant.watermark() == 1 ? now : now + delay;
         db.update("""
                 update review_grants set next_step=case when exists
                 (select 1 from review_commands where grant_ref=? and pending_refs is not null)
