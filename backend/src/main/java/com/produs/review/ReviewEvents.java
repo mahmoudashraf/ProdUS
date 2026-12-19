@@ -111,13 +111,22 @@ public class ReviewEvents {
     }
 
     void append(Grant grant, String type, String text, List<String> evidenceRefs) {
+        append(grant, type, Map.of("text", text, "evidenceRefs", evidenceRefs));
+    }
+
+    void decisionNeeded(Grant grant, String text, List<String> evidenceRefs, String commandId) {
+        append(grant, "observation", Map.of("text", text, "evidenceRefs", evidenceRefs,
+                "decisionRequired", true, "respondingToCommandId", commandId));
+    }
+
+    private void append(Grant grant, String type, Map<String, Object> data) {
         int sequence = grant.watermark() + 1;
         String eventId = UUID.randomUUID().toString();
         String body = json(Map.ofEntries(entry("version", 1), entry("runId", grant.runId()),
                 entry("delegationId", grant.delegationId()), entry("snapshotRef", grant.snapshotRef()),
                 entry("reviewGrantRef", grant.grantRef()), entry("jobId", grant.jobId()), entry("eventId", eventId),
                 entry("sequence", sequence), entry("type", type), entry("observedAt", Instant.now().toString()),
-                entry("data", Map.of("text", text, "evidenceRefs", evidenceRefs))));
+                entry("data", data)));
         db.update("insert into review_events(grant_ref,event_id,seq,payload,due_at) values(?,?,?,?,?)",
                 grant.grantRef(), eventId, sequence, body, System.currentTimeMillis());
         db.update("update review_grants set watermark=? where grant_ref=?", sequence, grant.grantRef());

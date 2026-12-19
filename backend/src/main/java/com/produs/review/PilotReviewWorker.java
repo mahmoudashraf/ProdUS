@@ -229,32 +229,65 @@ class PilotReviewWorker {
             if (db.update("""
                     update review_grants set cli_thread=? where grant_ref=? and (cli_thread is null or cli_thread=?)
                     """, result.thread(), grant.grantRef(), result.thread()) != 1) throw ReviewJson.conflict();
-            String observation = grant.source() ? sourceObservation(call, result.finding()) : result.finding();
-            events.append(grant, "observation", observation, call.keys());
-        } else {
-            events.append(grant, "observation", details(call, decision), call.keys());
         }
+        if (!observe(grant, call, result == null ? details(call, decision) : result.finding())) return;
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
         events.scheduleNext(grant, System.currentTimeMillis());
     }
 
-    // Only the signed event gets the steering context. Never rewrite the CLI's exact transcript.
-    private String sourceObservation(Call call, String finding) {
-        // One accepted start, then one applied command per revision. Ignore stale/rejected receipts.
+    private record Receipt(String commandId, String status, int revision) {}
+
+    // Rejected and stale commands can share a revision with the command that actually ran.
+    private Receipt receipt(Grant grant, Call call) {
         String status = call.step() == 1 ? "accepted" : "applied";
-        var receipt = db.queryForList("select receipt from review_commands where grant_ref=? and revision=?",
-                String.class, call.ref(), call.step()).stream().map(ReviewJson::object)
-                .filter(r -> status.equals(r.get("status"))).findFirst().orElseThrow();
+        var matches = db.query("""
+                select command_id,receipt,cli_phase from review_commands where grant_ref=? and revision=?
+                """, (rs, i) -> {
+            String id = rs.getString(1);
+            var saved = ReviewJson.object(rs.getString(2));
+            if (!status.equals(saved.get("status")) || !id.equals(saved.get("commandId"))
+                    || !grant.runId().equals(saved.get("runId")) || !grant.delegationId().equals(saved.get("delegationId"))
+                    || !call.job().equals(saved.get("jobId")) || !Integer.valueOf(call.step()).equals(saved.get("jobRevision")))
+                return null;
+            if (call.step() > 1 && (!id.equals(call.command()) || !call.task().phase().equals(rs.getString(3))))
+                return null;
+            return new Receipt(id, status, call.step());
+        }, call.ref(), call.step()).stream().filter(Objects::nonNull).toList();
+        return matches.size() == 1 ? matches.getFirst() : null;
+    }
+
+    private boolean observe(Grant grant, Call call, String text) {
+        // An evidence steer may already have been queued while the inventory was being produced.
+        boolean inventory = grant.mode() == ReviewProperties.Mode.EVIDENCE && call.step() == 1 && grant.revision() == 1;
+        if (!grant.source() && !inventory) {
+            events.append(grant, "observation", text, call.keys());
+            return true;
+        }
+        var receipt = receipt(grant, call);
+        if (receipt == null || receipt.revision() != grant.revision()) {
+            db.update("update review_pilot_calls set state='discarded',finding=null where job_id=? and step=?",
+                    call.job(), call.step());
+            fail(grant, "Review command receipt could not be confirmed.");
+            return false;
+        }
+        if (inventory) {
+            events.decisionNeeded(grant, text, call.keys(), receipt.commandId());
+            return true;
+        }
+        // Only the signed event gets steering context. Never rewrite the CLI's exact transcript.
         var remaining = new ArrayList<>(List.of("PERFORMANCE","RELIABILITY"));
         for (var turn : call.task().previous()) remaining.remove(turn.phase());
         remaining.remove(call.task().phase());
-        var data = ReviewJson.object(finding);
+        if (remaining.size() != 3 - call.step()) throw ReviewJson.conflict();
+        var data = ReviewJson.object(text);
         data.put("remainingTopics", remaining);
-        data.put("lastReceipt", Map.of("status", receipt.get("status"), "jobRevision", receipt.get("jobRevision")));
+        data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
         String observation = ReviewJson.json(data);
-        // Keep every finding intact at the Runtime's text boundary.
-        return observation.length() <= 4096 ? observation : finding;
+        if (observation.length() > 4096) throw ReviewJson.conflict();
+        if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
+        else events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
+        return true;
     }
 
     private String details(Call call, Decision decision) {
