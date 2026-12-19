@@ -552,6 +552,10 @@ class ReviewIntegrationTest {
     }
 
     private void approveEvidenceReview(boolean multiple) throws Exception {
+        approveEvidenceReview(multiple, false);
+    }
+
+    private void approveEvidenceReview(boolean multiple, boolean guidance) throws Exception {
         if (multiple) {
             var original = items.findById((UUID)((List<?>)approval.get("evidenceIds")).getFirst()).orElseThrow();
             var second = addFinding(original.getToolRun(), original.getScanRun(), original.getProductProfile(), "second");
@@ -572,6 +576,7 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,post(OWNER)).contentType("application/json").content(json(approval)))
                 .andExpect(status().isForbidden());
         request.put("approveOwnerEvidence",true);
+        if (guidance) request.put("approveSecurityGuidance", true);
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
             ref = saved.grantRef();
@@ -587,6 +592,52 @@ class ReviewIntegrationTest {
             return Optional.of(decision);
         });
         startReview(request);
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void oneApprovedSecurityDetailReachesLoomAndOwnerWithoutSourceOrExtraCalls(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        db.update("update normalized_findings set finding_category='DEPENDENCY_VULNERABILITY' where scan_run_id=?",
+                approval.get("scanId"));
+        approveEvidenceReview(false, true);
+        assertThat(grants.lock(ref).securityGuidance()).isTrue();
+        var receipt = commands.execute(ReviewTool.START,start());
+        var instance = privateWorker();
+        var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),root);
+        org.springframework.test.util.ReflectionTestUtils.setField(instance, "evidenceSession",session);
+        instance.poll();
+        commands.execute(ReviewTool.STEER,steer(receipt));
+        when(provider.parse(any(),eq(1),eq(true))).thenCallRealMethod();
+        when(provider.requestOnce(any())).thenAnswer(call -> {
+            var body = object((byte[])call.getArgument(0));
+            assertThat(body).containsEntry("model",OpenAiEvidenceClient.MODEL).containsEntry("store",false)
+                    .containsEntry("max_output_tokens",256).doesNotContainKeys("tools","previous_response_id");
+            assertThat(body.get("instructions").toString()).contains("Confidence calibration", "security-risk-review");
+            assertThat(body.get("input").toString()).contains("DEPENDENCY_VULNERABILITY","SCAN_RESULT","OPEN")
+                    .doesNotContain("description","title","source","private",ref,evidence,root.toString());
+            var advice = Map.of("focus",1,"check","CHECK_RECENCY","reason","LIMITED_CONTEXT",
+                    "limitation","Version unconfirmed.","fix","If affected, update the package.",
+                    "verification","Check the installed release.");
+            var message = Map.of("type","message","role","assistant","status","completed","content",
+                    List.of(Map.of("type","output_text","text",json(advice))));
+            return Optional.of(json(Map.of("status","completed","model",OpenAiEvidenceClient.MODEL,
+                    "usage",Map.of("input_tokens",780,"output_tokens",75),"output",List.of(message))).getBytes(UTF_8));
+        });
+        instance.poll();
+        instance.poll();
+        verify(provider,times(1)).requestOnce(any());
+        verify(provider,never()).review(anyList(),eq(true));
+        assertThat(json(commands.execute(ReviewTool.STATUS,args("status"))))
+                .contains("If affected, update the package.","Version unconfirmed.","Check the installed release.");
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidenceUpdates[1].focus").value(evidence))
+                .andExpect(jsonPath("$.evidenceUpdates[1].advice.fix").value("If affected, update the package."))
+                .andExpect(jsonPath("$.evidenceUpdates[0].advice").doesNotExist());
+        assertThat(count("review_pilot_calls")).isEqualTo(2);
+        db.update("update normalized_findings set finding_category='AUTH_ACCESS_CONTROL' where scan_run_id=?",
+                approval.get("scanId"));
+        assertThatThrownBy(() -> grants.verify(grants.lock(ref))).hasMessageContaining("403");
     }
 
     @Test

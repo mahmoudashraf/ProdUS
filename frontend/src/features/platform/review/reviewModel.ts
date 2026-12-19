@@ -94,6 +94,7 @@ export type ReviewSelection = {
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
   approveOwnerEvidence?: true;
+  approveSecurityGuidance?: true;
   approveRepositoryReview?: true;
   approvedCodexSnapshot?: string;
   approvedSourceRevision?: string;
@@ -118,7 +119,13 @@ export type ReviewReport = {
   archived?: boolean;
   prioritizedCount?: number;
   detailCount?: number;
-  evidenceUpdates?: { step: number; focus: string; reason: string; check: string }[];
+  evidenceUpdates?: {
+    step: number;
+    focus: string;
+    reason: string;
+    check: string;
+    advice?: { limitation: string; fix: string; verification: string };
+  }[];
   source?: ReviewSource;
   sourceUpdates?: SourceUpdate[];
   codexSnapshot?: string;

@@ -44,6 +44,10 @@ class ReviewGrants {
             return mode() == Mode.EVIDENCE;
         }
 
+        boolean securityGuidance() {
+            return ownerEvidence() && snapshotRef.startsWith("ai-fix-");
+        }
+
         List<String> scope() {
             return scopeRefs == null ? List.of() : refs(scopeRefs);
         }
@@ -59,7 +63,9 @@ class ReviewGrants {
                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                 NormalizedFinding.FindingStatus state,
                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                Long fileBytes) {}
+                Long fileBytes,
+                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                SecurityDetail.Category securityCategory) {}
     record Snapshot(String ref, Map<String, Fact> facts, Map<String, UUID> ids) {}
     record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
 
@@ -91,13 +97,14 @@ class ReviewGrants {
 
     @Transactional
     public Map<String, Object> issue(User user, Approval approval) {
-        return issue(user, approval, false, null, false);
+        return issue(user, approval, false, null, false, false);
     }
 
     @Transactional
     public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
-                                     boolean approveOwnerEvidence) {
+                                     boolean approveOwnerEvidence, boolean securityGuidance) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
+        if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
         requireAdmission(mode);
         List<UUID> ids = approval.evidenceIds();
@@ -108,7 +115,7 @@ class ReviewGrants {
                 && !connectedSource(user.getId(), approval.productId(), approval.scanId(), ids).revision().equals(sourceRevision))
             throw denied();
         String ref = UUID.randomUUID().toString();
-        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode);
+        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance);
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
@@ -180,7 +187,7 @@ class ReviewGrants {
         if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
         if (!config.supports(grant.mode()) || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
         Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
-                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode());
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
         return snapshot;
     }
@@ -240,7 +247,8 @@ class ReviewGrants {
         return source;
     }
 
-    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode) {
+    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
+                             boolean securityGuidance) {
         if (mode == Mode.SOURCE) {
             ReviewRepository connection = config.isConnectedRepositories() ? connectedSource(owner, product, scan, ids) : null;
             var source = connection == null ? authorizedSource(owner, product, scan) : connection.source();
@@ -260,7 +268,8 @@ class ReviewGrants {
                 || !config.getSyntheticEvidenceIds().containsAll(ids))) throw denied();
         List<Fact> rows = named.query("""
                 select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
-                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at, e.reviewed_file_bytes
+                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at, e.reviewed_file_bytes,
+                       f.finding_category
                 """ + ELIGIBLE + (config.synthetic() ? " and e.redaction_status='REDACTED' " : "") + """
                 and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
@@ -270,12 +279,13 @@ class ReviewGrants {
                         NormalizedFinding.FindingSeverity.valueOf(rs.getString(6)),
                         rs.getInt(7), rs.getString(8), rs.getString(9) + (config.isOwnerEvidenceEnabled() ? ":"+rs.getString(11) : ""),
                         config.isOwnerEvidenceEnabled() ? NormalizedFinding.FindingStatus.valueOf(rs.getString(10)) : null,
-                        config.isOwnerEvidenceEnabled() ? rs.getObject(12, Long.class) : null));
+                        config.isOwnerEvidenceEnabled() ? rs.getObject(12, Long.class) : null,
+                        securityGuidance ? SecurityDetail.category(rs.getString(13)) : null));
         if (rows.size() != ids.size()) throw denied();
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);
         String snapshot = config.pilot()
-                ? "ai-" + hash(json(List.of(ref, product, scan, rows, config.pilotScope(mode))))
+                ? (securityGuidance ? "ai-fix-" : "ai-") + hash(json(List.of(ref, product, scan, rows, config.pilotScope(mode))))
                 : "s-" + hash(json(List.of(ref, product, scan, rows)));
         Map<String,UUID> mapping = new LinkedHashMap<>();
         facts.forEach((key, fact) -> mapping.put(key, fact.id()));

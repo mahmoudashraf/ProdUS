@@ -335,6 +335,31 @@ test('owner reviews show priorities linked to real selections without source app
   expect(request).not.toHaveProperty('approveSyntheticReview');
 });
 
+test('a security detail shows the conditional fix and verification only for its own evidence', async () => {
+  get.mockResolvedValue({ ...options, ownerEvidence: true });
+  post.mockResolvedValue({
+    ...report,
+    evidenceUpdates: [{
+      focus: 'a', step: 2, reason: 'LIMITED_CONTEXT', check: 'Check release status.',
+      advice: {
+        limitation: 'The release version is unknown.',
+        fix: 'If affected, upgrade the library.',
+        verification: 'Check the installed version.',
+      },
+    }],
+  });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  expect(screen.getByText(/Codex also uses its category/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  expect(await screen.findByText('Suggested fix')).toBeInTheDocument();
+  expect(post.mock.calls[0][1]).toHaveProperty('approveSecurityGuidance', true);
+  expect(screen.getByText('If affected, upgrade the library.')).toBeInTheDocument();
+  expect(screen.getByText(/Check the installed version/)).toBeInTheDocument();
+  expect(screen.getByText(/release version is unknown/)).toHaveTextContent('No changes were made');
+});
+
 test('the synthetic pilot requires explicit consent for the additional provider', async () => {
   get.mockResolvedValue({ ...options, syntheticReview: true });
   post.mockResolvedValue(report);

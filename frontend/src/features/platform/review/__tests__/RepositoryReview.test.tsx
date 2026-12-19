@@ -239,6 +239,7 @@ test('a fresh scan updates both sets of options and opens its own saved findings
     scanId: 'fresh',
     approveReadOnlyReview: true,
     approveOwnerEvidence: true,
+    approveSecurityGuidance: true,
   });
 });
 

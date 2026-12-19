@@ -37,7 +37,12 @@ class OpenAiEvidenceClient {
         NextCheck(String description) { this.description = description; }
     }
     enum Reason { SEVERITY, CONFIDENCE, LIMITED_CONTEXT }
-    record Decision(int focus, Reason reason, NextCheck check, int inputTokens, int outputTokens) {}
+    record Decision(int focus, Reason reason, NextCheck check, int inputTokens, int outputTokens,
+                    SecurityDetail.Advice advice) {
+        Decision(int focus, Reason reason, NextCheck check, int inputTokens, int outputTokens) {
+            this(focus, reason, check, inputTokens, outputTokens, null);
+        }
+    }
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     record Signal(String type, String severity, String confidence, String state, String redaction, Long fileBytes) {
         Signal(String type, String severity, String confidence, String state, String redaction) {
@@ -121,6 +126,10 @@ class OpenAiEvidenceClient {
     }
 
     Decision parse(byte[] body, int count) {
+        return parse(body, count, false);
+    }
+
+    Decision parse(byte[] body, int count, boolean security) {
         var response = object(body);
         if (!"completed".equals(response.get("status")) || response.get("error") != null
                 || !List.of(MODEL, SNAPSHOT).contains(response.get("model"))
@@ -135,8 +144,8 @@ class OpenAiEvidenceClient {
                 || !(part.get("text") instanceof String value)) throw invalid();
         var result = object(value);
         int focus = positive(result, "focus");
-        if (focus > count || result.size() != 3) throw invalid();
+        if (focus > count || result.size() != (security ? 6 : 3)) throw invalid();
         return new Decision(focus, Reason.valueOf(id(result, "reason")),
-                NextCheck.valueOf(id(result, "check")), input, output);
+                NextCheck.valueOf(id(result, "check")), input, output, security ? SecurityDetail.advice(result) : null);
     }
 }
