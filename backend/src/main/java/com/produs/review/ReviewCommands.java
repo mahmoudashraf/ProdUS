@@ -88,11 +88,15 @@ public class ReviewCommands {
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
                 else {
-                    revision++;
-                    pendingRefs = json(requested);
-                    db.update("update review_grants set revision=?,next_step=? where grant_ref=?",
-                            revision, System.currentTimeMillis(), ref);
-                    status = "applied";
+                    var missing = missingDetails(grant, requested);
+                    if (missing.isEmpty()) status = "already_applied";
+                    else {
+                        revision++;
+                        pendingRefs = json(missing);
+                        db.update("update review_grants set revision=?,next_step=? where grant_ref=?",
+                                revision, System.currentTimeMillis(), ref);
+                        status = "applied";
+                    }
                 }
             }
             case CANCEL -> {
@@ -117,6 +121,25 @@ public class ReviewCommands {
                 values(?,?,?,?,?,?)
                 """, ref, command, digest, json(result), pendingRefs, revision);
         return result;
+    }
+
+    // The locked grant fixes the snapshot. Inventory is event 1, and every subsequent
+    // observation returns the full detail set for its refs, independent of phrasing.
+    private Set<String> missingDetails(Grant grant, List<String> requested) {
+        var missing = new LinkedHashSet<>(requested);
+        for (var queued : db.queryForList("""
+                select pending_refs from review_commands where grant_ref=? and pending_refs is not null
+                """, String.class, grant.grantRef())) {
+            missing.removeAll(refs(queued));
+        }
+        for (var payload : db.queryForList("""
+                select payload from review_events where grant_ref=? and seq>1
+                """, String.class, grant.grantRef())) {
+            var event = object(payload);
+            if ("observation".equals(event.get("type")) && event.get("data") instanceof Map<?, ?> data)
+                missing.removeAll(evidence(data.get("evidenceRefs"), grant.scope()));
+        }
+        return missing;
     }
 
     private Map<String, Object> status(Grant grant, Map<String, Object> args, Map<String, Object> result) {

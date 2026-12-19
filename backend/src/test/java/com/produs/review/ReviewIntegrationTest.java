@@ -269,7 +269,17 @@ class ReviewIntegrationTest {
         var stale = steer(receipt);
         stale.put("commandId", "stale");
         assertThat(commands.execute(ReviewTool.STEER, stale)).containsEntry("status", "stale");
+        var duplicate = steer(receipt);
+        duplicate.put("commandId", "duplicate-queued");
+        duplicate.put("expectedJobRevision", 2);
+        duplicate.put("instruction", "Please check those details again");
+        assertThat(commands.execute(ReviewTool.STEER, duplicate))
+                .containsEntry("status", "already_applied").containsEntry("jobRevision", 2);
         worker.executeNext();
+        duplicate.put("commandId", "duplicate-observed");
+        var duplicateReceipt = commands.execute(ReviewTool.STEER, duplicate);
+        assertThat(duplicateReceipt).containsEntry("status", "already_applied").containsEntry("jobRevision", 2);
+        assertThat(commands.execute(ReviewTool.STEER, duplicate)).isEqualTo(duplicateReceipt);
         var lookup = args("lookup");
         lookup.put("lookupCommandId", "steer");
         lookup.put("fromSequence", 2);
