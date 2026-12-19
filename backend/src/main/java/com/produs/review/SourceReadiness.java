@@ -123,6 +123,8 @@ final class SourceReadiness {
                 likely user impact, priority, confidence, suggested service and smallest correction. In verify,
                 give a reproducible test with an expected observable result. Use short plain language.
                 Never quote source or personal data. Do not assume behavior outside the supplied files.
+                Compare prior findings by path, line and cause, not file number. Skip repeats even if reworded.
+                Distinguish delayed work from dropped work. Do not assert loss or success without a traceable state change.
                 Return an empty findings list if unsupported.
                 """)).getBytes(UTF_8);
         if (body.length > 98304) throw invalid();

@@ -33,7 +33,7 @@ class ReviewArchiveTest {
     private final ConnectedGitHub github = mock(ConnectedGitHub.class);
     private final ConnectedRepositories connections = new ConnectedRepositories(db, tx, config, github);
     private final ReviewArchive archive = new ReviewArchive(db, named, config, grants, connections);
-    private final OwnerReviewStore store = new OwnerReviewStore(grants, new ReviewOutputs(grants, db),
+    private final OwnerReviewStore store = new OwnerReviewStore(grants, new ReviewOutputs(grants, mock(ReviewEvents.class), db),
             runtime, config, db, named, archive);
     private final OwnerReviewController controller = new OwnerReviewController(store, grants, runtime);
     private final ReviewOutbox outbox = new ReviewOutbox(db, tx, grants, config, mock(ReviewDelivery.class));

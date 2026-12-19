@@ -97,19 +97,21 @@ public class ReviewCommands {
             }
             case STEER -> {
                 id(args, "jobId");
-                text(args, "instruction", 2048);
+                String instruction = text(args, "instruction", 2048);
                 var requested = evidence(args.get("evidenceRefs"), grant.scope());
                 if (requested.isEmpty()) throw invalid();
                 int expected = positive(args, "expectedJobRevision");
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
+                else if (grant.source() && config.repositoryReview() && grant.watermark() != revision)
+                    status = "rejected";
                 else if (grant.ownerEvidence() && (revision != 1 || grant.watermark() != 1
                         || requested.size() != 1 || !grants.evidenceProgress(grant).canSteer())) status = "rejected";
                 else {
                     if (grant.source()) {
-                        phase = sourcePhase(grant, text(args, "instruction", 2048));
+                        phase = sourcePhase(grant, instruction);
                     } else if (config.synthetic() && config.getCodexSnapshot() != null) {
-                        phase = CodexReadiness.phase(text(args, "instruction", 2048));
+                        phase = CodexReadiness.phase(instruction);
                     }
                     var missing = phase == null ? missingDetails(grant, requested)
                             : db.queryForObject("select count(*) from review_commands where grant_ref=? and cli_phase=?",
@@ -150,22 +152,29 @@ public class ReviewCommands {
     }
 
     private String sourcePhase(Grant grant, String instruction) {
-        if (grant.revision() != 2 || grant.watermark() != 2) return SourceReadiness.phase(instruction);
-        // Under the grant lock, require the actual first topic's result and its decision event.
+        boolean overview = config.repositoryReview() && grant.revision() == 1;
+        if (!overview && (grant.revision() != 2 || grant.watermark() != 2)) return SourceReadiness.phase(instruction);
+        // A steer can only consume the decision belonging to the latest completed call.
         var rows = db.query("""
-                select c.cli_phase,c.command_id,e.payload from review_commands c
-                join review_pilot_calls p on p.job_id=? and p.step=c.revision and p.cli_phase=c.cli_phase
+                select p.cli_phase,c.command_id,e.payload from review_commands c
+                join review_pilot_calls p on p.job_id=? and p.step=c.revision
                 join review_events e on e.grant_ref=c.grant_ref and e.seq=p.step
-                where c.grant_ref=? and c.revision=2 and c.pending_refs is null
+                where c.grant_ref=? and c.revision=? and c.pending_refs is null
+                  and ((p.step=1 and p.cli_phase='OVERVIEW' and c.cli_phase is null)
+                       or (p.step=2 and p.cli_phase=c.cli_phase))
                   and p.state='received' and p.finding is not null
                 """, (rs,i) -> {
             var event = object(rs.getString(3));
-            if (!grant.jobId().equals(event.get("jobId")) || !"observation".equals(event.get("type"))
+            if (!grant.jobId().equals(event.get("jobId")) || !Integer.valueOf(grant.revision()).equals(event.get("sequence"))
+                    || !"observation".equals(event.get("type"))
                     || !(event.get("data") instanceof Map<?,?> data) || !Boolean.TRUE.equals(data.get("decisionRequired"))
-                    || !rs.getString(2).equals(data.get("respondingToCommandId"))) throw conflict();
+                    || !rs.getString(2).equals(data.get("respondingToCommandId"))) return null;
             return rs.getString(1);
-        }, grant.jobId(), grant.grantRef());
+        }, grant.jobId(), grant.grantRef(), grant.revision()).stream().filter(Objects::nonNull).toList();
         if (rows.size() != 1) throw conflict();
+        // Both topics are prepaid and approved. A non-enum decision advances the fixed
+        // order, never an instruction inferred from (or passed through as) prose.
+        if (overview) return "RELIABILITY".equalsIgnoreCase(instruction.strip()) ? "RELIABILITY" : "PERFORMANCE";
         return SourceReadiness.finalPhase(instruction, rows.getFirst());
     }
 

@@ -72,7 +72,11 @@ public class ReviewProperties {
     }
 
     public boolean sourceReview() {
-        return connectedRepositories || repository != null || sourceScanId != null || sourceProductId != null || sourceOwnerId != null;
+        return repositoryReview() || sourceScanId != null || sourceProductId != null || sourceOwnerId != null;
+    }
+
+    boolean repositoryReview() {
+        return connectedRepositories || repository != null;
     }
 
     enum Mode { LEGACY, EVIDENCE, SOURCE }

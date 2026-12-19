@@ -273,6 +273,10 @@ class PilotReviewWorker {
         if (!observe(grant, call, result == null ? details(call, decision) : result.finding())) return;
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
+        if (grant.source() && config.repositoryReview() && call.step() == 3) {
+            events.stop(grant.grantRef(), "completed");
+            return;
+        }
         events.scheduleNext(grant, System.currentTimeMillis());
     }
 
@@ -325,7 +329,15 @@ class PilotReviewWorker {
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
         String observation = ReviewJson.json(data);
         if (observation.length() > 4096) throw ReviewJson.conflict();
-        if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
+        // One wake for the last check: a separate terminal event could overtake
+        // the manager's final decision and leave it without reconciled coverage.
+        if (remaining.isEmpty() && config.repositoryReview()) {
+            if (!grants.sourceComplete(grant)) {
+                fail(grant, "The final check could not be confirmed.");
+                return false;
+            }
+            events.append(grant, "completed", observation, call.keys());
+        } else if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
         else events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
         return true;
     }

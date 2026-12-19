@@ -57,37 +57,37 @@ export default function SourceObservations({
           {!update.findings.length && (
             <Typography>No new issue reported for this check.</Typography>
           )}
-          {update.findings.map(finding => (
-            <Stack key={finding.path + ':' + finding.line + ':' + finding.title} spacing={0.75}>
-              <Typography variant="h5" fontSize={17} fontWeight={600}>
-                {finding.title}
-              </Typography>
-              <Typography
-                variant="body2"
-                fontWeight={600}
-                color={finding.priority === 'high' ? 'error.main' : 'text.secondary'}
-              >
-                {finding.confidence === 'low'
-                  ? 'Needs confirmation'
-                  : 'Priority: ' + finding.priority}{' '}
-                · Confidence: {finding.confidence}
-              </Typography>
-              <Typography>{finding.impact}</Typography>
-              <Typography component="code" variant="body2" color="text.secondary">
-                {finding.path}:{finding.line}
-              </Typography>
-              <Typography>{finding.reason}</Typography>
-              <Typography>
-                <strong>Next step:</strong> {finding.recommendation}
-              </Typography>
-              <Typography>
-                <strong>Check the fix:</strong> {finding.verify}
-              </Typography>
-              <Typography variant="body2" color="text.secondary">
-                Suggested service: {finding.service}
-              </Typography>
-            </Stack>
-          ))}
+          {update.findings.map((finding, index) => {
+            const earlier = updates
+              .slice(0, i)
+              .findIndex(check =>
+                check.findings.some(
+                  previous =>
+                    previous.path === finding.path &&
+                    previous.line === finding.line &&
+                    previous.title.trim().toLowerCase() === finding.title.trim().toLowerCase()
+                )
+              );
+            return (
+              <Box key={index} sx={{ overflowWrap: 'anywhere' }}>
+                {earlier >= 0 ? (
+                  <Box component="details">
+                    <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
+                      Also reported in check {earlier + 1}: {finding.title}
+                    </Typography>
+                    <FindingDetails finding={finding} />
+                  </Box>
+                ) : (
+                  <>
+                    <Typography variant="h5" fontSize={17} fontWeight={600}>
+                      {finding.title}
+                    </Typography>
+                    <FindingDetails finding={finding} />
+                  </>
+                )}
+              </Box>
+            );
+          })}
         </Stack>
       ))}
       <Typography color="text.secondary" variant="body2">
@@ -95,6 +95,35 @@ export default function SourceObservations({
           ? 'These checks cover the excerpts read, not the entire repository.'
           : 'These checks cover selected files only.'}{' '}
         They don&apos;t establish launch readiness.
+      </Typography>
+    </Stack>
+  );
+}
+
+function FindingDetails({ finding }: { finding: SourceUpdate['findings'][number] }) {
+  return (
+    <Stack spacing={0.75} mt={0.75}>
+      <Typography
+        variant="body2"
+        fontWeight={600}
+        color={finding.priority === 'high' ? 'error.main' : 'text.secondary'}
+      >
+        {finding.confidence === 'low' ? 'Needs confirmation' : 'Priority: ' + finding.priority} ·
+        Confidence: {finding.confidence}
+      </Typography>
+      <Typography>{finding.impact}</Typography>
+      <Typography component="code" variant="body2" color="text.secondary">
+        {finding.path}:{finding.line}
+      </Typography>
+      <Typography>{finding.reason}</Typography>
+      <Typography>
+        <strong>Next step:</strong> {finding.recommendation}
+      </Typography>
+      <Typography>
+        <strong>Check the fix:</strong> {finding.verify}
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        Suggested service: {finding.service}
       </Typography>
     </Stack>
   );

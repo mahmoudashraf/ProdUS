@@ -169,7 +169,7 @@ class ReviewSourceTest {
         Map<String,Object> next(int step, List<Map<String,Object>> events) throws IOException {
             if (runtime != null) {
                 if (step>0) send(events.get(step-1));
-                if (step==3) send(events.getLast());
+                if (step==3 && events.size()>step) send(events.getLast());
                 for (String line; (line = runtime.inputReader(UTF_8).readLine()) != null;)
                     if (line.startsWith("COMMAND ")) return object(line.substring(8));
                 throw new IOException("Framework did not issue a command");

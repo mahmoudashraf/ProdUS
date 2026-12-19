@@ -106,7 +106,7 @@ class OwnerReviewStore {
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;
-        if (selection.approveRepositoryReview() != (connected || mode == Mode.SOURCE && config.getRepository() != null)
+        if (selection.approveRepositoryReview() != (mode == Mode.SOURCE && config.repositoryReview())
                 || !selection.approveReadOnlyReview()) throw denied();
         if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null
                 || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS
