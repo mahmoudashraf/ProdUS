@@ -63,12 +63,14 @@ public class ReviewCommands {
         String jobId = grant.jobId();
         String pendingRefs = null;
         String phase = null;
+        String brief = null;
         String status;
         switch (tool) {
             case START -> {
                 grants.requireAdmission(grant.mode());
                 if (jobId != null || grant.outcome() != null) throw conflict();
-                text(args, "instruction", 2048);
+                String instruction = instruction(args);
+                if (grant.source() || grant.ownerEvidence()) brief = instruction;
                 var approved = checked.scope();
                 Object scope = args.get("evidenceScope");
                 var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
@@ -97,7 +99,7 @@ public class ReviewCommands {
             }
             case STEER -> {
                 id(args, "jobId");
-                String instruction = text(args, "instruction", 2048);
+                String instruction = instruction(args);
                 var requested = evidence(args.get("evidenceRefs"), grant.scope());
                 if (requested.isEmpty()) throw invalid();
                 int expected = positive(args, "expectedJobRevision");
@@ -121,6 +123,7 @@ public class ReviewCommands {
                     else {
                         revision++;
                         pendingRefs = json(missing);
+                        if (grant.source() || grant.ownerEvidence()) brief = instruction;
                         db.update("update review_grants set revision=?,next_step=? where grant_ref=?",
                                 revision, System.currentTimeMillis(), ref);
                         status = "applied";
@@ -145,10 +148,17 @@ public class ReviewCommands {
         if (!"cancelled".equals(status) && db.queryForObject(
                 "select count(*) from review_commands where grant_ref=?", Integer.class, ref) >= 32) throw conflict();
         db.update("""
-                insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision,cli_phase)
-                values(?,?,?,?,?,?,?)
-                """, ref, command, digest, json(result), pendingRefs, revision, pendingRefs == null ? null : phase);
+                insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision,cli_phase,manager_instruction)
+                values(?,?,?,?,?,?,?,?)
+                """, ref, command, digest, json(result), pendingRefs, revision, pendingRefs == null ? null : phase, brief);
         return result;
+    }
+
+    private static String instruction(Map<String,Object> args) {
+        String value = text(args, "instruction", 2048);
+        if (value.indexOf(0) >= 0 || !java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(value))
+            throw invalid();
+        return value;
     }
 
     private String sourcePhase(Grant grant, String instruction) {
@@ -172,8 +182,7 @@ public class ReviewCommands {
             return rs.getString(1);
         }, grant.jobId(), grant.grantRef(), grant.revision()).stream().filter(Objects::nonNull).toList();
         if (rows.size() != 1) throw conflict();
-        // Both topics are prepaid and approved. A non-enum decision advances the fixed
-        // order, never an instruction inferred from (or passed through as) prose.
+        // Only an exact legacy topic can change the order. Prose guides the turn, not its permissions.
         if (overview) return "RELIABILITY".equalsIgnoreCase(instruction.strip()) ? "RELIABILITY" : "PERFORMANCE";
         return SourceReadiness.finalPhase(instruction, rows.getFirst());
     }

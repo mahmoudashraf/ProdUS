@@ -85,3 +85,5 @@ databaseChangeLog:
       file: db/changelog/V042__review_file_measurement.sql
   - include:
       file: db/changelog/V043__review_allowance.sql
+  - include:
+      file: db/changelog/V044__review_manager_instruction.sql

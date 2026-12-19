@@ -59,7 +59,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
         "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
-        "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql"},
+        "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
+        "/db/changelog/V044__review_manager_instruction.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -609,9 +610,9 @@ class ReviewIntegrationTest {
             return Map.of("runId","run","status","RUNNING","revision",1);
         });
         when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
-        when(provider.review(anyList(),anyBoolean())).thenAnswer(call -> {
+        when(provider.review(anyList(),anyBoolean(),anyString())).thenAnswer(call -> {
             List<OpenAiEvidenceClient.Signal> signals = call.getArgument(0);
-            String body = new String(new OpenAiEvidenceClient().request(signals,call.getArgument(1)),UTF_8);
+            String body = new String(new OpenAiEvidenceClient().request(signals,call.getArgument(1),call.getArgument(2)),UTF_8);
             assertThat(body).contains("OPEN","NONE","SCAN_RESULT").doesNotContain("private","synthetic",ref,evidence);
             return Optional.of(decision);
         });
@@ -631,13 +632,16 @@ class ReviewIntegrationTest {
         var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),root);
         org.springframework.test.util.ReflectionTestUtils.setField(instance, "evidenceSession",session);
         instance.poll();
-        commands.execute(ReviewTool.STEER,steer(receipt));
+        var guidance = steer(receipt);
+        guidance.put("instruction","Explain what is unknown about this version.");
+        commands.execute(ReviewTool.STEER,guidance);
         when(provider.parse(any(),eq(1),eq(true))).thenCallRealMethod();
         when(provider.requestOnce(any())).thenAnswer(call -> {
             var body = object((byte[])call.getArgument(0));
             assertThat(body).containsEntry("model",OpenAiEvidenceClient.MODEL).containsEntry("store",false)
                     .containsEntry("max_output_tokens",256).doesNotContainKeys("tools","previous_response_id");
             assertThat(body.get("instructions").toString()).contains("Confidence calibration", "security-risk-review");
+            assertThat(object(body.get("input").toString())).containsEntry("instruction",guidance.get("instruction"));
             assertThat(body.get("input").toString()).contains("DEPENDENCY_VULNERABILITY","SCAN_RESULT","OPEN")
                     .doesNotContain("description","title","source","private",ref,evidence,root.toString());
             var advice = Map.of("focus",1,"check","CHECK_RECENCY","reason","LIMITED_CONTEXT",
@@ -651,7 +655,7 @@ class ReviewIntegrationTest {
         instance.poll();
         instance.poll();
         verify(provider,times(1)).requestOnce(any());
-        verify(provider,never()).review(anyList(),eq(true));
+        verify(provider,never()).review(anyList(),eq(true),anyString());
         assertThat(json(commands.execute(ReviewTool.STATUS,args("status"))))
                 .contains("If affected, update the package.","Version unconfirmed.","Check the installed release.");
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
@@ -672,7 +676,7 @@ class ReviewIntegrationTest {
         assertThatThrownBy(() -> commands.execute(ReviewTool.START,start())).hasMessageContaining("503");
         assertThat(grants.lock(ref).jobId()).isNull();
         privateWorker().poll();
-        verify(provider,never()).review(anyList(),anyBoolean());
+        verify(provider,never()).review(anyList(),anyBoolean(),anyString());
         assertThat(count("review_pilot_calls")).isZero();
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(25000);
     }
@@ -703,8 +707,8 @@ class ReviewIntegrationTest {
         privateWorker().poll();
         assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).isEqualTo(applied);
         privateWorker().poll();
-        verify(provider).review(argThat(list -> list.size()==2),eq(false));
-        verify(provider).review(argThat(list -> list.size()==1),eq(true));
+        verify(provider).review(argThat(list -> list.size()==2),eq(false),eq("opaque"));
+        verify(provider).review(argThat(list -> list.size()==1),eq(true),eq("opaque"));
         assertThat(count("review_pilot_calls")).isEqualTo(2);
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(50000);
         assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls",Integer.class)).isEqualTo(50000);
@@ -738,7 +742,7 @@ class ReviewIntegrationTest {
         privateWorker().poll();
         assertThat(grants.lock(ref).watermark()).isEqualTo(3);
         assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
-        verify(provider,times(2)).review(anyList(),anyBoolean());
+        verify(provider,times(2)).review(anyList(),anyBoolean(),anyString());
     }
 
     @Test
@@ -751,7 +755,7 @@ class ReviewIntegrationTest {
         privateWorker().poll();
         var status = commands.execute(ReviewTool.STATUS,args("read"));
         assertThat(status).containsEntry("jobState","failed").containsEntry("coverage",List.of());
-        verify(provider,never()).review(anyList(),eq(true));
+        verify(provider,never()).review(anyList(),eq(true),anyString());
         var outcome = output("final","done");
         outcome.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
         mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isConflict());
@@ -775,8 +779,55 @@ class ReviewIntegrationTest {
         commands.execute(ReviewTool.CANCEL,cancel);
         privateWorker().poll();
         assertThat(grants.lock(ref).jobState()).isEqualTo("cancelled");
-        verify(provider,never()).review(anyList(),eq(true));
+        verify(provider,never()).review(anyList(),eq(true),anyString());
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(50000);
+    }
+
+    @Test
+    void acceptedBriefAndSteerSurviveReplayWithoutLeakingIntoReceiptsOrRetainedHistory() throws Exception {
+        approveEvidenceReview(false);
+        var opening = start();
+        String brief = "  Compare the supplied signals.\nExplain priority.  ";
+        opening.put("instruction",brief);
+        var receipt = commands.execute(ReviewTool.START,opening);
+        assertThat(commands.execute(ReviewTool.START,opening)).isEqualTo(receipt);
+        assertThat(json(receipt)).doesNotContain(brief.strip().split("\n")[0]);
+        var early = steer(receipt);
+        early.put("commandId","early");
+        early.put("instruction","Wrong turn");
+        assertThat(commands.execute(ReviewTool.STEER,early)).containsEntry("status","rejected");
+        assertThat(grants.managerTurn(grants.lock(ref),1).orElseThrow().instruction()).isEqualTo(brief);
+        privateWorker().poll();
+        var follow = steer(receipt);
+        follow.put("instruction","Identify missing details.");
+        var applied = commands.execute(ReviewTool.STEER,follow);
+        assertThat(commands.execute(ReviewTool.STEER,follow)).isEqualTo(applied);
+        early.put("commandId","stale");
+        assertThat(commands.execute(ReviewTool.STEER,early)).containsEntry("status","stale");
+        outbox.purge();
+        privateWorker().poll();
+        verify(provider).review(anyList(),eq(false),eq(brief));
+        verify(provider).review(anyList(),eq(true),eq("Identify missing details."));
+        assertThat(json(commands.execute(ReviewTool.STATUS,args("read"))))
+                .doesNotContain("Compare the supplied", "Wrong turn", "Identify missing details");
+        String stored = "select count(*) from review_commands where manager_instruction is not null";
+        assertThat(db.queryForObject(stored,Integer.class)).isEqualTo(2);
+        db.update("update review_grants set expires_at=? where grant_ref=?",System.currentTimeMillis()-1,ref);
+        outbox.purge();
+        assertThat(db.queryForObject(stored,Integer.class)).isZero();
+        assertThat(count("review_commands")).isEqualTo(4);
+    }
+
+    @Test
+    void invalidManagerBriefCannotStartOrSpendWorkerBudget() throws Exception {
+        approveEvidenceReview(false);
+        for (String bad : List.of("  ", "x".repeat(2049), "a\0b")) {
+            var opening = start();
+            opening.put("instruction",bad);
+            assertThatThrownBy(() -> commands.execute(ReviewTool.START,opening)).hasMessageContaining("400");
+        }
+        assertThat(count("review_commands")).isZero();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isZero();
     }
 
     @Test
@@ -788,7 +839,8 @@ class ReviewIntegrationTest {
         assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
         assertThat(db.queryForObject("select next_step from review_grants where grant_ref=?",Long.class,ref)).isNull();
         assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),null);
-        assertThat(db.queryForObject("select state from review_pilot_calls", String.class)).isEqualTo("discarded");
+        assertThat(count("review_pilot_calls")).isZero();
+        verify(provider,never()).review(anyList(),anyBoolean(),anyString());
     }
 
     @Test
@@ -913,7 +965,7 @@ class ReviewIntegrationTest {
         config.setCodexSnapshot(null);
         config.setOwnerEvidenceEnabled(true);
         assertThatThrownBy(() -> grants.verify(grants.lock(codeRef))).hasMessageContaining("403");
-        when(provider.review(anyList(),anyBoolean())).thenReturn(Optional.of(decision));
+        when(provider.review(anyList(),anyBoolean(),eq("PERFORMANCE"))).thenReturn(Optional.of(decision));
         privateWorker().poll();
         assertThat(grants.lock(ref).watermark()).isOne();
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(375000);
@@ -1346,6 +1398,8 @@ class ReviewIntegrationTest {
                 var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
                 assertThat(receipt).containsEntry("status",i == 0 ? "accepted" : "applied").containsEntry("jobRevision",i+1);
                 assertThat(sourceTool(i == 0 ? "start" : "steer",cmd)).isEqualTo(receipt);
+                assertThat(grants.managerTurn(grants.lock(ref),i+1).orElseThrow().instruction())
+                        .isEqualTo(cmd.get("instruction"));
                 manager.receipt(receipt);
                 if (i == 0 && !manager.connected()) {
                     var early = manager.next(1,events);

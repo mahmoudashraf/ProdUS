@@ -75,7 +75,7 @@ class ReviewArchiveTest {
         var scripts = new ResourceDatabasePopulator();
         for (String name : List.of("V035__loomai_review", "V036__owner_review_requests", "V037__review_pilot_budget",
                 "V038__review_cli_turns", "V039__review_modes", "V040__review_evidence_reservation",
-                "V041__connected_review_repositories", "V043__review_allowance")) {
+                "V041__connected_review_repositories", "V043__review_allowance", "V044__review_manager_instruction")) {
             scripts.addScript(new ClassPathResource("db/changelog/" + name + ".sql"));
         }
         scripts.execute(dataSource);
@@ -138,7 +138,7 @@ class ReviewArchiveTest {
                 values('job',1,0,25000,'received','private-finding')
                 """);
         db.update("insert into review_events(grant_ref,event_id,seq,payload) values('ref','event',1,'private')");
-        db.update("insert into review_commands values('ref','command','hash','private',null,1,null)");
+        db.update("insert into review_commands values('ref','command','hash','private',null,1,null,'private instruction')");
         var report = controller.read(owner, "ref");
         assertThat(report).containsEntry("archived", true).containsEntry("outcome", "completed")
                 .containsEntry("evidence", Map.of(evidence, item));

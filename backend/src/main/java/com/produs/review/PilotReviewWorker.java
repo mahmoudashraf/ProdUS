@@ -45,7 +45,7 @@ class PilotReviewWorker {
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
                         List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository,
-                        SecurityDetail.Category securityCategory) {}
+                        SecurityDetail.Category securityCategory, String instruction) {}
 
     @PostConstruct
     void validateRole() {
@@ -101,10 +101,7 @@ class PilotReviewWorker {
                     () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null))) : Optional.<CodexReadiness.Result>empty();
             tx.executeWithoutResult(status -> finish(call, null, result.orElse(null)));
         } else {
-            var response = call.securityCategory() == null ? provider.review(call.signals(), call.command() != null)
-                    : new SecurityDetail(evidenceSession, provider).review(UUID.fromString(call.job()),
-                            call.signals().getFirst(), call.securityCategory(),
-                            () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
+            var response = reviewEvidence(call);
             tx.executeWithoutResult(status -> finish(call, response.orElse(null), null));
             if (call.step() == 2 && config.isOwnerEvidenceEnabled()) {
                 // Publish the terminal event only after the detail transaction has committed.
@@ -115,6 +112,16 @@ class PilotReviewWorker {
                 });
             }
         }
+    }
+
+    private Optional<Decision> reviewEvidence(Call call) {
+        if (call.securityCategory() != null)
+            return new SecurityDetail(evidenceSession, provider).review(UUID.fromString(call.job()),
+                    call.signals().getFirst(), call.securityCategory(), call.instruction(),
+                    () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
+        if (call.instruction() != null)
+            return provider.review(call.signals(), call.command() != null, call.instruction());
+        return provider.review(call.signals(), call.command() != null);
     }
 
     private void closeEvidence(Grant grant) {
@@ -198,21 +205,48 @@ class PilotReviewWorker {
             return new Signal(f.type().name(), f.severity().name(), f.confidence().name());
         }).toList();
         CodexReadiness.Task task = null;
+        ReviewGrants.ManagerTurn turn = null;
+        if (grant.source() || grant.ownerEvidence()) {
+            turn = grants.managerTurn(grant, step).orElse(null);
+            if (turn == null || step > 1 && !turn.commandId().equals(command)
+                    || (step == 1 || grant.ownerEvidence()) && turn.phase() != null) {
+                fail(grant, "Review command receipt or instruction could not be confirmed.");
+                return null;
+            }
+        }
+        String instruction = turn == null ? null : turn.instruction();
         if (useCodex) {
             var previous = db.query("""
-                    select cli_phase,finding from review_pilot_calls where job_id=? and state='received' order by step
-                    """, (rs,i) -> new CodexReadiness.Turn(rs.getString(1),rs.getString(2)),grant.jobId());
-            String phase = command == null ? (config.sourceReview() ? "OVERVIEW" : "README") : db.queryForObject("""
-                    select cli_phase from review_commands where grant_ref=? and command_id=?
-                    """, String.class, grant.grantRef(), command);
+                    select cli_phase,finding,step from review_pilot_calls where job_id=? and state='received' order by step
+                    """, (rs,i) -> {
+                if (rs.getInt(3) != i + 1) return null;
+                return new CodexReadiness.Turn(rs.getString(1), rs.getString(2));
+            },grant.jobId());
+            String phase;
+            if (command == null) phase = config.sourceReview() ? "OVERVIEW" : "README";
+            else if (turn != null) phase = turn.phase();
+            else phase = db.queryForObject("select cli_phase from review_commands where grant_ref=? and command_id=?",
+                    String.class, grant.grantRef(), command);
             var thread = db.queryForObject("select cli_thread from review_grants where grant_ref=?", UUID.class, grant.grantRef());
             if (previous.size()!=step-1 || (step==1)!=(thread==null) || phase == null
-                    || previous.stream().anyMatch(turn -> phase.equals(turn.phase()))) {
+                    || previous.stream().anyMatch(item -> item == null || phase.equals(item.phase()))) {
                 fail(grant, "Review thread or phase could not be confirmed.");
                 return null;
             }
+            if (grant.source()) {
+                for (int i = 0; i < previous.size(); i++) {
+                    var priorTurn = grants.managerTurn(grant, i + 1).orElse(null);
+                    var item = previous.get(i);
+                    if (priorTurn == null || !item.phase().equals(i == 0 ? "OVERVIEW" : priorTurn.phase())) {
+                        fail(grant, "Prior review instruction could not be confirmed.");
+                        return null;
+                    }
+                    previous.set(i, new CodexReadiness.Turn(item.phase(), item.finding(), priorTurn.instruction()));
+                }
+            }
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
-                    grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList());
+                    grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
+                    instruction);
         }
         int reserve = config.reservation(grant.mode());
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
@@ -228,7 +262,7 @@ class PilotReviewWorker {
                 """, grant.jobId(), step, now, reserve, task == null ? null : task.phase());
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
         return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
-                connectedSession == null ? null : grants.connectedSource(grant), category);
+                connectedSession == null ? null : grants.connectedSource(grant), category, instruction);
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {

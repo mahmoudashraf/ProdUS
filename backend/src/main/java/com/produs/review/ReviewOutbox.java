@@ -80,7 +80,13 @@ class ReviewOutbox {
     public void purge() {
         if (!config.ready()) return;
         db.update("delete from review_nonces where expires_at<?", Instant.now().getEpochSecond());
-        long cutoff = System.currentTimeMillis() - 86_400_000;
+        long now = System.currentTimeMillis();
+        db.update("""
+                update review_commands set manager_instruction=null where manager_instruction is not null
+                and grant_ref in (select grant_ref from review_grants where binding_id=? and application_subject=?
+                and (revoked or expires_at<=? or deadline<=?))
+                """, config.getBindingId(), config.getApplicationSubject(), now, now);
+        long cutoff = now - 86_400_000;
         db.update("""
                 update review_pilot_calls set finding=null where finding is not null and job_id in
                 (select job_id from review_grants where binding_id=? and expires_at<?)

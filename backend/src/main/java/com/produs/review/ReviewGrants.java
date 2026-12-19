@@ -16,6 +16,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 import static com.produs.review.ReviewJson.*;
@@ -135,6 +136,29 @@ class ReviewGrants {
     }
 
     record Authorized(Grant grant, List<String> scope) {}
+
+    record ManagerTurn(String commandId, String phase, String instruction) {}
+
+    // A stale/rejected command can share the revision. Only a unique accepted receipt
+    // for this exact job may supply input to the worker, including on a resumed turn.
+    Optional<ManagerTurn> managerTurn(Grant grant, int step) {
+        if (!grant.source() && !grant.ownerEvidence() || step < 1 || step > grant.revision()) return Optional.empty();
+        var rows = db.query("""
+                select command_id,receipt,cli_phase,manager_instruction from review_commands
+                where grant_ref=? and revision=? and manager_instruction is not null
+                """, (rs, i) -> {
+            var receipt = object(rs.getString(2));
+            String command = rs.getString(1);
+            String instruction = rs.getString(4);
+            if (!(step == 1 ? "accepted" : "applied").equals(receipt.get("status"))
+                    || !command.equals(receipt.get("commandId")) || !grant.runId().equals(receipt.get("runId"))
+                    || !grant.delegationId().equals(receipt.get("delegationId"))
+                    || !grant.jobId().equals(receipt.get("jobId")) || !Integer.valueOf(step).equals(receipt.get("jobRevision"))
+                    || instruction.isBlank() || instruction.length() > 2048) return null;
+            return new ManagerTurn(command, rs.getString(3), instruction);
+        }, grant.grantRef(), step);
+        return rows.size() == 1 ? Optional.ofNullable(rows.getFirst()) : Optional.empty();
+    }
 
     record EvidenceProgress(int prioritized, int detailed, boolean idle, boolean fullInventory) {
         boolean canSteer() { return fullInventory && detailed == 0 && idle; }
