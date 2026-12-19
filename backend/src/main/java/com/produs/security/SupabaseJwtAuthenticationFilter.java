@@ -7,6 +7,7 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,8 +19,17 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.Optional;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Component
@@ -29,6 +39,22 @@ public class SupabaseJwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String LOOMAI_KNOWLEDGE_EXPORT_PATH = "/api/ai/loomai/knowledge-export";
 
     private final UserRepository userRepository;
+    private static final Duration TIMEOUT = Duration.ofSeconds(10);
+    // Reuse the transport only. Credentials, responses and identities stay request-local.
+    private final Semaphore validationSlots = new Semaphore(12);
+    private final ExecutorService authPool = Executors.newFixedThreadPool(4,
+            Thread.ofPlatform().daemon().name("produs-auth-", 0).factory());
+    private final HttpClient authClient = HttpClient.newBuilder()
+            .executor(authPool)
+            .connectTimeout(TIMEOUT)
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .build();
+
+    @PreDestroy
+    void closeClient() {
+        authClient.shutdownNow();
+        authPool.shutdownNow();
+    }
     
     @Value("${supabase.url}")
     private String supabaseUrl;
@@ -152,34 +178,35 @@ public class SupabaseJwtAuthenticationFilter extends OncePerRequestFilter {
     }
 
     private boolean verifyTokenWithSupabase(String token) {
+        boolean acquired = false;
         try {
-            String verifyUrl = supabaseUrl + "/auth/v1/user";
-            log.debug("Verifying token with Supabase: {}", verifyUrl);
-            
-            java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
-                .connectTimeout(java.time.Duration.ofSeconds(10))
-                .build();
-                
-            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                .uri(java.net.URI.create(verifyUrl))
+            acquired = validationSlots.tryAcquire(2, TimeUnit.SECONDS);
+            if (!acquired) return false;
+            HttpRequest request = HttpRequest.newBuilder()
+                .uri(URI.create(supabaseUrl + "/auth/v1/user"))
+                .timeout(TIMEOUT)
                 .header("apikey", supabaseApiKey)
                 .header("Authorization", "Bearer " + token)
                 .GET()
                 .build();
             
-            java.net.http.HttpResponse<String> response = client.send(request, 
-                java.net.http.HttpResponse.BodyHandlers.ofString());
+            var response = authClient.send(request, HttpResponse.BodyHandlers.discarding());
             
             if (response.statusCode() == 200) {
                 log.debug("Token verified successfully with Supabase");
                 return true;
             } else {
-                log.warn("Token verification failed with Supabase: HTTP {} - {}", response.statusCode(), response.body());
+                log.warn("Token verification failed with Supabase: HTTP {}", response.statusCode());
                 return false;
             }
-        } catch (Exception e) {
-            log.error("Error verifying token with Supabase", e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return false;
+        } catch (Exception e) {
+            log.warn("Supabase verification unavailable");
+            return false;
+        } finally {
+            if (acquired) validationSlots.release();
         }
     }
 }

@@ -22,7 +22,7 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - name: Verify scanner review, signed callbacks and the owner client
         working-directory: backend
-        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest -DfailIfNoTests=true test
+        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest,SupabaseJwtAuthenticationFilterTest -DfailIfNoTests=true test
   studio:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
