@@ -16,8 +16,9 @@ review types use the same LoomAI manager and separate, read-only worker roles.
    items to prioritize. Only approved metadata, including measured bytes
    when available, is sent for that review. No code is required.
 3. Independently, approve Review repository for a read-only performance and
-   reliability assessment. A new scan is not required. A filtered path index
-   and selected excerpts go to OpenAI. The reviewer uses a shallow bare Git
+   reliability assessment. A new scan is not required. Codex searches approved
+   paths and reads bounded excerpts through tools. Filtered search results
+   and those excerpts go to OpenAI. The reviewer uses a shallow bare Git
    clone, not a working tree. It cannot build, execute or push repository code.
    If HEAD changes before cloning, refresh and approve the new commit.
 4. Leave the review running, or return via All reviews. No follow-up click is
@@ -31,7 +32,7 @@ review types use the same LoomAI manager and separate, read-only worker roles.
 
 - Use the reviewed API, Studio, evidence worker and Git-enabled repository
   worker images from one release. Keep new starts disabled until all checks
-  pass. Use database migrations V041 through V043 with an independent owner
+  pass. Use database migrations V041 through V044 with an independent owner
   for allowance tables. See REVIEW_ALLOWANCE.md. Preserve all existing
   reservations and manager receipts. No automatic spending renewals.
 - Set produs.review.connected-repositories on the owner API and repository
@@ -61,10 +62,20 @@ review types use the same LoomAI manager and separate, read-only worker roles.
 
 ## Prompt ownership
 
-The published Brain manager instructions govern the orchestration policy.
-ProdUS supplies the per-run objective in ReviewRuntimeClient. Worker prompts
-are in RepositoryReadiness (connected repository), SourceReadiness (legacy
-file selection) and OpenAiEvidenceClient (findings). ReviewCommands verifies
-received steps before steering; it never translates model prose into a new
-permission. A repository review concludes with the third check on the
-completed event. Validate coverage and the manager proposal separately.
+The published LoomAI Brain manager profile owns the review criteria, goals,
+follow-up briefs and final assessment. ReviewRuntimeClient supplies the task
+type and approved context. ReviewCommands binds each accepted brief to a
+command, job and revision. A brief cannot change permissions. Workers keep
+the read-only rules, input and citation validation, budgets and wire format.
+Saved findings use metadata only; they never open a repository session.
+
+For connected sources, RepositorySession starts one Codex app-server thread
+per job and resumes that same thread for performance and reliability. Codex
+chooses its own searches and reads via repo_find and repo_read. RepositoryTurn
+sends only approved briefs, observations and current tool results to the model;
+resuming does not re-send prior source excerpts. The tools expose no shell,
+checkout or independent network access. Check the three step receipts against
+one thread, then confirm final coverage and the manager assessment separately.
+For a failed turn, report the gap; do not silently substitute a different thread.
+For a rollout, drain older jobs before activating the new profile and workers:
+commands created before V044 have no manager brief.
