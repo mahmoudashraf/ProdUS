@@ -150,6 +150,10 @@ function Assessment({
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const canControl =
     !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
+  const missingAssessment =
+    review.jobState === 'completed' &&
+    review.sourceUpdates?.length === 3 &&
+    (review.outcome === 'partial' || review.outcome === 'failed');
   return (
     <>
       <Box role="status">
@@ -183,18 +187,27 @@ function Assessment({
           </Typography>
         )}
       </Box>
+      {missingAssessment && (
+        <Alert severity="warning">
+          Codex finished all three checks. LoomAI did not finish its assessment. The observations
+          below are saved, but any recommendations are provisional.
+        </Alert>
+      )}
       {final && (
         <Stack spacing={1}>
-          <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+          {(final.summary || !missingAssessment) && (
+            <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+          )}
           {final.coverage && review.prioritizedCount == null && !review.source?.repositoryId && (
             <Typography color="text.secondary">
               Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
               {review.source ? 'files' : 'findings'}
             </Typography>
           )}
-          {!!final.gaps?.length && (
-            <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
-          )}
+          {!!final.gaps?.length &&
+            !(missingAssessment && final.gaps.join('; ') === 'Review incomplete') && (
+              <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
+            )}
         </Stack>
       )}
       {review.stopUnconfirmed ? (

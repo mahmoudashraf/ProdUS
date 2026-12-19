@@ -440,6 +440,22 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void earlyManagerFinalReportsTheLocalStopOnceEvenIfReplayed() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        var partial = output("final","finish-early");
+        partial.put("status","partial");
+        mvc.perform(signed(OUTPUT,partial)).andExpect(status().isAccepted());
+        mvc.perform(signed(OUTPUT,partial)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.disposition").value("duplicate"));
+        worker.executeNext();
+        var status = commands.execute(ReviewTool.STATUS, args("confirm"));
+        assertThat(status).containsEntry("jobState","cancelled").containsEntry("eventWatermark",2);
+        assertThat(json(status.get("events"))).contains("\"type\":\"cancelled\"");
+        assertThat(count("review_events")).isEqualTo(2);
+    }
+
+    @Test
     void cancellationFencesWorkAndReplaysDuringDrain() {
         var start = commands.execute(ReviewTool.START, start());
         config.setStartsEnabled(false);
@@ -1247,12 +1263,35 @@ class ReviewIntegrationTest {
         try (var manager = new ReviewSourceTest.Manager(ref, grant.get("snapshotRef").toString(), scope)) {
             for (int i=0; i<3; i++) {
                 var cmd = manager.next(i,events);
+                if (i > 0 && !manager.connected()) cmd.put("instruction", repo.name().equals("orders")
+                        ? "Continue with the next check. never-send-this-instruction" : i == 1 ? "RELIABILITY" : "PERFORMANCE");
                 var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
+                assertThat(receipt).containsEntry("status",i == 0 ? "accepted" : "applied").containsEntry("jobRevision",i+1);
+                assertThat(sourceTool(i == 0 ? "start" : "steer",cmd)).isEqualTo(receipt);
                 manager.receipt(receipt);
+                if (i == 0 && !manager.connected()) {
+                    var early = manager.next(1,events);
+                    early.put("commandId","early");
+                    assertThat(sourceTool("steer",early)).containsEntry("status","rejected").containsEntry("jobRevision",1);
+                }
                 poll.run();
                 outbox.deliverNext();
                 assertThat(events).hasSize(i+1);
-                assertThat(events.getLast()).containsEntry("type","observation").containsEntry("sequence",i+1);
+                assertThat(events.getLast()).containsEntry("type",i == 2 ? "completed" : "observation").containsEntry("sequence",i+1);
+                var data = object(json(events.getLast().get("data")));
+                assertThat(data).containsEntry("evidenceRefs", scope);
+                var update = object((String)data.get("text"));
+                assertThat(update).containsEntry("lastReceipt",Map.of("jobRevision",i+1,"status",receipt.get("status")));
+                if (i > 0 && !manager.connected()) assertThat(update).containsEntry("topic",
+                        (i == 1) == repo.name().equals("orders") ? "PERFORMANCE" : "RELIABILITY");
+                if (i == 1 && !manager.connected()) {
+                    var duplicate = manager.next(2,events);
+                    duplicate.put("commandId","repeat");
+                    duplicate.put("instruction",update.get("topic"));
+                    assertThat(sourceTool("steer",duplicate)).containsEntry("status","already_applied")
+                            .containsEntry("jobRevision",2);
+                }
+                if (i == 2) assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
                 assertDecision(events.getLast(), i < 2 ? (String)cmd.get("commandId") : null);
                 assertThat(json(events)).doesNotContain("export const","data.readAll","never-send");
                 var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
@@ -1269,10 +1308,25 @@ class ReviewIntegrationTest {
             }
             poll.run();
             outbox.deliverNext();
-            assertThat(events.getLast()).containsEntry("type","completed");
-            var status = sourceTool("status",manager.next(3,events));
-            assertThat(status).containsEntry("eventWatermark",4).containsEntry("coverage",scope);
+            assertThat(events).hasSize(3);
+            var args = manager.next(3,events);
+            if (!manager.connected()) args.put("fromSequence",4);
+            var status = sourceTool("status",args);
+            assertThat(status).containsEntry("eventWatermark",3).containsEntry("coverage",scope)
+                    .containsEntry("jobState","completed").containsEntry("jobRevision",3);
+            if (!manager.connected()) assertThat(status).containsEntry("events",List.of());
             manager.receipt(status);
+            if (manager.connected()) {
+                for (var item : manager.timeline())
+                    mvc.perform(signed(OUTPUT,object(json(item)))).andExpect(status().isAccepted());
+            } else {
+                var result = output("final","done");
+                result.putAll(Map.of("status","completed","coverage",scope,"gaps",List.of()));
+                mvc.perform(signed(OUTPUT,result)).andExpect(status().isAccepted());
+            }
+            mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("completed"))
+                    .andExpect(jsonPath("$.sourceUpdates.length()").value(3));
             assertThat(db.queryForList("select input_tokens from review_pilot_calls order by step",Integer.class))
                     .containsExactly(3300,3300,3300);
         }

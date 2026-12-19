@@ -121,7 +121,8 @@ final class RepositoryCheckout {
             Thread.startVirtualThread(read);
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(clone ? 20 : 4);
             while (!process.waitFor(250, TimeUnit.MILLISECONDS)) {
-                if (read.isDone() || System.nanoTime() >= until || !active.getAsBoolean()) throw denied();
+                if (System.nanoTime() >= until || !active.getAsBoolean()) throw denied();
+                if (read.isDone() && read.get().length > limit) throw invalid();
             }
             var bytes = read.get(1, TimeUnit.SECONDS);
             if (process.exitValue() != 0 || bytes.length > limit) throw invalid();

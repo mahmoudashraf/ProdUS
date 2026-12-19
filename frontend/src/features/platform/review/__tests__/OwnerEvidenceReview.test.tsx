@@ -152,6 +152,49 @@ test('repository review requires its own permission and reports partial coverage
   expect(screen.queryByText('Selected files')).not.toBeInTheDocument();
 });
 
+test('keeps the three checks visible when LoomAI stops and groups repeat citations', async () => {
+  const finding = {
+    title: 'Timeout treated as success',
+    path: 'billing.py',
+    line: 8,
+    reason: 'Returns sent.',
+    impact: 'Missed invoices',
+    recommendation: 'Return the error',
+    verify: 'Simulate a timeout',
+    service: 'Billing',
+    confidence: 'high',
+    priority: 'high',
+  };
+  get
+    .mockResolvedValueOnce({ ...options, recent: [{ ref: 'approved', selected: 1, expiresAt }] })
+    .mockResolvedValue({
+      ...report,
+      outcome: 'partial',
+      source: {
+        repository: 'example/invoices',
+        repositoryId: 'id0',
+        revision: 'e'.repeat(40),
+        files: [],
+      },
+      sourceUpdates: ['OVERVIEW', 'PERFORMANCE', 'RELIABILITY'].map((topic, i) => ({
+        topic,
+        focus: [1],
+        paths: ['billing.py'],
+        reviewedLines: 8,
+        eligibleFiles: 3,
+        findings: i === 1 ? [{ ...finding, title: 'Excessive retry delay' }] : [finding],
+      })),
+      timeline: [{ type: 'final', status: 'partial', gaps: ['Review incomplete'] }],
+    });
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  await screen.findByText(/Codex finished all three checks/);
+  expect(screen.getByText('Excessive retry delay')).toBeVisible();
+  expect(screen.getByText('Also reported in check 1: Timeout treated as success')).toBeVisible();
+  expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
+  expect(screen.queryByText('Not covered: Review incomplete')).not.toBeInTheDocument();
+});
+
 test('source review binds approval to selected files and shows each check before completion', async () => {
   const source = {
     repository: 'example/booking',

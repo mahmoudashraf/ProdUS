@@ -22,6 +22,7 @@ class ReviewOutputs {
     private static final Set<String> PROGRESS = Set.of("version", "runId", "reviewGrantRef", "snapshotRef", "cursor",
             "type", "status", "progress", "total", "summary", "message");
     private final ReviewGrants grants;
+    private final ReviewEvents events;
     private final JdbcTemplate db;
 
     @Transactional
@@ -100,6 +101,9 @@ class ReviewOutputs {
                 values(?,?,?,?,?,?,?)
                 """, ref, cursor, ordinal, proposal, revision, status, payload);
         if ("final".equals(type)) {
+            // A manager stop can overtake its cancel command. Acknowledge the local stop
+            // through the signed outbox so the manager can retire the remote job.
+            if (grant.active()) events.append(grant, "cancelled", "Review stopped.", List.of());
             db.update("""
                     update review_grants set outcome=?,next_step=null,
                     job_state=case when job_state='running' then 'cancelled' else job_state end where grant_ref=?
