@@ -20,8 +20,9 @@ Open reviews. For the product with an approved export there are two choices:
 - **Review saved findings**: choose existing findings from one completed scan.
   This prioritizes evidence; it never reads code or starts a scan. OpenAI gets
   only type, confidence, severity, status and redaction category. ProdUS maps
-  the priority back to the saved finding. LoomAI can request details and revise
-  advice. This option also works for products without a code export.
+  the priority back to the saved finding. On receiving the inventory, LoomAI
+  should request missing details before waiting or publishing advice. This
+  option also works for products without a code export.
 
 Recent reviews reopen the same approval. The screen shows results before the
 final assessment, including when a manager fails to finish. Recover updates
