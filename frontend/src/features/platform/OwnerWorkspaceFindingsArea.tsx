@@ -17,6 +17,7 @@ import type { FindingsJourneyView } from './ownerWorkspaceJourneyConfig';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
 import OwnerWorkspaceRiskArea from './OwnerWorkspaceRiskArea';
 import OwnerWorkspaceScannersOverview from './OwnerWorkspaceScannersOverview';
+import OwnerEvidenceReview from './review/OwnerEvidenceReview';
 import OwnerWorkspaceTechnicalProofArea from './OwnerWorkspaceTechnicalProofArea';
 import type { ScannerProofOperationView } from './scannerProofOperationModel';
 import type { StudioAssistantContext } from './StudioAssistantCard';
@@ -298,6 +299,18 @@ export default function OwnerWorkspaceFindingsArea({
         onOpenRisks={() => onOpenFindingsView('risks')}
         onOpenProofLibrary={() => onOpenFindingsView('evidence')}
         onOpenScannerTools={() => onOpenFindingsView('technical')}
+        onOpenReview={() => onOpenFindingsView('review')}
+      />
+    );
+  }
+
+  if (view === 'review') {
+    return (
+      <OwnerEvidenceReview
+        key={selectedProduct.id}
+        productId={selectedProduct.id}
+        enabled={!!scannerSummaryData?.ownerReviewEnabled}
+        loading={scannerSummaryFetching && !scannerSummaryData}
       />
     );
   }

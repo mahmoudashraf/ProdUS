@@ -7,7 +7,7 @@ import { WorkspaceTab } from './ownerWorkspaceModel';
 export type OverviewJourneyView = 'decision' | 'profile' | 'progress' | 'refresh' | 'refresh-review';
 export type WorkspacesJourneyView = 'list';
 export type ActionJourneyView = 'plan' | 'diagnosis' | 'map';
-export type FindingsJourneyView = 'risks' | 'evidence' | 'technical';
+export type FindingsJourneyView = 'risks' | 'evidence' | 'technical' | 'review';
 export type ServicesJourneyView = 'recommend' | 'browse' | 'plan' | 'team';
 export type AiJourneyView = 'opportunities' | 'details' | 'refresh' | 'refresh-review' | 'loomai';
 export type ShareJourneyView = 'create' | 'links' | 'preview';
@@ -16,7 +16,7 @@ export const workspaceViewValues: Record<WorkspaceTab, string[]> = {
   overview: ['decision', 'profile', 'progress', 'refresh', 'refresh-review'],
   workspaces: ['list'],
   actions: ['plan', 'diagnosis', 'map'],
-  findings: ['risks', 'evidence', 'technical'],
+  findings: ['risks', 'evidence', 'technical', 'review'],
   services: ['recommend', 'browse', 'plan', 'team'],
   ai: ['opportunities', 'details', 'refresh', 'refresh-review', 'loomai'],
   share: ['create', 'links', 'preview'],
@@ -153,6 +153,12 @@ export const buildOwnerWorkspaceJourneyItems = ({
       detail: 'Run checks, review scanner suite status, map fixes, and rerun scans.',
       accent: appleColors.green,
       meta: <PastelChip label={`${scannerFindingCount} findings`} accent={scannerOpenFindingCount ? appleColors.amber : appleColors.green} bg={scannerOpenFindingCount ? '#fff4dc' : '#e7f8ee'} />,
+    },
+    {
+      value: 'review',
+      label: 'AI evidence review',
+      detail: 'Review selected findings from a completed scan.',
+      accent: appleColors.blue,
     },
   ],
   servicesJourneyItems: [

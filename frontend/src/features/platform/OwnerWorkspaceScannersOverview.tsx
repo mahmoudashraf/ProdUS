@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import {
+  AutoAwesomeOutlined,
   FactCheckOutlined,
   FolderCopyOutlined,
   PlayArrowOutlined,
@@ -38,6 +39,7 @@ interface OwnerWorkspaceScannersOverviewProps {
   onOpenRisks: () => void;
   onOpenProofLibrary: () => void;
   onOpenScannerTools: () => void;
+  onOpenReview: () => void;
 }
 
 export default function OwnerWorkspaceScannersOverview({
@@ -54,6 +56,7 @@ export default function OwnerWorkspaceScannersOverview({
   onOpenRisks,
   onOpenProofLibrary,
   onOpenScannerTools,
+  onOpenReview,
 }: OwnerWorkspaceScannersOverviewProps) {
   const latestCompletedRun = scannerSummary?.recentRuns.find((run) => run.status === 'COMPLETED');
   const latestRun = latestCompletedRun || scannerSummary?.recentRuns[0];
@@ -123,7 +126,9 @@ export default function OwnerWorkspaceScannersOverview({
           />
         </Box>
 
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.25 }}>
+        <Box sx={{ display: 'grid', gridTemplateColumns: scannerSummary?.ownerReviewEnabled
+          ? { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' }
+          : { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.25 }}>
           <ScannerJourneyCard
             eyebrow="Decision"
             title="Risks to fix"
@@ -154,6 +159,18 @@ export default function OwnerWorkspaceScannersOverview({
             icon={<FolderCopyOutlined />}
             onOpen={onOpenProofLibrary}
           />
+          {scannerSummary?.ownerReviewEnabled && (
+            <ScannerJourneyCard
+              eyebrow="Review"
+              title="AI evidence review"
+              detail="Choose saved findings for LoomAI to review or revisit an assessment."
+              actionLabel="Open reviews"
+              accent={appleColors.blue}
+              countLabel="Read only"
+              icon={<AutoAwesomeOutlined />}
+              onOpen={onOpenReview}
+            />
+          )}
         </Box>
       </Stack>
     </Surface>

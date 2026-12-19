@@ -1,0 +1,559 @@
+package com.produs.review;
+
+import com.produs.entity.User;
+import com.produs.product.ProductProfile;
+import com.produs.product.ProductProfileRepository;
+import com.produs.repository.UserRepository;
+import com.produs.scanner.*;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.test.annotation.DirtiesContext;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.*;
+
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.AdditionalMatchers.aryEq;
+import static org.mockito.Mockito.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {
+        "spring.datasource.url=jdbc:h2:mem:reviews;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
+        "produs.mcp.require-auth=true", "produs.mcp.api-key=ordinary",
+        "produs.review.enabled=true", "produs.review.starts-enabled=true", "produs.review.worker-enabled=true",
+        "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
+        "produs.review.application-subject=produs-backend", "produs.review.runtime-origin=https://runtime.invalid",
+        "produs.review.owner-enabled=true", "produs.review.connection-id=connection",
+        "produs.review.specialist=workflow-manager@1", "produs.review.issuer=test-issuer",
+        "produs.review.audience=dep-test", "produs.review.deployment-id=dep-test",
+        "produs.review.tenant-id=tenant", "produs.review.customer-id=customer",
+        "produs.review.backend-api-key=test-application-backend-key-0000001",
+        "produs.review.assertion-signing-key=test-assertion-signing-key-0000002",
+        "produs.review.runtime-key-id=runtime", "produs.review.worker-key-id=worker",
+        "produs.review.runtime-secret=" + ReviewIntegrationTest.RUNTIME,
+        "produs.review.worker-secret=" + ReviewIntegrationTest.WORKER,
+        "produs.review.mcp-key=" + ReviewIntegrationTest.MCP,
+        "produs.review.delivery-delay-ms=1800000"
+})
+@ActiveProfiles("test")
+@AutoConfigureMockMvc
+@DirtiesContext
+@Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql"},
+        executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+class ReviewIntegrationTest {
+    static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
+    static final String WORKER = "test-worker-secret-for-events-only-02";
+    static final String MCP = "test-dedicated-review-connection-03";
+    static final String OWNER = "/api/scanner/review-grants";
+    static final String AUTH = ReviewController.BASE + "pilot/authorize";
+    static final String OUTPUT = ReviewController.BASE + "pilot/events";
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate db;
+    @Autowired ReviewCommands commands;
+    @Autowired ReviewEvents worker;
+    @Autowired ReviewProperties config;
+    @Autowired ReviewOutbox outbox;
+    @Autowired ReviewSignatures signatures;
+    @MockBean ReviewDelivery delivery;
+    @MockBean ReviewRuntimeClient runtime;
+    @Autowired UserRepository users;
+    @Autowired ProductProfileRepository products;
+    @Autowired ScanSourceRepository sources;
+    @Autowired ScanRunRepository runs;
+    @Autowired ToolRunRepository tools;
+    @Autowired ScannerEvidenceItemRepository items;
+    @Autowired NormalizedFindingRepository findings;
+
+    private User owner;
+    private Map<String, Object> approval;
+    private Map<String, Object> grant;
+    private String ref;
+    private String evidence;
+    private String deadline;
+    private static final String REVIEWS = "/api/scanner/reviews";
+
+    @BeforeEach
+    void createSnapshot() throws Exception {
+        when(runtime.target()).thenReturn("test-target");
+        config.setStartsEnabled(true);
+        config.setDeliveryEnabled(true);
+        db.update("delete from review_grants");
+        worker.executeNext();
+        owner = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER).email(UUID.randomUUID() + "@example.invalid").build());
+        var product = new ProductProfile();
+        product.setOwner(owner);
+        product.setName("Booking");
+        products.save(product);
+        var source = new ScanSource();
+        source.setOwner(owner);
+        source.setProductProfile(product);
+        source.setCreatedBy(owner);
+        source.setDisplayName("CI");
+        sources.save(source);
+        var scan = new ScanRun();
+        scan.setScanSource(source);
+        scan.setRequestedBy(owner);
+        scan.setProductProfile(product);
+        scan.setStatus(ScanRun.RunStatus.COMPLETED);
+        runs.save(scan);
+        var tool = new ToolRun();
+        tool.setScanRun(scan);
+        tool.setToolName("private tool");
+        tool.setStatus(ToolRun.ToolStatus.COMPLETED);
+        tool.setNormalizedCount(1);
+        tools.save(tool);
+        var item = new ScannerEvidenceItem();
+        item.setToolRun(tool);
+        item.setScanRun(scan);
+        item.setProductProfile(product);
+        item.setTitle("private title");
+        item.setSource("private source");
+        item.setSummary("private text that must not be transmitted");
+        item.setCreatedBy(owner);
+        items.save(item);
+        var finding = new NormalizedFinding();
+        finding.setProductProfile(product);
+        finding.setScanRun(scan);
+        finding.setToolRun(tool);
+        finding.setEvidenceItem(item);
+        finding.setFingerprint("private");
+        finding.setTitle("private");
+        finding.setDescription("private");
+        finding.setSourceTool("private");
+        finding.setSeverity(NormalizedFinding.FindingSeverity.HIGH);
+        findings.save(finding);
+        item.setFinding(finding);
+        items.save(item);
+
+        approval = Map.of("productId", product.getId(), "scanId", scan.getId(),
+                "evidenceIds", List.of(item.getId()), "approveReadOnlyReview", true);
+        grant = object(mvc.perform(as(owner, post(OWNER)).contentType("application/json").content(json(approval)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        ref = (String) grant.get("reviewGrantRef");
+        evidence = (String) ((List<?>) grant.get("evidenceScope")).getFirst();
+        deadline = Instant.now().plusSeconds(900).toString();
+    }
+
+    private Map<String, Object> selection() {
+        var request = new HashMap<>(approval);
+        request.put("requestId", UUID.randomUUID());
+        return request;
+    }
+
+    private Map<String, Object> startReview(Map<String, Object> request) throws Exception {
+        return object(mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isAccepted()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    @Test
+    void ownerApprovalAndRecoveryUseOneGrantEvenAfterLostReceipt() throws Exception {
+        var request = selection();
+        mvc.perform(as(owner, get(REVIEWS).param("productId", request.get("productId").toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.choices[0].severity").value("HIGH"))
+                .andExpect(jsonPath("$.recent").isEmpty());
+        request.put("approveReadOnlyReview", false);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        mvc.perform(as(owner, post(REVIEWS + "/" + ref + "/recover"))).andExpect(status().isForbidden());
+        verify(runtime, never()).start(any());
+        request.put("approveReadOnlyReview", true);
+        var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1, "unknown", "private");
+        when(runtime.start(any())).thenThrow(ReviewRuntimeClient.unavailable()).thenReturn(summary);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isBadGateway());
+        var first = startReview(request);
+        String path = REVIEWS + "/" + first.get("ref");
+        assertThat(first).containsEntry("started", true).doesNotContainKeys("runId", "unknown");
+        when(runtime.status("run")).thenReturn(summary);
+        assertThat(startReview(request)).containsEntry("ref", first.get("ref"));
+        verify(runtime, times(2)).start(argThat(g -> g.grantRef().equals(first.get("ref"))));
+        assertThat(count("review_grants")).isEqualTo(2); // includes the separate pilot grant
+        request.put("scanId", UUID.randomUUID());
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        var other = users.save(User.builder().role(User.UserRole.ADMIN).email(UUID.randomUUID()+"@example.invalid").build());
+        mvc.perform(as(other, get(path))).andExpect(status().isForbidden());
+        mvc.perform(as(other, get(REVIEWS).param("productId", request.get("productId").toString())))
+                .andExpect(status().isForbidden());
+        for (var suffix : List.of("/input", "/cancel", "/recover"))
+            mvc.perform(as(other, post(path + suffix)).contentType("application/json").content("{}"))
+                    .andExpect(status().isForbidden());
+        db.update("update tool_runs set normalized_count=3 where scan_run_id=?", approval.get("scanId"));
+        mvc.perform(as(owner, get(path))).andExpect(status().isForbidden());
+        verify(runtime, times(1)).status(any());
+    }
+
+    @Test
+    void ownerControlsUseRuntimeRevisionAndDoNotClaimSuccessfulCancellation() throws Exception {
+        when(runtime.start(any())).thenReturn(Map.of("runId","run", "status","WAITING_FOR_INPUT",
+                "revision",4,"inputRequestId","q1","questions", List.of("Which area?")));
+        var review = startReview(selection());
+        assertThat(review).containsEntry("inputRequestId","q1").containsEntry("revision",4);
+        var path = REVIEWS + "/" + review.get("ref");
+        config.setStartsEnabled(false);
+        when(runtime.input("run", 3, "q1", "Bookings")).thenThrow(conflict());
+        when(runtime.input("run", 4, "q1", "Bookings")).thenReturn(Map.of("runId","run","status","RUNNING","revision",5));
+        for (int revision : List.of(3,4))
+            mvc.perform(as(owner, post(path + "/input")).contentType("application/json")
+                    .content(json(Map.of("expectedRevision",revision,"inputRequestId","q1","answer","Bookings"))))
+                    .andExpect(status().is(revision == 3 ? 409 : 202));
+        when(runtime.cancel("run",5)).thenReturn(Map.of("runId","run","status","RUNNING","revision",6,
+                "stop","CANCEL_REQUESTED","remoteCancellation","unconfirmed"));
+        mvc.perform(as(owner, post(path + "/cancel")).contentType("application/json").content("{\"expectedRevision\":5}"))
+                .andExpect(status().isAccepted()).andExpect(jsonPath("$.stopping").value(true))
+                .andExpect(jsonPath("$.cancelRequested").value(true))
+                .andExpect(jsonPath("$.stopUnconfirmed").value(true))
+                .andExpect(jsonPath("$.outcome").doesNotExist());
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",7,
+                "stop","EVENT_GAP")).thenThrow(ReviewRuntimeClient.unavailable());
+        mvc.perform(as(owner, get(path))).andExpect(status().isOk()).andExpect(jsonPath("$.cancelRequested").value(false));
+        mvc.perform(as(owner, get(path))).andExpect(status().isOk()).andExpect(jsonPath("$.offline").value(true));
+        mvc.perform(as(owner, delete(OWNER + "/" + review.get("ref")))).andExpect(status().isOk());
+        mvc.perform(as(owner, get(path))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void replayRequiresMatchingRunAndReconcilesCallbackWithReceipt() throws Exception {
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef", saved.snapshotRef());
+            evidence = "e-" + hash(ref + ":" + ((List<?>) approval.get("evidenceIds")).getFirst()).substring(0,32);
+            commands.execute(ReviewTool.START, start());
+            worker.executeNext();
+            return Map.of("runId", "run", "status","RUNNING", "revision",1);
+        });
+        String path = REVIEWS + "/" + startReview(selection()).get("ref");
+        var wrong = proposal(1, "provisional");
+        wrong.put("reviewGrantRef", "other");
+        when(runtime.events("run","")).thenReturn(Map.of("runId","run","cursor","c1","events",List.of(wrong)));
+        mvc.perform(as(owner, post(path + "/recover"))).andExpect(status().isConflict());
+        assertThat(count("review_outputs")).isZero();
+        mvc.perform(signed(OUTPUT, proposal(1,"provisional"))).andExpect(status().isAccepted());
+        var last = output("final","end");
+        last.put("status","partial");
+        last.put("coverage",List.of(evidence));
+        last.put("gaps",List.of("Missing context"));
+        last.put("proposals",List.of(Map.of("id","p","revision",2)));
+        when(runtime.events("run","")).thenReturn(Map.of("runId","run","cursor","end","events",
+                List.of(proposal(1,"provisional"), proposal(2,"revised"), last)));
+        for (int i = 0; i < 2; i++)
+            mvc.perform(as(owner, post(path + "/recover"))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.timeline.length()").value(3))
+                    .andExpect(jsonPath("$.timeline[1].status").value("revised"))
+                    .andExpect(jsonPath("$.outcome").value("partial"));
+        assertThat(count("review_outputs")).isEqualTo(3);
+    }
+
+    @Test
+    void noAdmissionUntilPrivateWorkerAndDeliveryAreReady() throws Exception {
+        db.update("update review_workers set last_seen=0");
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isServiceUnavailable());
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("503");
+        worker.executeNext();
+        config.setDeliveryEnabled(false);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isServiceUnavailable());
+        assertThat(count("review_commands")).isZero();
+    }
+
+    @Test
+    void mcpConnectionIsIsolatedAndMapsReceiptsDirectly() throws Exception {
+        String list = json(Map.of("jsonrpc", "2.0", "id", 1, "method", "tools/list"));
+        mvc.perform(post("/mcp").header("X-MCP-API-KEY", MCP).contentType("application/json").content(list))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.tools.length()").value(4))
+                .andExpect(jsonPath("$.result.tools[0].name").value("produs.review.start"))
+                .andExpect(jsonPath("$.result.tools[2].annotations.readOnlyHint").value(true));
+        var params = Map.of("name", "produs.review.start", "arguments", start(), "_meta", Map.of("progressToken", "abc"));
+        String call = json(Map.of("jsonrpc", "2.0", "id", "request", "method", "tools/call", "params", params));
+        mvc.perform(post("/mcp").header("X-MCP-API-KEY", "ordinary").contentType("application/json").content(call))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.isError").value(true));
+        assertThat(count("review_commands")).isZero();
+        mvc.perform(post("/mcp").header("X-MCP-API-KEY", MCP).contentType("application/json").content(call))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.structuredContent.status").value("accepted"))
+                .andExpect(jsonPath("$.result.structuredContent.jobRevision").value(1))
+                .andExpect(jsonPath("$.result.structuredContent.commandId").value("start"))
+                .andExpect(jsonPath("$.result.structuredContent.jobId").isString());
+        var stream = mvc.perform(post("/mcp").header("X-MCP-API-KEY", MCP).contentType("application/json")
+                        .header("MCP-Protocol-Version", "2025-06-18").accept("application/json", "text/event-stream")
+                        .content(call)).andExpect(status().isOk()).andReturn().getResponse();
+        var frames = stream.getContentAsString().lines().filter(line -> line.startsWith("data: "))
+                .map(line -> object(line.substring(6))).toList();
+        assertThat(frames).hasSize(2);
+        assertThat(frames.getFirst()).containsEntry("method", "notifications/progress").doesNotContainKey("result");
+        assertThat(((Map<?, ?>) frames.getFirst().get("params")).get("progressToken")).isEqualTo("abc");
+        assertThat(frames.getLast()).containsEntry("id", "request").containsKey("result").doesNotContainKey("params");
+        assertThat(count("review_commands")).isOne();
+    }
+
+    @Test
+    void ownerAndSignedGrantAreBothRequiredOnEachCheck() throws Exception {
+        User other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER).email(UUID.randomUUID() + "@example.invalid").build());
+        mvc.perform(post(OWNER).contentType("application/json").content(json(approval))).andExpect(status().isForbidden());
+        mvc.perform(as(other, post(OWNER)).contentType("application/json").content(json(approval))).andExpect(status().isForbidden());
+        mvc.perform(as(other, get(OWNER + "/" + ref))).andExpect(status().isForbidden());
+        var signed = signed(AUTH, authorization());
+        mvc.perform(signed).andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.evidenceScope[0]").value(evidence))
+                .andExpect(jsonPath("$.expiresAt").value(grant.get("expiresAt")));
+        mvc.perform(signed).andExpect(status().isUnauthorized());
+        mvc.perform(signed(AUTH, authorization()).content("{}")).andExpect(status().isUnauthorized());
+        mvc.perform(signed(AUTH, authorization(), WORKER, Instant.now())).andExpect(status().isUnauthorized());
+        mvc.perform(signed(AUTH, authorization(), RUNTIME, Instant.now().minusSeconds(360))).andExpect(status().isUnauthorized());
+        mvc.perform(signed(AUTH, authorization()).queryParam("url", "bad")).andExpect(status().isUnauthorized());
+        mvc.perform(signed(AUTH, Map.of("oversize", "x".repeat(MAX_BODY)))).andExpect(status().isPayloadTooLarge());
+        for (String key : List.of("reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject")) {
+            var bad = authorization();
+            bad.put(key, "foreign");
+            mvc.perform(signed(AUTH, bad)).andExpect(status().isForbidden());
+        }
+        commands.execute(ReviewTool.START, start());
+        mvc.perform(as(owner, delete(OWNER + "/" + ref))).andExpect(status().isOk());
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        mvc.perform(signed(OUTPUT, proposal(1, "provisional"))).andExpect(status().isForbidden());
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STATUS, args("lookup"))).isInstanceOf(ResponseStatusException.class);
+        worker.executeNext();
+        assertThat(count("review_events")).isZero();
+    }
+
+    @Test
+    void driftAndExpiryFenceWorkerAndMcp() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        db.update("update tool_runs set normalized_count=2 where scan_run_id=?", approval.get("scanId"));
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).isInstanceOf(ResponseStatusException.class);
+        worker.executeNext();
+        assertThat(count("review_events")).isZero();
+        assertThat(db.queryForObject("select job_state from review_grants", String.class)).isEqualTo("failed");
+        db.update("update tool_runs set normalized_count=1 where scan_run_id=?", approval.get("scanId"));
+        db.update("update review_grants set expires_at=0");
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void wrongJobGrantDeadlineOrControlFieldsCannotRedirectAnActiveJob() throws Exception {
+        var start = commands.execute(ReviewTool.START, start());
+        for (String field : List.of("jobId", "reviewGrantRef", "runId", "delegationId", "snapshotRef", "deadline")) {
+            var command = steer(start);
+            command.put(field, field.equals("deadline") ? Instant.now().plusSeconds(1800).toString() : "foreign");
+            assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, command)).hasMessageContaining("403");
+        }
+        var extra = steer(start);
+        extra.put("callbackUrl", "https://untrusted.invalid");
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, extra)).hasMessageContaining("400");
+        assertThat(count("review_commands")).isOne();
+        var progress = output("progress", "c1");
+        progress.put("status", "observation");
+        mvc.perform(signed(OUTPUT, progress)).andExpect(status().isAccepted());
+        progress.put("runId", "foreign");
+        mvc.perform(signed(OUTPUT, progress)).andExpect(status().isForbidden());
+        assertThat(count("review_outputs")).isOne();
+    }
+
+    @Test
+    void concurrentStartReconcilesAndSteerChangesEvidenceOnSameJob() throws Exception {
+        try (var executor = Executors.newFixedThreadPool(2)) {
+            var a = executor.submit(() -> commands.execute(ReviewTool.START, start()));
+            var b = executor.submit(() -> commands.execute(ReviewTool.START, start()));
+            assertThat(a.get(15, TimeUnit.SECONDS)).isEqualTo(b.get(15, TimeUnit.SECONDS));
+        }
+        assertThat(count("review_commands")).isOne();
+        var status = commands.execute(ReviewTool.STATUS, args("recover"));
+        var receipt = commands.execute(ReviewTool.START, start());
+        assertThat(status).containsEntry("jobId", receipt.get("jobId")).containsEntry("receipts", List.of(receipt));
+        var changed = start();
+        changed.put("instruction", "different");
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, changed)).hasMessageContaining("409");
+        worker.executeNext();
+        var steer = steer(receipt);
+        steer.put("evidenceRefs", List.of("foreign"));
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, steer)).hasMessageContaining("403");
+        var applied = commands.execute(ReviewTool.STEER, steer(receipt));
+        assertThat(applied).containsEntry("status", "applied").containsEntry("jobRevision", 2);
+        assertThat(commands.execute(ReviewTool.STEER, steer(receipt))).isEqualTo(applied);
+        var stale = steer(receipt);
+        stale.put("commandId", "stale");
+        assertThat(commands.execute(ReviewTool.STEER, stale)).containsEntry("status", "stale");
+        var duplicate = steer(receipt);
+        duplicate.put("commandId", "duplicate-queued");
+        duplicate.put("expectedJobRevision", 2);
+        duplicate.put("instruction", "Please check those details again");
+        assertThat(commands.execute(ReviewTool.STEER, duplicate))
+                .containsEntry("status", "already_applied").containsEntry("jobRevision", 2);
+        worker.executeNext();
+        duplicate.put("commandId", "duplicate-observed");
+        var duplicateReceipt = commands.execute(ReviewTool.STEER, duplicate);
+        assertThat(duplicateReceipt).containsEntry("status", "already_applied").containsEntry("jobRevision", 2);
+        assertThat(commands.execute(ReviewTool.STEER, duplicate)).isEqualTo(duplicateReceipt);
+        var lookup = args("lookup");
+        lookup.put("lookupCommandId", "steer");
+        lookup.put("fromSequence", 2);
+        var replay = commands.execute(ReviewTool.STATUS, lookup);
+        assertThat(replay).containsEntry("receipts", List.of(applied)).containsEntry("eventWatermark", 2)
+                .containsEntry("jobState", "running");
+        assertThat(json(replay.get("events"))).contains("severity=HIGH", evidence, "\"sequence\":2").doesNotContain("private");
+        db.update("update review_grants set next_step=0");
+        worker.executeNext();
+        stale.put("commandId", "late");
+        stale.put("expectedJobRevision", 2);
+        assertThat(commands.execute(ReviewTool.STEER, stale)).containsEntry("status", "rejected");
+        assertThat(commands.execute(ReviewTool.STATUS, lookup)).containsEntry("jobState", "completed")
+                .containsEntry("eventWatermark", 3).containsEntry("jobId", receipt.get("jobId"));
+    }
+
+    @Test
+    void cancellationFencesWorkAndReplaysDuringDrain() {
+        var start = commands.execute(ReviewTool.START, start());
+        config.setStartsEnabled(false);
+        assertThat(commands.execute(ReviewTool.START, start())).isEqualTo(start);
+        var cancel = args("stop");
+        cancel.put("reason", "owner stopped");
+        var receipt = commands.execute(ReviewTool.CANCEL, cancel);
+        assertThat(receipt).containsEntry("status", "cancelled");
+        assertThat(commands.execute(ReviewTool.CANCEL, cancel)).isEqualTo(receipt);
+        worker.executeNext();
+        assertThat(count("review_events")).isOne();
+        assertThat(commands.execute(ReviewTool.STEER, steer(start))).containsEntry("status", "rejected");
+    }
+
+    @Test
+    void signedOutputsAreOrderedIdempotentAndNeverPublish() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        var one = proposal(1, "provisional");
+        var bad = proposal(1, "provisional");
+        bad.put("evidenceRefs", List.of("foreign"));
+        mvc.perform(signed(OUTPUT, bad)).andExpect(status().isForbidden());
+        mvc.perform(signed(OUTPUT, one)).andExpect(status().isAccepted());
+        mvc.perform(signed(OUTPUT, one)).andExpect(status().isAccepted()).andExpect(jsonPath("$.disposition").value("duplicate"));
+        mvc.perform(signed(OUTPUT, proposal(3, "withdrawn"))).andExpect(status().isConflict());
+        one.put("summary", "changed");
+        mvc.perform(signed(OUTPUT, one)).andExpect(status().isConflict());
+        mvc.perform(signed(OUTPUT, proposal(2, "withdrawn"))).andExpect(status().isAccepted());
+        var outcome = output("final", "c4");
+        outcome.put("status", "completed");
+        outcome.put("coverage", List.of(evidence));
+        outcome.put("gaps", List.of());
+        outcome.put("proposals", List.of(Map.of("id", "p", "revision", 2)));
+        mvc.perform(signed(OUTPUT, outcome)).andExpect(status().isConflict());
+        db.update("update review_grants set next_step=0");
+        worker.executeNext();
+        var missingRevision = new HashMap<>(outcome);
+        missingRevision.remove("proposals");
+        mvc.perform(signed(OUTPUT, missingRevision)).andExpect(status().isConflict());
+        mvc.perform(signed(OUTPUT, outcome)).andExpect(status().isAccepted());
+        mvc.perform(signed(OUTPUT, proposal(3, "revised"))).andExpect(status().isConflict());
+        mvc.perform(as(owner, get(OWNER + "/" + ref).param("after", "1"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outputs[0].output.status").value("withdrawn"))
+                .andExpect(jsonPath("$.outcome").value("completed"));
+        assertThat(count("review_outputs")).isEqualTo(3);
+        assertThat(findings.findByScanRunIdOrderBySeverityDescCreatedAtDesc((UUID) approval.get("scanId")))
+                .singleElement().extracting(NormalizedFinding::getStatus).isEqualTo(NormalizedFinding.FindingStatus.OPEN);
+    }
+
+    @Test
+    void outboxRetriesSameBodyAndMatchesReceipts() {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        var body = db.queryForObject("select payload from review_events", String.class).getBytes(UTF_8);
+        var event = object(body);
+        var eventId = (String) event.get("eventId");
+        assertThat(event).containsEntry("reviewGrantRef", ref).containsEntry("snapshotRef", grant.get("snapshotRef"));
+        var headers = signatures.signEvent(body);
+        assertThat(headers.get(ReviewSignatures.SIGNATURE)).isEqualTo(ReviewSignatures.sign(WORKER, "POST",
+                "/api/worker-runs/v1/bindings/pilot/events", headers.get(ReviewSignatures.TIMESTAMP),
+                headers.get(ReviewSignatures.NONCE), body));
+        assertThat(signatures.signEvent(body)).doesNotContainEntry(ReviewSignatures.NONCE, headers.get(ReviewSignatures.NONCE));
+        when(delivery.post(eq(eventId), any())).thenReturn(new ReviewDelivery.Result(null, true, 0))
+                .thenReturn(new ReviewDelivery.Result("receipt", false, 0));
+        config.setDeliveryEnabled(true);
+        outbox.deliverNext();
+        outbox.deliverNext();
+        verify(delivery).post(eq(eventId), aryEq(body));
+        db.update("update review_events set due_at=0");
+        outbox.deliverNext();
+        verify(delivery, times(2)).post(eq(eventId), aryEq(body));
+        assertThat(db.queryForObject("select receipt_id from review_events", String.class)).isEqualTo("receipt");
+    }
+
+    private int count(String table) {
+        return db.queryForObject("select count(*) from " + table, Integer.class);
+    }
+
+    private Map<String, Object> base() {
+        return new HashMap<>(Map.of("version", 1, "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef")));
+    }
+
+    private Map<String, Object> authorization() {
+        var body = base();
+        body.put("bindingId", "pilot");
+        body.put("applicationSubject", "produs-backend");
+        return body;
+    }
+
+    private Map<String, Object> args(String commandId) {
+        var body = base();
+        body.putAll(Map.of("runId", "run", "delegationId", "delegation", "commandId", commandId, "deadline", deadline));
+        return body;
+    }
+
+    private Map<String, Object> start() {
+        var args = args("start");
+        args.put("instruction", "opaque");
+        args.put("evidenceScope", List.of(evidence));
+        return args;
+    }
+
+    private Map<String, Object> steer(Map<String, Object> receipt) {
+        var args = args("steer");
+        args.putAll(Map.of("jobId", receipt.get("jobId"), "expectedJobRevision", 1,
+                "instruction", "opaque", "evidenceRefs", List.of(evidence)));
+        return args;
+    }
+
+    private Map<String, Object> output(String type, String cursor) {
+        var output = base();
+        output.putAll(Map.of("runId", "run", "cursor", cursor, "type", type));
+        return output;
+    }
+
+    private Map<String, Object> proposal(int revision, String status) {
+        var output = output("proposal", "c" + revision);
+        output.putAll(Map.of("proposalId", "p", "revision", revision, "status", status, "summary", "test",
+                "evidenceRefs", List.of(evidence)));
+        return output;
+    }
+
+    private MockHttpServletRequestBuilder as(User actor, MockHttpServletRequestBuilder builder) {
+        return builder.with(authentication(UsernamePasswordAuthenticationToken.authenticated(actor, null, List.of())));
+    }
+
+    private MockHttpServletRequestBuilder signed(String path, Map<String, Object> body) {
+        return signed(path, body, RUNTIME, Instant.now());
+    }
+
+    private MockHttpServletRequestBuilder signed(String path, Map<String, Object> value, String secret, Instant instant) {
+        String nonce = UUID.randomUUID().toString();
+        String timestamp = Long.toString(instant.getEpochSecond());
+        byte[] bytes = json(value).getBytes(UTF_8);
+        return post(path).contentType("application/json").content(bytes).header(ReviewSignatures.KEY, "runtime")
+                .header(ReviewSignatures.TIMESTAMP, timestamp).header(ReviewSignatures.NONCE, nonce)
+                .header(ReviewSignatures.SIGNATURE, ReviewSignatures.sign(secret, "POST", path, timestamp, nonce, bytes));
+    }
+}

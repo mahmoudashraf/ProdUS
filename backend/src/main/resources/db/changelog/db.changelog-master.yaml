@@ -67,3 +67,7 @@ databaseChangeLog:
       file: db/changelog/V033__workspace_service_findings.yaml
   - include:
       file: db/changelog/V034__workspace_owner_and_contextual_proof.yaml
+  - include:
+      file: db/changelog/V035__loomai_review.sql
+  - include:
+      file: db/changelog/V036__owner_review_requests.sql

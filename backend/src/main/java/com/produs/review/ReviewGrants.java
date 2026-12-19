@@ -1,0 +1,166 @@
+package com.produs.review;
+
+import com.produs.entity.User;
+import com.produs.scanner.NormalizedFinding;
+import com.produs.scanner.ScannerEvidenceItem;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.DataClassRowMapper;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+import static com.produs.review.ReviewJson.*;
+
+@Service
+@RequiredArgsConstructor
+class ReviewGrants {
+    private final JdbcTemplate db;
+    private final NamedParameterJdbcTemplate named;
+    private final ReviewProperties config;
+
+    record Grant(String grantRef, String bindingId, String applicationSubject, UUID ownerId, UUID productId,
+                 UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
+                 String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
+                 String scopeRefs, int watermark, String outcome) {
+        List<String> scope() {
+            return scopeRefs == null ? List.of() : refs(scopeRefs);
+        }
+
+        boolean active() {
+            return "running".equals(jobState) && outcome == null;
+        }
+    }
+
+    record Fact(UUID id, UUID tool, UUID finding, ScannerEvidenceItem.EvidenceType type,
+                ScannerEvidenceItem.ConfidenceLevel confidence, NormalizedFinding.FindingSeverity severity,
+                int normalizedCount, String redaction, String updatedAt) {}
+    record Snapshot(String ref, Map<String, Fact> facts) {}
+    record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
+
+    void requireAdmission() {
+        if (!config.ready() || !config.isStartsEnabled()) throw denied();
+        if (!available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
+    }
+
+    boolean available() {
+        return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
+                select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
+                """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) == 1;
+    }
+
+    @Transactional
+    public Map<String, Object> issue(User user, Approval approval) {
+        if (user == null || !approval.approveReadOnlyReview()) throw denied();
+        requireAdmission();
+        List<UUID> ids = approval.evidenceIds();
+        if (approval.productId() == null || approval.scanId() == null || ids == null || ids.isEmpty()
+                || ids.size() > MAX_REFS || ids.stream().anyMatch(java.util.Objects::isNull)
+                || ids.stream().distinct().count() != ids.size()) throw invalid();
+        String ref = UUID.randomUUID().toString();
+        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids);
+        long expires = System.currentTimeMillis() + 3_600_000;
+        db.update("""
+                insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
+                evidence_ids,snapshot_ref,expires_at) values(?,?,?,?,?,?,?,?,?)
+                """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
+                approval.scanId(), json(ids), snapshot.ref(), expires);
+        return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.facts().keySet(),
+                "expiresAt", expires, "bindingId", config.getBindingId());
+    }
+
+    Grant lock(String ref) {
+        if (!config.bound()) throw denied();
+        return db.query("""
+                select * from review_grants where grant_ref=? and binding_id=? and application_subject=? for update
+                """, DataClassRowMapper.newInstance(Grant.class), ref, config.getBindingId(), config.getApplicationSubject())
+                .stream().findFirst().orElseThrow(ReviewJson::denied);
+    }
+
+    record Authorized(Grant grant, List<String> scope) {}
+
+    Authorized authorized(Map<String, Object> payload) {
+        if (!config.ready()) throw denied();
+        Grant grant = lock(id(payload, "reviewGrantRef"));
+        if (!grant.snapshotRef().equals(payload.get("snapshotRef"))) throw denied();
+        var snapshot = verify(grant);
+        return new Authorized(grant, grant.scopeRefs() == null ? List.copyOf(snapshot.facts().keySet()) : grant.scope());
+    }
+
+    Snapshot verify(Grant grant) {
+        if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
+        Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList());
+        if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
+        return snapshot;
+    }
+
+    static final String ELIGIBLE = """
+                from scanner_evidence_items e
+                join product_profiles p on e.product_profile_id=p.id
+                join scan_runs r on r.id=e.scan_run_id and r.product_profile_id=p.id
+                join scan_sources s on r.scan_source_id=s.id and s.product_profile_id=p.id
+                join tool_runs t on t.id=e.tool_run_id and t.scan_run_id=r.id
+                join normalized_findings f on f.id=e.finding_id and f.product_profile_id=p.id
+                     and f.scan_run_id=r.id and f.tool_run_id=t.id and f.evidence_item_id=e.id
+                where p.id=:product and p.owner_id=:owner and r.status='COMPLETED'
+                     and r.cancel_requested=false and t.status='COMPLETED' and s.authorization_status='AUTHORIZED'
+                     and s.owner_id=:owner and e.redaction_status in ('NONE','REDACTED')
+                """;
+
+    // The snapshot covers only owner-approved, joined scanner facts. Neither source nor raw artifact is read.
+    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids) {
+        List<Fact> rows = named.query("""
+                select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
+                       t.normalized_count, e.redaction_status, e.updated_at
+                """ + ELIGIBLE + """
+                and r.id=:scan and e.id in (:ids) order by e.id
+                """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
+                (rs, n) -> new Fact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
+                        ScannerEvidenceItem.EvidenceType.valueOf(rs.getString(4)),
+                        ScannerEvidenceItem.ConfidenceLevel.valueOf(rs.getString(5)),
+                        NormalizedFinding.FindingSeverity.valueOf(rs.getString(6)),
+                        rs.getInt(7), rs.getString(8), rs.getString(9)));
+        if (rows.size() != ids.size()) throw denied();
+        Map<String, Fact> facts = new LinkedHashMap<>();
+        for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);
+        return new Snapshot("s-" + hash(json(List.of(ref, product, scan, rows))), facts);
+    }
+
+    @Transactional
+    public void revoke(User owner, String ref) {
+        Grant grant = lock(ref);
+        if (owner == null || !grant.ownerId().equals(owner.getId())) throw denied();
+        db.update("""
+                update review_grants set revoked=true,next_step=null,
+                job_state=case when job_state in ('pending','running') then 'cancelled' else job_state end
+                where grant_ref=?
+                """, ref);
+        db.update("update review_events set delivery='blocked',due_at=null where grant_ref=? and due_at is not null", ref);
+    }
+
+    @Transactional
+    public Map<String, Object> read(User owner, String ref, int after) {
+        Grant grant = lock(ref);
+        if (owner == null || !grant.ownerId().equals(owner.getId()) || after < 0) throw denied();
+        verify(grant);
+        List<Map<String, Object>> outputs = db.query("""
+                select ordinal,payload from review_outputs where grant_ref=? and ordinal>? order by ordinal limit 32
+                """, (rs, i) -> Map.of("position", rs.getInt(1), "output", object(rs.getString(2))), ref, after);
+        var delivery = db.query("""
+                select seq,delivery,attempts from review_events where grant_ref=? order by seq
+                """, (rs, i) -> Map.of("sequence", rs.getInt(1), "delivery", rs.getString(2),
+                "attempts", rs.getInt(3)), ref);
+        return Map.of("jobState", grant.deadline() != null && grant.deadline() <= System.currentTimeMillis()
+                        && grant.active() ? "expired" : grant.jobState(),
+                "jobRevision", grant.revision(), "eventWatermark", grant.watermark(), "outputs", outputs,
+                "delivery", delivery, "outcome", grant.outcome() == null ? "pending" : grant.outcome());
+    }
+}

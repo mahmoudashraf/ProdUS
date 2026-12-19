@@ -59,6 +59,8 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.GET, "/api/scanner/connectors/gitlab/callback").permitAll()
 
                         // Signed provider webhooks; authentication is the HMAC signature.
+                        .requestMatchers(HttpMethod.POST, "/api/loomai/worker-runs/v1/bindings/{bindingId}/authorize",
+                                "/api/loomai/worker-runs/v1/bindings/{bindingId}/events").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/integrations/payments/webhook").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/integrations/signatures/webhook").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/scanner/connectors/github/webhook").permitAll()

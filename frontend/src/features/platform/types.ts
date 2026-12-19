@@ -704,6 +704,7 @@ export interface FullHostedScanResponse {
 }
 
 export interface ProductScannerSummary {
+  ownerReviewEnabled?: boolean;
   product: ProductProfile;
   readinessScore: number;
   counts: ScannerSummaryCounts;

@@ -1,0 +1,144 @@
+package com.produs.review;
+
+import com.produs.entity.User;
+import com.produs.review.ReviewGrants.Grant;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.*;
+
+import static com.produs.review.ReviewJson.*;
+
+/** Short transactions only: Runtime synchronously calls /authorize back into ProdUS. */
+@Service
+@RequiredArgsConstructor
+class OwnerReviewStore {
+    private final ReviewGrants grants;
+    private final ReviewOutputs outputs;
+    private final ReviewRuntimeClient runtime;
+    private final ReviewProperties config;
+    private final JdbcTemplate db;
+    private final NamedParameterJdbcTemplate named;
+
+    record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId) {}
+    record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
+    record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started) {}
+    record Options(boolean available, List<Choice> choices, List<Recent> recent) {}
+
+    private void check(User owner) {
+        if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
+    }
+
+    @Transactional(readOnly = true)
+    public Options options(User owner, UUID product) {
+        check(owner);
+        if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
+                Integer.class, product, owner.getId()) != 1) throw denied();
+        var choices = named.query("""
+                select e.id, r.id, coalesce(r.completed_at,r.created_at), f.title, f.severity, e.confidence_level
+                """ + ReviewGrants.ELIGIBLE + """
+                order by r.created_at desc, r.id, case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1
+                when 'MEDIUM' then 2 else 3 end, e.id
+                """, Map.of("owner", owner.getId(), "product", product), (rs, i) ->
+                new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                        rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
+        var recent = db.query("""
+                select grant_ref,scan_id,expires_at,outcome,evidence_ids,run_id from review_grants
+                where owner_id=? and product_id=? and owner_target=? and not revoked and expires_at>?
+                order by expires_at desc
+                """, (rs, i) -> new Recent(rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3),
+                rs.getString(4), refs(rs.getString(5)).size(), rs.getString(6) != null),
+                owner.getId(), product, runtime.target(), System.currentTimeMillis());
+        return new Options(grants.available(), choices, recent);
+    }
+
+    @Transactional
+    public Grant approve(User owner, Selection selection) {
+        check(owner);
+        if (!selection.approveReadOnlyReview()) throw denied();
+        if (selection.requestId() == null || selection.productId() == null || selection.scanId() == null
+                || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS
+                || selection.evidenceIds().stream().anyMatch(Objects::isNull)) throw invalid();
+        var ids = selection.evidenceIds().stream().sorted().toList();
+        // Serialize admission of repeated clicks even before a grant exists.
+        if (db.queryForList("select id from product_profiles where id=? and owner_id=? for update",
+                UUID.class, selection.productId(), owner.getId()).isEmpty()) throw denied();
+        var existing = db.queryForList("select grant_ref from review_grants where owner_id=? and owner_request_id=?",
+                String.class, owner.getId(), selection.requestId());
+        if (!existing.isEmpty()) {
+            Grant grant = owned(owner, existing.getFirst());
+            if (!grant.productId().equals(selection.productId()) || !grant.scanId().equals(selection.scanId())
+                    || !json(ids).equals(grant.evidenceIds())) throw conflict();
+            return grant;
+        }
+        var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true));
+        String ref = id(issued, "reviewGrantRef");
+        db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
+                selection.requestId(), runtime.target(), ref);
+        return grants.lock(ref);
+    }
+
+    @Transactional
+    public Grant owned(User owner, String ref) {
+        var grant = ownerGrant(owner, ref);
+        grants.verify(grant);
+        return grant;
+    }
+
+    private Grant ownerGrant(User owner, String ref) {
+        check(owner);
+        Grant grant = grants.lock(ref);
+        if (!grant.ownerId().equals(owner.getId()) || !runtime.target().equals(db.queryForObject(
+                "select owner_target from review_grants where grant_ref=?", String.class, ref))) throw denied();
+        return grant;
+    }
+
+    @Transactional
+    public Grant bind(User owner, String ref, String run) {
+        Grant grant = owned(owner, ref);
+        if (grant.runId() != null && !grant.runId().equals(run)) throw conflict();
+        if (grant.runId() == null) db.update("update review_grants set run_id=? where grant_ref=?", run, ref);
+        return grants.lock(ref);
+    }
+
+    @Transactional
+    public void replay(User owner, String ref, String run, List<?> events) {
+        Grant grant = owned(owner, ref);
+        if (!run.equals(grant.runId()) || events.size() > 32) throw conflict();
+        for (Object event : events) {
+            Map<String, Object> entry = object(json(event));
+            if (!ref.equals(entry.get("reviewGrantRef")) || !run.equals(entry.get("runId"))) throw conflict();
+            outputs.receive(entry);
+        }
+    }
+
+    @Transactional
+    public Map<String, Object> report(User owner, String ref) {
+        Grant grant = ownerGrant(owner, ref);
+        var view = new LinkedHashMap<String, Object>();
+        view.put("ref", ref);
+        view.put("scanId", grant.scanId());
+        view.put("productId", grant.productId());
+        view.put("expiresAt", grant.expiresAt());
+        view.put("jobState", grant.jobState());
+        view.put("started", grant.runId() != null);
+        view.put("deadline", grant.deadline());
+        view.put("outcome", grant.outcome());
+        view.put("evidenceIds", refs(grant.evidenceIds()));
+        view.put("observations", grant.watermark());
+        var mapping = new LinkedHashMap<String, UUID>();
+        grants.verify(grant).facts().forEach((key, fact) -> mapping.put(key, fact.id()));
+        view.put("evidence", mapping);
+        view.put("timeline", db.query("""
+                select payload from review_outputs where grant_ref=? order by ordinal
+                """, (rs, i) -> {
+            var output = object(rs.getString(1));
+            output.keySet().removeAll(List.of("runId", "reviewGrantRef", "snapshotRef", "version"));
+            return output;
+        }, ref));
+        return view;
+    }
+}

@@ -61,6 +61,7 @@ public class ScannerService {
     );
 
     private final ProductProfileRepository productRepository;
+    private final com.produs.review.ReviewProperties reviewProperties;
     private final ProjectWorkspaceRepository workspaceRepository;
     private final WorkspaceParticipantRepository participantRepository;
     private final MilestoneRepository milestoneRepository;
@@ -750,7 +751,8 @@ public class ScannerService {
                 evidence,
                 imports,
                 schedules,
-                scannerToolCoverage(product, productSources, allRuns, allToolRuns, allFindings)
+                scannerToolCoverage(product, productSources, allRuns, allToolRuns, allFindings),
+                reviewProperties.ownerReady() && product.getOwner().getId().equals(actor.getId())
         );
     }
 
@@ -4197,7 +4199,8 @@ public class ScannerService {
             List<ScannerEvidenceItemResponse> evidence,
             List<ScannerImportRunResponse> imports,
             List<ScannerScheduleResponse> schedules,
-            List<ScannerToolCoverageResponse> toolCoverage
+            List<ScannerToolCoverageResponse> toolCoverage,
+            boolean ownerReviewEnabled
     ) {}
 
     public record ScannerToolCoverageResponse(

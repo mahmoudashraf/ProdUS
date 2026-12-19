@@ -1,0 +1,170 @@
+package com.produs.review;
+
+import com.produs.review.ReviewGrants.Grant;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.time.format.DateTimeParseException;
+import java.util.*;
+
+import static com.produs.review.ReviewJson.*;
+
+@Service
+@RequiredArgsConstructor
+public class ReviewCommands {
+    private static final int MAX_STEERS = 8;
+    private final JdbcTemplate db;
+    private final ReviewGrants grants;
+    private final ReviewEvents events;
+
+    @Transactional
+    public Map<String, Object> execute(ReviewTool tool, Map<String, Object> args) {
+        envelope(args, tool.fields);
+        var checked = grants.authorized(args);
+        Grant grant = checked.grant();
+        String ref = grant.grantRef();
+        String run = id(args, "runId");
+        String delegation = id(args, "delegationId");
+        String command = id(args, "commandId");
+        long deadline;
+        try {
+            deadline = Instant.parse(text(args, "deadline", 128)).toEpochMilli();
+        } catch (DateTimeParseException | ArithmeticException ex) {
+            throw invalid();
+        }
+        if (deadline > grant.expiresAt() || grant.runId() != null && !run.equals(grant.runId())
+                || grant.jobId() != null && (!delegation.equals(grant.delegationId()) || deadline != grant.deadline()))
+            throw denied();
+        if (args.containsKey("jobId") && !id(args, "jobId").equals(grant.jobId())) throw denied();
+
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("version", 1);
+        result.put("runId", run);
+        result.put("delegationId", delegation);
+        result.put("commandId", command);
+        if (tool == ReviewTool.STATUS) return status(grant, args, result);
+
+        String digest = hash(json(List.of(tool, args)));
+        var prior = db.query("""
+                select request_hash,receipt from review_commands where grant_ref=? and command_id=?
+                """, (rs, i) -> {
+            if (!digest.equals(rs.getString(1))) throw conflict();
+            return object(rs.getString(2));
+        }, ref, command);
+        if (!prior.isEmpty()) return prior.getFirst();
+        if (deadline <= System.currentTimeMillis()) throw denied();
+        if (grant.jobId() == null && tool != ReviewTool.START) throw conflict();
+
+        int revision = grant.revision();
+        String jobId = grant.jobId();
+        String pendingRefs = null;
+        String status;
+        switch (tool) {
+            case START -> {
+                grants.requireAdmission();
+                if (jobId != null || grant.outcome() != null) throw conflict();
+                text(args, "instruction", 2048);
+                var approved = checked.scope();
+                Object scope = args.get("evidenceScope");
+                var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
+                if (selected.isEmpty()) throw invalid();
+                jobId = UUID.randomUUID().toString();
+                revision = 1;
+                db.update("""
+                        update review_grants set run_id=?,delegation_id=?,job_id=?,deadline=?,job_state='running',
+                        revision=1,scope_refs=?,next_step=? where grant_ref=?
+                        """, run, delegation, jobId, deadline, json(selected), System.currentTimeMillis(), ref);
+                status = "accepted";
+            }
+            case STEER -> {
+                id(args, "jobId");
+                text(args, "instruction", 2048);
+                var requested = evidence(args.get("evidenceRefs"), grant.scope());
+                if (requested.isEmpty()) throw invalid();
+                int expected = positive(args, "expectedJobRevision");
+                if (!grant.active() || revision > MAX_STEERS) status = "rejected";
+                else if (expected != revision) status = "stale";
+                else {
+                    var missing = missingDetails(grant, requested);
+                    if (missing.isEmpty()) status = "already_applied";
+                    else {
+                        revision++;
+                        pendingRefs = json(missing);
+                        db.update("update review_grants set revision=?,next_step=? where grant_ref=?",
+                                revision, System.currentTimeMillis(), ref);
+                        status = "applied";
+                    }
+                }
+            }
+            case CANCEL -> {
+                text(args, "reason", 2048);
+                if (grant.active()) {
+                    revision++;
+                    events.append(grant, "cancelled", "Review cancelled.", List.of());
+                    db.update("update review_grants set job_state='cancelled',revision=?,next_step=null where grant_ref=?",
+                            revision, ref);
+                    status = "cancelled";
+                } else status = "already_terminal";
+            }
+            default -> throw invalid();
+        }
+        result.put("jobId", jobId);
+        result.put("jobRevision", revision);
+        result.put("status", status);
+        if (!"cancelled".equals(status) && db.queryForObject(
+                "select count(*) from review_commands where grant_ref=?", Integer.class, ref) >= 32) throw conflict();
+        db.update("""
+                insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision)
+                values(?,?,?,?,?,?)
+                """, ref, command, digest, json(result), pendingRefs, revision);
+        return result;
+    }
+
+    // The locked grant fixes the snapshot. Inventory is event 1, and every subsequent
+    // observation returns the full detail set for its refs, independent of phrasing.
+    private Set<String> missingDetails(Grant grant, List<String> requested) {
+        var missing = new LinkedHashSet<>(requested);
+        for (var queued : db.queryForList("""
+                select pending_refs from review_commands where grant_ref=? and pending_refs is not null
+                """, String.class, grant.grantRef())) {
+            missing.removeAll(refs(queued));
+        }
+        for (var payload : db.queryForList("""
+                select payload from review_events where grant_ref=? and seq>1
+                """, String.class, grant.grantRef())) {
+            var event = object(payload);
+            if ("observation".equals(event.get("type")) && event.get("data") instanceof Map<?, ?> data)
+                missing.removeAll(evidence(data.get("evidenceRefs"), grant.scope()));
+        }
+        return missing;
+    }
+
+    private Map<String, Object> status(Grant grant, Map<String, Object> args, Map<String, Object> result) {
+        if (grant.jobId() == null) {
+            result.put("status", "unknown");
+            return result;
+        }
+        String state = grant.active() && grant.deadline() <= System.currentTimeMillis() ? "expired" : grant.jobState();
+        result.put("jobId", grant.jobId());
+        result.put("jobRevision", grant.revision());
+        result.put("status", state);
+        result.put("jobState", state);
+        result.put("eventWatermark", grant.watermark());
+        result.put("coverage", "completed".equals(state) ? grant.scope() : List.of());
+        String lookup = args.containsKey("lookupCommandId") ? id(args, "lookupCommandId") : null;
+        var receipts = db.query("""
+                select receipt from review_commands where grant_ref=? order by revision,command_id
+                """, (rs, i) -> object(rs.getString(1)), grant.grantRef());
+        result.put("receipts", receipts.stream().filter(r -> lookup == null || lookup.equals(r.get("commandId"))).toList());
+        int from = args.containsKey("fromSequence") ? positive(args, "fromSequence") : 1;
+        var replay = db.query("""
+                select payload from review_events where grant_ref=? and seq>=? order by seq limit 16
+                """, (rs, i) -> object(rs.getString(1)), grant.grantRef(), from);
+        result.put("events", replay);
+        result.put("replayAvailable", from <= grant.watermark() + 1 && from + replay.size() > grant.watermark());
+        return result;
+    }
+}

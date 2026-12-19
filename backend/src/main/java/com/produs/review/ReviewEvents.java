@@ -1,0 +1,108 @@
+package com.produs.review;
+
+import com.produs.review.ReviewGrants.Fact;
+import com.produs.review.ReviewGrants.Grant;
+import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import static com.produs.review.ReviewJson.*;
+import static java.util.Map.entry;
+
+/** Private scanner worker adapter. Only structured, snapshot-scoped evidence operations are executable. */
+@Service
+@RequiredArgsConstructor
+public class ReviewEvents {
+    private static final long STEER_WINDOW_MS = 60_000;
+    private final ReviewGrants grants;
+    private final ReviewProperties config;
+    private final JdbcTemplate db;
+
+    @Transactional
+    public void executeNext() {
+        if (!config.isWorkerEnabled() || !config.bound()) return;
+        long now = System.currentTimeMillis();
+        // Heartbeat only from the private scheduler; API nodes need no scanner privileges.
+        if (db.update("update review_workers set last_seen=? where binding_id=? and application_subject=?",
+                now, config.getBindingId(), config.getApplicationSubject()) == 0) {
+            db.update("insert into review_workers(binding_id,application_subject,last_seen) values(?,?,?)",
+                    config.getBindingId(), config.getApplicationSubject(), now);
+        }
+        var due = db.queryForList("""
+                select grant_ref from review_grants where binding_id=? and application_subject=? and next_step<=?
+                order by next_step limit 1 for update skip locked
+                """, String.class, config.getBindingId(), config.getApplicationSubject(), now);
+        if (due.isEmpty()) return;
+        String ref = due.getFirst();
+        Grant grant = grants.lock(ref);
+        if (!grant.active() || now >= grant.deadline()) {
+            stop(ref, "expired");
+            return;
+        }
+        Map<String, Fact> facts;
+        try {
+            facts = grants.verify(grant).facts();
+        } catch (ResponseStatusException blocked) {
+            stop(ref, "failed");
+            return;
+        }
+
+        // Discovery emits only the inventory. Steering selects which specific details to resolve.
+        if (grant.watermark() == 0) {
+            String inventory = grant.scope().stream().map(key -> key + ": " + facts.get(key).type())
+                    .collect(Collectors.joining("; "));
+            append(grant, "observation", inventory, grant.scope());
+        } else {
+            var pending = db.query("""
+                    select command_id,pending_refs from review_commands where grant_ref=? and pending_refs is not null
+                    order by revision limit 1
+                    """, (rs, i) -> Map.entry(rs.getString(1), refs(rs.getString(2))), ref);
+            if (pending.isEmpty()) {
+                append(grant, "completed", "Scanner evidence inventory and requested details complete.", grant.scope());
+                stop(ref, "completed");
+                return;
+            }
+            var step = pending.getFirst();
+            String details = step.getValue().stream().map(key -> {
+                Fact fact = facts.get(key);
+                return key + ": severity=" + fact.severity() + ", confidence=" + fact.confidence()
+                        + ", redaction=" + fact.redaction();
+            }).collect(Collectors.joining("; "));
+            append(grant, "observation", details, step.getValue());
+            db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?", ref, step.getKey());
+        }
+
+        // Reserve time for delivery and reconciliation even with a short host deadline.
+        long next = now + Math.min(STEER_WINDOW_MS, (grant.deadline() - now) * 2 / 3);
+        db.update("""
+                update review_grants set next_step=case when exists
+                (select 1 from review_commands where grant_ref=? and pending_refs is not null)
+                then ? else ? end where grant_ref=?
+                """, ref, now, next, ref);
+    }
+
+    private void stop(String ref, String state) {
+        db.update("update review_grants set job_state=?,next_step=null where grant_ref=?", state, ref);
+    }
+
+    void append(Grant grant, String type, String text, List<String> evidenceRefs) {
+        int sequence = grant.watermark() + 1;
+        String eventId = UUID.randomUUID().toString();
+        String body = json(Map.ofEntries(entry("version", 1), entry("runId", grant.runId()),
+                entry("delegationId", grant.delegationId()), entry("snapshotRef", grant.snapshotRef()),
+                entry("reviewGrantRef", grant.grantRef()), entry("jobId", grant.jobId()), entry("eventId", eventId),
+                entry("sequence", sequence), entry("type", type), entry("observedAt", Instant.now().toString()),
+                entry("data", Map.of("text", text, "evidenceRefs", evidenceRefs))));
+        db.update("insert into review_events(grant_ref,event_id,seq,payload,due_at) values(?,?,?,?,?)",
+                grant.grantRef(), eventId, sequence, body, System.currentTimeMillis());
+        db.update("update review_grants set watermark=? where grant_ref=?", sequence, grant.grantRef());
+    }
+}
