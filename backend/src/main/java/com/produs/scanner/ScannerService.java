@@ -753,8 +753,11 @@ public class ScannerService {
                 schedules,
                 scannerToolCoverage(product, productSources, allRuns, allToolRuns, allFindings),
                 reviewProperties.ownerReady() && product.getOwner().getId().equals(actor.getId())
-                        && (!reviewProperties.sourceReview() || allRunIds.contains(reviewProperties.getSourceScanId())),
-                reviewProperties.sourceReview() ? "source" : reviewProperties.getCodexSnapshot() != null ? "documents" : "evidence"
+                        && (reviewProperties.isOwnerEvidenceEnabled() || !reviewProperties.sourceReview()
+                            || product.getId().equals(reviewProperties.getSourceProductId())
+                            && (reviewProperties.getSourceScanId() == null || allRunIds.contains(reviewProperties.getSourceScanId()))),
+                reviewProperties.isOwnerEvidenceEnabled() ? "evidence" : reviewProperties.sourceReview() ? "source"
+                        : reviewProperties.getCodexSnapshot() != null ? "documents" : "evidence"
         );
     }
 

@@ -221,9 +221,11 @@ function Assessment({
       {!review.outcome && needsRecovery && (
         <Box>
           <Typography color="text.secondary" mb={1}>
-            {review.started
-              ? 'Some updates may be missing.'
-              : 'Retrying uses the original approval and selection.'}
+            {review.jobState === 'completed'
+              ? 'The checks finished. Saved results are below, but LoomAI has not confirmed a final assessment.'
+              : review.started
+                ? 'Some updates may be missing.'
+                : 'Retrying uses the original approval and selection.'}
           </Typography>
           <Button
             variant="outlined"

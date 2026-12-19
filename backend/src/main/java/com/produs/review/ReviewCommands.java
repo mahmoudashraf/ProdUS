@@ -66,16 +66,22 @@ public class ReviewCommands {
         String status;
         switch (tool) {
             case START -> {
-                grants.requireAdmission();
+                grants.requireAdmission(grant.mode());
                 if (jobId != null || grant.outcome() != null) throw conflict();
                 text(args, "instruction", 2048);
                 var approved = checked.scope();
                 Object scope = args.get("evidenceScope");
                 var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
                 if (selected.isEmpty()) throw invalid();
-                if (config.sourceReview()) {
+                if (grant.source()) {
                     if (selected.size() != approved.size()) throw denied();
                     selected = approved;
+                    // Reserve all three turns atomically, once per accepted job. Never reclaim ambiguous spend.
+                    int budget = 3 * SourceReadiness.RESERVATION;
+                    if (db.update("""
+                            update review_pilot_budget set reserved_micros=reserved_micros+?
+                            where singleton=1 and source_scope_hash=? and reserved_micros+?<=ceiling_micros
+                            """, budget, config.pilotScope(grant.mode()), budget) != 1) throw conflict();
                 }
                 jobId = UUID.randomUUID().toString();
                 revision = 1;
@@ -94,16 +100,16 @@ public class ReviewCommands {
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
                 else {
-                    if (config.sourceReview()) {
+                    if (grant.source()) {
                         phase = SourceReadiness.phase(text(args, "instruction", 2048));
-                    } else if (config.getCodexSnapshot() != null) {
+                    } else if (config.synthetic() && config.getCodexSnapshot() != null) {
                         phase = CodexReadiness.phase(text(args, "instruction", 2048));
                     }
                     var missing = phase == null ? missingDetails(grant, requested)
                             : db.queryForObject("select count(*) from review_commands where grant_ref=? and cli_phase=?",
                                     Integer.class, ref, phase) == 0 ? requested : List.<String>of();
                     if (missing.isEmpty()) status = "already_applied";
-                    else if (config.sourceReview() && (revision >= 3 || grant.watermark() < revision)) status = "rejected";
+                    else if (grant.source() && (revision >= 3 || grant.watermark() < revision)) status = "rejected";
                     else {
                         revision++;
                         pendingRefs = json(missing);

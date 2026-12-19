@@ -14,7 +14,7 @@ export default function SourceReviewForm({
   onStart,
 }: {
   source: ReviewSource;
-  scanId: string;
+  scanId: string | null;
   snapshot: string;
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
@@ -106,8 +106,9 @@ export default function SourceReviewForm({
         </Box>
       </Box>
       <Typography color="text.secondary">
-        Codex sends the selected code to OpenAI. LoomAI receives findings and file references and
-        can request follow-up checks in the same conversation. No code is run or changed.
+        Codex sends the selected code to OpenAI for performance and reliability checks only. LoomAI
+        receives findings and file references and can request follow-up checks in the same
+        conversation. No code is run or changed.
       </Typography>
       <FormControlLabel
         control={

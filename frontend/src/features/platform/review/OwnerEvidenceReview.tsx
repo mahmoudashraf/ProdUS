@@ -1,6 +1,9 @@
 'use client';
 
+import ArrowBack from '@mui/icons-material/ArrowBack';
 import ChevronRight from '@mui/icons-material/ChevronRight';
+import CodeOutlined from '@mui/icons-material/CodeOutlined';
+import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
 import { Alert, Box, Button, ButtonBase, LinearProgress, Stack, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
@@ -30,6 +33,7 @@ export default function OwnerEvidenceReview({
 }) {
   const client = useQueryClient();
   const [ref, setRef] = useState('');
+  const [mode, setMode] = useState<'source' | 'evidence' | null>(null);
   const options = useQuery({
     queryKey: ['review-options', productId],
     queryFn: () => getJson<ReviewOptions>(reviewPath + '?productId=' + productId),
@@ -63,6 +67,16 @@ export default function OwnerEvidenceReview({
       </Alert>
     );
   const { recent, choices, available, source, codexSnapshot, sourceScanId } = options.data;
+  const combined = !!(source && options.data.ownerEvidence);
+  const choose = combined && !mode;
+  const showCode = !!source && (!combined || mode === 'source');
+  const documents = !!codexSnapshot && !source && !options.data.ownerEvidence;
+  const ready =
+    (showCode ? options.data.sourceAvailable : options.data.evidenceAvailable) ?? available;
+  const back = () => {
+    start.reset();
+    setMode(null);
+  };
   if (ref)
     return (
       <ReviewResult
@@ -71,7 +85,7 @@ export default function OwnerEvidenceReview({
         reviewRef={ref}
         choices={choices}
         onBack={() => {
-          start.reset();
+          back();
           setRef('');
           void options.refetch();
         }}
@@ -81,23 +95,78 @@ export default function OwnerEvidenceReview({
   return (
     <Surface>
       <Stack spacing={2.5}>
-        <Box>
-          <Typography variant="h3">
-            {source
-              ? 'Code readiness review'
-              : codexSnapshot
-                ? 'Release documentation review'
-                : 'AI evidence review'}
-          </Typography>
-          <Typography color="text.secondary" mt={0.5}>
-            {source
-              ? 'Check how your code handles real use, from busy periods to unexpected failures.'
-              : codexSnapshot
-                ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
-                : 'Get a second opinion on saved findings without running a new scan.'}
-          </Typography>
-        </Box>
-        {recent.length > 0 && (
+        {mode && (
+          <Button
+            startIcon={<ArrowBack />}
+            onClick={back}
+            disabled={start.isPending}
+            sx={{ alignSelf: 'flex-start' }}
+          >
+            All reviews
+          </Button>
+        )}
+        {choose ? (
+          <Stack spacing={1}>
+            <Typography variant="h3">What would you like to review?</Typography>
+            {(
+              [
+                [
+                  'source',
+                  CodeOutlined,
+                  'Review code',
+                  'Check performance and reliability in selected files.',
+                ],
+                [
+                  'evidence',
+                  FactCheckOutlined,
+                  'Review saved findings',
+                  'Decide what to check first, without sharing code.',
+                ],
+              ] as const
+            ).map(([value, Icon, title, detail]) => (
+              <ButtonBase
+                key={value}
+                onClick={() => setMode(value)}
+                sx={{
+                  gap: 2,
+                  px: 1,
+                  py: 2,
+                  textAlign: 'left',
+                  borderBottom: 1,
+                  borderColor: 'divider',
+                  '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
+                }}
+              >
+                <Icon color="primary" />
+                <Box flex={1}>
+                  <Typography fontWeight={600}>{title}</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    {detail}
+                  </Typography>
+                </Box>
+                <ChevronRight color="primary" />
+              </ButtonBase>
+            ))}
+          </Stack>
+        ) : (
+          <Box>
+            <Typography variant="h3">
+              {showCode
+                ? 'Code readiness review'
+                : documents
+                  ? 'Release documentation review'
+                  : 'AI evidence review'}
+            </Typography>
+            <Typography color="text.secondary" mt={0.5}>
+              {showCode
+                ? 'Check how your code handles real use, from busy periods to unexpected failures.'
+                : documents
+                  ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
+                  : 'Get a second opinion on saved findings without running a new scan.'}
+            </Typography>
+          </Box>
+        )}
+        {!mode && recent.length > 0 && (
           <Box>
             <Typography variant="h5" mb={0.5}>
               Recent reviews
@@ -122,7 +191,7 @@ export default function OwnerEvidenceReview({
                   <Box>
                     <Typography fontWeight={600}>
                       {item.selected}{' '}
-                      {source
+                      {(item.mode ? item.mode === 'SOURCE' : source)
                         ? item.selected === 1
                           ? 'file'
                           : 'files'
@@ -146,23 +215,23 @@ export default function OwnerEvidenceReview({
             Start not confirmed. Check recent reviews or retry the same selection.
           </Alert>
         )}
-        {available && source && codexSnapshot && sourceScanId ? (
+        {choose ? null : ready && showCode && source && codexSnapshot ? (
           <SourceReviewForm
-            key={sourceScanId + codexSnapshot}
+            key={(sourceScanId ?? 'export') + codexSnapshot}
             source={source}
-            scanId={sourceScanId}
+            scanId={sourceScanId ?? null}
             snapshot={codexSnapshot}
             pending={start.isPending}
             onStart={selection => start.mutate(selection)}
           />
-        ) : available && !source ? (
+        ) : ready && !showCode && mode !== 'source' ? (
           <ReviewSelectionForm
             key={
               options.data.codexSnapshot ??
               String(options.data.syntheticReview) + String(options.data.ownerEvidence)
             }
             ownerEvidence={!!options.data.ownerEvidence}
-            codexSnapshot={options.data.codexSnapshot ?? null}
+            codexSnapshot={documents ? codexSnapshot : null}
             syntheticReview={!!options.data.syntheticReview}
             choices={choices}
             pending={start.isPending}

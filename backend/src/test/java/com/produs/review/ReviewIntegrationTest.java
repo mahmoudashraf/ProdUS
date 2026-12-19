@@ -57,7 +57,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
-        "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql"},
+        "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
+        "/db/changelog/V039__review_modes.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -99,6 +100,8 @@ class ReviewIntegrationTest {
         config.setOwnerEvidenceEnabled(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
+        config.setSourceProductId(null);
+        config.setSourceOwnerId(null);
         config.setSourceRoot(Path.of("/review/input"));
         config.setCodexSnapshot(null);
         config.setPilotId(null);
@@ -471,7 +474,12 @@ class ReviewIntegrationTest {
         var missingRevision = new HashMap<>(outcome);
         missingRevision.remove("proposals");
         mvc.perform(signed(OUTPUT, missingRevision)).andExpect(status().isConflict());
+        db.update("update review_grants set deadline=0 where grant_ref=?",ref);
+        mvc.perform(signed(OUTPUT, outcome)).andExpect(status().isConflict());
+        db.update("update review_grants set deadline=? where grant_ref=?",Instant.parse(deadline).toEpochMilli(),ref);
         mvc.perform(signed(OUTPUT, outcome)).andExpect(status().isAccepted());
+        db.update("update review_grants set deadline=0 where grant_ref=?",ref);
+        mvc.perform(signed(OUTPUT, outcome)).andExpect(status().isAccepted()).andExpect(jsonPath("$.disposition").value("duplicate"));
         mvc.perform(signed(OUTPUT, proposal(3, "revised"))).andExpect(status().isConflict());
         mvc.perform(as(owner, get(OWNER + "/" + ref).param("after", "1"))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.outputs[0].output.status").value("withdrawn"))
@@ -558,6 +566,86 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
         config.setSourceScanId(UUID.randomUUID());
         assertThat(config.pilotConfigured()).isFalse();
+    }
+
+    @Test
+    void sameBindingSeparatesDirectExportAndEvidenceAndReservesAllSourceTurns(@org.junit.jupiter.api.io.TempDir Path dir)
+            throws Exception {
+        config.setPilotId("combined");
+        config.setOwnerEvidenceEnabled(true);
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,reserved_micros) values(1,'combined','pilot',350000,25000)");
+        when(provider.ready()).thenReturn(true);
+        privateWorker().poll();
+        var doc = json(Map.of("provider","GITHUB","repository","owner/app","revision","a".repeat(40),
+                "files",List.of(Map.of("path","app.ts","digest",hash("code")))));
+        Files.writeString(dir.resolve("manifest.json"),doc);
+        config.setSourceRoot(dir);
+        config.setSourceOwnerId(owner.getId());
+        UUID product = (UUID)approval.get("productId");
+        config.setSourceProductId(product);
+        config.setCodexSnapshot(hash(doc));
+        var file = config.source().files().getFirst().id();
+        db.update("update review_pilot_budget set source_scope_hash=?,source_last_seen=?",
+                config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                .andExpect(jsonPath("$.evidenceAvailable").value(true)).andExpect(jsonPath("$.choices.length()").value(1));
+        var req = selection();
+        req.remove("scanId");
+        req.put("approvedSourceRevision","a".repeat(40));
+        req.put("approvedCodexSnapshot",hash(doc));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(req))).andExpect(status().isForbidden());
+        req.put("evidenceIds",List.of(file));
+        req.put("approveOwnerEvidence",true);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(req))).andExpect(status().isForbidden());
+        req.remove("approveOwnerEvidence");
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef",saved.snapshotRef());
+            evidence = grants.verify(saved).ids().keySet().iterator().next();
+            return Map.of("runId",saved.source()?"run":"run2","status","RUNNING","revision",1);
+        });
+        assertThat(startReview(req)).containsKey("source").doesNotContainKey("evidenceUpdates");
+        assertThat(grants.lock(ref).scanId()).isNull();
+        String codeRef = ref;
+        var receipt = commands.execute(ReviewTool.START,start());
+        assertThat(commands.execute(ReviewTool.START,start())).isEqualTo(receipt);
+        assertThat(grants.available(ReviewProperties.Mode.SOURCE)).isFalse();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(325000);
+        var deniedTopic = steer(receipt);
+        deniedTopic.put("instruction","TESTING");
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,deniedTopic)).hasMessageContaining("400");
+        var info = selection();
+        info.put("approveOwnerEvidence",true);
+        var priority = startReview(info);
+        assertThat(priority).containsKey("evidenceUpdates").doesNotContainKeys("source","codexSnapshot");
+        var cmd = start();
+        cmd.put("runId","run2");
+        cmd.put("delegationId","delegation2");
+        cmd.put("instruction","PERFORMANCE");
+        commands.execute(ReviewTool.START,cmd);
+        // Exercise each role with only the properties deployed to that worker.
+        config.setOwnerEvidenceEnabled(false);
+        assertThatThrownBy(() -> grants.verify(grants.lock(ref))).hasMessageContaining("403");
+        var codeWorker = privateWorker();
+        var cli = mock(CodexReadiness.class);
+        when(cli.ready()).thenReturn(true);
+        org.springframework.test.util.ReflectionTestUtils.setField(codeWorker,"codex",cli);
+        db.update("update review_grants set watermark=1,next_step=0 where grant_ref=?",codeRef);
+        codeWorker.poll();
+        assertThat(grants.lock(codeRef).jobState()).isEqualTo("failed");
+        assertThat(grants.lock(ref).watermark()).isZero();
+        config.setSourceOwnerId(null);
+        config.setSourceProductId(null);
+        config.setCodexSnapshot(null);
+        config.setOwnerEvidenceEnabled(true);
+        assertThatThrownBy(() -> grants.verify(grants.lock(codeRef))).hasMessageContaining("403");
+        when(provider.review(anyList(),anyBoolean())).thenReturn(Optional.of(decision));
+        privateWorker().poll();
+        assertThat(grants.lock(ref).watermark()).isOne();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(350000);
+        verify(provider,never()).requestOnce(any(),anyInt());
     }
 
     private void preparePilot(int ceiling) throws Exception {
@@ -792,6 +880,8 @@ class ReviewIntegrationTest {
         Files.writeString(root.resolve("manifest.json"),manifest);
         config.setSourceRoot(root);
         config.setSourceScanId((UUID)approval.get("scanId"));
+        config.setSourceOwnerId(owner.getId());
+        config.setSourceProductId((UUID)approval.get("productId"));
         config.setCodexSnapshot(hash(manifest));
         config.setPilotId("source");
         db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'source','pilot',300000)");

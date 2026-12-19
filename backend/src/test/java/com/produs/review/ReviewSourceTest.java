@@ -41,7 +41,8 @@ class ReviewSourceTest {
         row.put("priority","invented");
         assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> SourceReadiness.phase("open a different repository")).hasMessageContaining("400");
-        assertThat(SourceReadiness.phase(" testing ")).isEqualTo("TESTING");
+        assertThat(SourceReadiness.phase(" performance ")).isEqualTo("PERFORMANCE");
+        assertThatThrownBy(() -> SourceReadiness.phase("TESTING")).isInstanceOf(ResponseStatusException.class);
     }
 
     @Test

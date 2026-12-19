@@ -31,7 +31,7 @@ class ReviewOutputs {
         Grant grant = checked.grant();
         if (!grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
-        if (grant.jobId() == null) grants.requireAdmission();
+        if (grant.jobId() == null) grants.requireAdmission(grant.mode());
         return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "snapshotRef", grant.snapshotRef(),
                 "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
     }
@@ -83,6 +83,7 @@ class ReviewOutputs {
                 if (request.containsKey("coverage")) evidence(request.get("coverage"), grant.scope());
                 if (request.containsKey("gaps")) strings(request.get("gaps"));
                 if ("completed".equals(status) && (!"completed".equals(grant.jobState())
+                        || grant.source() && !grants.sourceComplete(grant)
                         || strings(request.get("coverage")).size() != grant.scope().size()
                         || !strings(request.get("gaps")).isEmpty()
                         || grant.deadline() <= System.currentTimeMillis())) throw conflict();

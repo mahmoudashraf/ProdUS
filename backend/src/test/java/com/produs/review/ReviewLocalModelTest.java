@@ -24,6 +24,8 @@ class ReviewLocalModelTest {
         var config = new ReviewProperties();
         config.setSourceRoot(Path.of(System.getenv("PRODUS_TEST_LOCAL_SOURCE")));
         config.setSourceScanId(UUID.randomUUID());
+        config.setSourceOwnerId(UUID.randomUUID());
+        config.setSourceProductId(UUID.randomUUID());
         config.setBindingId("local");
         config.setApplicationSubject("local");
         config.setPilotId("local");

@@ -116,7 +116,7 @@ public final class ReviewPilot {
     private static void awaitScheduler(ReviewGrants grants) throws InterruptedException {
         for (int i = 0; i < 40; i++) {
             try {
-                grants.requireAdmission();
+                grants.requireAdmission(ReviewProperties.Mode.LEGACY);
                 return;
             } catch (ResponseStatusException unavailable) {
                 if (unavailable.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) throw unavailable;

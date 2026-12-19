@@ -168,6 +168,38 @@ test('source review binds approval to selected files and shows each check before
   expect(screen.queryByText(/Selected findings/)).not.toBeInTheDocument();
 });
 
+test('one product offers both reviews but never carries code consent into a findings request', async () => {
+  get.mockResolvedValue({
+    ...options,
+    ownerEvidence: true,
+    sourceAvailable: true,
+    evidenceAvailable: true,
+    source: {
+      repository: 'example/booking',
+      revision: 'a'.repeat(40),
+      files: [{ id: 'file', path: 'app.ts' }],
+    },
+    sourceScanId: null,
+    codexSnapshot: 'b'.repeat(64),
+  });
+  post.mockResolvedValue(report);
+  show();
+  fireEvent.click(await screen.findByText('Review code'));
+  fireEvent.click(screen.getByText('app.ts'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  fireEvent.click(screen.getByText('All reviews'));
+  fireEvent.click(screen.getByText('Review saved findings'));
+  fireEvent.click(screen.getByText('Bookings'));
+  const button = screen.getByRole('button', { name: 'Start AI review' });
+  expect(button).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1]).not.toHaveProperty('approvedCodexSnapshot');
+  expect(post.mock.calls[0][1]).not.toHaveProperty('approvedSourceRevision');
+  expect(post.mock.calls[0][1]).toHaveProperty('approveOwnerEvidence', true);
+});
+
 test('owner reviews show priorities linked to real selections without source approval', async () => {
   get.mockResolvedValue({ ...options, ownerEvidence: true });
   post.mockResolvedValue({
@@ -288,6 +320,8 @@ test('answers use the current question and revision; cancellation is not a confi
   });
   fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
   await screen.findByText('Preparing the assessment');
+  expect(screen.getByText(/The checks finished/)).toBeInTheDocument();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/input', {
     expectedRevision: 2,
     inputRequestId: 'q1',

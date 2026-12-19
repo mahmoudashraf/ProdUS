@@ -61,11 +61,15 @@ class PilotReviewWorker {
         if (!provider.ready() || (config.getCodexSnapshot() != null) != (codex != null)
                 || codex != null && !codex.ready()) return;
         long now = System.currentTimeMillis();
-        String scope = config.pilotScope();
-        if (db.update("""
+        String scope = config.pilotScope(config.workerMode());
+        String heartbeat = config.sourceReview() ? """
+                update review_pilot_budget set source_scope_hash=?,source_last_seen=? where singleton=1 and pilot_id=?
+                and binding_id=? and (source_scope_hash is null or source_scope_hash=?)
+                """ : """
                 update review_pilot_budget set scope_hash=?,last_seen=? where singleton=1 and pilot_id=?
                 and binding_id=? and (scope_hash is null or scope_hash=?)
-                """, scope, now, config.getPilotId(), config.getBindingId(), scope) != 1) return;
+                """;
+        if (db.update(heartbeat, scope, now, config.getPilotId(), config.getBindingId(), scope) != 1) return;
         Call call = tx.execute(status -> claim());
         if (call == null) return;
         // The transaction must commit before any outbound call. Never poll from an enclosing transaction.
@@ -90,8 +94,8 @@ class PilotReviewWorker {
         long now = System.currentTimeMillis();
         var due = db.queryForList("""
                 select grant_ref from review_grants where binding_id=? and application_subject=? and next_step<=?
-                and snapshot_ref like 'ai-%' order by next_step limit 1 for update skip locked
-                """, String.class, config.getBindingId(), config.getApplicationSubject(), now);
+                and review_mode=? and snapshot_ref like 'ai-%' order by next_step limit 1 for update skip locked
+                """, String.class, config.getBindingId(), config.getApplicationSubject(), now, config.workerMode().name());
         if (due.isEmpty()) return null;
         var grant = grants.lock(due.getFirst());
         var snapshot = verified(grant);
@@ -105,6 +109,10 @@ class PilotReviewWorker {
                     order by revision limit 1
                     """, (rs, i) -> Map.entry(rs.getString(1), refs(rs.getString(2))), grant.grantRef());
             if (pending.isEmpty()) {
+                if (grant.source() && !grants.sourceComplete(grant)) {
+                    fail(grant, "Incomplete review. Both performance and reliability checks are required.");
+                    return null;
+                }
                 events.append(grant, "completed", config.sourceReview()
                         ? "Only the selected files and requested topics were reviewed. This is not a release verdict."
                         : codex == null ? "Evidence triage and requested follow-ups complete."
@@ -155,11 +163,11 @@ class PilotReviewWorker {
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList());
         }
-        int reserve = config.reservation();
-        if (db.update("""
+        int reserve = config.reservation(grant.mode());
+        if (!grant.source() && db.update("""
                 update review_pilot_budget set reserved_micros=reserved_micros+?
                 where singleton=1 and scope_hash=? and reserved_micros+?<=ceiling_micros
-                """, reserve, config.pilotScope(), reserve) != 1) {
+                """, reserve, config.pilotScope(grant.mode()), reserve) != 1) {
             fail(grant, "The evidence review budget has been reached.");
             return null;
         }

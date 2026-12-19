@@ -8,6 +8,8 @@ import java.net.InetSocketAddress;
 import java.nio.file.*;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.*;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -58,18 +60,34 @@ final class CodexSession {
             builder.environment().putAll(Map.of("HOME", home.toString(), "CODEX_HOME",home.toString(),
                     "PATH","/usr/local/bin:/usr/bin:/bin","PRODUS_LOCAL_RELAY",relay.token));
             process = builder.start();
-            try (var stdin = process.getOutputStream()) {
-                stdin.write(history.getLast().get("content").getBytes(UTF_8));
-            }
+            // Drain the pipe during the turn, including when the prompt or reply exceeds its capacity.
+            Process cli = process;
+            var input = new FutureTask<Void>(() -> {
+                try (var stdin = cli.getOutputStream()) {
+                    stdin.write(history.getLast().get("content").getBytes(UTF_8));
+                }
+                return null;
+            });
+            var output = new FutureTask<byte[]>(() -> {
+                try (var stdout = cli.getInputStream()) {
+                    return stdout.readNBytes(MAX_BODY + 1);
+                }
+            });
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-            while (!process.waitFor(350,TimeUnit.MILLISECONDS)) {
+            Thread.startVirtualThread(output);
+            Thread.startVirtualThread(input);
+            while (!process.waitFor(350,TimeUnit.MILLISECONDS) || !input.isDone() || !output.isDone()) {
                 if (!active.getAsBoolean() || System.nanoTime() >= until) return Optional.empty();
+                if (!process.isAlive()) Thread.sleep(10);
             }
-            if (process.exitValue()!=0 || relay.answer == null) return Optional.empty();
-            byte[] stdout = process.getInputStream().readNBytes(MAX_BODY + 1);
+            if (process.exitValue()!=0 || relay.answer == null || System.nanoTime() >= until) return Optional.empty();
+            input.get();
+            byte[] stdout = output.get();
             if (stdout.length > MAX_BODY) return Optional.empty();
             UUID thread = result(new String(stdout, UTF_8), task.thread(), relay.answer.finding());
             return Optional.of(new Result(thread,relay.answer.finding(),relay.answer.input(),relay.answer.output()));
+        } catch (ExecutionException ioFailure) {
+            return Optional.empty();
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return Optional.empty();
