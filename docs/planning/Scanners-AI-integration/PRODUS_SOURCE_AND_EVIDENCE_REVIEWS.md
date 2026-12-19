@@ -185,7 +185,14 @@ RETURNING binding_id,pilot_id,reserved_micros,ceiling_micros;
   revision). Wait for its observation, then request the other topic. No other
   topics, commands, files or arbitrary model prompts. Budget at least two
   steers, final status reconciliation and proposal revisions. Allow time for
-  three calls (up to 65 seconds each), 60-second steering windows and delivery.
+  three calls (up to 65 seconds each) and delivery. With a 600-second deadline
+  the source worker allows up to 180 seconds per steer, bounded to reserve
+  70 seconds per remaining call and 30 seconds for final reconciliation. After
+  the third result completion is due on the next poll. Evidence still uses 60 seconds.
+  Source observation JSON in data.text includes remainingTopics and the last
+  accepted/applied receipt status and jobRevision when the 4096-character
+  envelope allows. These are hints, never new permissions. Scope and command
+  receipts from Runtime remain authoritative.
 - Each turn resumes the stored thread UUID with validated history. The CLI
   receives numbered code, not a shell or unrestricted checkout. The relay
   sends a tool-free Responses request (gpt-5.4-mini for source; gpt-4o-mini

@@ -15,6 +15,15 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
 
 class ReviewSourceTest {
+    @Test
+    void leavesTimeForBothSteersAndFinishesWithoutAnExtraIdleWindow() {
+        assertThat(ReviewEvents.sourceDelay(1, 590_000)).isEqualTo(180_000);
+        assertThat(ReviewEvents.sourceDelay(1, 350_000)).isEqualTo(90_000);
+        assertThat(ReviewEvents.sourceDelay(2, 220_000)).isEqualTo(120_000);
+        assertThat(ReviewEvents.sourceDelay(2, 85_000)).isZero();
+        assertThat(ReviewEvents.sourceDelay(3, 360_000)).isZero();
+    }
+
     static Map<String,Object> issue() {
         return new HashMap<>(Map.of("file",1, "line",28, "priority","medium", "confidence","high",
                 "title","Late limit", "impact","Large inboxes load slowly", "reason","All rows are loaded first",
