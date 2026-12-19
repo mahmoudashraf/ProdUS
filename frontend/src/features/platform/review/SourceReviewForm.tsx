@@ -12,12 +12,14 @@ export default function SourceReviewForm({
   snapshot,
   pending,
   onStart,
+  showSource = true,
 }: {
   source: ReviewSource;
   scanId: string | null;
   snapshot: string;
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
+  showSource?: boolean;
 }) {
   const repositoryId = source.repositoryId;
   const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
@@ -32,7 +34,7 @@ export default function SourceReviewForm({
 
   return (
     <Stack
-      spacing={2}
+      spacing={showSource ? 2 : 1.5}
       sx={{ overflowWrap: 'anywhere' }}
       component="form"
       onSubmit={event => {
@@ -51,15 +53,17 @@ export default function SourceReviewForm({
         });
       }}
     >
-      <Box>
-        <Typography variant="h5">{source.repository}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          Commit {source.revision}
-        </Typography>
-      </Box>
+      {showSource && (
+        <Box>
+          <Typography variant="h5">{source.repository}</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Commit {source.revision}
+          </Typography>
+        </Box>
+      )}
       {repositoryId ? (
         <Stack spacing={1}>
-          <Typography fontWeight={600}>Performance and reliability</Typography>
+          {showSource && <Typography fontWeight={600}>Performance and reliability</Typography>}
           <Typography color="text.secondary">
             ProdUS clones this commit. Codex chooses which files to read and sends file names and
             code excerpts to OpenAI. Each of the three checks can read up to four sections of 60

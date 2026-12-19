@@ -11,16 +11,19 @@ import { useState } from 'react';
 import { getJson, postJson } from '../api';
 import { Surface } from '../PlatformComponents';
 
+import RepositoryReview from './RepositoryReview';
 import {
   dateLabel,
+  repositoriesPath,
   reviewPath,
-  type ReviewOptions,
   type ReviewReport,
+  type ReviewRepositories,
   type ReviewSelection,
 } from './reviewModel';
 import ReviewResult from './ReviewResult';
 import ReviewSelectionForm from './ReviewSelectionForm';
 import SourceReviewForm from './SourceReviewForm';
+import useReviewOptions from './useReviewOptions';
 
 export default function OwnerEvidenceReview({
   productId,
@@ -34,9 +37,13 @@ export default function OwnerEvidenceReview({
   const client = useQueryClient();
   const [ref, setRef] = useState('');
   const [mode, setMode] = useState<'source' | 'evidence' | null>(null);
-  const options = useQuery({
-    queryKey: ['review-options', productId],
-    queryFn: () => getJson<ReviewOptions>(reviewPath + '?productId=' + productId),
+  const [repositoryId, setRepositoryId] = useState('');
+  const [scanId, setScanId] = useState('');
+  const options = useReviewOptions(productId, enabled);
+  const repositories = useQuery({
+    queryKey: ['review-repositories', productId],
+    queryFn: () =>
+      getJson<ReviewRepositories>(repositoriesPath + '?' + new URLSearchParams({ productId })),
     enabled,
     retry: false,
     refetchOnWindowFocus: false,
@@ -54,7 +61,7 @@ export default function OwnerEvidenceReview({
       setRef(report.ref);
     },
     onSettled: () => {
-      void options.refetch();
+      void client.invalidateQueries({ queryKey: ['review-options', productId] });
     },
   });
 
@@ -66,16 +73,24 @@ export default function OwnerEvidenceReview({
         We couldn&apos;t load your reviews.
       </Alert>
     );
-  const { recent, choices, available, source, codexSnapshot, sourceScanId } = options.data;
+  const { choices, available, source, codexSnapshot, sourceScanId, admissionNote } = options.data;
+  const recent = options.data.recent.filter(item => item.archived || item.expiresAt > Date.now());
+  const connections = repositories.data?.enabled
+    ? repositories.data.repositories.filter(item => item.provider === 'GITHUB')
+    : [];
+  const repository = connections.find(item => item.id === repositoryId);
   const combined = !!(source && options.data.ownerEvidence);
   const choose = combined && !mode;
   const showCode = !!source && (!combined || mode === 'source');
   const documents = !!codexSnapshot && !source && !options.data.ownerEvidence;
-  const ready =
-    (showCode ? options.data.sourceAvailable : options.data.evidenceAvailable) ?? available;
+  const ready = showCode
+    ? (options.data.sourceAvailable ?? available) && !!codexSnapshot
+    : (options.data.evidenceAvailable ?? available) && mode !== 'source';
   const back = () => {
     start.reset();
     setMode(null);
+    setRepositoryId('');
+    setScanId('');
   };
   if (ref)
     return (
@@ -83,6 +98,7 @@ export default function OwnerEvidenceReview({
         key={ref}
         productId={productId}
         reviewRef={ref}
+        archived={!!options.data.recent.find(item => item.ref === ref)?.archived}
         choices={choices}
         onBack={() => {
           back();
@@ -94,7 +110,7 @@ export default function OwnerEvidenceReview({
 
   return (
     <Surface>
-      <Stack spacing={2.5}>
+      <Stack spacing={2} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
         {mode && (
           <Button
             startIcon={<ArrowBack />}
@@ -105,7 +121,37 @@ export default function OwnerEvidenceReview({
             All reviews
           </Button>
         )}
-        {choose ? (
+        {!mode && repositories.isError && (
+          <Alert
+            severity="warning"
+            action={<Button onClick={() => repositories.refetch()}>Retry</Button>}
+          >
+            Couldn&apos;t load public GitHub repositories.
+          </Alert>
+        )}
+        {!mode && repositories.data?.enabled && (
+          <RepositoryReview
+            productId={productId}
+            repositories={connections}
+            repository={repository}
+            pending={start.isPending}
+            onSelect={id => {
+              start.reset();
+              setRepositoryId(id);
+            }}
+            onFindings={id => {
+              back();
+              setScanId(id);
+              setMode('evidence');
+            }}
+            allowFindings={!!options.data.ownerEvidence || (!source && !codexSnapshot)}
+            onStart={selection => start.mutate(selection)}
+          />
+        )}
+        {!repository && (choose || ready) && admissionNote && (
+          <Alert severity="info">{admissionNote}</Alert>
+        )}
+        {repository ? null : choose ? (
           <Stack spacing={1}>
             <Typography variant="h3">What would you like to review?</Typography>
             {(
@@ -168,7 +214,7 @@ export default function OwnerEvidenceReview({
             </Typography>
           </Box>
         )}
-        {!mode && recent.length > 0 && (
+        {!mode && !repository && recent.length > 0 && (
           <Box>
             <Typography variant="h5" mb={0.5}>
               Recent reviews
@@ -205,7 +251,9 @@ export default function OwnerEvidenceReview({
                       · {item.outcome ?? (item.started ? 'In progress' : 'Start not confirmed')}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
-                      Available until {dateLabel(item.expiresAt)}
+                      {item.archived
+                        ? 'Archived report (read-only)'
+                        : 'Available until ' + dateLabel(item.expiresAt)}
                     </Typography>
                   </Box>
                   <ChevronRight color="primary" />
@@ -219,16 +267,16 @@ export default function OwnerEvidenceReview({
             Start not confirmed. Check recent reviews or retry the same selection.
           </Alert>
         )}
-        {choose ? null : ready && showCode && source && codexSnapshot ? (
+        {repository || choose ? null : ready && showCode && source && codexSnapshot ? (
           <SourceReviewForm
-            key={(sourceScanId ?? 'export') + codexSnapshot}
+            key={[source.repositoryId, source.revision, sourceScanId, codexSnapshot].join(':')}
             source={source}
             scanId={sourceScanId ?? null}
             snapshot={codexSnapshot}
             pending={start.isPending}
             onStart={selection => start.mutate(selection)}
           />
-        ) : ready && !showCode && mode !== 'source' ? (
+        ) : ready && !showCode ? (
           <ReviewSelectionForm
             key={
               options.data.codexSnapshot ??
@@ -238,6 +286,7 @@ export default function OwnerEvidenceReview({
             codexSnapshot={documents ? codexSnapshot : null}
             syntheticReview={!!options.data.syntheticReview}
             choices={choices}
+            initialScanId={scanId}
             pending={start.isPending}
             onStart={selection => start.mutate(selection)}
           />
@@ -246,7 +295,7 @@ export default function OwnerEvidenceReview({
             severity="info"
             action={<Button onClick={() => options.refetch()}>Refresh</Button>}
           >
-            New reviews are temporarily unavailable.
+            {admissionNote || 'New reviews are temporarily unavailable.'}
           </Alert>
         )}
       </Stack>

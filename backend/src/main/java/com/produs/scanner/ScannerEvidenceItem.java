@@ -61,6 +61,10 @@ public class ScannerEvidenceItem extends BaseEntity {
     @Column(columnDefinition = "TEXT")
     private String summary;
 
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "reviewed_file_bytes")
+    private Long reviewedFileBytes;
+
     @Column(name = "artifact_ref", length = 1000)
     private String artifactRef;
 

@@ -75,6 +75,23 @@ test('no review API request when disabled', () => {
   expect(post).not.toHaveBeenCalled();
 });
 
+test('a GitHub list failure does not interrupt saved findings or their selection', async () => {
+  let failed = true;
+  get.mockImplementation(async url => {
+    if (!url.includes('/repositories')) return { ...options, ownerEvidence: true };
+    if (failed) throw new Error('Unavailable');
+    return { enabled: true, repositories: [] };
+  });
+  show();
+  await screen.findByText(/load public GitHub repositories/);
+  fireEvent.click(screen.getByText('Bookings'));
+  failed = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
+  await screen.findByRole('button', { name: 'Connect GitHub repository' });
+  expect(screen.getByRole('checkbox', { name: /Bookings/ })).toBeChecked();
+  expect(post).not.toHaveBeenCalled();
+});
+
 test('binds consent to the document snapshot and displays each CLI turn before the final', async () => {
   const codexSnapshot = 'a'.repeat(64);
   get.mockResolvedValue({ ...options, syntheticReview: true, codexSnapshot });
@@ -382,13 +399,15 @@ test('answers use the current question and revision; cancellation is not a confi
 });
 
 test('withdraws approval without retrying an uncertain start', async () => {
-  get
-    .mockResolvedValueOnce({
+  get.mockImplementation(async url => {
+    if (url === '/scanner/reviews/approved')
+      return { ...report, started: false, timeline: [], revision: undefined };
+    if (url.includes('/repositories')) return { enabled: false, repositories: [] };
+    return {
       ...options,
       recent: [{ ref: 'approved', selected: 1, expiresAt, started: false }],
-    })
-    .mockResolvedValueOnce({ ...report, started: false, timeline: [], revision: undefined })
-    .mockResolvedValue(options);
+    };
+  });
   show();
   fireEvent.click(await screen.findByText(/1 finding/));
   fireEvent.click(await screen.findByRole('button', { name: 'Withdraw approval' }));
@@ -486,6 +505,39 @@ test('a saved final cannot outlive its approval or imply a confirmed remote stop
   expect(screen.getByText('Updated advice')).toBeInTheDocument();
   await screen.findByText('This approval has expired.');
   expect(screen.queryByText('Updated advice')).not.toBeInTheDocument();
+});
+
+test('archived reports remain readable after expiry without live review actions', async () => {
+  const expired = Date.now() - 1000;
+  const item = { ref: 'approved', selected: 1, expiresAt: expired, outcome: 'completed' };
+  get.mockImplementation(async url => {
+    if (url.includes('/repositories')) return { enabled: false, repositories: [] };
+    if (url === '/scanner/reviews/approved')
+      return { ...report, archived: true, expiresAt: expired, outcome: 'completed' };
+    return {
+      ...options,
+      available: false,
+      admissionNote: 'The daily review limit has been reached.',
+      recent: [{ ...item, archived: true }, { ...item, ref: 'expired', selected: 2 }],
+    };
+  });
+  show();
+  await screen.findByText(/daily review limit/);
+  expect(screen.queryByText(/2 findings/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: /Archived report/ }));
+  await screen.findByText('Updated advice');
+  expect(screen.getByText(/Archived report \(read-only\)/)).toBeVisible();
+  expect(screen.queryByText(/Available until|approval has expired/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Recover|Cancel|Withdraw/ })).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'All reviews' })).toBeEnabled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('the final archive flag alone prevents stale recovery and cancellation controls', async () => {
+  await openSaved({ archived: true, offline: true, expiresAt: Date.now() - 1000 });
+  await screen.findByText('Updated advice');
+  expect(screen.queryByRole('button', { name: /Recover|Cancel|Withdraw/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
 });
 
 test('reopens the review and recovers missing results without a new grant', async () => {

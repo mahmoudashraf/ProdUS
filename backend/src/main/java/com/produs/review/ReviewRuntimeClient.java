@@ -60,7 +60,7 @@ class ReviewRuntimeClient {
                 + "Use returned details to propose what the owner should check. Distinguish inventory from one detailed check. "
                 + "On terminal reconcile coverage, explain gaps and never ask the owner for worker state. No product changes.";
         if (!source) return targetObjective(false);
-        if (config.getRepository() != null) return "Start once for OVERVIEW of the approved repository. "
+        if (config.isConnectedRepositories() || config.getRepository() != null) return "Start once for OVERVIEW of the approved repository. "
                 + "The worker explores a pinned revision read-only. Use its single repository evidenceRef for every turn. "
                 + "Immediately steer the SAME job after OVERVIEW with exactly PERFORMANCE or RELIABILITY. "
                 + "On its observation steer immediately with the other topic. Never restart or repeat pending requests. "

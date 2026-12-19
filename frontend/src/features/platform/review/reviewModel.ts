@@ -1,4 +1,32 @@
 export const reviewPath = '/scanner/reviews';
+export const repositoriesPath = reviewPath + '/repositories';
+
+export type ReviewRepository = {
+  id: string;
+  provider: 'GITHUB' | 'GITLAB';
+  name: string;
+  branch: string;
+  revision: string;
+  updatedAt: number;
+};
+
+export type ReviewRepositories = {
+  enabled: boolean;
+  repositories: ReviewRepository[];
+};
+
+export type RepositoryConnection = {
+  productId: string;
+  url: string;
+  branch?: string;
+  authorized: true;
+};
+
+export type RepositoryScan = { scanId: string; findings: number; files: number };
+
+export function isGitHubRepositoryUrl(url: string) {
+  return /^https:\/\/github\.com\/[^/?#\s]+\/[^/?#\s]+\/?$/i.test(url.trim());
+}
 
 export type ReviewSource = {
   repositoryId?: string | null;
@@ -37,6 +65,7 @@ export type EvidenceChoice = {
 };
 
 export type ReviewOptions = {
+  admissionNote?: string;
   sourceAvailable?: boolean;
   evidenceAvailable?: boolean;
   ownerEvidence?: boolean;
@@ -47,6 +76,7 @@ export type ReviewOptions = {
   codexSnapshot?: string | null;
   choices: EvidenceChoice[];
   recent: {
+    archived?: boolean;
     mode?: 'SOURCE' | 'EVIDENCE' | 'LEGACY';
     ref: string;
     scanId: string | null;
@@ -85,6 +115,7 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  archived?: boolean;
   prioritizedCount?: number;
   detailCount?: number;
   evidenceUpdates?: { step: number; focus: string; reason: string; check: string }[];

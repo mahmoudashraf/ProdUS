@@ -58,7 +58,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
         "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
-        "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql"},
+        "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
+        "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -79,6 +80,7 @@ class ReviewIntegrationTest {
     @Autowired ReviewSignatures signatures;
     @MockBean ReviewDelivery delivery;
     @MockBean ReviewRuntimeClient runtime;
+    @MockBean ConnectedGitHub github;
     @Autowired UserRepository users;
     @Autowired ProductProfileRepository products;
     @Autowired ScanSourceRepository sources;
@@ -98,6 +100,7 @@ class ReviewIntegrationTest {
     @BeforeEach
     void createSnapshot() throws Exception {
         config.setOwnerEvidenceEnabled(false);
+        config.setConnectedRepositories(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
         config.setRepository(null);
@@ -1279,6 +1282,68 @@ class ReviewIntegrationTest {
         db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
         return thread;
+    }
+
+    @Test
+    void connectedReviewRequiresExactOwnerCommitAndAllowanceAndRevalidatesRevocation() throws Exception {
+        config.setPilotId("public");
+        config.setOwnerEvidenceEnabled(true);
+        config.setConnectedRepositories(true);
+        var product = (UUID)approval.get("productId");
+        var other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID()+"@example.invalid").build());
+        var branch = "release/review";
+        var revision = "7".repeat(40);
+        var connect = json(Map.of("productId",product,"url","https://github.com/example/review",
+                "branch",branch,"authorized",true));
+        var path = REVIEWS + "/repositories";
+        mvc.perform(as(other,post(path)).contentType("application/json").content(connect))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(github);
+        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head("example/review",branch,revision));
+        var response = mvc.perform(as(owner,post(path)).contentType("application/json").content(connect))
+                .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray();
+        UUID source = UUID.fromString((String)object(response).get("id"));
+        var target = ConnectedRepositories.require(db,owner.getId(),product,source);
+        assertThat(target.revision()).isEqualTo(revision);
+        db.update("""
+                insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                values(1,'public','pilot',300000,?,?)
+                """,config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+        var options = get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString());
+        mvc.perform(as(owner,options)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.sourceAvailable").value(false));
+        var now = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1);
+        db.update("""
+                insert into review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
+                    monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
+                values(?,?,?,?,1,1,300000,300000,'fixture')
+                """,owner.getId(),now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                .andExpect(jsonPath("$.codexSnapshot").value(target.digest()))
+                .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()));
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds",List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot",target.digest());
+        request.put("approveRepositoryReview",true);
+        request.put("approvedSourceRevision","8".repeat(40));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        request.put("approvedSourceRevision",revision);
+        mvc.perform(as(other,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        when(runtime.start(any())).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        var report = startReview(request);
+        var key = (String)report.get("ref");
+        assertThat(startReview(request)).containsEntry("ref",key);
+        verify(runtime,times(1)).start(any());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class,owner.getId())).isOne();
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
+        mvc.perform(as(owner,get(REVIEWS+"/"+key))).andExpect(status().isForbidden());
     }
 
     private Map<String,Object> sourceTool(String action, Map<String,Object> args) throws Exception {

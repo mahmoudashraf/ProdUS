@@ -23,8 +23,9 @@ class OwnerReviewController {
     private final ReviewRuntimeClient runtime;
 
     @GetMapping
-    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam UUID productId) {
-        return store.options(owner, productId);
+    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam UUID productId,
+                                     @RequestParam(required = false) UUID repositoryId) {
+        return store.options(owner, productId, repositoryId);
     }
 
     @PostMapping
@@ -43,9 +44,9 @@ class OwnerReviewController {
 
     @GetMapping("/{ref}")
     Map<String, Object> read(@AuthenticationPrincipal User owner, @PathVariable String ref) {
-        var grant = store.owned(owner, ref);
-        if (grant.runId() == null || grant.outcome() != null && !"cancelled".equals(grant.outcome()))
-            return store.report(owner, ref);
+        var read = store.read(owner, ref);
+        if (read.local() != null) return read.local();
+        var grant = read.poll();
         try {
             return report(owner, grant, runtime.status(grant.runId()));
         } catch (ResponseStatusException ex) {

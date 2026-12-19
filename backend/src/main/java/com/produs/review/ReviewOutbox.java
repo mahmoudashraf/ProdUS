@@ -85,6 +85,6 @@ class ReviewOutbox {
                 update review_pilot_calls set finding=null where finding is not null and job_id in
                 (select job_id from review_grants where binding_id=? and expires_at<?)
                 """, config.getBindingId(), cutoff);
-        db.update("delete from review_grants where binding_id=? and expires_at<?", config.getBindingId(), cutoff);
+        ReviewArchive.purge(db, transactions, config.getBindingId(), cutoff);
     }
 }

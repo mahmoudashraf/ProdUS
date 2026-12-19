@@ -36,11 +36,13 @@ type Control = {
 export default function ReviewResult({
   productId,
   reviewRef,
+  archived,
   choices,
   onBack,
 }: {
   productId: string;
   reviewRef: string;
+  archived: boolean;
   choices: EvidenceChoice[];
   onBack: () => void;
 }) {
@@ -68,9 +70,13 @@ export default function ReviewResult({
     queryFn: () => getJson<ReviewReport>(path),
     enabled: !control.isPending,
     staleTime: 1000,
+    refetchOnWindowFocus: query => !archived && !query.state.data?.archived,
+    refetchOnReconnect: query => !archived && !query.state.data?.archived,
     refetchInterval: query => {
       const { data } = query.state;
       if (
+        archived ||
+        data?.archived ||
         !data?.started ||
         (data.outcome && !data.stopUnconfirmed) ||
         query.state.error ||
@@ -83,11 +89,11 @@ export default function ReviewResult({
     gcTime: 0,
   });
   const review = report.data;
-  const [expired, setExpired] = useState(false);
-  const expiresAt = review?.expiresAt;
+  const [expiredAt, setExpiredAt] = useState<number>();
+  const expiresAt = review?.archived ? undefined : review?.expiresAt;
   useEffect(() => {
-    if (!expiresAt) return;
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
+    if (expiresAt == null || Date.now() >= expiresAt) return;
+    const timer = window.setTimeout(() => setExpiredAt(expiresAt), expiresAt - Date.now());
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
   return (
@@ -103,7 +109,7 @@ export default function ReviewResult({
         </Button>
         {report.isLoading ? (
           <LinearProgress aria-label="Loading review" />
-        ) : expired || (review && Date.now() >= review.expiresAt) ? (
+        ) : expiresAt != null && (expiredAt === expiresAt || Date.now() >= expiresAt) ? (
           <Alert severity="info">This approval has expired.</Alert>
         ) : !review ||
           report.isError ||
@@ -118,6 +124,7 @@ export default function ReviewResult({
         ) : (
           <Assessment
             review={review}
+            readOnly={archived || !!review.archived}
             choices={choices}
             pending={control.isPending}
             submit={request => control.mutate(request)}
@@ -135,11 +142,13 @@ export default function ReviewResult({
 
 function Assessment({
   review,
+  readOnly,
   choices,
   submit,
   pending,
 }: {
   review: ReviewReport;
+  readOnly: boolean;
   choices: EvidenceChoice[];
   submit: (request: Control) => void;
   pending: boolean;
@@ -148,8 +157,8 @@ function Assessment({
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
-  const canControl =
-    !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
+  const active = !readOnly && !review.outcome;
+  const canControl = active && !review.stopping && !review.awaitingFinal && !!review.revision;
   return (
     <>
       <Box role="status">
@@ -165,9 +174,12 @@ function Assessment({
               : review.evidenceIds.length === 1
                 ? 'finding'
                 : 'findings'}{' '}
-          selected · Available until {dateLabel(review.expiresAt)}
+          selected ·{' '}
+          {readOnly
+            ? 'Archived report (read-only)'
+            : 'Available until ' + dateLabel(review.expiresAt)}
         </Typography>
-        {busy && (
+        {active && busy && (
           <LinearProgress
             aria-label="Current step progress"
             sx={{ mt: 2 }}
@@ -176,7 +188,7 @@ function Assessment({
               : { variant: 'indeterminate' })}
           />
         )}
-        {busy && (step.description || step.percent !== null) && (
+        {active && busy && (step.description || step.percent !== null) && (
           <Typography mt={1}>
             {step.description || 'Current step'}
             {step.percent !== null && ` · ${step.percent}% of this step`}
@@ -201,11 +213,11 @@ function Assessment({
         <Alert severity="warning">LoomAI hasn&apos;t confirmed that the worker has stopped.</Alert>
       ) : (
         review.stopping &&
-        !review.outcome && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
+        active && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
       )}
       {review.status === 'PAUSED' &&
         !review.inputRequestId &&
-        !review.outcome &&
+        active &&
         !review.stopping && (
           <Alert severity="warning">
             LoomAI paused without asking a question. No further review is confirmed.
@@ -228,7 +240,7 @@ function Assessment({
           }
         />
       )}
-      {!review.outcome && needsRecovery && (
+      {active && needsRecovery && (
         <Box>
           <Typography color="text.secondary" mb={1}>
             {review.jobState === 'completed'

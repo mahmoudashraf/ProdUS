@@ -34,6 +34,7 @@ public class ReviewProperties {
     private boolean workerEnabled;
     private boolean openaiEnabled;
     private boolean ownerEvidenceEnabled;
+    private boolean connectedRepositories;
     private String codexSnapshot;
     private ReviewRepository repository;
     private Path repositoryTokenFile;
@@ -71,7 +72,7 @@ public class ReviewProperties {
     }
 
     public boolean sourceReview() {
-        return repository != null || sourceScanId != null || sourceProductId != null || sourceOwnerId != null;
+        return connectedRepositories || repository != null || sourceScanId != null || sourceProductId != null || sourceOwnerId != null;
     }
 
     enum Mode { LEGACY, EVIDENCE, SOURCE }
@@ -84,7 +85,8 @@ public class ReviewProperties {
     Mode approvalMode(boolean ownerEvidence, boolean syntheticReview, String revision) {
         if (synthetic() != syntheticReview) throw ReviewJson.denied();
         if (revision != null) {
-            if (ownerEvidence || !sourceReview() || !source().revision().equals(revision)) throw ReviewJson.denied();
+            if (ownerEvidence || !sourceReview() || (connectedRepositories
+                    ? !revision.matches("[0-9a-f]{40}") : !source().revision().equals(revision))) throw ReviewJson.denied();
             return Mode.SOURCE;
         }
         if (ownerEvidence && ownerEvidenceEnabled) return Mode.EVIDENCE;
@@ -101,11 +103,15 @@ public class ReviewProperties {
     }
 
     ReviewSource source() {
-        if (!sourceReview() || !pilotConfigured()) throw ReviewJson.denied();
+        if (connectedRepositories || !sourceReview() || !pilotConfigured()) throw ReviewJson.denied();
         return repository == null ? ReviewSource.manifest(sourceRoot, codexSnapshot) : repository.source();
     }
 
     boolean pilotConfigured() {
+        if (connectedRepositories) return bound() && ReviewJson.validId(pilotId)
+                && repository == null && repositoryTokenFile == null && codexSnapshot == null
+                && sourceOwnerId == null && sourceProductId == null && sourceScanId == null
+                && syntheticScanId == null && syntheticEvidenceIds.isEmpty() && !(openaiEnabled && ownerEvidenceEnabled);
         if (sourceReview()) return bound() && ReviewJson.validId(pilotId)
                 && sourceOwnerId != null && sourceProductId != null
                 && (repository == null ? codexSnapshot != null && codexSnapshot.matches("[a-f0-9]{64}")
@@ -123,6 +129,11 @@ public class ReviewProperties {
         if (!pilotConfigured() || !supports(mode)) throw ReviewJson.denied();
         if (mode == Mode.EVIDENCE) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
                 "owner-evidence-v1", OpenAiEvidenceClient.MODEL)));
+        // The worker advertises the policy; each grant separately pins the owner, product and immutable commit.
+        if (mode == Mode.SOURCE && connectedRepositories) return ReviewJson.hash(ReviewJson.json(List.of(
+                pilotId, bindingId, applicationSubject, "owner-public-github-v1", ReviewRepository.POLICY,
+                CodexReadiness.MODEL, ReviewRepository.READS, ReviewRepository.WINDOW,
+                ReviewRepository.CODE_BYTES, ReviewRepository.INDEX_BYTES)));
         if (mode == Mode.SOURCE && repository != null) return ReviewJson.hash(ReviewJson.json(List.of(pilotId,
                 bindingId, applicationSubject, sourceOwnerId, sourceProductId, ReviewRepository.POLICY,
                 CodexReadiness.MODEL, repository.digest())));

@@ -79,3 +79,9 @@ databaseChangeLog:
       file: db/changelog/V039__review_modes.sql
   - include:
       file: db/changelog/V040__review_evidence_reservation.sql
+  - include:
+      file: db/changelog/V041__connected_review_repositories.sql
+  - include:
+      file: db/changelog/V042__review_file_measurement.sql
+  - include:
+      file: db/changelog/V043__review_allowance.sql

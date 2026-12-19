@@ -57,7 +57,9 @@ class ReviewGrants {
                 ScannerEvidenceItem.ConfidenceLevel confidence, NormalizedFinding.FindingSeverity severity,
                 int normalizedCount, String redaction, String updatedAt,
                 @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
-                NormalizedFinding.FindingStatus state) {}
+                NormalizedFinding.FindingStatus state,
+                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                Long fileBytes) {}
     record Snapshot(String ref, Map<String, Fact> facts, Map<String, UUID> ids) {}
     record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
 
@@ -102,6 +104,9 @@ class ReviewGrants {
         if (approval.productId() == null || (approval.scanId() == null && mode != Mode.SOURCE) || ids == null || ids.isEmpty()
                 || ids.size() > MAX_REFS || ids.stream().anyMatch(java.util.Objects::isNull)
                 || ids.stream().distinct().count() != ids.size()) throw invalid();
+        if (config.isConnectedRepositories() && mode == Mode.SOURCE
+                && !connectedSource(user.getId(), approval.productId(), approval.scanId(), ids).revision().equals(sourceRevision))
+            throw denied();
         String ref = UUID.randomUUID().toString();
         Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode);
         long expires = System.currentTimeMillis() + 3_600_000;
@@ -193,6 +198,19 @@ class ReviewGrants {
                      and s.owner_id=:owner and e.redaction_status in ('NONE','REDACTED')
                 """;
 
+    ReviewRepository connectedSource(UUID owner, UUID product, UUID scan, List<UUID> ids) {
+        if (!config.isConnectedRepositories() || scan != null || ids.size() != 1) throw denied();
+        ReviewRepository target = ConnectedRepositories.requireEvidence(db, owner, product, ids.getFirst());
+        if (!"GITHUB".equals(target.provider()) || !target.source().repositoryId().equals(ids.getFirst())) throw denied();
+        return target;
+    }
+
+    ReviewRepository connectedSource(Grant grant) {
+        if (!grant.source()) throw denied();
+        return connectedSource(grant.ownerId(), grant.productId(), grant.scanId(),
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList());
+    }
+
     // An operator-pinned export does not imply that a scanner ran on this commit.
     ReviewSource authorizedSource(UUID owner, UUID product, UUID scan) {
         if (!owner.equals(config.getSourceOwnerId()) || !product.equals(config.getSourceProductId())) throw denied();
@@ -224,7 +242,8 @@ class ReviewGrants {
 
     private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode) {
         if (mode == Mode.SOURCE) {
-            var source = authorizedSource(owner, product, scan);
+            ReviewRepository connection = config.isConnectedRepositories() ? connectedSource(owner, product, scan, ids) : null;
+            var source = connection == null ? authorizedSource(owner, product, scan) : connection.source();
             Map<String,UUID> files = new LinkedHashMap<>();
             if (source.repositoryId() != null && ids.equals(List.of(source.repositoryId()))) {
                 files.put("e-" + hash(ref + ":" + source.repositoryId()).substring(0,32), source.repositoryId());
@@ -233,14 +252,15 @@ class ReviewGrants {
                 if (ids.contains(entry.id())) files.put("e-" + hash(ref + ":" + entry.id()).substring(0,32), entry.id());
             }
             if (ids.isEmpty() || files.size() != ids.size()) throw denied();
-            return new Snapshot("ai-" + hash(json(List.of(ref, product, files, config.pilotScope(mode)))),
+            Object scope = connection == null ? config.pilotScope(mode) : List.of(config.pilotScope(mode), owner, connection.digest());
+            return new Snapshot("ai-" + hash(json(List.of(ref, product, files, scope))),
                     Map.of(), files);
         }
         if (config.synthetic() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
                 || !config.getSyntheticEvidenceIds().containsAll(ids))) throw denied();
         List<Fact> rows = named.query("""
                 select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
-                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at
+                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at, e.reviewed_file_bytes
                 """ + ELIGIBLE + (config.synthetic() ? " and e.redaction_status='REDACTED' " : "") + """
                 and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
@@ -249,7 +269,8 @@ class ReviewGrants {
                         ScannerEvidenceItem.ConfidenceLevel.valueOf(rs.getString(5)),
                         NormalizedFinding.FindingSeverity.valueOf(rs.getString(6)),
                         rs.getInt(7), rs.getString(8), rs.getString(9) + (config.isOwnerEvidenceEnabled() ? ":"+rs.getString(11) : ""),
-                        config.isOwnerEvidenceEnabled() ? NormalizedFinding.FindingStatus.valueOf(rs.getString(10)) : null));
+                        config.isOwnerEvidenceEnabled() ? NormalizedFinding.FindingStatus.valueOf(rs.getString(10)) : null,
+                        config.isOwnerEvidenceEnabled() ? rs.getObject(12, Long.class) : null));
         if (rows.size() != ids.size()) throw denied();
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);

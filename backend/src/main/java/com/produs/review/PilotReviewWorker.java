@@ -38,11 +38,12 @@ class PilotReviewWorker {
     private final ReviewEvents events;
     private final OpenAiEvidenceClient provider;
     private CodexReadiness codex;
+    private CodexSession connectedSession;
     @Value("${server.port:8080}")
     private int serverPort;
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
-                        List<Signal> signals, long reservedAt, CodexReadiness.Task task) {}
+                        List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository) {}
 
     @PostConstruct
     void validateRole() {
@@ -50,7 +51,12 @@ class PilotReviewWorker {
                 || config.isOwnerEnabled() || config.isDeliveryEnabled() || config.isStartsEnabled() || scanner.isWorkerEnabled()
                 || scanner.isSchedulerEnabled() || !provider.ready())
             throw new IllegalStateException("Evidence pilot requires an isolated, configured private worker");
-        if (config.getCodexSnapshot() != null) {
+        if (config.isConnectedRepositories()) {
+            connectedSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
+                    java.nio.file.Path.of("/review/sessions"), 65);
+            if (!connectedSession.ready() || !java.nio.file.Files.isExecutable(java.nio.file.Path.of("/usr/bin/git")))
+                throw new IllegalStateException("Repository reviewer requires Git and a private session directory");
+        } else if (config.getCodexSnapshot() != null) {
             codex = new CodexReadiness(config, provider);
             if (!codex.ready()) throw new IllegalStateException("Codex runtime or approved snapshot not available");
         }
@@ -59,7 +65,7 @@ class PilotReviewWorker {
     @Scheduled(fixedDelayString = "${produs.review.poll-ms:2000}")
     void poll() {
         if (!provider.ready() || (config.getCodexSnapshot() != null) != (codex != null)
-                || codex != null && !codex.ready()) return;
+                || connectedSession != null && !connectedSession.ready() || codex != null && !codex.ready()) return;
         long now = System.currentTimeMillis();
         String scope = config.pilotScope(config.workerMode());
         String heartbeat = config.sourceReview() ? """
@@ -82,7 +88,10 @@ class PilotReviewWorker {
             return false;
         }))) return;
         if (call.task() != null) {
-            var result = codex.review(call.task(), () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
+            // Never change a singleton's repository or pass an operator credential to a customer-selected target.
+            var reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession, provider);
+            var result = reviewer.ready() ? reviewer.review(call.task(),
+                    () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null))) : Optional.<CodexReadiness.Result>empty();
             tx.executeWithoutResult(status -> finish(call, null, result.orElse(null)));
         } else {
             var response = provider.review(call.signals(), call.command() != null);
@@ -169,14 +178,15 @@ class PilotReviewWorker {
             fail(grant, "Insufficient time or evidence for a review.");
             return null;
         }
-        List<Signal> signals = codex != null ? List.of() : keys.stream().map(key -> {
+        boolean useCodex = codex != null || connectedSession != null;
+        List<Signal> signals = useCodex ? List.of() : keys.stream().map(key -> {
             Fact f = snapshot.facts().get(key);
             if (config.isOwnerEvidenceEnabled()) return new Signal(f.type().name(), f.severity().name(),
-                    f.confidence().name(), f.state().name(), f.redaction());
+                    f.confidence().name(), f.state().name(), f.redaction(), f.fileBytes());
             return new Signal(f.type().name(), f.severity().name(), f.confidence().name());
         }).toList();
         CodexReadiness.Task task = null;
-        if (codex != null) {
+        if (useCodex) {
             var previous = db.query("""
                     select cli_phase,finding from review_pilot_calls where job_id=? and state='received' order by step
                     """, (rs,i) -> new CodexReadiness.Turn(rs.getString(1),rs.getString(2)),grant.jobId());
@@ -205,7 +215,8 @@ class PilotReviewWorker {
                 values(?,?,?,?,'reserved',?)
                 """, grant.jobId(), step, now, reserve, task == null ? null : task.phase());
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
-        return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task);
+        return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
+                connectedSession == null ? null : grants.connectedSource(grant));
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {
@@ -325,7 +336,8 @@ class PilotReviewWorker {
             var signal = call.signals().get(i);
             return call.keys().get(i) + ": " + (detail ? "severity=" + signal.severity()
                     + ", confidence=" + signal.confidence() + ", redaction=" + Objects.requireNonNullElse(signal.redaction(),"REDACTED")
-                    : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()));
+                    : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()))
+                    + (signal.fileBytes() == null ? "" : ", file size=" + signal.fileBytes() + " bytes");
         }).collect(Collectors.joining("; "));
         return rows + ". AI priority: " + call.keys().get(decision.focus() - 1)
                 + " (" + decision.reason() + "). " + decision.check().description;

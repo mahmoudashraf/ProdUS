@@ -104,6 +104,10 @@ final class RepositoryCheckout {
         env.putAll(Map.of("PATH","/usr/bin:/bin", "HOME","/nonexistent", "GIT_CONFIG_NOSYSTEM","1",
                 "GIT_CONFIG_GLOBAL","/dev/null", "GIT_TERMINAL_PROMPT","0", "GIT_NO_REPLACE_OBJECTS","1",
                 "GIT_ALLOW_PROTOCOL",fixture == null ? "https" : "file"));
+        if (clone && fixture == null && "true".equals(System.getenv("PRODUS_GITHUB_EGRESS_ONLY"))) {
+            if (token != null || !"GITHUB".equals(target.provider())) throw denied();
+            env.put("https_proxy", "http://github-egress:3144");
+        }
         if (clone && token != null) {
             if (Files.size(token) > 1024) throw denied();
             var secret = Files.readString(token).strip();

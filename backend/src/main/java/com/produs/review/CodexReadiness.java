@@ -25,6 +25,11 @@ final class CodexReadiness {
                 config.sourceReview() ? 65 : 20), provider);
     }
 
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider) {
+        this(target.digest(), null, session, provider, null, new RepositoryReadiness(target, session, provider,
+                new RepositoryCheckout(target, session.root(), null, null)));
+    }
+
     CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider) {
         this(config, session, provider, config.getRepository() == null ? null
                 : new RepositoryCheckout(config.getRepository(), session.root(), config.getRepositoryTokenFile(), null));

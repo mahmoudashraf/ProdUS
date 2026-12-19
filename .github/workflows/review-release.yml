@@ -22,7 +22,7 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - name: Verify scanner review, signed callbacks and the owner client
         working-directory: backend
-        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest,ReviewSourceTest,ReviewCodexTest,SupabaseJwtAuthenticationFilterTest -DfailIfNoTests=true package
+        run: mvn -B -ntp '-Dtest=Review*Test,Connected*Test,RepositoryScan*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
       - name: Stage the tested executable only
         run: |
           mkdir -p "$RUNNER_TEMP/artifact"

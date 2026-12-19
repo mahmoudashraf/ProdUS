@@ -21,6 +21,7 @@ export default function ReviewSelectionForm({
   syntheticReview,
   codexSnapshot,
   choices,
+  initialScanId,
   pending,
   onStart,
 }: {
@@ -28,10 +29,15 @@ export default function ReviewSelectionForm({
   ownerEvidence: boolean;
   codexSnapshot: string | null;
   choices: EvidenceChoice[];
+  initialScanId: string;
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
 }) {
-  const [scan, setScan] = useState(choices[0]?.scanId ?? '');
+  const [scan, setScan] = useState(() =>
+    choices.some(item => item.scanId === initialScanId)
+      ? initialScanId
+      : choices[0]?.scanId ?? ''
+  );
   const [selected, setSelected] = useState<string[]>([]);
   const [approved, setApproved] = useState(false);
   const [requestId, setRequestId] = useState('');
@@ -161,7 +167,7 @@ export default function ReviewSelectionForm({
       ) : (
         <Typography color="text.secondary">
           {ownerEvidence
-            ? 'OpenAI and LoomAI prioritize your selection, then take a closer look at one finding. They use evidence type, finding status, severity, confidence and redaction status.'
+            ? 'OpenAI and LoomAI prioritize your selection, then take a closer look at one finding. They use evidence type, finding status, severity, confidence and redaction status. For file-size findings they also receive the size in bytes.'
             : syntheticReview
               ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
               : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}

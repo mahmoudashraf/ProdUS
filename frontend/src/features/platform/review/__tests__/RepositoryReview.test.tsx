@@ -1,0 +1,268 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { fireEvent, render, screen } from '@testing-library/react';
+
+import { getJson, postJson } from '../../api';
+import OwnerEvidenceReview from '../OwnerEvidenceReview';
+import type { ReviewOptions, ReviewRepository } from '../reviewModel';
+
+jest.mock('../../api', () => ({ getJson: jest.fn(), postJson: jest.fn() }));
+const get = jest.mocked(getJson);
+const post = jest.mocked(postJson);
+const path = '/scanner/reviews';
+const repositories = path + '/repositories';
+const productOptions = path + '?productId=product';
+const github: ReviewRepository = {
+  id: 'repo-1',
+  name: 'example/orders',
+  provider: 'GITHUB',
+  branch: 'main',
+  revision: 'a'.repeat(40),
+  updatedAt: Date.now(),
+};
+const second: ReviewRepository = {
+  ...github,
+  id: 'repo-2',
+  name: 'example/invoices',
+  branch: 'release/1',
+};
+const choice = {
+  evidenceId: 'previous',
+  scanId: 'old',
+  scanDate: '2026-12-19T01:00:00',
+  title: 'Earlier finding',
+  severity: 'MEDIUM',
+  confidence: 'HIGH',
+};
+const base: ReviewOptions = {
+  available: true,
+  ownerEvidence: true,
+  choices: [choice],
+  recent: [],
+};
+const snapshot = 'b'.repeat(64);
+const scoped = (repo: ReviewRepository) => productOptions + '&repositoryId=' + repo.id;
+const sourceOptions = (repo: ReviewRepository): ReviewOptions => ({
+  ...base,
+  sourceAvailable: true,
+  source: {
+    repository: repo.name,
+    repositoryId: repo.id,
+    revision: repo.revision,
+    files: [],
+  },
+  codexSnapshot: snapshot,
+});
+
+function show(
+  connected: ReviewRepository[],
+  options: () => ReviewOptions = () => base,
+  selected: (repo: ReviewRepository) => ReviewOptions = sourceOptions
+) {
+  get.mockImplementation(async url => {
+    if (url === repositories + '?productId=product')
+      return { enabled: true, repositories: connected };
+    if (url === productOptions) return options();
+    const repo = [github, second].find(item => url === scoped(item));
+    if (repo) return selected(repo);
+    throw new Error('Unexpected request: ' + url);
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <OwnerEvidenceReview productId="product" enabled loading={false} />
+    </QueryClientProvider>
+  );
+}
+
+async function select(repo: ReviewRepository) {
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /Public GitHub repository/ }));
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(repo.name) }));
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const authorize = () =>
+  fireEvent.click(screen.getByRole('checkbox', { name: /permission to connect/ }));
+const approve = () =>
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve a read-only review/ }));
+
+beforeEach(() => {
+  get.mockReset();
+  post.mockReset();
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => 'request' });
+});
+
+test('connecting GitHub selects the returned commit but requires separate review approval', async () => {
+  post.mockResolvedValueOnce(second).mockRejectedValueOnce(new Error('Unconfirmed'));
+  show([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
+  const url = 'https://github.com/' + second.name;
+  fireEvent.change(screen.getByLabelText(/Public GitHub URL/), { target: { value: url } });
+  authorize();
+  fireEvent.change(screen.getByLabelText(/Branch/), { target: { value: ' release/1 ' } });
+  expect(button('Connect')).toBeDisabled();
+  authorize();
+  fireEvent.click(button('Connect'));
+  const review = await screen.findByRole('button', { name: 'Review repository' });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(repositories, {
+    productId: 'product',
+    url,
+    branch: 'release/1',
+    authorized: true,
+  });
+  expect(get).toHaveBeenCalledWith(scoped(second));
+  expect(screen.getByText('Read-only AI review')).toBeVisible();
+  expect(screen.getByText(/Performance and reliability only. No security scan/)).toBeVisible();
+  expect(review).toBeDisabled();
+  approve();
+  fireEvent.click(review);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenLastCalledWith(path, {
+    productId: 'product',
+    requestId: 'request',
+    evidenceIds: [second.id],
+    scanId: null,
+    approveReadOnlyReview: true,
+    approveRepositoryReview: true,
+    approvedSourceRevision: second.revision,
+    approvedCodexSnapshot: snapshot,
+  });
+});
+
+test('GitHub default branch is optional and a failed connection can be retried', async () => {
+  post.mockRejectedValueOnce(new Error()).mockResolvedValueOnce(github);
+  show([]);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
+  const url = 'https://github.com/' + github.name;
+  fireEvent.change(screen.getByLabelText(/Public GitHub URL/), { target: { value: url } });
+  authorize();
+  fireEvent.click(button('Connect'));
+  await screen.findByText(/Check that the repository is public/);
+  expect(get).not.toHaveBeenCalledWith(scoped(github));
+  fireEvent.click(button('Connect'));
+  await screen.findByRole('button', { name: 'Review repository' });
+  expect(post).toHaveBeenLastCalledWith(repositories, {
+    productId: 'product',
+    url,
+    authorized: true,
+  });
+});
+
+test('only GitHub can be connected or selected, while legacy GitLab snapshots remain usable', async () => {
+  const legacy: ReviewRepository = { ...second, provider: 'GITLAB' };
+  show([github, legacy], () => ({
+    ...base,
+    ownerEvidence: false,
+    source: {
+      repository: 'gitlab.com/example/legacy',
+      revision: legacy.revision,
+      files: [{ id: 'file', path: 'legacy.ts' }],
+    },
+    codexSnapshot: snapshot,
+  }));
+  expect(await screen.findByText('legacy.ts')).toBeVisible();
+  expect(button('Review selected code')).toBeDisabled();
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /Public GitHub repository/ }));
+  const option = await screen.findByRole('option');
+  expect(option).toHaveTextContent(github.name);
+  fireEvent.click(option);
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
+  fireEvent.change(screen.getByLabelText(/Public GitHub URL/), {
+    target: { value: 'https://gitlab.com/example/legacy' },
+  });
+  authorize();
+  expect(button('Connect')).toBeDisabled();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('switching repositories and refreshing the same branch both clear commit approval', async () => {
+  const refreshed = { ...second, revision: 'c'.repeat(40) };
+  post.mockResolvedValueOnce(refreshed);
+  show(
+    [github, second],
+    () => base,
+    repo => sourceOptions(post.mock.calls.length ? refreshed : repo)
+  );
+  await select(github);
+  await screen.findByRole('button', { name: 'Review repository' });
+  approve();
+  expect(button('Review repository')).toBeEnabled();
+  await select(second);
+  await screen.findByRole('button', { name: 'Review repository' });
+  expect(button('Review repository')).toBeDisabled();
+  approve();
+  fireEvent.click(button('Refresh GitHub commit'));
+  expect(button('Refresh')).toBeDisabled();
+  authorize();
+  fireEvent.click(button('Refresh'));
+  await screen.findByText(new RegExp(refreshed.revision));
+  expect(post).toHaveBeenCalledWith(repositories, {
+    productId: 'product',
+    url: 'https://github.com/example/invoices',
+    branch: second.branch,
+    authorized: true,
+  });
+  expect(await screen.findByRole('button', { name: 'Review repository' })).toBeDisabled();
+});
+
+test('a fresh scan updates both sets of options and opens its own saved findings', async () => {
+  const finding = { ...choice, scanId: 'fresh', evidenceId: 'new', title: 'Slow orders' };
+  const scanned = () => post.mock.calls.length > 0;
+  post
+    .mockResolvedValueOnce({ scanId: 'fresh', files: 24, findings: 1 })
+    .mockRejectedValueOnce(new Error('Unconfirmed'));
+  show(
+    [github],
+    () => (scanned() ? { ...base, choices: [choice, finding] } : base),
+    repo => ({ ...sourceOptions(repo), sourceScanId: scanned() ? 'fresh' : null })
+  );
+  await select(github);
+  await screen.findByRole('button', { name: 'Review repository' });
+  approve();
+  fireEvent.click(button('Run maintainability scan'));
+  await screen.findByText(/24 files checked, 1 finding/);
+  expect(post).toHaveBeenCalledWith(repositories + '/repo-1/scan', { productId: 'product' });
+  expect(get.mock.calls.filter(([url]) => url === scoped(github))).toHaveLength(2);
+  expect(get.mock.calls.filter(([url]) => url === productOptions)).toHaveLength(2);
+  expect(button('Review repository')).toBeDisabled();
+  fireEvent.click(button('Review saved findings'));
+  fireEvent.click(await screen.findByText('Slow orders'));
+  expect(screen.queryByText('Earlier finding')).not.toBeInTheDocument();
+  expect(button('Start AI review')).toBeDisabled();
+  approve();
+  fireEvent.click(button('Start AI review'));
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledTimes(2);
+  expect(post).toHaveBeenLastCalledWith(path, {
+    productId: 'product',
+    requestId: 'request',
+    evidenceIds: ['new'],
+    scanId: 'fresh',
+    approveReadOnlyReview: true,
+    approveOwnerEvidence: true,
+  });
+});
+
+test('scan and saved findings remain available while AI review is unavailable', async () => {
+  post
+    .mockRejectedValueOnce(new Error())
+    .mockResolvedValueOnce({ scanId: 'new', files: 1, findings: 0 });
+  show(
+    [github],
+    () => base,
+    () => ({
+      ...base,
+      sourceAvailable: false,
+      admissionNote: 'Please try again tomorrow.',
+    })
+  );
+  await select(github);
+  await screen.findByText('Please try again tomorrow.');
+  expect(screen.queryByRole('button', { name: 'Review repository' })).not.toBeInTheDocument();
+  fireEvent.click(button('Run maintainability scan'));
+  await screen.findByText(/Scan not confirmed/);
+  fireEvent.click(button('Run maintainability scan'));
+  await screen.findByText(/1 file checked, 0 findings/);
+  fireEvent.click(button('Review saved findings'));
+  expect(await screen.findByText('Earlier finding')).toBeVisible();
+  expect(post).toHaveBeenCalledTimes(2);
+});

@@ -15,6 +15,16 @@ class ReviewProviderTest {
     private final OpenAiEvidenceClient client = new OpenAiEvidenceClient();
 
     @Test
+    void sizeSignalsCarryOnlyTheMeasurementAndNotThePath() {
+        var item = new OpenAiEvidenceClient.Signal("SCAN_RESULT","INFO","HIGH","OPEN","REDACTED",90000L);
+        var payload = object(client.request(List.of(item), false));
+        assertThat(payload.get("input").toString()).contains("\"fileBytes\":90000").doesNotContain("title","path","source");
+        assertThat(payload.get("instructions").toString()).contains("Size does not prove a defect");
+        var other = new OpenAiEvidenceClient.Signal("SCAN_RESULT","INFO","HIGH","OPEN","REDACTED");
+        assertThat(json(other)).doesNotContain("fileBytes");
+    }
+
+    @Test
     void ownerPromptsSeparatePriorityFromConfirmationWithoutExpandingInputs() {
         var item = new OpenAiEvidenceClient.Signal("CI_RUN","HIGH","LOW","OPEN","REDACTED");
         var inventory = object(client.request(List.of(item,item),false));
