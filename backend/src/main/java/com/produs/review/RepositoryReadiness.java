@@ -164,19 +164,15 @@ final class RepositoryReadiness {
             Answer answer;
             try {
                 answer = output(reply,110_000 - input,maxOutput);
+            } catch (OpenAiEvidenceClient.InvalidOutput rejected) {
+                stage = operation + "-" + rejected.category;
+                throw rejected;
             } catch (RuntimeException rejected) {
                 var value = object(reply);
                 if ("incomplete".equals(value.get("status"))) stage += "-incomplete";
                 else if (!"completed".equals(value.get("status")) || value.get("error") != null) stage += "-failed";
                 else if (!MODEL.equals(value.get("model")) && !(MODEL+"-2026-03-17").equals(value.get("model"))) stage += "-model";
-                else if (value.get("output") instanceof List<?> items) {
-                    stage += "-usage";
-                    try {
-                        OpenAiEvidenceClient.completedText(items);
-                    } catch (RuntimeException shape) {
-                        stage = operation + "-message-shape";
-                    }
-                }
+                else stage += "-usage";
                 throw rejected;
             }
             input += answer.input();

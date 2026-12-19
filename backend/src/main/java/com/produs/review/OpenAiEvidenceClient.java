@@ -120,25 +120,54 @@ class OpenAiEvidenceClient {
         return Optional.empty();
     }
 
-    // Only the single completed assistant message is evidence. Reasoning is never
-    // persisted or forwarded. A tool request, refusal or ambiguous message is not a result.
+    // These labels are constants, never provider fields or response content.
+    static final class InvalidOutput extends org.springframework.web.server.ResponseStatusException {
+        final String category;
+
+        private InvalidOutput(String category) {
+            super(org.springframework.http.HttpStatus.BAD_REQUEST, "Invalid review contract");
+            this.category = category;
+        }
+    }
+
+    // Only one completed final answer can select files. Progress text and
+    // reasoning are never forwarded, and a refusal anywhere blocks the turn.
     static String completedText(Object output) {
-        if (!(output instanceof List<?> items)) throw invalid();
+        if (!(output instanceof List<?> items)) throw new InvalidOutput("output-list");
         String result = null;
+        boolean sawCommentary = false;
         for (var item : items) {
-            if (!(item instanceof Map<?,?> message)) throw invalid();
+            if (!(item instanceof Map<?,?> message)) throw new InvalidOutput("item-format");
             if ("reasoning".equals(message.get("type"))) {
-                if (message.get("status") != null && !"completed".equals(message.get("status"))) throw invalid();
+                if (message.get("status") != null && !"completed".equals(message.get("status")))
+                    throw new InvalidOutput("reasoning-status");
                 continue;
             }
-            if (result != null || !"message".equals(message.get("type")) || !"assistant".equals(message.get("role"))
-                    || !"completed".equals(message.get("status"))
-                    || !(message.get("content") instanceof List<?> parts) || parts.size() != 1
-                    || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
-                    || !(part.get("text") instanceof String value) || value.isBlank()) throw invalid();
-            result = value;
+            if (!"message".equals(message.get("type"))) throw new InvalidOutput("unexpected-item");
+            if (!"assistant".equals(message.get("role"))) throw new InvalidOutput("message-role");
+            if (!"completed".equals(message.get("status"))) throw new InvalidOutput("message-status");
+            if (result != null) throw new InvalidOutput("extra-message");
+            if (!(message.get("content") instanceof List<?> parts) || parts.isEmpty())
+                throw new InvalidOutput("empty-content");
+            var text = new StringBuilder();
+            for (var entry : parts) {
+                if (!(entry instanceof Map<?,?> part)) throw new InvalidOutput("part-format");
+                if ("refusal".equals(part.get("type"))) throw new InvalidOutput("refusal");
+                if (!"output_text".equals(part.get("type")) || !(part.get("text") instanceof String value))
+                    throw new InvalidOutput("part-type");
+                text.append(value);
+            }
+            if (text.toString().isBlank()) throw new InvalidOutput("empty-text");
+            var phase = message.get("phase");
+            if ("commentary".equals(phase)) {
+                sawCommentary = true;
+                continue;
+            }
+            if ((sawCommentary || phase != null) && !"final_answer".equals(phase))
+                throw new InvalidOutput("ambiguous-phase");
+            result = text.toString();
         }
-        if (result == null) throw invalid();
+        if (result == null) throw new InvalidOutput(sawCommentary ? "no-final" : "no-answer");
         return result;
     }
 

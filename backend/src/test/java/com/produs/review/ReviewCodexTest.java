@@ -37,6 +37,46 @@ class ReviewCodexTest {
     }
 
     @Test
+    void onlyExplicitFinalAnswerAfterCommentaryCanSelectRepositoryReads() {
+        var progress = Map.of("type","message", "role","assistant", "status","completed", "phase","commentary",
+                "content",List.of(Map.of("type","output_text","text","not answer data")));
+        var answer = new HashMap<String,Object>(progress);
+        answer.put("phase","final_answer");
+        answer.put("content",List.of(Map.of("type","output_text","text","{\"page\":"),
+                Map.of("type","output_text","text","3}")));
+        assertThat(OpenAiEvidenceClient.completedText(List.of(progress,answer))).isEqualTo("{\"page\":3}");
+        assertRejected(List.of(progress), "no-final");
+        assertRejected(List.of(answer,progress), "extra-message");
+        assertRejected(List.of(progress,answer,answer), "extra-message");
+        answer.remove("phase");
+        assertRejected(List.of(progress,answer), "ambiguous-phase");
+        answer.put("phase","untrusted");
+        assertRejected(List.of(answer), "ambiguous-phase");
+        answer.put("phase","final_answer");
+        answer.put("content",List.of(Map.of("type","refusal","refusal","not answer data")));
+        assertRejected(List.of(progress,answer), "refusal");
+        assertRejected(List.of(Map.of("type","function_call"),answer), "unexpected-item");
+        answer.put("status","incomplete");
+        assertRejected(List.of(answer), "message-status");
+    }
+
+    @Test
+    void splitContentCannotSmuggleTwoReadDecisionsThroughTheJsonParser() {
+        var part = Map.of("type","output_text","text","{\"page\":2}");
+        var answer = Map.of("type","message","role","assistant","status","completed","content",List.of(part,part));
+        String text = OpenAiEvidenceClient.completedText(List.of(answer));
+        assertThatThrownBy(() -> object(text)).isInstanceOf(ResponseStatusException.class);
+    }
+
+    private static void assertRejected(List<?> items, String category) {
+        assertThatThrownBy(() -> OpenAiEvidenceClient.completedText(items))
+                .isInstanceOfSatisfying(OpenAiEvidenceClient.InvalidOutput.class, ex -> {
+                    assertThat(ex.category).isEqualTo(category);
+                    assertThat(ex.getReason()).isEqualTo("Invalid review contract");
+                });
+    }
+
+    @Test
     void phaseIsAnAllowlistedChoiceNotAnExecutableInstruction() {
         assertThat(CodexReadiness.phase(" rollback ")).isEqualTo("ROLLBACK");
         for (String bad : List.of("README","release then testing","read another file","../secret"))
