@@ -23,10 +23,11 @@ class OwnerReviewStore {
     private final JdbcTemplate db;
     private final NamedParameterJdbcTemplate named;
 
-    record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId) {}
+    record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
+                     boolean approveSyntheticReview) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started) {}
-    record Options(boolean available, List<Choice> choices, List<Recent> recent) {}
+    record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview) {}
 
     private void check(User owner) {
         if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
@@ -37,12 +38,19 @@ class OwnerReviewStore {
         check(owner);
         if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
                 Integer.class, product, owner.getId()) != 1) throw denied();
+        var params = new HashMap<String, Object>(Map.of("owner", owner.getId(), "product", product));
+        String filter = "";
+        if (config.pilot()) {
+            filter = " and r.id=:scan and e.id in (:synthetic) and e.redaction_status='REDACTED' ";
+            params.put("scan", config.getSyntheticScanId());
+            params.put("synthetic", config.getSyntheticEvidenceIds());
+        }
         var choices = named.query("""
                 select e.id, r.id, coalesce(r.completed_at,r.created_at), f.title, f.severity, e.confidence_level
-                """ + ReviewGrants.ELIGIBLE + """
+                """ + ReviewGrants.ELIGIBLE + filter + """
                 order by r.created_at desc, r.id, case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1
                 when 'MEDIUM' then 2 else 3 end, e.id
-                """, Map.of("owner", owner.getId(), "product", product), (rs, i) ->
+                """, params, (rs, i) ->
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = db.query("""
@@ -52,13 +60,13 @@ class OwnerReviewStore {
                 """, (rs, i) -> new Recent(rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3),
                 rs.getString(4), refs(rs.getString(5)).size(), rs.getString(6) != null),
                 owner.getId(), product, runtime.target(), System.currentTimeMillis());
-        return new Options(grants.available(), choices, recent);
+        return new Options(grants.available(), choices, recent, config.pilot());
     }
 
     @Transactional
     public Grant approve(User owner, Selection selection) {
         check(owner);
-        if (!selection.approveReadOnlyReview()) throw denied();
+        if (!selection.approveReadOnlyReview() || selection.approveSyntheticReview() != config.pilot()) throw denied();
         if (selection.requestId() == null || selection.productId() == null || selection.scanId() == null
                 || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS
                 || selection.evidenceIds().stream().anyMatch(Objects::isNull)) throw invalid();
@@ -74,7 +82,8 @@ class OwnerReviewStore {
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             return grant;
         }
-        var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true));
+        var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
+                selection.approveSyntheticReview());
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);

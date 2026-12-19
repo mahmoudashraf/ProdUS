@@ -54,7 +54,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @AutoConfigureMockMvc
 @DirtiesContext
-@Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql"},
+@Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
+        "/db/changelog/V037__review_pilot_budget.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -68,6 +69,8 @@ class ReviewIntegrationTest {
     @Autowired JdbcTemplate db;
     @Autowired ReviewCommands commands;
     @Autowired ReviewEvents worker;
+    @Autowired ReviewGrants grants;
+    @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
@@ -91,10 +94,15 @@ class ReviewIntegrationTest {
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        config.setSyntheticScanId(null);
+        config.setPilotId(null);
+        config.setSyntheticEvidenceIds(List.of());
         when(runtime.target()).thenReturn("test-target");
         config.setStartsEnabled(true);
         config.setDeliveryEnabled(true);
         db.update("delete from review_grants");
+        db.update("delete from review_pilot_budget");
+        db.update("delete from review_pilot_calls");
         worker.executeNext();
         owner = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER).email(UUID.randomUUID() + "@example.invalid").build());
         var product = new ProductProfile();
@@ -490,6 +498,140 @@ class ReviewIntegrationTest {
         outbox.deliverNext();
         verify(delivery, times(2)).post(eq(eventId), aryEq(body));
         assertThat(db.queryForObject("select receipt_id from review_events", String.class)).isEqualTo("receipt");
+    }
+
+    private final OpenAiEvidenceClient provider = mock(OpenAiEvidenceClient.class);
+    private final OpenAiEvidenceClient.Decision decision = new OpenAiEvidenceClient.Decision(1,
+            OpenAiEvidenceClient.Reason.SEVERITY, OpenAiEvidenceClient.NextCheck.VERIFY_IMPACT, 90, 20);
+
+    private PilotReviewWorker privateWorker() {
+        return new PilotReviewWorker(config, new ScannerProperties(), db, tx, grants, worker, provider);
+    }
+
+    private void preparePilot(int ceiling) throws Exception {
+        config.setPilotId("isolated");
+        config.setSyntheticScanId((UUID) approval.get("scanId"));
+        config.setSyntheticEvidenceIds(List.of((UUID) ((List<?>) approval.get("evidenceIds")).getFirst()));
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,?,?,?)",
+                "isolated", "pilot", ceiling);
+        when(provider.ready()).thenReturn(true);
+        privateWorker().poll();
+        assertThat(grants.available()).isTrue();
+        mvc.perform(as(owner, get(REVIEWS).param("productId", approval.get("productId").toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.choices").isEmpty())
+                .andExpect(jsonPath("$.syntheticReview").value(true));
+        var request = selection();
+        request.put("approveSyntheticReview", true);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        db.update("update scanner_evidence_items set redaction_status='REDACTED' where id=?",
+                config.getSyntheticEvidenceIds().getFirst());
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(selection())))
+                .andExpect(status().isForbidden());
+        mvc.perform(as(owner, post(OWNER)).contentType("application/json").content(json(approval)))
+                .andExpect(status().isForbidden());
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef", saved.snapshotRef());
+            evidence = "e-" + hash(ref + ":" + config.getSyntheticEvidenceIds().getFirst()).substring(0,32);
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        startReview(request);
+        commands.execute(ReviewTool.START, start());
+    }
+
+    @Test
+    void optInRequiresApprovedRedactedFixtureAndProducesBoundedSteeredObservations() throws Exception {
+        preparePilot(50_000);
+        when(provider.review(anyList(),anyBoolean())).thenAnswer(call -> {
+            assertThat(org.springframework.transaction.support.TransactionSynchronizationManager
+                    .isActualTransactionActive()).isFalse();
+            assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class))
+                    .isPositive();
+            assertThat(json(call.getArgument(0))).doesNotContain("private", "opaque", evidence, ref);
+            return Optional.of(decision);
+        });
+        worker.executeNext();
+        assertThat(count("review_events")).isZero();
+        privateWorker().poll();
+        var receipt = commands.execute(ReviewTool.START, start());
+        var steering = steer(receipt);
+        var applied = commands.execute(ReviewTool.STEER, steering);
+        assertThat(applied).containsEntry("status","applied");
+        assertThat(commands.execute(ReviewTool.STEER,steering)).isEqualTo(applied);
+        privateWorker().poll();
+        db.update("update review_grants set next_step=0 where grant_ref=?", ref);
+        privateWorker().poll();
+        var status = commands.execute(ReviewTool.STATUS, args("read"));
+        assertThat(status).containsEntry("eventWatermark",3).containsEntry("jobState","completed");
+        assertThat(json(status)).contains("AI priority:", "severity=HIGH", "confirm which workflow")
+                .doesNotContain("private", "opaque", "input_tokens");
+        verify(provider).review(anyList(),eq(false));
+        verify(provider).review(anyList(),eq(true));
+        assertThat(grants.available()).isFalse();
+        assertThat(db.queryForObject("select sum(input_tokens) from review_pilot_calls", Integer.class)).isEqualTo(180);
+    }
+
+    @Test
+    void oneBudgetAcrossStepsAndRestartsWithNoSilentProjection() throws Exception {
+        preparePilot(25_000);
+        when(provider.review(anyList(),anyBoolean())).thenReturn(Optional.of(decision));
+        privateWorker().poll();
+        commands.execute(ReviewTool.STEER, steer(commands.execute(ReviewTool.START, start())));
+        privateWorker().poll();
+        var status = commands.execute(ReviewTool.STATUS,args("read"));
+        assertThat(status).containsEntry("jobState","failed");
+        assertThat(json(status)).contains("budget has been reached");
+        verify(provider,times(1)).review(anyList(),anyBoolean());
+        db.update("delete from review_grants");
+        assertThat(count("review_pilot_calls")).isOne();
+        assertThat(grants.available()).isFalse();
+    }
+
+    @Test
+    void aLostWorkerResponseIsChargedOnceAndNeverReissued() throws Exception {
+        preparePilot(50_000);
+        when(provider.review(anyList(),anyBoolean())).thenThrow(new IllegalStateException("simulated crash"));
+        assertThatThrownBy(() -> privateWorker().poll()).isInstanceOf(IllegalStateException.class);
+        db.update("update review_pilot_calls set reserved_at=0");
+        db.update("update review_grants set next_step=0 where grant_ref=?", ref);
+        privateWorker().poll();
+        assertThat(commands.execute(ReviewTool.STATUS,args("read"))).containsEntry("jobState","failed");
+        verify(provider,times(1)).review(anyList(),anyBoolean());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(25_000);
+    }
+
+    @Test
+    void cancellationDuringInferenceDiscardsLateResponse() throws Exception {
+        preparePilot(25_000);
+        when(provider.review(anyList(),anyBoolean())).thenAnswer(call -> {
+            var cancel = args("cancel");
+            cancel.put("reason", "stop");
+            commands.execute(ReviewTool.CANCEL,cancel);
+            return Optional.of(decision);
+        });
+        privateWorker().poll();
+        assertThat(commands.execute(ReviewTool.STATUS,args("read"))).containsEntry("jobState","cancelled")
+                .containsEntry("eventWatermark",1);
+        assertThat(db.queryForObject("select state from review_pilot_calls", String.class)).isEqualTo("discarded");
+        assertThat(db.queryForObject("select payload from review_events", String.class)).doesNotContain("AI priority:");
+    }
+
+    @Test
+    void scopeChangeAndProviderFailureCannotProduceAnObservation() throws Exception {
+        preparePilot(25_000);
+        config.setSyntheticEvidenceIds(List.of(UUID.randomUUID()));
+        privateWorker().poll();
+        assertThat(grants.available()).isFalse();
+        verify(provider,never()).review(anyList(),anyBoolean());
+        config.setSyntheticEvidenceIds(List.of((UUID) ((List<?>) approval.get("evidenceIds")).getFirst()));
+        when(provider.review(anyList(),anyBoolean())).thenReturn(Optional.empty());
+        privateWorker().poll();
+        var status = commands.execute(ReviewTool.STATUS,args("read"));
+        assertThat(status).containsEntry("jobState","failed");
+        assertThat(json(status)).contains("AI evidence review failed").doesNotContain("AI priority:");
     }
 
     private int count(String table) {

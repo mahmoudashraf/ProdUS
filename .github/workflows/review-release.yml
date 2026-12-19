@@ -22,7 +22,7 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - name: Verify scanner review, signed callbacks and the owner client
         working-directory: backend
-        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest -DfailIfNoTests=true test
+        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest -DfailIfNoTests=true test
   studio:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -59,6 +59,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             backend/src
+            frontend
           sparse-checkout-cone-mode: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -78,7 +79,25 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish the owner Studio for loopback-only review
+        id: studio
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=/api
+            NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:48827
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-review-client
+            NEXT_PUBLIC_MOCK_AUTH_ENABLED=false
+          tags: ghcr.io/${{ github.repository_owner }}/produs-review-studio:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Record digest
         env:
           DIGEST: ${{ steps.api.outputs.digest }}
-        run: printf 'Owner review API %s @ %s\n' "$GITHUB_SHA" "$DIGEST" >> "$GITHUB_STEP_SUMMARY"
+          STUDIO: ${{ steps.studio.outputs.digest }}
+        run: printf 'Owner review %s, API %s, Studio %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" >> "$GITHUB_STEP_SUMMARY"

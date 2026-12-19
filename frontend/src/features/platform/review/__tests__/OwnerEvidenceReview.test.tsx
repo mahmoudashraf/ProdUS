@@ -75,6 +75,27 @@ test('no review API request when disabled', () => {
   expect(post).not.toHaveBeenCalled();
 });
 
+test('the synthetic pilot requires explicit consent for the additional provider', async () => {
+  get.mockResolvedValue({ ...options, syntheticReview: true });
+  post.mockResolvedValue(report);
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  const start = screen.getByRole('button', { name: 'Start AI review' });
+  expect(start).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(start);
+  await waitFor(() =>
+    expect(post).toHaveBeenCalledWith(
+      '/scanner/reviews',
+      expect.objectContaining({
+        approveReadOnlyReview: true,
+        approveSyntheticReview: true,
+        evidenceIds: ['id0'],
+      })
+    )
+  );
+});
+
 test('shows an in-call update without inventing a total or completing the review', async () => {
   const progress = { type: 'progress' as const, cursor: 'c1', status: 'dispatching', progress: 1 };
   const running = { ...report, jobState: 'running', timeline: [progress] };

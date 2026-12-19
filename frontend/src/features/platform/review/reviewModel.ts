@@ -11,6 +11,7 @@ export type EvidenceChoice = {
 
 export type ReviewOptions = {
   available: boolean;
+  syntheticReview?: boolean;
   choices: EvidenceChoice[];
   recent: {
     ref: string;
@@ -27,6 +28,7 @@ export type ReviewSelection = {
   scanId: string;
   evidenceIds: string[];
   approveReadOnlyReview: true;
+  approveSyntheticReview?: true;
 };
 
 type ReviewEvent = {

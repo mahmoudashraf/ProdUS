@@ -130,6 +130,8 @@ export default function OwnerEvidenceReview({
         )}
         {available ? (
           <ReviewSelectionForm
+            key={String(options.data.syntheticReview)}
+            syntheticReview={!!options.data.syntheticReview}
             choices={choices}
             pending={start.isPending}
             onStart={selection => start.mutate(selection)}
