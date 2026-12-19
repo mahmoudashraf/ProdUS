@@ -22,6 +22,7 @@ import static java.util.Map.entry;
 @RequiredArgsConstructor
 public class ReviewEvents {
     private static final long STEER_WINDOW_MS = 60_000;
+    private static final long SOURCE_STEER_WINDOW_MS = 180_000;
     private final ReviewGrants grants;
     private final ReviewProperties config;
     private final JdbcTemplate db;
@@ -84,10 +85,20 @@ public class ReviewEvents {
         scheduleNext(grant, now);
     }
 
+    // The locked grant reflects the watermark before this observation was appended.
+    static long sourceDelay(int completed, long remaining) {
+        int pending = 3 - completed;
+        if (pending <= 0) return 0;
+        long slack = remaining - 70_000L * pending - 30_000L;
+        return Math.max(0, Math.min(SOURCE_STEER_WINDOW_MS, slack / pending));
+    }
+
     void scheduleNext(Grant grant, long now) {
         String ref = grant.grantRef();
         // Reserve time for delivery and reconciliation even with a short host deadline.
-        long next = now + Math.min(STEER_WINDOW_MS, (grant.deadline() - now) * 2 / 3);
+        long remaining = grant.deadline() - now;
+        long next = now + (grant.source() ? sourceDelay(grant.watermark() + 1, remaining)
+                : Math.min(STEER_WINDOW_MS, remaining * 2 / 3));
         db.update("""
                 update review_grants set next_step=case when exists
                 (select 1 from review_commands where grant_ref=? and pending_refs is not null)

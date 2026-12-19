@@ -150,7 +150,8 @@ final class SourceReadiness {
         if (phase.equals("OVERVIEW")) update.put("paths", files.stream().map(File::path).toList());
         update.put("findings", findings);
         String result = json(update);
-        if (result.length() > 4096) throw invalid();
+        // Reserve space in the signed observation for the worker's verified receipt and remaining topics.
+        if (result.length() > 4096 - 160) throw invalid();
         return new Answer(result, answer.input(), answer.output());
     }
 }

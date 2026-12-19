@@ -229,13 +229,32 @@ class PilotReviewWorker {
             if (db.update("""
                     update review_grants set cli_thread=? where grant_ref=? and (cli_thread is null or cli_thread=?)
                     """, result.thread(), grant.grantRef(), result.thread()) != 1) throw ReviewJson.conflict();
-            events.append(grant, "observation", result.finding(), call.keys());
+            String observation = grant.source() ? sourceObservation(call, result.finding()) : result.finding();
+            events.append(grant, "observation", observation, call.keys());
         } else {
             events.append(grant, "observation", details(call, decision), call.keys());
         }
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
         events.scheduleNext(grant, System.currentTimeMillis());
+    }
+
+    // Only the signed event gets the steering context. Never rewrite the CLI's exact transcript.
+    private String sourceObservation(Call call, String finding) {
+        // One accepted start, then one applied command per revision. Ignore stale/rejected receipts.
+        String status = call.step() == 1 ? "accepted" : "applied";
+        var receipt = db.queryForList("select receipt from review_commands where grant_ref=? and revision=?",
+                String.class, call.ref(), call.step()).stream().map(ReviewJson::object)
+                .filter(r -> status.equals(r.get("status"))).findFirst().orElseThrow();
+        var remaining = new ArrayList<>(List.of("PERFORMANCE","RELIABILITY"));
+        for (var turn : call.task().previous()) remaining.remove(turn.phase());
+        remaining.remove(call.task().phase());
+        var data = ReviewJson.object(finding);
+        data.put("remainingTopics", remaining);
+        data.put("lastReceipt", Map.of("status", receipt.get("status"), "jobRevision", receipt.get("jobRevision")));
+        String observation = ReviewJson.json(data);
+        // Keep every finding intact at the Runtime's text boundary.
+        return observation.length() <= 4096 ? observation : finding;
     }
 
     private String details(Call call, Decision decision) {

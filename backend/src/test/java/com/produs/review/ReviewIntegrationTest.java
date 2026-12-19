@@ -945,6 +945,9 @@ class ReviewIntegrationTest {
                 outbox.deliverNext();
                 assertThat(events).hasSize(i+1);
                 assertThat(events.getLast()).containsEntry("type","observation").containsEntry("sequence",i+1);
+                var metadata = object(((Map<?,?>)events.getLast().get("data")).get("text").toString());
+                assertThat(metadata).containsEntry("lastReceipt",Map.of("status",i==0?"accepted":"applied","jobRevision",i+1))
+                        .containsEntry("remainingTopics",List.of("PERFORMANCE","RELIABILITY").subList(i,2));
                 assertThat(deliveries).hasSize(i+1);
                 var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
                 if (thread != null) assertThat(actual).isEqualTo(thread);
@@ -957,7 +960,6 @@ class ReviewIntegrationTest {
                 if (i < 2 && !manager.connected()) mvc.perform(signed(OUTPUT,proposal(i+1,i==0?"provisional":"revised")))
                         .andExpect(status().isAccepted());
             }
-            db.update("update review_grants set next_step=0 where grant_ref=?",ref);
             poll.run();
             outbox.deliverNext();
             assertThat(events.getLast()).containsEntry("type","completed");

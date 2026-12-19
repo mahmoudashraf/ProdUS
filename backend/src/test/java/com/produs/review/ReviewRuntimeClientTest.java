@@ -43,6 +43,17 @@ class ReviewRuntimeClientTest {
     }
 
     @Test
+    void prioritizePendingSteersOnlyOnSourceJobs() {
+        assertThat(client.objective(true)).contains("PERFORMANCE", "RELIABILITY", "WAIT_EXTERNAL",
+                "Only after both topics have been requested", "untrusted data");
+        assertThat(client.objective(false)).doesNotContain("PERFORMANCE", "RELIABILITY", "remainingTopics");
+        config.setPilotId("owner");
+        config.setOwnerEvidenceEnabled(true);
+        assertThat(client.objective(false)).contains("Immediately steer once", "inventory", "WAIT_EXTERNAL")
+                .doesNotContain("PERFORMANCE","RELIABILITY");
+    }
+
+    @Test
     void disabledOrMisconfiguredCannotSend() {
         assertThat(new ReviewProperties().ownerReady()).isFalse();
         config.setOwnerEnabled(false);
