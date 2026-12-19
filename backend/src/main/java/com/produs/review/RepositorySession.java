@@ -39,7 +39,9 @@ final class RepositorySession {
             Process cli = session.startRepositoryServer(home,server.getAddress().getPort(),turn.token);
             try {
                 var result = new FutureTask<>(() -> new RepositorySession(cli,turn).run(home.toRealPath(),task.thread()));
-                Thread.startVirtualThread(result);
+                // This loop blocks on CLI pipes and waits for Git under the tool lock.
+                // On Java 21 it must not occupy the only virtual-thread carrier.
+                Thread.ofPlatform().daemon().name("repository-codex-session").start(result);
                 while (active.getAsBoolean()) {
                     try {
                         return result.get(250,TimeUnit.MILLISECONDS);

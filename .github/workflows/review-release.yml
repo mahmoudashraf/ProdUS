@@ -35,6 +35,11 @@ jobs:
           PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
         working-directory: backend
         run: mvn -B -ntp '-Dtest=Review*Test,Connected*Test,RepositoryScan*Test,RepositoryToolsTest,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+      - name: Exercise the repository tool loop with a single JVM processor
+        env:
+          PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
+        working-directory: backend
+        run: mvn -B -ntp -Dtest=ReviewRepositorySessionTest -DargLine=-XX:ActiveProcessorCount=1 -DfailIfNoTests=true test
       - name: Stage the tested executable only
         run: |
           mkdir -p "$RUNNER_TEMP/artifact"
