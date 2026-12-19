@@ -19,7 +19,8 @@ export default function SourceReviewForm({
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
 }) {
-  const [selected, setSelected] = useState<string[]>([]);
+  const repositoryId = source.repositoryId;
+  const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
   const [approved, setApproved] = useState(false);
   const [requestId, setRequestId] = useState('');
   const all = selected.length === source.files.length;
@@ -46,6 +47,7 @@ export default function SourceReviewForm({
           approveReadOnlyReview: true,
           approvedCodexSnapshot: snapshot,
           approvedSourceRevision: source.revision,
+          ...(repositoryId ? { approveRepositoryReview: true as const } : {}),
         });
       }}
     >
@@ -55,59 +57,73 @@ export default function SourceReviewForm({
           Commit {source.revision}
         </Typography>
       </Box>
-      <Box>
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={all}
-              indeterminate={!all && !!selected.length}
-              disabled={pending}
-              onChange={() => change(all ? [] : source.files.map(f => f.id))}
-            />
-          }
-          label={`All files in this snapshot (${source.files.length})`}
-        />
-        <Box sx={{ maxHeight: 300, overflowY: 'auto', borderBlock: 1, borderColor: 'divider' }}>
-          {source.files.map(file => {
-            const checked = selected.includes(file.id);
-            return (
-              <Stack
-                key={file.id}
-                component="label"
-                direction="row"
-                alignItems="center"
-                sx={{
-                  cursor: 'pointer',
-                  py: 0.75,
-                  pr: 1,
-                  bgcolor: checked ? 'action.selected' : undefined,
-                  '&:hover': { bgcolor: 'action.hover' },
-                  '& + &': { borderTop: 1, borderColor: 'divider' },
-                }}
-              >
-                <Checkbox
-                  checked={checked}
-                  disabled={pending}
-                  onChange={() =>
-                    change(checked ? selected.filter(id => id !== file.id) : [...selected, file.id])
-                  }
-                />
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography fontWeight={600}>{file.path.split('/').pop()}</Typography>
-                  {file.path.includes('/') && (
-                    <Typography variant="body2" color="text.secondary">
-                      {file.path.slice(0, file.path.lastIndexOf('/'))}
-                    </Typography>
-                  )}
-                </Box>
-              </Stack>
-            );
-          })}
+      {repositoryId ? (
+        <Stack spacing={1}>
+          <Typography fontWeight={600}>Performance and reliability</Typography>
+          <Typography color="text.secondary">
+            ProdUS clones this commit. Codex chooses which files to read and sends file names and
+            code excerpts to OpenAI. Each of the three checks can read up to four sections of 60
+            lines each, limited to 12 KB in total per check.
+          </Typography>
+        </Stack>
+      ) : (
+        <Box>
+          <FormControlLabel
+            control={
+              <Checkbox
+                checked={all}
+                indeterminate={!all && !!selected.length}
+                disabled={pending}
+                onChange={() => change(all ? [] : source.files.map(f => f.id))}
+              />
+            }
+            label={`All files in this snapshot (${source.files.length})`}
+          />
+          <Box sx={{ maxHeight: 300, overflowY: 'auto', borderBlock: 1, borderColor: 'divider' }}>
+            {source.files.map(file => {
+              const checked = selected.includes(file.id);
+              return (
+                <Stack
+                  key={file.id}
+                  component="label"
+                  direction="row"
+                  alignItems="center"
+                  sx={{
+                    cursor: 'pointer',
+                    py: 0.75,
+                    pr: 1,
+                    bgcolor: checked ? 'action.selected' : undefined,
+                    '&:hover': { bgcolor: 'action.hover' },
+                    '& + &': { borderTop: 1, borderColor: 'divider' },
+                  }}
+                >
+                  <Checkbox
+                    checked={checked}
+                    disabled={pending}
+                    onChange={() =>
+                      change(
+                        checked ? selected.filter(id => id !== file.id) : [...selected, file.id]
+                      )
+                    }
+                  />
+                  <Box sx={{ minWidth: 0 }}>
+                    <Typography fontWeight={600}>{file.path.split('/').pop()}</Typography>
+                    {file.path.includes('/') && (
+                      <Typography variant="body2" color="text.secondary">
+                        {file.path.slice(0, file.path.lastIndexOf('/'))}
+                      </Typography>
+                    )}
+                  </Box>
+                </Stack>
+              );
+            })}
+          </Box>
         </Box>
-      </Box>
+      )}
       <Typography color="text.secondary">
-        Codex sends the selected code to OpenAI for performance and reliability checks only. LoomAI
-        receives findings and file references and can request follow-up checks in the same
+        {!repositoryId &&
+          'Codex sends the selected code to OpenAI for performance and reliability checks only. '}
+        LoomAI receives findings and file references and can request follow-up checks in the same
         conversation. No code is run or changed.
       </Typography>
       <FormControlLabel
@@ -118,7 +134,11 @@ export default function SourceReviewForm({
             onChange={event => setApproved(event.target.checked)}
           />
         }
-        label="I approve this review of the selected files with OpenAI and LoomAI."
+        label={
+          repositoryId
+            ? 'I approve a read-only review of this repository at this commit with OpenAI and LoomAI.'
+            : 'I approve this review of the selected files with OpenAI and LoomAI.'
+        }
       />
       <Button
         type="submit"
@@ -127,7 +147,7 @@ export default function SourceReviewForm({
         disabled={!approved || !selected.length || pending}
         sx={{ alignSelf: { sm: 'flex-start' }, minHeight: 44 }}
       >
-        {pending ? 'Starting review…' : 'Review selected code'}
+        {pending ? 'Starting review…' : repositoryId ? 'Review repository' : 'Review selected code'}
       </Button>
     </Stack>
   );

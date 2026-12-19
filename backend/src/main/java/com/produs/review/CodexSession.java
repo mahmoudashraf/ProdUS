@@ -38,6 +38,10 @@ final class CodexSession {
         return Files.isExecutable(binary) && Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) && Files.isWritable(root);
     }
 
+    Path root() {
+        return root;
+    }
+
     interface Completion {
         Answer complete(List<Map<String,String>> messages) throws IOException;
     }

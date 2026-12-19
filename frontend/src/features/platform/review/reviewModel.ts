@@ -1,12 +1,16 @@
 export const reviewPath = '/scanner/reviews';
 
 export type ReviewSource = {
+  repositoryId?: string | null;
   repository: string;
   revision: string;
   files: { id: string; path: string }[];
 };
 
 export type SourceUpdate = {
+  paths?: string[];
+  eligibleFiles?: number;
+  reviewedLines?: number;
   topic: string;
   focus: number[];
   findings: {
@@ -60,6 +64,7 @@ export type ReviewSelection = {
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
   approveOwnerEvidence?: true;
+  approveRepositoryReview?: true;
   approvedCodexSnapshot?: string;
   approvedSourceRevision?: string;
 };

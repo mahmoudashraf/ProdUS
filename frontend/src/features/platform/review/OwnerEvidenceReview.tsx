@@ -114,7 +114,9 @@ export default function OwnerEvidenceReview({
                   'source',
                   CodeOutlined,
                   'Review code',
-                  'Check performance and reliability in selected files.',
+                  source?.repositoryId
+                    ? 'Explore this repository for performance and reliability issues.'
+                    : 'Check performance and reliability in selected files.',
                 ],
                 [
                   'evidence',
@@ -192,9 +194,11 @@ export default function OwnerEvidenceReview({
                     <Typography fontWeight={600}>
                       {item.selected}{' '}
                       {(item.mode ? item.mode === 'SOURCE' : source)
-                        ? item.selected === 1
-                          ? 'file'
-                          : 'files'
+                        ? source?.repositoryId
+                          ? 'repository'
+                          : item.selected === 1
+                            ? 'file'
+                            : 'files'
                         : item.selected === 1
                           ? 'finding'
                           : 'findings'}{' '}

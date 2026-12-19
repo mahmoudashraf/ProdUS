@@ -100,6 +100,7 @@ class ReviewIntegrationTest {
         config.setOwnerEvidenceEnabled(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
+        config.setRepository(null);
         config.setSourceProductId(null);
         config.setSourceOwnerId(null);
         config.setSourceRoot(Path.of("/review/input"));
@@ -1182,6 +1183,102 @@ class ReviewIntegrationTest {
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(300000);
         db.update("update scan_sources set authorization_status='REVOKED' where product_profile_id=?",approval.get("productId"));
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void repositoryReviewsCloneAndIsolateThreeTurnThreads(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var first = runRepository(RepositoryFixture.create(root,"orders"), homes);
+        reset(provider, runtime, delivery);
+        createSnapshot();
+        var second = runRepository(RepositoryFixture.create(root,"invoices"), homes);
+        assertThat(first).isNotEqualTo(second);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isEqualTo(2); }
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes) throws Exception {
+        var product = (UUID)approval.get("productId");
+        var source = db.queryForObject("select id from scan_sources where product_profile_id=?",UUID.class,product);
+        var target = repo.target(source);
+        config.setSourceOwnerId(owner.getId());
+        config.setSourceProductId(product);
+        config.setRepository(target);
+        config.setPilotId("repo");
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'repo','pilot',300000)");
+        when(provider.ready()).thenReturn(true);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(provider.requestOnce(any(),anyInt())).thenAnswer(call -> repo.respond(call.getArgument(0),calls.incrementAndGet()));
+        var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
+        var checkout = new RepositoryCheckout(target,homes,null,repo.path());
+        Runnable poll = () -> {
+            var worker = privateWorker();
+            org.springframework.test.util.ReflectionTestUtils.setField(worker,"codex",new CodexReadiness(config,session,provider,checkout));
+            worker.poll();
+        };
+        poll.run();
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isForbidden());
+        db.update("update scan_sources set provider_type='GITHUB',external_repository_full_name=? where id=?",target.name(),source);
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()))
+                .andExpect(jsonPath("$.source.files").isEmpty());
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds",List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot",target.digest());
+        request.put("approvedSourceRevision",target.revision());
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request))).andExpect(status().isForbidden());
+        request.put("approveRepositoryReview",true);
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef",saved.snapshotRef());
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        startReview(request);
+        var scope = grants.verify(grants.lock(ref)).ids().keySet().stream().toList();
+        var events = new ArrayList<Map<String,Object>>();
+        when(delivery.post(any(),any())).thenAnswer(call -> {
+            events.add(object((byte[])call.getArgument(1)));
+            return new ReviewDelivery.Result(UUID.randomUUID().toString(),false,0);
+        });
+        UUID thread = null;
+        try (var manager = new ReviewSourceTest.Manager(ref, grant.get("snapshotRef").toString(), scope)) {
+            for (int i=0; i<3; i++) {
+                var cmd = manager.next(i,events);
+                var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
+                manager.receipt(receipt);
+                poll.run();
+                outbox.deliverNext();
+                assertThat(events).hasSize(i+1);
+                assertThat(events.getLast()).containsEntry("type","observation").containsEntry("sequence",i+1);
+                assertDecision(events.getLast(), i < 2 ? (String)cmd.get("commandId") : null);
+                assertThat(json(events)).doesNotContain("export const","data.readAll","never-send");
+                var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
+                if (thread != null) assertThat(actual).isEqualTo(thread);
+                thread = actual;
+                assertThat(thread).isNotNull();
+                assertThat(calls.get()).isEqualTo(3*(i+1));
+                mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.sourceUpdates.length()").value(i+1))
+                        .andExpect(jsonPath("$.sourceUpdates[0].findings[0].path").value("b.ts"))
+                        .andExpect(jsonPath("$.sourceUpdates[0].findings[0].line").value(2))
+                        .andExpect(jsonPath("$.sourceUpdates[0].eligibleFiles").value(3))
+                        .andExpect(jsonPath("$.sourceUpdates[0].reviewedLines").value(2));
+            }
+            poll.run();
+            outbox.deliverNext();
+            assertThat(events.getLast()).containsEntry("type","completed");
+            var status = sourceTool("status",manager.next(3,events));
+            assertThat(status).containsEntry("eventWatermark",4).containsEntry("coverage",scope);
+            manager.receipt(status);
+            assertThat(db.queryForList("select input_tokens from review_pilot_calls order by step",Integer.class))
+                    .containsExactly(3300,3300,3300);
+        }
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
+        return thread;
     }
 
     private Map<String,Object> sourceTool(String action, Map<String,Object> args) throws Exception {

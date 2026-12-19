@@ -16,6 +16,59 @@ import static org.assertj.core.api.Assertions.*;
 
 class ReviewSourceTest {
     @Test
+    void repositoryBindingCannotReuseAnExportOrMoveToAnotherCommit(@TempDir Path root) throws Exception {
+        var repo = RepositoryFixture.create(root,"orders");
+        var source = UUID.randomUUID();
+        var target = repo.target(source);
+        var moved = new ReviewRepository(source,target.provider(),target.name(),"main","a".repeat(40));
+        assertThat(moved.source().repositoryId()).isNotEqualTo(target.source().repositoryId());
+        var job = UUID.randomUUID();
+        var bad = new RepositoryCheckout(moved, root, null,repo.path());
+        assertThatThrownBy(() -> bad.open(job,true,()->true)).hasMessageContaining("403");
+        bad.remove(job);
+        assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/../outside","main",repo.revision()))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/repo","--help",repo.revision()))
+                .isInstanceOf(ResponseStatusException.class);
+        var good = new RepositoryCheckout(target, root, null,repo.path());
+        assertThatThrownBy(() -> good.open(job,true,()->false)).hasMessageContaining("403");
+        var tree = good.open(job,true,()->true);
+        assertThat(tree).extracting(RepositoryCheckout.Blob::path).containsExactly("a.ts","b.ts","c.ts");
+        var explorer = new RepositoryExplorer(good,job,()->true,tree);
+        assertThatThrownBy(() -> explorer.read(1,"{\"reads\":[{\"id\":4,\"start\":1}]}",false))
+                .hasMessageContaining("403");
+        explorer.read(1,"{\"reads\":[{\"id\":2,\"start\":1}]}",false);
+        assertThat(json(explorer.excerpts("PERFORMANCE"))).doesNotContain("never-send").contains("readAll");
+        var issue = issue();
+        for (int line : List.of(1,67)) {
+            issue.put("line",line);
+            assertThatThrownBy(() -> SourceReadiness.parse(new CodexReadiness.Answer(
+                    json(Map.of("findings",List.of(issue))),10,10),"OVERVIEW",repo.revision(),explorer.files(),List.of(1)))
+                    .hasMessageContaining("400");
+        }
+        good.remove(job);
+        assertThatThrownBy(() -> good.open(job,false,()->true)).hasMessageContaining("403");
+    }
+
+    @Test
+    void repositoryPropertiesRequireAnIndependentPin() {
+        var props = new ReviewProperties();
+        props.setPilotId("pilot");
+        props.setBindingId("test");
+        props.setApplicationSubject("backend");
+        props.setSourceProductId(UUID.randomUUID());
+        props.setSourceOwnerId(UUID.randomUUID());
+        props.setCodexSnapshot("b".repeat(64));
+        String scope = props.pilotScope(ReviewProperties.Mode.SOURCE);
+        props.setRepository(new ReviewRepository(UUID.randomUUID(),"GITHUB","org/app","main","a".repeat(40)));
+        assertThat(props.pilotConfigured()).isFalse();
+        props.setCodexSnapshot(null);
+        assertThat(props.pilotScope(ReviewProperties.Mode.SOURCE)).isNotEqualTo(scope);
+        assertThat(props.admissionReservation(ReviewProperties.Mode.SOURCE)).isEqualTo(300000);
+        assertThat(new ReviewRuntimeClient(props).objective(true)).contains("single repository evidenceRef");
+    }
+
+    @Test
     void leavesTimeForBothSteersAndFinishesWithoutAnExtraIdleWindow() {
         assertThat(ReviewEvents.sourceDelay(1, 590_000)).isEqualTo(180_000);
         assertThat(ReviewEvents.sourceDelay(1, 350_000)).isEqualTo(90_000);

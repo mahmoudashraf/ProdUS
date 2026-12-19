@@ -1,7 +1,7 @@
 name: Verify and package owner review
 on:
   push:
-    branches: [release/produs-review-01082-0875]
+    branches: [release/produs-review-01082-0875, codex/produs-repository-review]
 
 permissions:
   contents: read
@@ -168,10 +168,28 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish separate Git-enabled repository worker
+        id: repository
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: repository-worker
+          build-contexts: |
+            artifact=${{ runner.temp }}/artifact
+            cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-repository-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
       - name: Record digest
         env:
           DIGEST: ${{ steps.api.outputs.digest }}
           STUDIO: ${{ steps.unchanged.outputs.digest || steps.studio.outputs.digest }}
           EVIDENCE: ${{ steps.evidence.outputs.digest }}
           SOURCE: ${{ steps.source.outputs.digest }}
-        run: printf 'Owner review %s, API %s, Studio %s, evidence %s, source %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" "$EVIDENCE" "$SOURCE" >> "$GITHUB_STEP_SUMMARY"
+          REPOSITORY: ${{ steps.repository.outputs.digest }}
+        run: printf 'Owner review %s, API %s, Studio %s, evidence %s, source %s, repository %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" "$EVIDENCE" "$SOURCE" "$REPOSITORY" >> "$GITHUB_STEP_SUMMARY"

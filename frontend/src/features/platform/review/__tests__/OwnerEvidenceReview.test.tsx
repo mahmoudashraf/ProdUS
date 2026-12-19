@@ -105,6 +105,53 @@ test('binds consent to the document snapshot and displays each CLI turn before t
   expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
 });
 
+test('repository review requires its own permission and reports partial coverage by turn', async () => {
+  const source = {
+    repository: 'example/orders',
+    repositoryId: 'repo-pin',
+    revision: 'e'.repeat(40),
+    files: [],
+  };
+  const codexSnapshot = 'c'.repeat(64);
+  get.mockResolvedValue({ ...options, choices: [], source, codexSnapshot });
+  post.mockResolvedValue({
+    ...report,
+    source,
+    codexSnapshot,
+    jobState: 'running',
+    evidenceIds: ['repo-pin'],
+    sourceUpdates: [
+      {
+        topic: 'OVERVIEW',
+        focus: [1, 2],
+        paths: ['src/orders.ts', 'src/items.ts'],
+        reviewedLines: 76,
+        eligibleFiles: 324,
+        findings: [],
+      },
+    ],
+  });
+  show();
+  const submit = await screen.findByRole('button', { name: 'Review repository' });
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve a read-only review/ }));
+  fireEvent.click(submit);
+  await screen.findByText('Reviewing your code');
+  expect(post).toHaveBeenCalledWith(
+    '/scanner/reviews',
+    expect.objectContaining({
+      approveRepositoryReview: true,
+      evidenceIds: ['repo-pin'],
+      approvedSourceRevision: source.revision,
+      approvedCodexSnapshot: codexSnapshot,
+      scanId: null,
+    })
+  );
+  expect(screen.getByText(/76 lines across 2 of 324 eligible files/)).toBeInTheDocument();
+  expect(screen.getByText('src/items.ts')).toBeInTheDocument();
+  expect(screen.queryByText('Selected files')).not.toBeInTheDocument();
+});
+
 test('source review binds approval to selected files and shows each check before completion', async () => {
   const source = {
     repository: 'example/booking',

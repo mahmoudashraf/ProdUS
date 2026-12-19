@@ -26,7 +26,7 @@ class OwnerReviewStore {
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
-                     boolean approveOwnerEvidence) {}
+                     boolean approveOwnerEvidence, boolean approveRepositoryReview) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode) {}
     record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
@@ -92,6 +92,7 @@ class OwnerReviewStore {
         check(owner);
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
+        if (selection.approveRepositoryReview() != (mode == Mode.SOURCE && config.getRepository() != null)) throw denied();
         if (!selection.approveReadOnlyReview() || !Objects.equals(
                 mode == Mode.EVIDENCE ? null : config.getCodexSnapshot(), selection.approvedCodexSnapshot())) throw denied();
         if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null

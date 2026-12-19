@@ -147,6 +147,7 @@ function Assessment({
   const { step, proposals, final, title, needsRecovery, needsOwner, busy } = reviewProgress(review);
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
+  if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const canControl =
     !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
   return (
@@ -155,13 +156,15 @@ function Assessment({
         <Typography variant="h3">{title}</Typography>
         <Typography color="text.secondary" mt={0.5}>
           {review.evidenceIds.length}{' '}
-          {review.source
-            ? review.evidenceIds.length === 1
-              ? 'file'
-              : 'files'
-            : review.evidenceIds.length === 1
-              ? 'finding'
-              : 'findings'}{' '}
+          {review.source?.repositoryId
+            ? 'repository'
+            : review.source
+              ? review.evidenceIds.length === 1
+                ? 'file'
+                : 'files'
+              : review.evidenceIds.length === 1
+                ? 'finding'
+                : 'findings'}{' '}
           selected · Available until {dateLabel(review.expiresAt)}
         </Typography>
         {busy && (
@@ -183,7 +186,7 @@ function Assessment({
       {final && (
         <Stack spacing={1}>
           <Typography>{final.summary || 'No assessment was returned.'}</Typography>
-          {final.coverage && review.prioritizedCount == null && (
+          {final.coverage && review.prioritizedCount == null && !review.source?.repositoryId && (
             <Typography color="text.secondary">
               Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
               {review.source ? 'files' : 'findings'}
@@ -312,7 +315,11 @@ function Assessment({
       ))}
       <Box component="details">
         <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
-          {review.source ? 'Selected files' : 'Selected findings'}
+          {review.source?.repositoryId
+            ? 'Approved repository'
+            : review.source
+              ? 'Selected files'
+              : 'Selected findings'}
         </Typography>
         {review.evidenceIds.map(id => (
           <Typography key={id} mt={1}>

@@ -198,6 +198,15 @@ class ReviewGrants {
         if (!owner.equals(config.getSourceOwnerId()) || !product.equals(config.getSourceProductId())) throw denied();
         var source = config.source();
         if (!java.util.Objects.equals(config.getSourceScanId(), scan)) throw denied();
+        if (source.repositoryId() != null) {
+            if (db.queryForObject("""
+                    select count(*) from scan_sources s join product_profiles p on s.product_profile_id=p.id
+                    where p.id=? and p.owner_id=? and s.owner_id=? and s.id=? and s.authorization_status='AUTHORIZED'
+                    and s.provider_type=? and s.external_repository_full_name=?
+                    """, Integer.class, product, owner, owner, config.getRepository().sourceId(),
+                    source.provider(), source.repository()) != 1) throw denied();
+            return source;
+        }
         if (scan == null) {
             if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
                     Integer.class, product, owner) != 1) throw denied();
@@ -217,6 +226,9 @@ class ReviewGrants {
         if (mode == Mode.SOURCE) {
             var source = authorizedSource(owner, product, scan);
             Map<String,UUID> files = new LinkedHashMap<>();
+            if (source.repositoryId() != null && ids.equals(List.of(source.repositoryId()))) {
+                files.put("e-" + hash(ref + ":" + source.repositoryId()).substring(0,32), source.repositoryId());
+            }
             for (var entry : source.files()) {
                 if (ids.contains(entry.id())) files.put("e-" + hash(ref + ":" + entry.id()).substring(0,32), entry.id());
             }

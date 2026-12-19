@@ -39,8 +39,21 @@ export default function SourceObservations({
           <Divider />
           <Typography variant="body2" fontWeight={600} color="text.secondary">
             {i + 1}. {update.topic[0] + update.topic.slice(1).toLowerCase()} ·{' '}
-            {update.focus.map(n => files[n - 1]?.path.split('/').pop()).join(', ')}
+            {source.repositoryId
+              ? `${update.reviewedLines} lines across ${update.paths?.length} of ${update.eligibleFiles} eligible files`
+              : update.focus.map(n => files[n - 1]?.path.split('/').pop()).join(', ')}
           </Typography>
+          {source.repositoryId &&
+            update.paths?.map(path => (
+              <Typography
+                key={path}
+                variant="body2"
+                color="text.secondary"
+                sx={{ overflowWrap: 'anywhere' }}
+              >
+                {path}
+              </Typography>
+            ))}
           {!update.findings.length && (
             <Typography>No new issue reported for this check.</Typography>
           )}
@@ -78,7 +91,10 @@ export default function SourceObservations({
         </Stack>
       ))}
       <Typography color="text.secondary" variant="body2">
-        These checks cover selected files only. They don&apos;t establish launch readiness.
+        {source.repositoryId
+          ? 'These checks cover the excerpts read, not the entire repository.'
+          : 'These checks cover selected files only.'}{' '}
+        They don&apos;t establish launch readiness.
       </Typography>
     </Stack>
   );
