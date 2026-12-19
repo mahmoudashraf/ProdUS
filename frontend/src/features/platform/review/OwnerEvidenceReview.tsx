@@ -240,7 +240,7 @@ export default function OwnerEvidenceReview({
                     <Typography fontWeight={600}>
                       {item.selected}{' '}
                       {(item.mode ? item.mode === 'SOURCE' : source)
-                        ? source?.repositoryId
+                        ? source?.repositoryId || repositories.data?.enabled
                           ? 'repository'
                           : item.selected === 1
                             ? 'file'

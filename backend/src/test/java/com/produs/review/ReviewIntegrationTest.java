@@ -474,6 +474,30 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void lateObservationAdviceDoesNotBlockCancellationOrAllowFalseSuccess() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        db.update("update review_grants set job_state='failed',next_step=null,watermark=2 where grant_ref=?",ref);
+        var late = proposal(1,"provisional");
+        mvc.perform(signed(OUTPUT,late)).andExpect(status().isConflict());
+        db.update("update review_events set delivery='stored',receipt_id='receipt',due_at=null where grant_ref=? and seq=1",ref);
+        mvc.perform(signed(OUTPUT,late)).andExpect(status().isAccepted());
+        var outcome = output("final","c2");
+        outcome.put("status","completed");
+        outcome.put("coverage",List.of(evidence));
+        outcome.put("gaps",List.of());
+        outcome.put("proposals",List.of(Map.of("id","p","revision",1)));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isConflict());
+        outcome.put("status","cancelled");
+        outcome.put("coverage",List.of());
+        outcome.put("gaps",List.of("Cancelled"));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        assertThat(grants.lock(ref).outcome()).isEqualTo("cancelled");
+        assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+        mvc.perform(signed(OUTPUT,proposal(2,"revised"))).andExpect(status().isConflict());
+    }
+
+    @Test
     void signedOutputsAreOrderedIdempotentAndNeverPublish() throws Exception {
         commands.execute(ReviewTool.START, start());
         worker.executeNext();
