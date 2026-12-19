@@ -1,12 +1,18 @@
 # ProdUS scanner evidence review v1 (010.82)
 
+**Demos release:** Follow the [private pilot handoff](PRODUS_OPENAI_EVIDENCE_PILOT.md)
+for the new opt-in AI worker. It supersedes the worker, consent and host instructions
+below for that pilot only. The remaining sections describe the default metadata adapter,
+the common LoomAI contract and the initial release candidate.
+
 Disabled by default. On 18 December 2026 the isolated one.com pilot ran the Spring
 receiver and transport tests (12 passed, no skips) with synthetic scanner evidence,
 H2, MockMvc and a delivery double. This is not a networked end-to-end release or
 an active binding. This is a **review of selected scanner evidence**, not a new scan or
 a language-driven coding agent. No process launch, source checkout, URL, provider credential,
 direct model call, publication or product/workspace write is part of the ProdUS worker.
-Only the delegated LoomAI Brain performs inference. See the [release handoff](#release-handoff-19-december-2026).
+In the default configuration only the delegated LoomAI Brain performs inference.
+See the [release handoff](#release-handoff-19-december-2026).
 
 ## Configuration and authority
 
