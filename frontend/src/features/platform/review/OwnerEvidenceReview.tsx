@@ -17,6 +17,7 @@ import {
 } from './reviewModel';
 import ReviewResult from './ReviewResult';
 import ReviewSelectionForm from './ReviewSelectionForm';
+import SourceReviewForm from './SourceReviewForm';
 
 export default function OwnerEvidenceReview({
   productId,
@@ -61,7 +62,7 @@ export default function OwnerEvidenceReview({
         We couldn&apos;t load your reviews.
       </Alert>
     );
-  const { recent, choices, available } = options.data;
+  const { recent, choices, available, source, codexSnapshot, sourceScanId } = options.data;
   if (ref)
     return (
       <ReviewResult
@@ -82,12 +83,18 @@ export default function OwnerEvidenceReview({
       <Stack spacing={2.5}>
         <Box>
           <Typography variant="h3">
-            {options.data.codexSnapshot ? 'Release documentation review' : 'AI evidence review'}
+            {source
+              ? 'Code readiness review'
+              : codexSnapshot
+                ? 'Release documentation review'
+                : 'AI evidence review'}
           </Typography>
           <Typography color="text.secondary" mt={0.5}>
-            {options.data.codexSnapshot
-              ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
-              : 'Get a second opinion on saved findings without running a new scan.'}
+            {source
+              ? 'Check how your code handles real use, from busy periods to unexpected failures.'
+              : codexSnapshot
+                ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
+                : 'Get a second opinion on saved findings without running a new scan.'}
           </Typography>
         </Box>
         {recent.length > 0 && (
@@ -114,8 +121,15 @@ export default function OwnerEvidenceReview({
                 >
                   <Box>
                     <Typography fontWeight={600}>
-                      {item.selected} {item.selected === 1 ? 'finding' : 'findings'} ·{' '}
-                      {item.outcome ?? (item.started ? 'In progress' : 'Start not confirmed')}
+                      {item.selected}{' '}
+                      {source
+                        ? item.selected === 1
+                          ? 'file'
+                          : 'files'
+                        : item.selected === 1
+                          ? 'finding'
+                          : 'findings'}{' '}
+                      · {item.outcome ?? (item.started ? 'In progress' : 'Start not confirmed')}
                     </Typography>
                     <Typography variant="body2" color="text.secondary">
                       Available until {dateLabel(item.expiresAt)}
@@ -132,7 +146,16 @@ export default function OwnerEvidenceReview({
             Start not confirmed. Check recent reviews or retry the same selection.
           </Alert>
         )}
-        {available ? (
+        {available && source && codexSnapshot && sourceScanId ? (
+          <SourceReviewForm
+            key={sourceScanId + codexSnapshot}
+            source={source}
+            scanId={sourceScanId}
+            snapshot={codexSnapshot}
+            pending={start.isPending}
+            onStart={selection => start.mutate(selection)}
+          />
+        ) : available && !source ? (
           <ReviewSelectionForm
             key={options.data.codexSnapshot ?? String(options.data.syntheticReview)}
             codexSnapshot={options.data.codexSnapshot ?? null}

@@ -73,6 +73,10 @@ public class ReviewCommands {
                 Object scope = args.get("evidenceScope");
                 var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
                 if (selected.isEmpty()) throw invalid();
+                if (config.sourceReview()) {
+                    if (selected.size() != approved.size()) throw denied();
+                    selected = approved;
+                }
                 jobId = UUID.randomUUID().toString();
                 revision = 1;
                 db.update("""
@@ -90,13 +94,16 @@ public class ReviewCommands {
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
                 else {
-                    if (config.getCodexSnapshot() != null) {
+                    if (config.sourceReview()) {
+                        phase = SourceReadiness.phase(text(args, "instruction", 2048));
+                    } else if (config.getCodexSnapshot() != null) {
                         phase = CodexReadiness.phase(text(args, "instruction", 2048));
                     }
                     var missing = phase == null ? missingDetails(grant, requested)
                             : db.queryForObject("select count(*) from review_commands where grant_ref=? and cli_phase=?",
                                     Integer.class, ref, phase) == 0 ? requested : List.<String>of();
                     if (missing.isEmpty()) status = "already_applied";
+                    else if (config.sourceReview() && (revision >= 3 || grant.watermark() < revision)) status = "rejected";
                     else {
                         revision++;
                         pendingRefs = json(missing);

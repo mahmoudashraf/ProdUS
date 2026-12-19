@@ -156,8 +156,8 @@ export const buildOwnerWorkspaceJourneyItems = ({
     },
     {
       value: 'review',
-      label: 'AI evidence review',
-      detail: 'Review selected findings from a completed scan.',
+      label: 'AI review',
+      detail: 'Start a review or see past results.',
       accent: appleColors.blue,
     },
   ],

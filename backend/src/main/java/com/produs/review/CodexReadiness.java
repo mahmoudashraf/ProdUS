@@ -8,7 +8,7 @@ import java.util.function.BooleanSupplier;
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Operator-mounted synthetic release documentation, never a working checkout or user-supplied path. */
+/** Explicitly separate approved source and synthetic document contracts on the same CLI transport. */
 final class CodexReadiness {
     static final String MODEL = "gpt-5.4-mini";
     static final int RESERVATION = 40_000;
@@ -17,13 +17,25 @@ final class CodexReadiness {
     private final CodexSession session;
     private final OpenAiEvidenceClient provider;
     private final String digest;
+    private final SourceReadiness source;
 
     CodexReadiness(ReviewProperties config, OpenAiEvidenceClient provider) {
-        this(config.getCodexSnapshot(), Path.of("/review/input"),
-                new CodexSession(Path.of("/usr/local/bin/codex"), Path.of("/review/sessions")), provider);
+        this(config, new CodexSession(Path.of("/usr/local/bin/codex"), Path.of("/review/sessions"),
+                config.sourceReview() ? 65 : 20), provider);
+    }
+
+    CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider) {
+        this(config.getCodexSnapshot(), config.sourceReview() ? config.getSourceRoot() : Path.of("/review/input"),
+                session, provider, config.sourceReview() ? new SourceReadiness(config, session, provider) : null);
     }
 
     CodexReadiness(String digest, Path snapshot, CodexSession session, OpenAiEvidenceClient provider) {
+        this(digest, snapshot, session, provider, null);
+    }
+
+    private CodexReadiness(String digest, Path snapshot, CodexSession session, OpenAiEvidenceClient provider,
+                           SourceReadiness source) {
+        this.source = source;
         this.digest = digest;
         this.snapshot = snapshot;
         this.session = session;
@@ -58,7 +70,8 @@ final class CodexReadiness {
 
     boolean ready() {
         try {
-            checkedDocuments();
+            if (source != null) source.check();
+            else checkedDocuments();
             return session.ready();
         } catch (IOException | RuntimeException e) {
             return false;
@@ -67,10 +80,15 @@ final class CodexReadiness {
 
     record Result(UUID thread, String finding, int inputTokens, int outputTokens) {}
     record Turn(String phase, String finding) {}
-    record Task(UUID job, UUID thread, String phase, List<Turn> previous) {}
+    record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
+        Task(UUID job, UUID thread, String phase, List<Turn> previous) {
+            this(job, thread, phase, previous, List.of(), List.of());
+        }
+    }
 
     Optional<Result> review(Task task, BooleanSupplier active) {
         try {
+            if (source != null) return source.review(task, active);
             var docs = checkedDocuments();
             var history = new ArrayList<Map<String, String>>();
             if (task.previous().size() >= PHASES.size() || !PHASES.contains(task.phase())
@@ -84,7 +102,7 @@ final class CodexReadiness {
             return session.run(task, history, active, request -> {
                 checkedDocuments();
                 if (!active.getAsBoolean()) throw denied();
-                byte[] reply = provider.requestOnce(request).orElseThrow();
+                byte[] reply = provider.requestOnce(payload(request)).orElseThrow();
                 return parse(reply, task.phase(), docs.get(task.phase()));
             });
         } catch (IOException | RuntimeException e) {
@@ -127,25 +145,30 @@ final class CodexReadiness {
     }
 
     record Answer(String finding, int input, int output) {}
-    static Answer parse(byte[] reply, String phase, String document) {
+    static Answer output(byte[] reply, int maxInput, int maxOutput) {
         var response = object(reply);
         if (!"completed".equals(response.get("status")) || response.get("error") != null
                 || !List.of(MODEL, MODEL+"-2026-03-17").contains(response.get("model"))
                 || !(response.get("usage") instanceof Map<?,?> usage)
-                || !(usage.get("input_tokens") instanceof Integer input) || input <= 0 || input > 20000
-                || !(usage.get("output_tokens") instanceof Integer output) || output <= 0 || output > 256
+                || !(usage.get("input_tokens") instanceof Integer input) || input <= 0 || input > maxInput
+                || !(usage.get("output_tokens") instanceof Integer output) || output <= 0 || output > maxOutput
                 || !(response.get("output") instanceof List<?> items) || items.size()!=1
                 || !(items.getFirst() instanceof Map<?,?> item) || !"message".equals(item.get("type"))
                 || !"assistant".equals(item.get("role")) || !"completed".equals(item.get("status"))
                 || !(item.get("content") instanceof List<?> parts) || parts.size()!=1
                 || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
                 || !(part.get("text") instanceof String result)) throw invalid();
-        var data = object(result);
+        return new Answer(result, input, output);
+    }
+
+    static Answer parse(byte[] reply, String phase, String document) {
+        var answer = output(reply, 20000, 256);
+        var data = object(answer.finding());
         var finding = Finding.valueOf(id(data,"finding"));
         if (data.size()!=2 || !(data.get("line") instanceof Integer line) || line < 0
                 || (document == null) != (finding == Finding.MISSING)
                 || line > (document == null ? 0 : document.lines().count())
                 || finding == Finding.COVERED && line == 0) throw invalid();
-        return new Answer(phase + ".md" + (line == 0 ? "" : ":" + line) + " - " + finding.label, input, output);
+        return new Answer(phase + ".md" + (line == 0 ? "" : ":" + line) + " - " + finding.label, answer.input(), answer.output());
     }
 }

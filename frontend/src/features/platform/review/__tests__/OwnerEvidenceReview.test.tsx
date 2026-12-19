@@ -105,6 +105,69 @@ test('binds consent to the document snapshot and displays each CLI turn before t
   expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
 });
 
+test('source review binds approval to selected files and shows each check before completion', async () => {
+  const source = {
+    repository: 'example/booking',
+    revision: 'b'.repeat(40),
+    files: [
+      { id: 'id0', path: 'src/schedule.ts' },
+      { id: 'id1', path: 'src/retry.ts' },
+    ],
+  };
+  const codexSnapshot = 'c'.repeat(64);
+  get.mockResolvedValue({ ...options, choices: [], source, sourceScanId: 'scan', codexSnapshot });
+  post.mockResolvedValue({
+    ...report,
+    source,
+    codexSnapshot,
+    jobState: 'running',
+    sourceUpdates: [
+      {
+        topic: 'OVERVIEW',
+        focus: [1],
+        findings: [
+          {
+            path: 'src/schedule.ts',
+            line: 12,
+            priority: 'high',
+            confidence: 'medium',
+            title: 'Slow calendar',
+            impact: 'Appointments take longer to load.',
+            reason: 'Reads every week.',
+            recommendation: 'Fetch the visible week.',
+            verify: 'Test with 100 weeks.',
+            service: 'Performance',
+          },
+        ],
+      },
+      { topic: 'RELIABILITY', focus: [1], findings: [] },
+    ],
+  });
+  show();
+  const submit = await screen.findByRole('button', { name: 'Review selected code' });
+  fireEvent.click(screen.getByText('schedule.ts'));
+  const consent = screen.getByRole('checkbox', { name: /I approve/ });
+  fireEvent.click(consent);
+  fireEvent.click(screen.getByText('retry.ts'));
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByText('retry.ts'));
+  fireEvent.click(consent);
+  fireEvent.click(submit);
+  await screen.findByText('Reviewing your code');
+  expect(post).toHaveBeenCalledWith(
+    '/scanner/reviews',
+    expect.objectContaining({
+      evidenceIds: ['id0'],
+      approvedSourceRevision: source.revision,
+      approvedCodexSnapshot: codexSnapshot,
+    })
+  );
+  expect(screen.getByText('src/schedule.ts:12')).toBeInTheDocument();
+  expect(screen.getByText('Slow calendar')).toBeInTheDocument();
+  expect(screen.getByText('No new issue reported for this check.')).toBeInTheDocument();
+  expect(screen.queryByText(/Selected findings/)).not.toBeInTheDocument();
+});
+
 test('the synthetic pilot requires explicit consent for the additional provider', async () => {
   get.mockResolvedValue({ ...options, syntheticReview: true });
   post.mockResolvedValue(report);

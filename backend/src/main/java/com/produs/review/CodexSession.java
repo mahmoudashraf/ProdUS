@@ -20,10 +20,16 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 final class CodexSession {
     private final Path binary;
     private final Path root;
+    private final int timeoutSeconds;
 
     CodexSession(Path binary, Path root) {
+        this(binary, root, 20);
+    }
+
+    CodexSession(Path binary, Path root, int timeoutSeconds) {
         this.binary = binary;
         this.root = root;
+        this.timeoutSeconds = timeoutSeconds;
     }
 
     boolean ready() {
@@ -31,7 +37,7 @@ final class CodexSession {
     }
 
     interface Completion {
-        Answer complete(byte[] payload) throws IOException;
+        Answer complete(List<Map<String,String>> messages) throws IOException;
     }
 
     Optional<Result> run(Task task, List<Map<String,String>> history, BooleanSupplier active,
@@ -55,7 +61,7 @@ final class CodexSession {
             try (var stdin = process.getOutputStream()) {
                 stdin.write(history.getLast().get("content").getBytes(UTF_8));
             }
-            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
             while (!process.waitFor(350,TimeUnit.MILLISECONDS)) {
                 if (!active.getAsBoolean() || System.nanoTime() >= until) return Optional.empty();
             }
@@ -168,7 +174,7 @@ final class CodexSession {
                     if (body.length > 131072) throw denied();
                     var messages = transcript(object(body));
                     if (!history.equals(messages)) throw denied();
-                    answer = complete.complete(payload(messages));
+                    answer = complete.complete(messages);
                     byte[] stream = stream(answer);
                     exchange.getResponseHeaders().set("Content-Type","text/event-stream");
                     exchange.sendResponseHeaders(200,stream.length);

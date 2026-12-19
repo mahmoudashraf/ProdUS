@@ -97,6 +97,8 @@ class ReviewIntegrationTest {
     @BeforeEach
     void createSnapshot() throws Exception {
         config.setSyntheticScanId(null);
+        config.setSourceScanId(null);
+        config.setSourceRoot(Path.of("/review/input"));
         config.setCodexSnapshot(null);
         config.setPilotId(null);
         config.setSyntheticEvidenceIds(List.of());
@@ -725,6 +727,132 @@ class ReviewIntegrationTest {
                 .containsEntry("eventWatermark",4);
         verify(provider,never()).review(anyList(),anyBoolean());
         try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isOne(); }
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void sourceReviewUsesOneRealThreadAndDeliversBeforeCompletion(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var files = new ArrayList<Map<String,String>>();
+        for (var name : List.of("NotificationService.java","PlatformNotificationRepository.java","NotificationDeliveryScheduler.java")) {
+            String path = "src/main/java/com/produs/notifications/" + name;
+            byte[] bytes = Files.readAllBytes(Path.of(path));
+            Files.write(root.resolve(hash(bytes)), bytes);
+            files.add(Map.of("path",path,"digest",hash(bytes)));
+        }
+        String commit = "b".repeat(40);
+        var manifest = json(Map.of("provider","GITHUB","repository","test/ProdUS","revision",commit,"files",files));
+        Files.writeString(root.resolve("manifest.json"),manifest);
+        config.setSourceRoot(root);
+        config.setSourceScanId((UUID)approval.get("scanId"));
+        config.setCodexSnapshot(hash(manifest));
+        config.setPilotId("source");
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'source','pilot',300000)");
+        when(provider.ready()).thenReturn(true);
+        var deliveries = new ArrayList<String>();
+        when(provider.requestOnce(any(),eq(55))).thenAnswer(call -> {
+            deliveries.add(new String((byte[])call.getArgument(0),UTF_8));
+            var issue = ReviewSourceTest.issue();
+            if (deliveries.size()==2) issue.put("title","Bound the notification query");
+            var result = json(Map.of("findings",deliveries.size()==3 ? List.of() : List.of(issue)));
+            var message = Map.of("role","assistant","type","message","status","completed",
+                    "content",List.of(Map.of("type","output_text","text",result)));
+            return Optional.of(json(Map.of("status","completed","model",CodexReadiness.MODEL,"output",List.of(message),
+                    "usage",Map.of("input_tokens",2300,"output_tokens",160))).getBytes(UTF_8));
+        });
+        Runnable poll = () -> {
+            var instance = privateWorker();
+            var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
+            org.springframework.test.util.ReflectionTestUtils.setField(instance,"codex",new CodexReadiness(config,session,provider));
+            instance.poll();
+        };
+        poll.run();
+        String product = approval.get("productId").toString();
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product))).andExpect(status().isForbidden());
+        db.update("update scan_sources set provider_type='GITHUB',external_repository_full_name='test/ProdUS' where product_profile_id=?",
+                approval.get("productId"));
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.source.files.length()").value(3)).andExpect(jsonPath("$.choices").isEmpty());
+        var request = selection();
+        var ids = config.source().files().stream().limit(2).map(ReviewSource.Entry::id).toList();
+        request.put("evidenceIds",ids);
+        request.put("approvedCodexSnapshot",config.getCodexSnapshot());
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        request.put("approvedSourceRevision",commit);
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef",saved.snapshotRef());
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        startReview(request);
+        var scope = grants.verify(grants.lock(ref)).ids().keySet().stream().toList();
+        evidence = scope.getFirst();
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START,start())).hasMessageContaining("403");
+        var events = new ArrayList<Map<String,Object>>();
+        when(delivery.post(any(),any())).thenAnswer(call -> {
+            events.add(object((byte[])call.getArgument(1)));
+            return new ReviewDelivery.Result(UUID.randomUUID().toString(),false,0);
+        });
+        try (var manager = new ReviewSourceTest.Manager(ref, grant.get("snapshotRef").toString(), scope)) {
+            UUID thread = null;
+            for (int i=0; i<3; i++) {
+                var msg = manager.next(i, events);
+                var receipt = sourceTool(i==0?"start":"steer",msg);
+                assertThat(receipt).containsEntry("status",i==0?"accepted":"applied");
+                assertThat(sourceTool(i==0?"start":"steer",msg)).isEqualTo(receipt);
+                manager.receipt(receipt);
+                poll.run();
+                outbox.deliverNext();
+                assertThat(events).hasSize(i+1);
+                assertThat(events.getLast()).containsEntry("type","observation").containsEntry("sequence",i+1);
+                assertThat(deliveries).hasSize(i+1);
+                var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
+                if (thread != null) assertThat(actual).isEqualTo(thread);
+                thread = actual;
+                assertThat(thread).isNotNull();
+                mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.sourceUpdates.length()").value(i+1))
+                        .andExpect(jsonPath("$.sourceUpdates[0].findings[0].path").value(files.getFirst().get("path")))
+                        .andExpect(jsonPath("$.jobState").value("running"));
+                if (i < 2 && !manager.connected()) mvc.perform(signed(OUTPUT,proposal(i+1,i==0?"provisional":"revised")))
+                        .andExpect(status().isAccepted());
+            }
+            db.update("update review_grants set next_step=0 where grant_ref=?",ref);
+            poll.run();
+            outbox.deliverNext();
+            assertThat(events.getLast()).containsEntry("type","completed");
+            var statusArgs = manager.next(3,events);
+            var status = sourceTool("status",statusArgs);
+            assertThat(status).containsEntry("eventWatermark",4).containsEntry("coverage",scope);
+            manager.receipt(status);
+            if (manager.connected()) {
+                var timeline = manager.timeline();
+                for (var item : timeline)
+                    mvc.perform(signed(OUTPUT,object(json(item)))).andExpect(status().isAccepted());
+                mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.outcome").value("completed"))
+                        .andExpect(jsonPath("$.sourceUpdates.length()").value(3))
+                        .andExpect(jsonPath("$.timeline[?(@.revision==2)].summary").value("Apply query limit"));
+            }
+        }
+        assertThat(deliveries.getLast()).contains("notifications.stream().limit(50)", "interface PlatformNotificationRepository",
+                "Bound the notification query", "RELIABILITY").doesNotContain("NotificationDeliveryScheduler","private title",ref);
+        assertThat(json(events)).doesNotContain("notifications.stream()", "interface PlatformNotificationRepository");
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(300000);
+        db.update("update scan_sources set authorization_status='REVOKED' where product_profile_id=?",approval.get("productId"));
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
+    }
+
+    private Map<String,Object> sourceTool(String action, Map<String,Object> args) throws Exception {
+        var params = Map.of("name","produs.review."+action,"arguments",args);
+        var body = json(Map.of("jsonrpc","2.0","id","source","method","tools/call","params",params));
+        var response = mvc.perform(post("/mcp").header("X-MCP-API-KEY", MCP).contentType("application/json").content(body))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.result.structuredContent.jobId").isString())
+                .andReturn().getResponse().getContentAsByteArray();
+        return object(json(((Map<?,?>)object(response).get("result")).get("structuredContent")));
     }
 
     private int count(String table) {

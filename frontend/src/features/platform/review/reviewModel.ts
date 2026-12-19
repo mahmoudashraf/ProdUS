@@ -1,5 +1,28 @@
 export const reviewPath = '/scanner/reviews';
 
+export type ReviewSource = {
+  repository: string;
+  revision: string;
+  files: { id: string; path: string }[];
+};
+
+export type SourceUpdate = {
+  topic: string;
+  focus: number[];
+  findings: {
+    title: string;
+    priority: string;
+    confidence: string;
+    path: string;
+    line: number;
+    reason: string;
+    impact: string;
+    recommendation: string;
+    service: string;
+    verify: string;
+  }[];
+};
+
 export type EvidenceChoice = {
   evidenceId: string;
   scanId: string;
@@ -10,6 +33,8 @@ export type EvidenceChoice = {
 };
 
 export type ReviewOptions = {
+  source?: ReviewSource | null;
+  sourceScanId?: string;
   available: boolean;
   syntheticReview?: boolean;
   codexSnapshot?: string | null;
@@ -31,6 +56,7 @@ export type ReviewSelection = {
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
   approvedCodexSnapshot?: string;
+  approvedSourceRevision?: string;
 };
 
 type ReviewEvent = {
@@ -49,6 +75,8 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  source?: ReviewSource;
+  sourceUpdates?: SourceUpdate[];
   codexSnapshot?: string;
   readinessUpdates?: string[];
   productId: string;
@@ -108,7 +136,11 @@ export function reviewProgress(review: ReviewReport) {
   const needsRecovery =
     !review.started || review.offline || review.delayed || review.awaitingFinal || pastDeadline;
   const state = () => {
-    if (review.outcome === 'completed') return 'Review complete';
+    if (review.outcome === 'completed') {
+      return review.source && (review.sourceUpdates?.length ?? 0) < 3
+        ? 'Some checks were missed'
+        : 'Review complete';
+    }
     if (review.outcome === 'cancelled')
       return review.stopUnconfirmed ? 'Worker stop not confirmed' : 'Review cancelled';
     if (review.outcome === 'failed') return 'Review failed';
@@ -125,7 +157,8 @@ export function reviewProgress(review: ReviewReport) {
     if (review.jobState === 'completed') return 'Preparing the assessment';
     if (['failed', 'expired', 'cancelled'].includes(review.jobState))
       return 'Worker stopped. Waiting for the final assessment';
-    if (review.jobState === 'running') return 'Reviewing selected evidence';
+    if (review.jobState === 'running')
+      return review.source ? 'Reviewing your code' : 'Reviewing selected evidence';
     return 'Starting review';
   };
   return {

@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Private worker only. Neither provider prose nor application identifiers cross this boundary. */
+/** Private worker only. Source review has a separate schema, consent, timeout and budget. */
 @Component
 @ConditionalOnProperty(name = "produs.review.openai-enabled", havingValue = "true")
 class OpenAiEvidenceClient {
@@ -85,12 +85,16 @@ class OpenAiEvidenceClient {
     }
 
     Optional<byte[]> requestOnce(byte[] request) {
+        return requestOnce(request, 12);
+    }
+
+    Optional<byte[]> requestOnce(byte[] request, int timeoutSeconds) {
         try {
-            var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(12))
+            var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Authorization", "Bearer " + credential()).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
             var response = http.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray())
-                    .orTimeout(13, TimeUnit.SECONDS).join();
+                    .orTimeout(timeoutSeconds+1L, TimeUnit.SECONDS).join();
             if (response.statusCode() == 200 && response.body().length <= MAX_BODY)
                 return Optional.of(response.body());
         } catch (IOException | RuntimeException ignored) {

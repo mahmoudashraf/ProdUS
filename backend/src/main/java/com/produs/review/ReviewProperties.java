@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
@@ -33,6 +34,8 @@ public class ReviewProperties {
     private boolean workerEnabled;
     private boolean openaiEnabled;
     private String codexSnapshot;
+    private UUID sourceScanId;
+    private Path sourceRoot = Path.of("/review/input");
     private String pilotId;
     private UUID syntheticScanId;
     private List<UUID> syntheticEvidenceIds = List.of();
@@ -50,10 +53,22 @@ public class ReviewProperties {
     private String ordinaryKey;
 
     boolean pilot() {
-        return openaiEnabled || codexSnapshot != null || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+        return sourceReview() || openaiEnabled || codexSnapshot != null || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+    }
+
+    public boolean sourceReview() {
+        return sourceScanId != null;
+    }
+
+    ReviewSource source() {
+        if (!sourceReview() || !pilotConfigured()) throw ReviewJson.denied();
+        return ReviewSource.manifest(sourceRoot, codexSnapshot);
     }
 
     boolean pilotConfigured() {
+        if (sourceReview()) return bound() && ReviewJson.validId(pilotId) && codexSnapshot != null
+                && codexSnapshot.matches("[a-f0-9]{64}") && sourceRoot != null && sourceRoot.isAbsolute()
+                && syntheticScanId == null && syntheticEvidenceIds.isEmpty();
         return bound() && ReviewJson.validId(pilotId) && syntheticScanId != null
                 && (codexSnapshot == null || codexSnapshot.matches("[a-f0-9]{64}"))
                 && !syntheticEvidenceIds.isEmpty() && syntheticEvidenceIds.size() <= ReviewJson.MAX_REFS
@@ -62,12 +77,15 @@ public class ReviewProperties {
 
     String pilotScope() {
         if (!pilotConfigured()) throw ReviewJson.denied();
+        if (sourceReview()) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
+                sourceScanId, "source-v1", CodexReadiness.MODEL, codexSnapshot)));
         return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject, syntheticScanId,
                 syntheticEvidenceIds.stream().sorted().toList(), codexSnapshot == null ? OpenAiEvidenceClient.MODEL
                         : "codex-v1:" + CodexReadiness.MODEL + ":" + codexSnapshot)));
     }
 
     int reservation() {
+        if (sourceReview()) return SourceReadiness.RESERVATION;
         return codexSnapshot == null ? PilotReviewWorker.RESERVATION : CodexReadiness.RESERVATION;
     }
 
