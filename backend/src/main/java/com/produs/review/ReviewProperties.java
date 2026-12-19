@@ -33,6 +33,7 @@ public class ReviewProperties {
     private boolean progressEnabled;
     private boolean workerEnabled;
     private boolean openaiEnabled;
+    private boolean ownerEvidenceEnabled;
     private String codexSnapshot;
     private UUID sourceScanId;
     private Path sourceRoot = Path.of("/review/input");
@@ -53,7 +54,12 @@ public class ReviewProperties {
     private String ordinaryKey;
 
     boolean pilot() {
-        return sourceReview() || openaiEnabled || codexSnapshot != null || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+        return ownerEvidenceEnabled || sourceReview() || openaiEnabled || codexSnapshot != null || pilotId != null
+                || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+    }
+
+    boolean synthetic() {
+        return pilot() && !ownerEvidenceEnabled && !sourceReview();
     }
 
     public boolean sourceReview() {
@@ -66,6 +72,8 @@ public class ReviewProperties {
     }
 
     boolean pilotConfigured() {
+        if (ownerEvidenceEnabled) return bound() && ReviewJson.validId(pilotId) && !sourceReview()
+                && codexSnapshot == null && syntheticScanId == null && syntheticEvidenceIds.isEmpty();
         if (sourceReview()) return bound() && ReviewJson.validId(pilotId) && codexSnapshot != null
                 && codexSnapshot.matches("[a-f0-9]{64}") && sourceRoot != null && sourceRoot.isAbsolute()
                 && syntheticScanId == null && syntheticEvidenceIds.isEmpty();
@@ -77,6 +85,8 @@ public class ReviewProperties {
 
     String pilotScope() {
         if (!pilotConfigured()) throw ReviewJson.denied();
+        if (ownerEvidenceEnabled) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
+                "owner-evidence-v1", OpenAiEvidenceClient.MODEL)));
         if (sourceReview()) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
                 sourceScanId, "source-v1", CodexReadiness.MODEL, codexSnapshot)));
         return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject, syntheticScanId,

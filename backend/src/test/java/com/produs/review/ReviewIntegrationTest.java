@@ -96,6 +96,7 @@ class ReviewIntegrationTest {
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        config.setOwnerEvidenceEnabled(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
         config.setSourceRoot(Path.of("/review/input"));
@@ -511,6 +512,52 @@ class ReviewIntegrationTest {
 
     private PilotReviewWorker privateWorker() {
         return new PilotReviewWorker(config, new ScannerProperties(), db, tx, grants, worker, provider);
+    }
+
+    @Test
+    void ownerEvidenceUsesRealScopedRowsWithNoFixtureIdsOrSourceConsent() throws Exception {
+        config.setOwnerEvidenceEnabled(true);
+        config.setPilotId("owner");
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'owner','pilot',50000)");
+        when(provider.ready()).thenReturn(true);
+        privateWorker().poll();
+        mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.choices.length()").value(1))
+                .andExpect(jsonPath("$.ownerEvidence").value(true)).andExpect(jsonPath("$.syntheticReview").value(false));
+        var request = selection();
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        mvc.perform(as(owner,post(OWNER)).contentType("application/json").content(json(approval)))
+                .andExpect(status().isForbidden());
+        request.put("approveOwnerEvidence",true);
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef",saved.snapshotRef());
+            evidence = grants.verify(saved).ids().keySet().iterator().next();
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        when(provider.review(anyList(),anyBoolean())).thenAnswer(call -> {
+            List<OpenAiEvidenceClient.Signal> signals = call.getArgument(0);
+            String body = new String(new OpenAiEvidenceClient().request(signals,call.getArgument(1)),UTF_8);
+            assertThat(body).contains("OPEN","NONE","SCAN_RESULT").doesNotContain("private","synthetic",ref,evidence);
+            return Optional.of(decision);
+        });
+        startReview(request);
+        var receipt = commands.execute(ReviewTool.START,start());
+        privateWorker().poll();
+        commands.execute(ReviewTool.STEER,steer(receipt));
+        privateWorker().poll();
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidenceUpdates.length()").value(2))
+                .andExpect(jsonPath("$.evidenceUpdates[0].focus").value(evidence));
+        assertThat(json(commands.execute(ReviewTool.STATUS,args("read"))))
+                .contains("status=OPEN","redaction=NONE").doesNotContain("private","redaction=REDACTED");
+        db.update("update normalized_findings set status='RESOLVED' where scan_run_id=?",approval.get("scanId"));
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
+        config.setSourceScanId(UUID.randomUUID());
+        assertThat(config.pilotConfigured()).isFalse();
     }
 
     private void preparePilot(int ceiling) throws Exception {

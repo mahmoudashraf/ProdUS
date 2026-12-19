@@ -29,6 +29,10 @@ class ReviewRuntimeClient {
     private final HttpClient http;
 
     private String objective() {
+        if (config.isOwnerEvidenceEnabled()) return "Prioritize the owner's selected existing findings, not a new scan. "
+                + "Start once. Use the first observation to propose what to check. Steer once for severity, confidence "
+                + "and redaction of the highest-priority observed references. Use later observations to revise advice. "
+                + "Await the terminal event, reconcile coverage via status, and explain gaps. No changes to the product.";
         if (config.sourceReview()) return "Review the approved source files for production readiness, not security. "
                 + "Start once for an overview. After the first observation, steer the same job twice, one turn at a time. "
                 + "Choose a different topic each time from RELIABILITY, DATA, PERFORMANCE, TESTING, OPERATIONS, MAINTAINABILITY. "
@@ -61,7 +65,7 @@ class ReviewRuntimeClient {
         return hash(json(List.of(config.getRuntimeOrigin().toString(), config.getDeploymentId(), config.getCustomerId(),
                 config.getTenantId(), config.getBindingId(), config.getApplicationSubject(), config.getConnectionId(),
                 config.getSpecialist(), config.getIssuer(), config.getAudience(), objective()))
-                + (config.sourceReview() ? config.pilotScope() : ""));
+                + (config.sourceReview() || config.isOwnerEvidenceEnabled() ? config.pilotScope() : ""));
     }
 
     Map<String, Object> start(ReviewGrants.Grant grant) {

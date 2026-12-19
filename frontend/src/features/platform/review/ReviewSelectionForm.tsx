@@ -17,6 +17,7 @@ import { useState } from 'react';
 import { dateLabel, type EvidenceChoice, type ReviewSelection } from './reviewModel';
 
 export default function ReviewSelectionForm({
+  ownerEvidence,
   syntheticReview,
   codexSnapshot,
   choices,
@@ -24,6 +25,7 @@ export default function ReviewSelectionForm({
   onStart,
 }: {
   syntheticReview: boolean;
+  ownerEvidence: boolean;
   codexSnapshot: string | null;
   choices: EvidenceChoice[];
   pending: boolean;
@@ -69,6 +71,7 @@ export default function ReviewSelectionForm({
           scanId: scan,
           evidenceIds: selected,
           approveReadOnlyReview: true,
+          ...(ownerEvidence ? { approveOwnerEvidence: true } : {}),
           ...(syntheticReview ? { approveSyntheticReview: true } : {}),
           ...(codexSnapshot ? { approvedCodexSnapshot: codexSnapshot } : {}),
         });
@@ -157,9 +160,11 @@ export default function ReviewSelectionForm({
         </Box>
       ) : (
         <Typography color="text.secondary">
-          {syntheticReview
-            ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
-            : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}
+          {ownerEvidence
+            ? 'OpenAI and LoomAI use the selected evidence types, finding status, severity, confidence and redaction status to help you decide what to check next.'
+            : syntheticReview
+              ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
+              : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}
           No source code, files or finding descriptions are shared. The review won&apos;t change
           your findings.
         </Typography>
@@ -175,9 +180,11 @@ export default function ReviewSelectionForm({
         label={
           codexSnapshot
             ? 'I approve this document snapshot for a multi-turn review with Codex and LoomAI.'
-            : syntheticReview
-              ? 'I approve one read-only review of this test data with OpenAI and LoomAI.'
-              : 'I approve one read-only review of this selection.'
+            : ownerEvidence
+              ? 'I approve a read-only review of these findings with OpenAI and LoomAI.'
+              : syntheticReview
+                ? 'I approve one read-only review of this test data with OpenAI and LoomAI.'
+                : 'I approve one read-only review of this selection.'
         }
       />
       <Button

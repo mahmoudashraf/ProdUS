@@ -41,7 +41,9 @@ class ReviewGrants {
 
     record Fact(UUID id, UUID tool, UUID finding, ScannerEvidenceItem.EvidenceType type,
                 ScannerEvidenceItem.ConfidenceLevel confidence, NormalizedFinding.FindingSeverity severity,
-                int normalizedCount, String redaction, String updatedAt) {}
+                int normalizedCount, String redaction, String updatedAt,
+                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                NormalizedFinding.FindingStatus state) {}
     record Snapshot(String ref, Map<String, Fact> facts, Map<String, UUID> ids) {}
     record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
 
@@ -66,12 +68,13 @@ class ReviewGrants {
 
     @Transactional
     public Map<String, Object> issue(User user, Approval approval) {
-        return issue(user, approval, false, null);
+        return issue(user, approval, false, null, false);
     }
 
     @Transactional
-    public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision) {
-        if ((config.pilot() && !config.sourceReview()) != approveSyntheticReview
+    public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
+                                     boolean approveOwnerEvidence) {
+        if (config.synthetic() != approveSyntheticReview || config.isOwnerEvidenceEnabled() != approveOwnerEvidence
                 || !java.util.Objects.equals(sourceRevision, config.sourceReview() ? config.source().revision() : null))
             throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
@@ -156,19 +159,20 @@ class ReviewGrants {
             return new Snapshot("ai-" + hash(json(List.of(ref, product, scan, files, config.pilotScope()))),
                     Map.of(), files);
         }
-        if (config.pilot() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
+        if (config.synthetic() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
                 || !config.getSyntheticEvidenceIds().containsAll(ids))) throw denied();
         List<Fact> rows = named.query("""
                 select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
-                       t.normalized_count, e.redaction_status, e.updated_at
-                """ + ELIGIBLE + (config.pilot() ? " and e.redaction_status='REDACTED' " : "") + """
+                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at
+                """ + ELIGIBLE + (config.synthetic() ? " and e.redaction_status='REDACTED' " : "") + """
                 and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
                 (rs, n) -> new Fact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                         ScannerEvidenceItem.EvidenceType.valueOf(rs.getString(4)),
                         ScannerEvidenceItem.ConfidenceLevel.valueOf(rs.getString(5)),
                         NormalizedFinding.FindingSeverity.valueOf(rs.getString(6)),
-                        rs.getInt(7), rs.getString(8), rs.getString(9)));
+                        rs.getInt(7), rs.getString(8), rs.getString(9) + (config.isOwnerEvidenceEnabled() ? ":"+rs.getString(11) : ""),
+                        config.isOwnerEvidenceEnabled() ? NormalizedFinding.FindingStatus.valueOf(rs.getString(10)) : null));
         if (rows.size() != ids.size()) throw denied();
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);

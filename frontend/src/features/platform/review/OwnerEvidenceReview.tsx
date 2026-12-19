@@ -157,7 +157,11 @@ export default function OwnerEvidenceReview({
           />
         ) : available && !source ? (
           <ReviewSelectionForm
-            key={options.data.codexSnapshot ?? String(options.data.syntheticReview)}
+            key={
+              options.data.codexSnapshot ??
+              String(options.data.syntheticReview) + String(options.data.ownerEvidence)
+            }
+            ownerEvidence={!!options.data.ownerEvidence}
             codexSnapshot={options.data.codexSnapshot ?? null}
             syntheticReview={!!options.data.syntheticReview}
             choices={choices}

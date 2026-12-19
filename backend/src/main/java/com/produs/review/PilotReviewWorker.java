@@ -134,6 +134,8 @@ class PilotReviewWorker {
         }
         List<Signal> signals = codex != null ? List.of() : keys.stream().map(key -> {
             Fact f = snapshot.facts().get(key);
+            if (config.isOwnerEvidenceEnabled()) return new Signal(f.type().name(), f.severity().name(),
+                    f.confidence().name(), f.state().name(), f.redaction());
             return new Signal(f.type().name(), f.severity().name(), f.confidence().name());
         }).toList();
         CodexReadiness.Task task = null;
@@ -201,10 +203,15 @@ class PilotReviewWorker {
             input = result.inputTokens();
             output = result.outputTokens();
         }
+        String finding = result == null ? null : result.finding();
+        if (config.isOwnerEvidenceEnabled() && decision != null) {
+            finding = ReviewJson.json(Map.of("focus",call.keys().get(decision.focus()-1),
+                    "reason",decision.reason(),"check",decision.check().description));
+        }
         int updated = db.update("""
                 update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?
                 where job_id=? and step=? and state='reserved'
-                """, state, input, output, result == null || grant == null ? null : result.finding(), call.job(), call.step());
+                """, state, input, output, grant == null ? null : finding, call.job(), call.step());
         if (grant == null || updated != 1) return;
         if (failed) {
             fail(grant, "AI evidence review failed or returned an invalid result. No automatic retry.");
@@ -228,7 +235,8 @@ class PilotReviewWorker {
         var rows = java.util.stream.IntStream.range(0, call.keys().size()).mapToObj(i -> {
             var signal = call.signals().get(i);
             return call.keys().get(i) + ": " + (detail ? "severity=" + signal.severity()
-                    + ", confidence=" + signal.confidence() + ", redaction=REDACTED" : signal.type());
+                    + ", confidence=" + signal.confidence() + ", redaction=" + Objects.requireNonNullElse(signal.redaction(),"REDACTED")
+                    : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()));
         }).collect(Collectors.joining("; "));
         return rows + ". AI priority: " + call.keys().get(decision.focus() - 1)
                 + " (" + decision.reason() + "). " + decision.check().description;

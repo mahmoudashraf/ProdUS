@@ -250,6 +250,30 @@ function Assessment({
           )}
         </Box>
       )}
+      {review.evidenceUpdates && (
+        <Stack spacing={1} aria-live="polite">
+          <Typography variant="h5" fontWeight={600}>
+            What to check first
+          </Typography>
+          {review.evidenceUpdates.length === 0 && (
+            <Typography>
+              {review.outcome ? 'No priorities were returned.' : 'Waiting for the first result.'}
+            </Typography>
+          )}
+          {review.evidenceUpdates.map(update => (
+            <Box key={update.step}>
+              <Typography variant="body2" color="text.secondary">
+                {update.step === 1 ? 'First look' : 'Follow-up'} ·{' '}
+                {update.reason.toLowerCase().replaceAll('_', ' ')}
+              </Typography>
+              <Typography fontWeight={600}>
+                {names.get(review.evidence[update.focus] ?? '') ?? 'Selected finding'}
+              </Typography>
+              <Typography>{update.check}</Typography>
+            </Box>
+          ))}
+        </Stack>
+      )}
       {review.source ? (
         <SourceObservations
           source={review.source}

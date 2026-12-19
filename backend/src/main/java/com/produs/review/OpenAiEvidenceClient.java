@@ -38,7 +38,12 @@ class OpenAiEvidenceClient {
     }
     enum Reason { SEVERITY, CONFIDENCE, LIMITED_CONTEXT }
     record Decision(int focus, Reason reason, NextCheck check, int inputTokens, int outputTokens) {}
-    record Signal(String type, String severity, String confidence) {}
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record Signal(String type, String severity, String confidence, String state, String redaction) {
+        Signal(String type, String severity, String confidence) {
+            this(type, severity, confidence, null, null);
+        }
+    }
 
     private String credential() throws IOException {
         if (Files.size(KEY) > 1024) throw new IOException();
@@ -66,6 +71,9 @@ class OpenAiEvidenceClient {
                         "required", List.of("focus", "reason", "check"), "additionalProperties", false));
         String task = detail ? "Reassess the subset the manager selected for follow-up."
                 : "Triage these synthetic, redacted scanner signals.";
+        if (signals.getFirst().state() != null) task = (detail ? "Reassess this subset." : "Prioritize these findings.")
+                + " These are selected scanner metadata only. Prioritize active or regressed items over resolved "
+                + "or dismissed ones. Where evidence is insufficient, recommend verification rather than treating it as fact.";
         var body = Map.of("model", MODEL, "store", false, "service_tier", "default", "max_output_tokens", MAX_OUTPUT,
                 "instructions", task + " Choose the one signal most worth human review (focus is 1-based). "
                         + "Balance severity against confidence. Pick the primary reason and most useful next evidence check. "

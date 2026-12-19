@@ -168,6 +168,34 @@ test('source review binds approval to selected files and shows each check before
   expect(screen.queryByText(/Selected findings/)).not.toBeInTheDocument();
 });
 
+test('owner reviews show priorities linked to real selections without source approval', async () => {
+  get.mockResolvedValue({ ...options, ownerEvidence: true });
+  post.mockResolvedValue({
+    ...report,
+    evidenceUpdates: [
+      {
+        focus: 'a',
+        step: 1,
+        reason: 'CONFIDENCE',
+        check: 'Check the latest booking result.',
+      },
+    ],
+  });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  expect(screen.queryByText(/synthetic|test data/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  await screen.findByText('What to check first');
+  expect(screen.getByText('Check the latest booking result.')).toBeInTheDocument();
+  const request = post.mock.calls[0][1];
+  expect(request).toEqual(
+    expect.objectContaining({ approveOwnerEvidence: true, evidenceIds: ['id0'] })
+  );
+  expect(request).not.toHaveProperty('approvedCodexSnapshot');
+  expect(request).not.toHaveProperty('approveSyntheticReview');
+});
+
 test('the synthetic pilot requires explicit consent for the additional provider', async () => {
   get.mockResolvedValue({ ...options, syntheticReview: true });
   post.mockResolvedValue(report);

@@ -33,6 +33,7 @@ export type EvidenceChoice = {
 };
 
 export type ReviewOptions = {
+  ownerEvidence?: boolean;
   source?: ReviewSource | null;
   sourceScanId?: string;
   available: boolean;
@@ -55,6 +56,7 @@ export type ReviewSelection = {
   evidenceIds: string[];
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
+  approveOwnerEvidence?: true;
   approvedCodexSnapshot?: string;
   approvedSourceRevision?: string;
 };
@@ -75,6 +77,7 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  evidenceUpdates?: { step: number; focus: string; reason: string; check: string }[];
   source?: ReviewSource;
   sourceUpdates?: SourceUpdate[];
   codexSnapshot?: string;
