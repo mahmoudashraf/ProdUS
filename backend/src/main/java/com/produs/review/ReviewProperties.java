@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 import java.net.URI;
+import java.nio.file.Path;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.List;
@@ -32,6 +33,12 @@ public class ReviewProperties {
     private boolean progressEnabled;
     private boolean workerEnabled;
     private boolean openaiEnabled;
+    private boolean ownerEvidenceEnabled;
+    private String codexSnapshot;
+    private UUID sourceScanId;
+    private UUID sourceProductId;
+    private UUID sourceOwnerId;
+    private Path sourceRoot = Path.of("/review/input");
     private String pilotId;
     private UUID syntheticScanId;
     private List<UUID> syntheticEvidenceIds = List.of();
@@ -49,19 +56,80 @@ public class ReviewProperties {
     private String ordinaryKey;
 
     boolean pilot() {
-        return openaiEnabled || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+        return ownerEvidenceEnabled || sourceReview() || openaiEnabled || codexSnapshot != null || pilotId != null
+                || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+    }
+
+    boolean synthetic() {
+        return pilot() && !ownerEvidenceEnabled && !sourceReview();
+    }
+
+    public boolean sourceReview() {
+        return sourceScanId != null || sourceProductId != null || sourceOwnerId != null;
+    }
+
+    enum Mode { LEGACY, EVIDENCE, SOURCE }
+
+    Mode workerMode() {
+        if (sourceReview() && ownerEvidenceEnabled) throw ReviewJson.denied();
+        return sourceReview() ? Mode.SOURCE : ownerEvidenceEnabled ? Mode.EVIDENCE : Mode.LEGACY;
+    }
+
+    Mode approvalMode(boolean ownerEvidence, boolean syntheticReview, String revision) {
+        if (synthetic() != syntheticReview) throw ReviewJson.denied();
+        if (revision != null) {
+            if (ownerEvidence || !sourceReview() || !source().revision().equals(revision)) throw ReviewJson.denied();
+            return Mode.SOURCE;
+        }
+        if (ownerEvidence && ownerEvidenceEnabled) return Mode.EVIDENCE;
+        if (ownerEvidence || ownerEvidenceEnabled || sourceReview()) throw ReviewJson.denied();
+        return Mode.LEGACY;
+    }
+
+    boolean supports(Mode mode) {
+        return switch (mode) {
+            case SOURCE -> sourceReview();
+            case EVIDENCE -> ownerEvidenceEnabled;
+            case LEGACY -> !sourceReview() && !ownerEvidenceEnabled;
+        };
+    }
+
+    ReviewSource source() {
+        if (!sourceReview() || !pilotConfigured()) throw ReviewJson.denied();
+        return ReviewSource.manifest(sourceRoot, codexSnapshot);
     }
 
     boolean pilotConfigured() {
+        if (sourceReview()) return bound() && ReviewJson.validId(pilotId) && codexSnapshot != null
+                && sourceOwnerId != null && sourceProductId != null
+                && codexSnapshot.matches("[a-f0-9]{64}") && sourceRoot != null && sourceRoot.isAbsolute()
+                && syntheticScanId == null && syntheticEvidenceIds.isEmpty() && !(openaiEnabled && ownerEvidenceEnabled);
+        if (ownerEvidenceEnabled) return bound() && ReviewJson.validId(pilotId)
+                && codexSnapshot == null && syntheticScanId == null && syntheticEvidenceIds.isEmpty();
         return bound() && ReviewJson.validId(pilotId) && syntheticScanId != null
+                && (codexSnapshot == null || codexSnapshot.matches("[a-f0-9]{64}"))
                 && !syntheticEvidenceIds.isEmpty() && syntheticEvidenceIds.size() <= ReviewJson.MAX_REFS
                 && syntheticEvidenceIds.stream().distinct().count() == syntheticEvidenceIds.size();
     }
 
-    String pilotScope() {
-        if (!pilotConfigured()) throw ReviewJson.denied();
+    String pilotScope(Mode mode) {
+        if (!pilotConfigured() || !supports(mode)) throw ReviewJson.denied();
+        if (mode == Mode.EVIDENCE) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
+                "owner-evidence-v1", OpenAiEvidenceClient.MODEL)));
+        if (mode == Mode.SOURCE) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
+                sourceOwnerId, sourceProductId, sourceScanId == null ? "export" : sourceScanId.toString(),
+                "source-reliability-performance-v2", CodexReadiness.MODEL, codexSnapshot)));
         return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject, syntheticScanId,
-                syntheticEvidenceIds.stream().sorted().toList(), OpenAiEvidenceClient.MODEL)));
+                syntheticEvidenceIds.stream().sorted().toList(), codexSnapshot == null ? OpenAiEvidenceClient.MODEL
+                        : "codex-v1:" + CodexReadiness.MODEL + ":" + codexSnapshot)));
+    }
+
+    int reservation(Mode mode) {
+        return switch (mode) {
+            case SOURCE -> SourceReadiness.RESERVATION;
+            case EVIDENCE -> PilotReviewWorker.RESERVATION;
+            case LEGACY -> codexSnapshot == null ? PilotReviewWorker.RESERVATION : CodexReadiness.RESERVATION;
+        };
     }
 
     boolean bound() {

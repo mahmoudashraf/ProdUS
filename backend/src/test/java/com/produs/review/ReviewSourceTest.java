@@ -1,0 +1,137 @@
+package com.produs.review;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.*;
+import java.nio.file.*;
+import java.time.Instant;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.*;
+
+class ReviewSourceTest {
+    static Map<String,Object> issue() {
+        return new HashMap<>(Map.of("file",1, "line",28, "priority","medium", "confidence","high",
+                "title","Late limit", "impact","Large inboxes load slowly", "reason","All rows are loaded first",
+                "recommendation","Limit the query", "service","Performance review", "verify","Check row counts"));
+    }
+
+    @Test
+    void validatesSourceAndFileFocusRatherThanTrustingModelCitations() {
+        var files = List.of(new SourceReadiness.File(1,"notify.java",List.of("notify();","")),
+                new SourceReadiness.File(2,"other.java", List.of("other();")));
+        var row = issue();
+        row.put("line",1);
+        var parse = (java.util.function.Supplier<String>) () -> SourceReadiness.parse(new CodexReadiness.Answer(
+                json(Map.of("findings",List.of(row))),200,80),"TESTING","a".repeat(40),files,List.of(1)).finding();
+        assertThat(parse.get()).contains("notify.java").doesNotContain("notify();","other.java");
+        for (int bad : List.of(0,2,3)) {
+            row.put("line",bad);
+            assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
+        }
+        row.put("line",1);
+        row.put("file",2);
+        assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
+        row.put("file",1);
+        row.put("priority","invented");
+        assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SourceReadiness.phase("open a different repository")).hasMessageContaining("400");
+        assertThat(SourceReadiness.phase(" performance ")).isEqualTo("PERFORMANCE");
+        assertThatThrownBy(() -> SourceReadiness.phase("TESTING")).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void snapshotRejectsChangedFilesLinksAndNonSource(@TempDir Path root) throws Exception {
+        var contents = "export const count = 3;";
+        var file = Files.writeString(root.resolve(hash(contents)), contents);
+        var doc = json(Map.of("provider","GITHUB","repository","team/app","revision","a".repeat(40),
+                "files",List.of(Map.of("path","src/count.ts","digest",hash(contents)))));
+        var path = Files.writeString(root.resolve("manifest.json"),doc);
+        var source = ReviewSource.manifest(root,hash(doc));
+        assertThat(source.contents(root)).containsValue(contents);
+        Files.writeString(file,"changed");
+        assertThatThrownBy(() -> source.contents(root)).hasMessageContaining("403");
+        Files.delete(file);
+        Files.createSymbolicLink(file,Files.writeString(root.resolve("other"),contents));
+        assertThatThrownBy(() -> source.contents(root)).hasMessageContaining("403");
+        for (String bad : List.of("../a.ts","README.md",".env","a/vendor/foo.js")) {
+            var changed = doc.replace("src/count.ts",bad);
+            Files.writeString(path,changed);
+            assertThatThrownBy(() -> ReviewSource.manifest(root,hash(doc))).hasMessageContaining("403");
+            assertThatThrownBy(() -> ReviewSource.manifest(root,hash(changed))).hasMessageContaining("400");
+        }
+    }
+
+    // Optional local Framework fixture exchanges real commands, receipts and observations over pipes.
+    // Standalone CI uses identical command shapes, without any LoomAI dependencies or network access.
+    static final class Manager implements AutoCloseable {
+        private final String ref, snapshot, deadline = Instant.now().plusSeconds(600).toString();
+        private final List<String> scope;
+        private String job;
+        private final Process runtime;
+
+        Manager(String ref, String snapshot, List<String> scope) throws IOException {
+            this.ref = ref;
+            this.snapshot = snapshot;
+            this.scope = scope;
+            String cp = System.getenv("PRODUS_TEST_FRAMEWORK_CP");
+            runtime = cp == null ? null : new ProcessBuilder(Path.of(System.getProperty("java.home"),"bin","java").toString(),
+                    "-javaagent:" + System.getenv("PRODUS_TEST_FRAMEWORK_AGENT"), "-cp", cp,
+                    "com.ai.fabric.runtime.worker.SourceManagerProof", ref, snapshot, scope.getFirst(),scope.getLast())
+                    .redirectError(ProcessBuilder.Redirect.INHERIT).start();
+        }
+
+        Map<String,Object> next(int step, List<Map<String,Object>> events) throws IOException {
+            if (runtime != null) {
+                if (step>0) send(events.get(step-1));
+                if (step==3) send(events.getLast());
+                for (String line; (line = runtime.inputReader(UTF_8).readLine()) != null;)
+                    if (line.startsWith("COMMAND ")) return object(line.substring(8));
+                throw new IOException("Framework did not issue a command");
+            }
+            var cmd = new HashMap<String,Object>(Map.of("version",1,"runId","run","delegationId","delegation",
+                    "commandId","c"+step,"deadline",deadline,"reviewGrantRef",ref,"snapshotRef",snapshot));
+            if (step==0) cmd.putAll(Map.of("instruction","Overview","evidenceScope",scope));
+            else if (step==3) cmd.putAll(Map.of("jobId",job,"fromSequence",1));
+            else cmd.putAll(Map.of("jobId",job,"instruction",step==1?"PERFORMANCE":"RELIABILITY",
+                    "expectedJobRevision",step,"evidenceRefs",List.of(scope.getFirst())));
+            return cmd;
+        }
+
+        void receipt(Map<String,Object> result) throws IOException {
+            job = (String)result.get("jobId");
+            if (runtime != null) send(result);
+        }
+
+        boolean connected() {
+            return runtime != null;
+        }
+
+        List<?> timeline() throws IOException {
+            for (String line; (line = runtime.inputReader(UTF_8).readLine()) != null;)
+                if (line.startsWith("TIMELINE ")) return (List<?>)object("{\"events\":"+line.substring(9)+"}").get("events");
+            throw new IOException("Missing Framework timeline");
+        }
+
+        private void send(Map<String,Object> frame) throws IOException {
+            runtime.outputWriter(UTF_8).write(json(frame)+"\n");
+            runtime.outputWriter(UTF_8).flush();
+        }
+
+        @Override public void close() throws Exception {
+            if (runtime == null) return;
+            try {
+                runtime.outputWriter(UTF_8).close();
+                assertThat(runtime.waitFor(15,TimeUnit.SECONDS)).isTrue();
+                assertThat(runtime.exitValue()).isZero();
+            } finally {
+                runtime.destroyForcibly();
+            }
+        }
+    }
+}

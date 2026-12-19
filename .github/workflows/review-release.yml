@@ -22,7 +22,7 @@ jobs:
           cache-dependency-path: backend/pom.xml
       - name: Verify scanner review, signed callbacks and the owner client
         working-directory: backend
-        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest,SupabaseJwtAuthenticationFilterTest -DfailIfNoTests=true test
+        run: mvn -B -ntp -Dtest=ReviewIntegrationTest,ReviewRuntimeClientTest,ReviewTransportTest,ReviewProviderTest,ReviewSourceTest,ReviewCodexTest,SupabaseJwtAuthenticationFilterTest -DfailIfNoTests=true test
   studio:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -79,7 +79,7 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-      - name: Publish the owner Studio for loopback-only review
+      - name: Publish the owner Studio with same-origin sign-in
         id: studio
         uses: docker/build-push-action@v6
         with:
@@ -89,10 +89,48 @@ jobs:
           push: true
           build-args: |
             NEXT_PUBLIC_API_URL=/api
-            NEXT_PUBLIC_SUPABASE_URL=http://127.0.0.1:48827
+            NEXT_PUBLIC_SUPABASE_URL=https://produs.demos.loomai.pro
             NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-review-client
             NEXT_PUBLIC_MOCK_AUTH_ENABLED=false
           tags: ghcr.io/${{ github.repository_owner }}/produs-review-studio:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish the evidence-only worker
+        id: evidence
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: private-worker
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-evidence-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Verify the pinned Linux CLI in a separate build context
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 180 --proto '=https' \
+            https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz -o cli.tgz
+          test "$(openssl dgst -sha512 -binary cli.tgz | openssl base64 -A)" = '4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=='
+          mkdir cli
+          tar -xzf cli.tgz -C cli --strip-components=4 package/vendor/x86_64-unknown-linux-musl/bin/codex
+          printf '%s  %s\n' edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 cli/codex | sha256sum -c -
+      - name: Publish the scoped source worker without customer files or credentials
+        id: source
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: source-worker
+          build-contexts: cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-source-worker:${{ github.sha }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -100,4 +138,6 @@ jobs:
         env:
           DIGEST: ${{ steps.api.outputs.digest }}
           STUDIO: ${{ steps.studio.outputs.digest }}
-        run: printf 'Owner review %s, API %s, Studio %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" >> "$GITHUB_STEP_SUMMARY"
+          EVIDENCE: ${{ steps.evidence.outputs.digest }}
+          SOURCE: ${{ steps.source.outputs.digest }}
+        run: printf 'Owner review %s, API %s, Studio %s, evidence %s, source %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" "$EVIDENCE" "$SOURCE" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,85 @@
+import { Alert, Box, Divider, Stack, Typography } from '@mui/material';
+
+import type { ReviewSource, SourceUpdate } from './reviewModel';
+
+export default function SourceObservations({
+  source,
+  updates,
+  selected,
+  finished,
+}: {
+  source: ReviewSource;
+  updates: SourceUpdate[];
+  selected: string[];
+  finished: boolean;
+}) {
+  const files = source.files.filter(file => selected.includes(file.id));
+  return (
+    <Stack spacing={1.5} aria-live="polite">
+      <Box>
+        <Typography variant="h5" fontWeight={600}>
+          Codex observations
+        </Typography>
+        <Typography color="text.secondary" variant="body2">
+          {source.repository} · {source.revision.slice(0, 12)}
+        </Typography>
+      </Box>
+      {finished && updates.length < 3 && (
+        <Alert severity="warning">
+          Received {updates.length} of 3 planned checks. The assessment is incomplete.
+        </Alert>
+      )}
+      {!updates.length && (
+        <Typography color="text.secondary">
+          {finished ? 'No code observations were received.' : 'Waiting for the first result.'}
+        </Typography>
+      )}
+      {updates.map((update, i) => (
+        <Stack key={update.topic} spacing={1}>
+          <Divider />
+          <Typography variant="body2" fontWeight={600} color="text.secondary">
+            {i + 1}. {update.topic[0] + update.topic.slice(1).toLowerCase()} ·{' '}
+            {update.focus.map(n => files[n - 1]?.path.split('/').pop()).join(', ')}
+          </Typography>
+          {!update.findings.length && (
+            <Typography>No new issue reported for this check.</Typography>
+          )}
+          {update.findings.map(finding => (
+            <Stack key={finding.path + ':' + finding.line + ':' + finding.title} spacing={0.75}>
+              <Typography variant="h5" fontSize={17} fontWeight={600}>
+                {finding.title}
+              </Typography>
+              <Typography
+                variant="body2"
+                fontWeight={600}
+                color={finding.priority === 'high' ? 'error.main' : 'text.secondary'}
+              >
+                {finding.confidence === 'low'
+                  ? 'Needs confirmation'
+                  : 'Priority: ' + finding.priority}{' '}
+                · Confidence: {finding.confidence}
+              </Typography>
+              <Typography>{finding.impact}</Typography>
+              <Typography component="code" variant="body2" color="text.secondary">
+                {finding.path}:{finding.line}
+              </Typography>
+              <Typography>{finding.reason}</Typography>
+              <Typography>
+                <strong>Next step:</strong> {finding.recommendation}
+              </Typography>
+              <Typography>
+                <strong>Check the fix:</strong> {finding.verify}
+              </Typography>
+              <Typography variant="body2" color="text.secondary">
+                Suggested service: {finding.service}
+              </Typography>
+            </Stack>
+          ))}
+        </Stack>
+      ))}
+      <Typography color="text.secondary" variant="body2">
+        These checks cover selected files only. They don&apos;t establish launch readiness.
+      </Typography>
+    </Stack>
+  );
+}

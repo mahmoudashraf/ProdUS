@@ -1,5 +1,28 @@
 export const reviewPath = '/scanner/reviews';
 
+export type ReviewSource = {
+  repository: string;
+  revision: string;
+  files: { id: string; path: string }[];
+};
+
+export type SourceUpdate = {
+  topic: string;
+  focus: number[];
+  findings: {
+    title: string;
+    priority: string;
+    confidence: string;
+    path: string;
+    line: number;
+    reason: string;
+    impact: string;
+    recommendation: string;
+    service: string;
+    verify: string;
+  }[];
+};
+
 export type EvidenceChoice = {
   evidenceId: string;
   scanId: string;
@@ -10,12 +33,19 @@ export type EvidenceChoice = {
 };
 
 export type ReviewOptions = {
+  sourceAvailable?: boolean;
+  evidenceAvailable?: boolean;
+  ownerEvidence?: boolean;
+  source?: ReviewSource | null;
+  sourceScanId?: string | null;
   available: boolean;
   syntheticReview?: boolean;
+  codexSnapshot?: string | null;
   choices: EvidenceChoice[];
   recent: {
+    mode?: 'SOURCE' | 'EVIDENCE' | 'LEGACY';
     ref: string;
-    scanId: string;
+    scanId: string | null;
     expiresAt: number;
     outcome: string | null;
     selected: number;
@@ -25,10 +55,13 @@ export type ReviewOptions = {
 
 export type ReviewSelection = {
   requestId: string;
-  scanId: string;
+  scanId: string | null;
   evidenceIds: string[];
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
+  approveOwnerEvidence?: true;
+  approvedCodexSnapshot?: string;
+  approvedSourceRevision?: string;
 };
 
 type ReviewEvent = {
@@ -47,8 +80,13 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  evidenceUpdates?: { step: number; focus: string; reason: string; check: string }[];
+  source?: ReviewSource;
+  sourceUpdates?: SourceUpdate[];
+  codexSnapshot?: string;
+  readinessUpdates?: string[];
   productId: string;
-  scanId: string;
+  scanId: string | null;
   ref: string;
   started: boolean;
   status?: string;
@@ -101,10 +139,20 @@ export function reviewProgress(review: ReviewReport) {
   }
   const pastDeadline = !!review.deadline && Date.now() >= review.deadline;
   const paused = review.status === 'PAUSED' || review.status === 'WAITING_FOR_INPUT';
+  const workerFinished = ['completed', 'failed', 'expired', 'cancelled'].includes(review.jobState);
   const needsRecovery =
-    !review.started || review.offline || review.delayed || review.awaitingFinal || pastDeadline;
+    !review.started ||
+    review.offline ||
+    review.delayed ||
+    review.awaitingFinal ||
+    pastDeadline ||
+    (workerFinished && !review.stopping && !review.inputRequestId);
   const state = () => {
-    if (review.outcome === 'completed') return 'Review complete';
+    if (review.outcome === 'completed') {
+      return review.source && (review.sourceUpdates?.length ?? 0) < 3
+        ? 'Some checks were missed'
+        : 'Review complete';
+    }
     if (review.outcome === 'cancelled')
       return review.stopUnconfirmed ? 'Worker stop not confirmed' : 'Review cancelled';
     if (review.outcome === 'failed') return 'Review failed';
@@ -114,14 +162,15 @@ export function reviewProgress(review: ReviewReport) {
     if (review.offline) return 'Showing saved updates';
     if (review.stopping)
       return review.cancelRequested ? 'Cancellation requested' : 'Review stopping';
-    if (review.awaitingFinal) return 'Waiting for the final assessment';
     if (pastDeadline) return 'Time limit reached';
+    if (review.awaitingFinal) return 'Final assessment not received';
     if (review.inputRequestId) return 'LoomAI has a question';
     if (paused) return 'Review paused';
     if (review.jobState === 'completed') return 'Preparing the assessment';
     if (['failed', 'expired', 'cancelled'].includes(review.jobState))
       return 'Worker stopped. Waiting for the final assessment';
-    if (review.jobState === 'running') return 'Reviewing selected evidence';
+    if (review.jobState === 'running')
+      return review.source ? 'Reviewing your code' : 'Reviewing selected evidence';
     return 'Starting review';
   };
   return {

@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit;
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Private worker only. Neither provider prose nor application identifiers cross this boundary. */
+/** Private worker only. Source review has a separate schema, consent, timeout and budget. */
 @Component
 @ConditionalOnProperty(name = "produs.review.openai-enabled", havingValue = "true")
 class OpenAiEvidenceClient {
@@ -38,7 +38,12 @@ class OpenAiEvidenceClient {
     }
     enum Reason { SEVERITY, CONFIDENCE, LIMITED_CONTEXT }
     record Decision(int focus, Reason reason, NextCheck check, int inputTokens, int outputTokens) {}
-    record Signal(String type, String severity, String confidence) {}
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    record Signal(String type, String severity, String confidence, String state, String redaction) {
+        Signal(String type, String severity, String confidence) {
+            this(type, severity, confidence, null, null);
+        }
+    }
 
     private String credential() throws IOException {
         if (Files.size(KEY) > 1024) throw new IOException();
@@ -66,6 +71,9 @@ class OpenAiEvidenceClient {
                         "required", List.of("focus", "reason", "check"), "additionalProperties", false));
         String task = detail ? "Reassess the subset the manager selected for follow-up."
                 : "Triage these synthetic, redacted scanner signals.";
+        if (signals.getFirst().state() != null) task = (detail ? "Reassess this subset." : "Prioritize these findings.")
+                + " These are selected scanner metadata only. Prioritize active or regressed items over resolved "
+                + "or dismissed ones. Where evidence is insufficient, recommend verification rather than treating it as fact.";
         var body = Map.of("model", MODEL, "store", false, "service_tier", "default", "max_output_tokens", MAX_OUTPUT,
                 "instructions", task + " Choose the one signal most worth human review (focus is 1-based). "
                         + "Balance severity against confidence. Pick the primary reason and most useful next evidence check. "
@@ -78,13 +86,25 @@ class OpenAiEvidenceClient {
 
     Optional<Decision> review(List<Signal> signals, boolean detail) {
         try {
-            var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(12))
+            return requestOnce(request(signals, detail)).map(bytes -> parse(bytes, signals.size()));
+        } catch (RuntimeException invalid) {
+            return Optional.empty();
+        }
+    }
+
+    Optional<byte[]> requestOnce(byte[] request) {
+        return requestOnce(request, 12);
+    }
+
+    Optional<byte[]> requestOnce(byte[] request, int timeoutSeconds) {
+        try {
+            var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Authorization", "Bearer " + credential()).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(request(signals, detail))).build();
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
             var response = http.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray())
-                    .orTimeout(13, TimeUnit.SECONDS).join();
+                    .orTimeout(timeoutSeconds+1L, TimeUnit.SECONDS).join();
             if (response.statusCode() == 200 && response.body().length <= MAX_BODY)
-                return Optional.of(parse(response.body(), signals.size()));
+                return Optional.of(response.body());
         } catch (IOException | RuntimeException ignored) {
             // Do not surface HTTP diagnostics, response bodies, or retry ambiguous requests.
         }

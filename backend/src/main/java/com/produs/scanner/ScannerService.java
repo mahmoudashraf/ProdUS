@@ -753,6 +753,11 @@ public class ScannerService {
                 schedules,
                 scannerToolCoverage(product, productSources, allRuns, allToolRuns, allFindings),
                 reviewProperties.ownerReady() && product.getOwner().getId().equals(actor.getId())
+                        && (reviewProperties.isOwnerEvidenceEnabled() || !reviewProperties.sourceReview()
+                            || product.getId().equals(reviewProperties.getSourceProductId())
+                            && (reviewProperties.getSourceScanId() == null || allRunIds.contains(reviewProperties.getSourceScanId()))),
+                reviewProperties.isOwnerEvidenceEnabled() ? "evidence" : reviewProperties.sourceReview() ? "source"
+                        : reviewProperties.getCodexSnapshot() != null ? "documents" : "evidence"
         );
     }
 
@@ -4200,7 +4205,8 @@ public class ScannerService {
             List<ScannerImportRunResponse> imports,
             List<ScannerScheduleResponse> schedules,
             List<ScannerToolCoverageResponse> toolCoverage,
-            boolean ownerReviewEnabled
+            boolean ownerReviewEnabled,
+            String ownerReviewMode
     ) {}
 
     public record ScannerToolCoverageResponse(

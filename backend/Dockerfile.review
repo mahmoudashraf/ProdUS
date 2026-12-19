@@ -1,0 +1,23 @@
+# syntax=docker/dockerfile:1.7
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /app
+COPY pom.xml .
+COPY src ./src
+RUN mvn -B -DskipTests package
+
+FROM eclipse-temurin:21-jre-jammy AS private-worker
+WORKDIR /app
+RUN groupadd -g 10001 produs && useradd -M -u 10001 -g 10001 produs \
+    && install -d -o produs -g produs -m 0700 /review/sessions
+COPY --from=build /app/target/*.jar app.jar
+ENV SPRING_PROFILES_ACTIVE=prod SERVER_PORT=-1 SPRING_LIQUIBASE_ENABLED=false
+USER 10001:10001
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=55", "-jar", "app.jar"]
+
+# Supply a reviewed native Linux executable via an isolated BuildKit named context.
+FROM private-worker AS source-worker
+ARG CODEX_SHA256
+COPY --from=cli --chmod=0555 /codex /usr/local/bin/codex
+RUN test "${#CODEX_SHA256}" = 64 \
+    && printf '%s  %s\n' "$CODEX_SHA256" /usr/local/bin/codex | sha256sum -c - \
+    && codex --version

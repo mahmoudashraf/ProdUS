@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.UUID;
 
 import static com.produs.review.ReviewJson.*;
+import com.produs.review.ReviewProperties.Mode;
 
 @Service
 @RequiredArgsConstructor
@@ -29,7 +30,15 @@ class ReviewGrants {
     record Grant(String grantRef, String bindingId, String applicationSubject, UUID ownerId, UUID productId,
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
-                 String scopeRefs, int watermark, String outcome) {
+                 String scopeRefs, int watermark, String outcome, String reviewMode) {
+        Mode mode() {
+            return Mode.valueOf(reviewMode);
+        }
+
+        boolean source() {
+            return mode() == Mode.SOURCE;
+        }
+
         List<String> scope() {
             return scopeRefs == null ? List.of() : refs(scopeRefs);
         }
@@ -41,23 +50,32 @@ class ReviewGrants {
 
     record Fact(UUID id, UUID tool, UUID finding, ScannerEvidenceItem.EvidenceType type,
                 ScannerEvidenceItem.ConfidenceLevel confidence, NormalizedFinding.FindingSeverity severity,
-                int normalizedCount, String redaction, String updatedAt) {}
-    record Snapshot(String ref, Map<String, Fact> facts) {}
+                int normalizedCount, String redaction, String updatedAt,
+                @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                NormalizedFinding.FindingStatus state) {}
+    record Snapshot(String ref, Map<String, Fact> facts, Map<String, UUID> ids) {}
     record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
 
-    void requireAdmission() {
+    void requireAdmission(Mode mode) {
         if (!config.ready() || !config.isStartsEnabled()) throw denied();
-        if (!available()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
+        if (!available(mode)) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
     }
 
     boolean available() {
+        return available(config.workerMode());
+    }
+
+    boolean available(Mode mode) {
+        if (!config.supports(mode)) return false;
         if (config.pilot()) {
+            boolean source = mode == Mode.SOURCE;
+            String heartbeat = source ? "source_scope_hash=? and source_last_seen>?" : "scope_hash=? and last_seen>?";
             return config.pilotConfigured() && config.isStartsEnabled() && config.isDeliveryEnabled()
                     && db.queryForObject("""
                     select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
-                    and scope_hash=? and last_seen>? and reserved_micros+?<=ceiling_micros
-                    """, Integer.class, config.getPilotId(), config.getBindingId(), config.pilotScope(),
-                    System.currentTimeMillis() - 30_000, PilotReviewWorker.RESERVATION) == 1;
+                    and reserved_micros+?<=ceiling_micros and
+                    """ + heartbeat, Integer.class, config.getPilotId(), config.getBindingId(),
+                    config.reservation(mode) * (source ? 3 : 1), config.pilotScope(mode), System.currentTimeMillis() - 30_000) == 1;
         }
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
@@ -66,27 +84,28 @@ class ReviewGrants {
 
     @Transactional
     public Map<String, Object> issue(User user, Approval approval) {
-        return issue(user, approval, false);
+        return issue(user, approval, false, null, false);
     }
 
     @Transactional
-    public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview) {
-        if (config.pilot() != approveSyntheticReview) throw denied();
+    public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
+                                     boolean approveOwnerEvidence) {
+        Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
-        requireAdmission();
+        requireAdmission(mode);
         List<UUID> ids = approval.evidenceIds();
-        if (approval.productId() == null || approval.scanId() == null || ids == null || ids.isEmpty()
+        if (approval.productId() == null || (approval.scanId() == null && mode != Mode.SOURCE) || ids == null || ids.isEmpty()
                 || ids.size() > MAX_REFS || ids.stream().anyMatch(java.util.Objects::isNull)
                 || ids.stream().distinct().count() != ids.size()) throw invalid();
         String ref = UUID.randomUUID().toString();
-        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids);
+        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode);
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at) values(?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode) values(?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
-                approval.scanId(), json(ids), snapshot.ref(), expires);
-        return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.facts().keySet(),
+                approval.scanId(), json(ids), snapshot.ref(), expires, mode.name());
+        return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
                 "expiresAt", expires, "bindingId", config.getBindingId());
     }
 
@@ -100,19 +119,26 @@ class ReviewGrants {
 
     record Authorized(Grant grant, List<String> scope) {}
 
+    boolean sourceComplete(Grant grant) {
+        return grant.revision() == 3 && db.queryForObject("""
+                select count(distinct cli_phase) from review_pilot_calls where job_id=? and state='received'
+                and cli_phase in ('OVERVIEW','PERFORMANCE','RELIABILITY') and finding is not null
+                """, Integer.class, grant.jobId()) == 3;
+    }
+
     Authorized authorized(Map<String, Object> payload) {
         if (!config.ready()) throw denied();
         Grant grant = lock(id(payload, "reviewGrantRef"));
         if (!grant.snapshotRef().equals(payload.get("snapshotRef"))) throw denied();
         var snapshot = verify(grant);
-        return new Authorized(grant, grant.scopeRefs() == null ? List.copyOf(snapshot.facts().keySet()) : grant.scope());
+        return new Authorized(grant, grant.scopeRefs() == null ? List.copyOf(snapshot.ids().keySet()) : grant.scope());
     }
 
     Snapshot verify(Grant grant) {
         if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
-        if (config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
+        if (!config.supports(grant.mode()) || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
         Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
-                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList());
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
         return snapshot;
     }
@@ -130,28 +156,60 @@ class ReviewGrants {
                      and s.owner_id=:owner and e.redaction_status in ('NONE','REDACTED')
                 """;
 
-    // The snapshot covers only owner-approved, joined scanner facts. Neither source nor raw artifact is read.
-    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids) {
-        if (config.pilot() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
+    // An operator-pinned export does not imply that a scanner ran on this commit.
+    ReviewSource authorizedSource(UUID owner, UUID product, UUID scan) {
+        if (!owner.equals(config.getSourceOwnerId()) || !product.equals(config.getSourceProductId())) throw denied();
+        var source = config.source();
+        if (!java.util.Objects.equals(config.getSourceScanId(), scan)) throw denied();
+        if (scan == null) {
+            if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
+                    Integer.class, product, owner) != 1) throw denied();
+            return source;
+        }
+        if (db.queryForObject("""
+                select count(*) from scan_runs r join product_profiles p on r.product_profile_id=p.id
+                join scan_sources s on r.scan_source_id=s.id and s.product_profile_id=p.id
+                where p.id=? and p.owner_id=? and s.owner_id=? and r.id=? and r.status='COMPLETED'
+                and not r.cancel_requested and s.authorization_status='AUTHORIZED' and s.provider_type=?
+                and s.external_repository_full_name=?
+                """, Integer.class, product, owner, owner, scan, source.provider(), source.repository()) != 1) throw denied();
+        return source;
+    }
+
+    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode) {
+        if (mode == Mode.SOURCE) {
+            var source = authorizedSource(owner, product, scan);
+            Map<String,UUID> files = new LinkedHashMap<>();
+            for (var entry : source.files()) {
+                if (ids.contains(entry.id())) files.put("e-" + hash(ref + ":" + entry.id()).substring(0,32), entry.id());
+            }
+            if (ids.isEmpty() || files.size() != ids.size()) throw denied();
+            return new Snapshot("ai-" + hash(json(List.of(ref, product, files, config.pilotScope(mode)))),
+                    Map.of(), files);
+        }
+        if (config.synthetic() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
                 || !config.getSyntheticEvidenceIds().containsAll(ids))) throw denied();
         List<Fact> rows = named.query("""
                 select e.id, e.tool_run_id, e.finding_id, e.evidence_type, e.confidence_level, f.severity,
-                       t.normalized_count, e.redaction_status, e.updated_at
-                """ + ELIGIBLE + (config.pilot() ? " and e.redaction_status='REDACTED' " : "") + """
+                       t.normalized_count, e.redaction_status, e.updated_at, f.status, f.updated_at
+                """ + ELIGIBLE + (config.synthetic() ? " and e.redaction_status='REDACTED' " : "") + """
                 and r.id=:scan and e.id in (:ids) order by e.id
                 """, Map.of("product", product, "owner", owner, "scan", scan, "ids", ids),
                 (rs, n) -> new Fact(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getObject(3, UUID.class),
                         ScannerEvidenceItem.EvidenceType.valueOf(rs.getString(4)),
                         ScannerEvidenceItem.ConfidenceLevel.valueOf(rs.getString(5)),
                         NormalizedFinding.FindingSeverity.valueOf(rs.getString(6)),
-                        rs.getInt(7), rs.getString(8), rs.getString(9)));
+                        rs.getInt(7), rs.getString(8), rs.getString(9) + (config.isOwnerEvidenceEnabled() ? ":"+rs.getString(11) : ""),
+                        config.isOwnerEvidenceEnabled() ? NormalizedFinding.FindingStatus.valueOf(rs.getString(10)) : null));
         if (rows.size() != ids.size()) throw denied();
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);
         String snapshot = config.pilot()
-                ? "ai-" + hash(json(List.of(ref, product, scan, rows, config.pilotScope())))
+                ? "ai-" + hash(json(List.of(ref, product, scan, rows, config.pilotScope(mode))))
                 : "s-" + hash(json(List.of(ref, product, scan, rows)));
-        return new Snapshot(snapshot, facts);
+        Map<String,UUID> mapping = new LinkedHashMap<>();
+        facts.forEach((key, fact) -> mapping.put(key, fact.id()));
+        return new Snapshot(snapshot, facts, mapping);
     }
 
     @Transactional

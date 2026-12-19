@@ -73,3 +73,7 @@ databaseChangeLog:
       file: db/changelog/V036__owner_review_requests.sql
   - include:
       file: db/changelog/V037__review_pilot_budget.sql
+  - include:
+      file: db/changelog/V038__review_cli_turns.sql
+  - include:
+      file: db/changelog/V039__review_modes.sql

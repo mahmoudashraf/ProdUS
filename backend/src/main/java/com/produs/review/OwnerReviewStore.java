@@ -2,6 +2,7 @@ package com.produs.review;
 
 import com.produs.entity.User;
 import com.produs.review.ReviewGrants.Grant;
+import com.produs.review.ReviewProperties.Mode;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -24,10 +25,13 @@ class OwnerReviewStore {
     private final NamedParameterJdbcTemplate named;
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
-                     boolean approveSyntheticReview) {}
+                     boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
+                     boolean approveOwnerEvidence) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
-    record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started) {}
-    record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview) {}
+    record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode) {}
+    record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
+                   String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
+                   boolean sourceAvailable, boolean evidenceAvailable) {}
 
     private void check(User owner) {
         if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
@@ -38,14 +42,23 @@ class OwnerReviewStore {
         check(owner);
         if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
                 Integer.class, product, owner.getId()) != 1) throw denied();
+        ReviewSource source = null;
+        if (config.sourceReview()) {
+            try {
+                source = grants.authorizedSource(owner.getId(), product, config.getSourceScanId());
+            } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+                // A missing or revoked source grant does not revoke a separate evidence review.
+                if (!config.isOwnerEvidenceEnabled()) throw unavailable;
+            }
+        }
         var params = new HashMap<String, Object>(Map.of("owner", owner.getId(), "product", product));
         String filter = "";
-        if (config.pilot()) {
+        if (config.synthetic()) {
             filter = " and r.id=:scan and e.id in (:synthetic) and e.redaction_status='REDACTED' ";
             params.put("scan", config.getSyntheticScanId());
             params.put("synthetic", config.getSyntheticEvidenceIds());
         }
-        var choices = named.query("""
+        List<Choice> choices = source != null && !config.isOwnerEvidenceEnabled() ? List.of() : named.query("""
                 select e.id, r.id, coalesce(r.completed_at,r.created_at), f.title, f.severity, e.confidence_level
                 """ + ReviewGrants.ELIGIBLE + filter + """
                 order by r.created_at desc, r.id, case f.severity when 'CRITICAL' then 0 when 'HIGH' then 1
@@ -54,20 +67,27 @@ class OwnerReviewStore {
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = db.query("""
-                select grant_ref,scan_id,expires_at,outcome,evidence_ids,run_id from review_grants
+                select grant_ref,scan_id,expires_at,outcome,evidence_ids,run_id,review_mode from review_grants
                 where owner_id=? and product_id=? and owner_target=? and not revoked and expires_at>?
                 order by expires_at desc
                 """, (rs, i) -> new Recent(rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3),
-                rs.getString(4), refs(rs.getString(5)).size(), rs.getString(6) != null),
+                rs.getString(4), refs(rs.getString(5)).size(), rs.getString(6) != null, rs.getString(7)),
                 owner.getId(), product, runtime.target(), System.currentTimeMillis());
-        return new Options(grants.available(), choices, recent, config.pilot());
+        boolean canReadCode = source != null && grants.available(Mode.SOURCE);
+        boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
+        return new Options(canReadCode || canReadEvidence, choices, recent, config.synthetic(),
+                source != null || config.synthetic() ? config.getCodexSnapshot() : null, source,
+                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode, canReadEvidence);
     }
 
     @Transactional
     public Grant approve(User owner, Selection selection) {
         check(owner);
-        if (!selection.approveReadOnlyReview() || selection.approveSyntheticReview() != config.pilot()) throw denied();
-        if (selection.requestId() == null || selection.productId() == null || selection.scanId() == null
+        Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
+                selection.approvedSourceRevision());
+        if (!selection.approveReadOnlyReview() || !Objects.equals(
+                mode == Mode.EVIDENCE ? null : config.getCodexSnapshot(), selection.approvedCodexSnapshot())) throw denied();
+        if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null
                 || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS
                 || selection.evidenceIds().stream().anyMatch(Objects::isNull)) throw invalid();
         var ids = selection.evidenceIds().stream().sorted().toList();
@@ -78,12 +98,12 @@ class OwnerReviewStore {
                 String.class, owner.getId(), selection.requestId());
         if (!existing.isEmpty()) {
             Grant grant = owned(owner, existing.getFirst());
-            if (!grant.productId().equals(selection.productId()) || !grant.scanId().equals(selection.scanId())
+            if (grant.mode() != mode || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             return grant;
         }
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
-                selection.approveSyntheticReview());
+                selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence());
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);
@@ -138,9 +158,27 @@ class OwnerReviewStore {
         view.put("outcome", grant.outcome());
         view.put("evidenceIds", refs(grant.evidenceIds()));
         view.put("observations", grant.watermark());
-        var mapping = new LinkedHashMap<String, UUID>();
-        grants.verify(grant).facts().forEach((key, fact) -> mapping.put(key, fact.id()));
-        view.put("evidence", mapping);
+        if (config.getCodexSnapshot() != null || config.isOwnerEvidenceEnabled()) {
+            if (grant.mode() != Mode.EVIDENCE) view.put("codexSnapshot", config.getCodexSnapshot());
+            var updates = db.queryForList("""
+                    select finding from review_pilot_calls where job_id=? and state='received'
+                    and finding is not null order by step
+                    """, String.class, grant.jobId());
+            if (grant.source()) {
+                view.put("source", config.source());
+                view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());
+                if (updates.size() < 3 && "completed".equals(grant.outcome())) view.put("outcome", "partial");
+            } else if (grant.mode() == Mode.EVIDENCE) {
+                var priorities = new ArrayList<Map<String,Object>>();
+                for (String update : updates) {
+                    var priority = object(update);
+                    priority.put("step",priorities.size()+1);
+                    priorities.add(priority);
+                }
+                view.put("evidenceUpdates",priorities);
+            } else view.put("readinessUpdates", updates);
+        }
+        view.put("evidence", grants.verify(grant).ids());
         view.put("timeline", db.query("""
                 select payload from review_outputs where grant_ref=? order by ordinal
                 """, (rs, i) -> {

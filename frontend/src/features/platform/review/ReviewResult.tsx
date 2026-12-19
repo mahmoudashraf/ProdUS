@@ -25,6 +25,7 @@ import {
   type EvidenceChoice,
   type ReviewReport,
 } from './reviewModel';
+import SourceObservations from './SourceObservations';
 
 type Control = {
   action: 'input' | 'cancel' | 'recover' | 'revoke';
@@ -144,6 +145,7 @@ function Assessment({
 }) {
   const { step, proposals, final, title, needsRecovery, busy } = reviewProgress(review);
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
+  review.source?.files.forEach(file => names.set(file.id, file.path));
   const canControl =
     !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
   return (
@@ -151,7 +153,9 @@ function Assessment({
       <Box role="status">
         <Typography variant="h3">{title}</Typography>
         <Typography color="text.secondary" mt={0.5}>
-          {review.evidenceIds.length} selected · Available until {dateLabel(review.expiresAt)}
+          {review.evidenceIds.length}{' '}
+          {review.source ? (review.evidenceIds.length === 1 ? 'file' : 'files') : 'items'} selected
+          · Available until {dateLabel(review.expiresAt)}
         </Typography>
         {busy && (
           <LinearProgress
@@ -175,7 +179,7 @@ function Assessment({
           {final.coverage && (
             <Typography color="text.secondary">
               Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
-              findings
+              {review.source ? 'files' : 'findings'}
             </Typography>
           )}
           {!!final.gaps?.length && (
@@ -217,9 +221,11 @@ function Assessment({
       {!review.outcome && needsRecovery && (
         <Box>
           <Typography color="text.secondary" mb={1}>
-            {review.started
-              ? 'Some updates may be missing.'
-              : 'Retrying uses the original approval and selection.'}
+            {review.jobState === 'completed'
+              ? 'The checks finished. Saved results are below, but LoomAI has not confirmed a final assessment.'
+              : review.started
+                ? 'Some updates may be missing.'
+                : 'Retrying uses the original approval and selection.'}
           </Typography>
           <Button
             variant="outlined"
@@ -246,8 +252,60 @@ function Assessment({
           )}
         </Box>
       )}
+      {review.evidenceUpdates && (
+        <Stack spacing={1} aria-live="polite">
+          <Typography variant="h5" fontWeight={600}>
+            What to check first
+          </Typography>
+          {review.evidenceUpdates.length === 0 && (
+            <Typography>
+              {review.outcome ? 'No priorities were returned.' : 'Waiting for the first result.'}
+            </Typography>
+          )}
+          {review.evidenceUpdates.map(update => (
+            <Box key={update.step}>
+              <Typography variant="body2" color="text.secondary">
+                {update.step === 1 ? 'First look' : 'Follow-up'} ·{' '}
+                {update.reason.toLowerCase().replaceAll('_', ' ')}
+              </Typography>
+              <Typography fontWeight={600}>
+                {names.get(review.evidence[update.focus] ?? '') ?? 'Selected finding'}
+              </Typography>
+              <Typography>{update.check}</Typography>
+            </Box>
+          ))}
+        </Stack>
+      )}
+      {review.source ? (
+        <SourceObservations
+          source={review.source}
+          updates={review.sourceUpdates ?? []}
+          selected={review.evidenceIds}
+          finished={!!review.outcome}
+        />
+      ) : (
+        review.codexSnapshot && (
+          <Box>
+            <Typography variant="h5">Codex observations</Typography>
+            <Typography variant="body2" color="text.secondary">
+              Test snapshot {review.codexSnapshot.slice(0, 12)}
+            </Typography>
+            <Stack spacing={1} mt={1} aria-live="polite">
+              {review.readinessUpdates?.length ? (
+                review.readinessUpdates.map(finding => (
+                  <Typography key={finding}>{finding}</Typography>
+                ))
+              ) : (
+                <Typography color="text.secondary">
+                  {review.outcome ? 'No observations were received.' : 'No observations yet.'}
+                </Typography>
+              )}
+            </Stack>
+          </Box>
+        )
+      )}
       <Divider />
-      <Typography variant="h5">AI suggestions</Typography>
+      <Typography variant="h5">{review.source ? 'LoomAI assessment' : 'AI suggestions'}</Typography>
       {proposals.length === 0 && (
         <Typography color="text.secondary">
           {final
@@ -270,7 +328,7 @@ function Assessment({
       ))}
       <Box component="details">
         <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
-          Selected findings
+          {review.source ? 'Selected files' : 'Selected findings'}
         </Typography>
         {review.evidenceIds.map(id => (
           <Typography key={id} mt={1}>

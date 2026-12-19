@@ -75,6 +75,159 @@ test('no review API request when disabled', () => {
   expect(post).not.toHaveBeenCalled();
 });
 
+test('binds consent to the document snapshot and displays each CLI turn before the final', async () => {
+  const codexSnapshot = 'a'.repeat(64);
+  get.mockResolvedValue({ ...options, syntheticReview: true, codexSnapshot });
+  post.mockResolvedValue({
+    ...report,
+    jobState: 'running',
+    codexSnapshot,
+    readinessUpdates: [
+      'README.md:1 - Release steps missing.',
+      'TESTING.md:2 - Check the test command.',
+    ],
+  });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /multi-turn review/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  await screen.findByText('Codex observations');
+  expect(post).toHaveBeenCalledWith(
+    '/scanner/reviews',
+    expect.objectContaining({
+      approvedCodexSnapshot: codexSnapshot,
+      approveSyntheticReview: true,
+      approveReadOnlyReview: true,
+    })
+  );
+  expect(screen.getByText(/README.md:1/)).toBeInTheDocument();
+  expect(screen.getByText(/TESTING.md:2/)).toBeInTheDocument();
+  expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
+});
+
+test('source review binds approval to selected files and shows each check before completion', async () => {
+  const source = {
+    repository: 'example/booking',
+    revision: 'b'.repeat(40),
+    files: [
+      { id: 'id0', path: 'src/schedule.ts' },
+      { id: 'id1', path: 'src/retry.ts' },
+    ],
+  };
+  const codexSnapshot = 'c'.repeat(64);
+  get.mockResolvedValue({ ...options, choices: [], source, sourceScanId: 'scan', codexSnapshot });
+  post.mockResolvedValue({
+    ...report,
+    source,
+    codexSnapshot,
+    jobState: 'running',
+    sourceUpdates: [
+      {
+        topic: 'OVERVIEW',
+        focus: [1],
+        findings: [
+          {
+            path: 'src/schedule.ts',
+            line: 12,
+            priority: 'high',
+            confidence: 'medium',
+            title: 'Slow calendar',
+            impact: 'Appointments take longer to load.',
+            reason: 'Reads every week.',
+            recommendation: 'Fetch the visible week.',
+            verify: 'Test with 100 weeks.',
+            service: 'Performance',
+          },
+        ],
+      },
+      { topic: 'RELIABILITY', focus: [1], findings: [] },
+    ],
+  });
+  show();
+  const submit = await screen.findByRole('button', { name: 'Review selected code' });
+  fireEvent.click(screen.getByText('schedule.ts'));
+  const consent = screen.getByRole('checkbox', { name: /I approve/ });
+  fireEvent.click(consent);
+  fireEvent.click(screen.getByText('retry.ts'));
+  expect(submit).toBeDisabled();
+  fireEvent.click(screen.getByText('retry.ts'));
+  fireEvent.click(consent);
+  fireEvent.click(submit);
+  await screen.findByText('Reviewing your code');
+  expect(post).toHaveBeenCalledWith(
+    '/scanner/reviews',
+    expect.objectContaining({
+      evidenceIds: ['id0'],
+      approvedSourceRevision: source.revision,
+      approvedCodexSnapshot: codexSnapshot,
+    })
+  );
+  expect(screen.getByText('src/schedule.ts:12')).toBeInTheDocument();
+  expect(screen.getByText('Slow calendar')).toBeInTheDocument();
+  expect(screen.getByText('No new issue reported for this check.')).toBeInTheDocument();
+  expect(screen.queryByText(/Selected findings/)).not.toBeInTheDocument();
+});
+
+test('one product offers both reviews but never carries code consent into a findings request', async () => {
+  get.mockResolvedValue({
+    ...options,
+    ownerEvidence: true,
+    sourceAvailable: true,
+    evidenceAvailable: true,
+    source: {
+      repository: 'example/booking',
+      revision: 'a'.repeat(40),
+      files: [{ id: 'file', path: 'app.ts' }],
+    },
+    sourceScanId: null,
+    codexSnapshot: 'b'.repeat(64),
+  });
+  post.mockResolvedValue(report);
+  show();
+  fireEvent.click(await screen.findByText('Review code'));
+  fireEvent.click(screen.getByText('app.ts'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  fireEvent.click(screen.getByText('All reviews'));
+  fireEvent.click(screen.getByText('Review saved findings'));
+  fireEvent.click(screen.getByText('Bookings'));
+  const button = screen.getByRole('button', { name: 'Start AI review' });
+  expect(button).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(button);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+  expect(post.mock.calls[0][1]).not.toHaveProperty('approvedCodexSnapshot');
+  expect(post.mock.calls[0][1]).not.toHaveProperty('approvedSourceRevision');
+  expect(post.mock.calls[0][1]).toHaveProperty('approveOwnerEvidence', true);
+});
+
+test('owner reviews show priorities linked to real selections without source approval', async () => {
+  get.mockResolvedValue({ ...options, ownerEvidence: true });
+  post.mockResolvedValue({
+    ...report,
+    evidenceUpdates: [
+      {
+        focus: 'a',
+        step: 1,
+        reason: 'CONFIDENCE',
+        check: 'Check the latest booking result.',
+      },
+    ],
+  });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  expect(screen.queryByText(/synthetic|test data/i)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: /with OpenAI and LoomAI/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  await screen.findByText('What to check first');
+  expect(screen.getByText('Check the latest booking result.')).toBeInTheDocument();
+  const request = post.mock.calls[0][1];
+  expect(request).toEqual(
+    expect.objectContaining({ approveOwnerEvidence: true, evidenceIds: ['id0'] })
+  );
+  expect(request).not.toHaveProperty('approvedCodexSnapshot');
+  expect(request).not.toHaveProperty('approveSyntheticReview');
+});
+
 test('the synthetic pilot requires explicit consent for the additional provider', async () => {
   get.mockResolvedValue({ ...options, syntheticReview: true });
   post.mockResolvedValue(report);
@@ -167,6 +320,8 @@ test('answers use the current question and revision; cancellation is not a confi
   });
   fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
   await screen.findByText('Preparing the assessment');
+  expect(screen.getByText(/The checks finished/)).toBeInTheDocument();
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
   expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/input', {
     expectedRevision: 2,
     inputRequestId: 'q1',

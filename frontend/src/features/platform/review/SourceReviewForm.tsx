@@ -1,0 +1,134 @@
+'use client';
+
+import CodeOutlined from '@mui/icons-material/CodeOutlined';
+import { Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui/material';
+import { useState } from 'react';
+
+import type { ReviewSelection, ReviewSource } from './reviewModel';
+
+export default function SourceReviewForm({
+  source,
+  scanId,
+  snapshot,
+  pending,
+  onStart,
+}: {
+  source: ReviewSource;
+  scanId: string | null;
+  snapshot: string;
+  pending: boolean;
+  onStart: (selection: ReviewSelection) => void;
+}) {
+  const [selected, setSelected] = useState<string[]>([]);
+  const [approved, setApproved] = useState(false);
+  const [requestId, setRequestId] = useState('');
+  const all = selected.length === source.files.length;
+  const change = (ids: string[]) => {
+    setSelected(ids);
+    setApproved(false);
+    setRequestId('');
+  };
+
+  return (
+    <Stack
+      spacing={2}
+      sx={{ overflowWrap: 'anywhere' }}
+      component="form"
+      onSubmit={event => {
+        event.preventDefault();
+        if (!approved || !selected.length || pending) return;
+        const key = requestId || crypto.randomUUID();
+        setRequestId(key);
+        onStart({
+          scanId,
+          requestId: key,
+          evidenceIds: selected,
+          approveReadOnlyReview: true,
+          approvedCodexSnapshot: snapshot,
+          approvedSourceRevision: source.revision,
+        });
+      }}
+    >
+      <Box>
+        <Typography variant="h5">{source.repository}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Commit {source.revision}
+        </Typography>
+      </Box>
+      <Box>
+        <FormControlLabel
+          control={
+            <Checkbox
+              checked={all}
+              indeterminate={!all && !!selected.length}
+              disabled={pending}
+              onChange={() => change(all ? [] : source.files.map(f => f.id))}
+            />
+          }
+          label={`All files in this snapshot (${source.files.length})`}
+        />
+        <Box sx={{ maxHeight: 300, overflowY: 'auto', borderBlock: 1, borderColor: 'divider' }}>
+          {source.files.map(file => {
+            const checked = selected.includes(file.id);
+            return (
+              <Stack
+                key={file.id}
+                component="label"
+                direction="row"
+                alignItems="center"
+                sx={{
+                  cursor: 'pointer',
+                  py: 0.75,
+                  pr: 1,
+                  bgcolor: checked ? 'action.selected' : undefined,
+                  '&:hover': { bgcolor: 'action.hover' },
+                  '& + &': { borderTop: 1, borderColor: 'divider' },
+                }}
+              >
+                <Checkbox
+                  checked={checked}
+                  disabled={pending}
+                  onChange={() =>
+                    change(checked ? selected.filter(id => id !== file.id) : [...selected, file.id])
+                  }
+                />
+                <Box sx={{ minWidth: 0 }}>
+                  <Typography fontWeight={600}>{file.path.split('/').pop()}</Typography>
+                  {file.path.includes('/') && (
+                    <Typography variant="body2" color="text.secondary">
+                      {file.path.slice(0, file.path.lastIndexOf('/'))}
+                    </Typography>
+                  )}
+                </Box>
+              </Stack>
+            );
+          })}
+        </Box>
+      </Box>
+      <Typography color="text.secondary">
+        Codex sends the selected code to OpenAI for performance and reliability checks only. LoomAI
+        receives findings and file references and can request follow-up checks in the same
+        conversation. No code is run or changed.
+      </Typography>
+      <FormControlLabel
+        control={
+          <Checkbox
+            checked={approved}
+            disabled={pending || !selected.length}
+            onChange={event => setApproved(event.target.checked)}
+          />
+        }
+        label="I approve this review of the selected files with OpenAI and LoomAI."
+      />
+      <Button
+        type="submit"
+        variant="contained"
+        startIcon={<CodeOutlined />}
+        disabled={!approved || !selected.length || pending}
+        sx={{ alignSelf: { sm: 'flex-start' }, minHeight: 44 }}
+      >
+        {pending ? 'Starting review…' : 'Review selected code'}
+      </Button>
+    </Stack>
+  );
+}

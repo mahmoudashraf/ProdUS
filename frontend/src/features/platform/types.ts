@@ -705,6 +705,7 @@ export interface FullHostedScanResponse {
 
 export interface ProductScannerSummary {
   ownerReviewEnabled?: boolean;
+  ownerReviewMode?: 'source' | 'documents' | 'evidence';
   product: ProductProfile;
   readinessScore: number;
   counts: ScannerSummaryCounts;

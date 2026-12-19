@@ -162,8 +162,10 @@ export default function OwnerWorkspaceScannersOverview({
           {scannerSummary?.ownerReviewEnabled && (
             <ScannerJourneyCard
               eyebrow="Review"
-              title="AI evidence review"
-              detail="Choose saved findings for LoomAI to review or revisit an assessment."
+              title={scannerSummary.ownerReviewMode === 'source' ? 'Code readiness review' : 'AI review'}
+              detail={scannerSummary.ownerReviewMode === 'source'
+                ? 'Check selected code for reliability and performance with Codex and LoomAI.'
+                : 'Choose what to review with LoomAI or revisit an assessment.'}
               actionLabel="Open reviews"
               accent={appleColors.blue}
               countLabel="Read only"
