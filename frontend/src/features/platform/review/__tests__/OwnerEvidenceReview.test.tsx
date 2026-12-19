@@ -75,6 +75,36 @@ test('no review API request when disabled', () => {
   expect(post).not.toHaveBeenCalled();
 });
 
+test('binds consent to the document snapshot and displays each CLI turn before the final', async () => {
+  const codexSnapshot = 'a'.repeat(64);
+  get.mockResolvedValue({ ...options, syntheticReview: true, codexSnapshot });
+  post.mockResolvedValue({
+    ...report,
+    jobState: 'running',
+    codexSnapshot,
+    readinessUpdates: [
+      'README.md:1 - Release steps missing.',
+      'TESTING.md:2 - Check the test command.',
+    ],
+  });
+  show();
+  fireEvent.click(await screen.findByText('Bookings'));
+  fireEvent.click(screen.getByRole('checkbox', { name: /multi-turn review/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Start AI review' }));
+  await screen.findByText('Codex observations');
+  expect(post).toHaveBeenCalledWith(
+    '/scanner/reviews',
+    expect.objectContaining({
+      approvedCodexSnapshot: codexSnapshot,
+      approveSyntheticReview: true,
+      approveReadOnlyReview: true,
+    })
+  );
+  expect(screen.getByText(/README.md:1/)).toBeInTheDocument();
+  expect(screen.getByText(/TESTING.md:2/)).toBeInTheDocument();
+  expect(screen.queryByText('Review complete')).not.toBeInTheDocument();
+});
+
 test('the synthetic pilot requires explicit consent for the additional provider', async () => {
   get.mockResolvedValue({ ...options, syntheticReview: true });
   post.mockResolvedValue(report);

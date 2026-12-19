@@ -32,6 +32,7 @@ public class ReviewProperties {
     private boolean progressEnabled;
     private boolean workerEnabled;
     private boolean openaiEnabled;
+    private String codexSnapshot;
     private String pilotId;
     private UUID syntheticScanId;
     private List<UUID> syntheticEvidenceIds = List.of();
@@ -49,11 +50,12 @@ public class ReviewProperties {
     private String ordinaryKey;
 
     boolean pilot() {
-        return openaiEnabled || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
+        return openaiEnabled || codexSnapshot != null || pilotId != null || syntheticScanId != null || !syntheticEvidenceIds.isEmpty();
     }
 
     boolean pilotConfigured() {
         return bound() && ReviewJson.validId(pilotId) && syntheticScanId != null
+                && (codexSnapshot == null || codexSnapshot.matches("[a-f0-9]{64}"))
                 && !syntheticEvidenceIds.isEmpty() && syntheticEvidenceIds.size() <= ReviewJson.MAX_REFS
                 && syntheticEvidenceIds.stream().distinct().count() == syntheticEvidenceIds.size();
     }
@@ -61,7 +63,12 @@ public class ReviewProperties {
     String pilotScope() {
         if (!pilotConfigured()) throw ReviewJson.denied();
         return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject, syntheticScanId,
-                syntheticEvidenceIds.stream().sorted().toList(), OpenAiEvidenceClient.MODEL)));
+                syntheticEvidenceIds.stream().sorted().toList(), codexSnapshot == null ? OpenAiEvidenceClient.MODEL
+                        : "codex-v1:" + CodexReadiness.MODEL + ":" + codexSnapshot)));
+    }
+
+    int reservation() {
+        return codexSnapshot == null ? PilotReviewWorker.RESERVATION : CodexReadiness.RESERVATION;
     }
 
     boolean bound() {

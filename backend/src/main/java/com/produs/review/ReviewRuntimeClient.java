@@ -28,6 +28,15 @@ class ReviewRuntimeClient {
     private final ReviewProperties config;
     private final HttpClient http;
 
+    private String objective() {
+        if (config.getCodexSnapshot() == null) return OBJECTIVE;
+        return "Review approved synthetic release documentation only. Start once for the README. "
+                + "Then steer the same job using instruction RELEASE, ROLLBACK or TESTING, one phase per turn, "
+                + "choosing the next missing phase from the latest observation. Request all three phases in turn, "
+                + "using the approved evidence refs. Publish evidence-backed proposals as observations arrive. "
+                + "Revise earlier proposals if later documentation resolves a gap. No code or security analysis.";
+    }
+
     @Autowired
     ReviewRuntimeClient(ReviewProperties config) {
         this(config, HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4))
@@ -42,13 +51,13 @@ class ReviewRuntimeClient {
     String target() {
         return hash(json(List.of(config.getRuntimeOrigin().toString(), config.getDeploymentId(), config.getCustomerId(),
                 config.getTenantId(), config.getBindingId(), config.getApplicationSubject(), config.getConnectionId(),
-                config.getSpecialist(), config.getIssuer(), config.getAudience(), OBJECTIVE)));
+                config.getSpecialist(), config.getIssuer(), config.getAudience(), objective())));
     }
 
     Map<String, Object> start(ReviewGrants.Grant grant) {
         return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
                 "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),
-                "snapshotRef", grant.snapshotRef(), "objective", OBJECTIVE));
+                "snapshotRef", grant.snapshotRef(), "objective", objective()));
     }
 
     Map<String, Object> status(String run) {

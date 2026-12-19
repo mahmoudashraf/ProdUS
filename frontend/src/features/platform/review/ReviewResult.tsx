@@ -246,6 +246,25 @@ function Assessment({
           )}
         </Box>
       )}
+      {review.codexSnapshot && (
+        <Box>
+          <Typography variant="h5">Codex observations</Typography>
+          <Typography variant="body2" color="text.secondary">
+            Test snapshot {review.codexSnapshot.slice(0, 12)}
+          </Typography>
+          <Stack spacing={1} mt={1} aria-live="polite">
+            {review.readinessUpdates?.length ? (
+              review.readinessUpdates.map(finding => (
+                <Typography key={finding}>{finding}</Typography>
+              ))
+            ) : (
+              <Typography color="text.secondary">
+                {review.outcome ? 'No observations were received.' : 'No observations yet.'}
+              </Typography>
+            )}
+          </Stack>
+        </Box>
+      )}
       <Divider />
       <Typography variant="h5">AI suggestions</Typography>
       {proposals.length === 0 && (

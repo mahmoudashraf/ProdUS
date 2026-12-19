@@ -78,13 +78,21 @@ class OpenAiEvidenceClient {
 
     Optional<Decision> review(List<Signal> signals, boolean detail) {
         try {
+            return requestOnce(request(signals, detail)).map(bytes -> parse(bytes, signals.size()));
+        } catch (RuntimeException invalid) {
+            return Optional.empty();
+        }
+    }
+
+    Optional<byte[]> requestOnce(byte[] request) {
+        try {
             var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(12))
                     .header("Authorization", "Bearer " + credential()).header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofByteArray(request(signals, detail))).build();
+                    .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
             var response = http.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray())
                     .orTimeout(13, TimeUnit.SECONDS).join();
             if (response.statusCode() == 200 && response.body().length <= MAX_BODY)
-                return Optional.of(parse(response.body(), signals.size()));
+                return Optional.of(response.body());
         } catch (IOException | RuntimeException ignored) {
             // Do not surface HTTP diagnostics, response bodies, or retry ambiguous requests.
         }

@@ -24,10 +24,11 @@ class OwnerReviewStore {
     private final NamedParameterJdbcTemplate named;
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
-                     boolean approveSyntheticReview) {}
+                     boolean approveSyntheticReview, String approvedCodexSnapshot) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started) {}
-    record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview) {}
+    record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
+                   String codexSnapshot) {}
 
     private void check(User owner) {
         if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
@@ -60,13 +61,14 @@ class OwnerReviewStore {
                 """, (rs, i) -> new Recent(rs.getString(1), rs.getObject(2, UUID.class), rs.getLong(3),
                 rs.getString(4), refs(rs.getString(5)).size(), rs.getString(6) != null),
                 owner.getId(), product, runtime.target(), System.currentTimeMillis());
-        return new Options(grants.available(), choices, recent, config.pilot());
+        return new Options(grants.available(), choices, recent, config.pilot(), config.getCodexSnapshot());
     }
 
     @Transactional
     public Grant approve(User owner, Selection selection) {
         check(owner);
-        if (!selection.approveReadOnlyReview() || selection.approveSyntheticReview() != config.pilot()) throw denied();
+        if (!selection.approveReadOnlyReview() || selection.approveSyntheticReview() != config.pilot()
+                || !Objects.equals(config.getCodexSnapshot(), selection.approvedCodexSnapshot())) throw denied();
         if (selection.requestId() == null || selection.productId() == null || selection.scanId() == null
                 || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS
                 || selection.evidenceIds().stream().anyMatch(Objects::isNull)) throw invalid();
@@ -138,6 +140,13 @@ class OwnerReviewStore {
         view.put("outcome", grant.outcome());
         view.put("evidenceIds", refs(grant.evidenceIds()));
         view.put("observations", grant.watermark());
+        if (config.getCodexSnapshot() != null) {
+            view.put("codexSnapshot", config.getCodexSnapshot());
+            view.put("readinessUpdates", db.queryForList("""
+                    select finding from review_pilot_calls where job_id=? and state='received'
+                    and finding is not null order by step
+                    """, String.class, grant.jobId()));
+        }
         var mapping = new LinkedHashMap<String, UUID>();
         grants.verify(grant).facts().forEach((key, fact) -> mapping.put(key, fact.id()));
         view.put("evidence", mapping);

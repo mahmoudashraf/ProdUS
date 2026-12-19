@@ -57,7 +57,7 @@ class ReviewGrants {
                     select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
                     and scope_hash=? and last_seen>? and reserved_micros+?<=ceiling_micros
                     """, Integer.class, config.getPilotId(), config.getBindingId(), config.pilotScope(),
-                    System.currentTimeMillis() - 30_000, PilotReviewWorker.RESERVATION) == 1;
+                    System.currentTimeMillis() - 30_000, config.reservation()) == 1;
         }
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?

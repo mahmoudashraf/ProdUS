@@ -19,6 +19,7 @@ public class ReviewCommands {
     private final JdbcTemplate db;
     private final ReviewGrants grants;
     private final ReviewEvents events;
+    private final ReviewProperties config;
 
     @Transactional
     public Map<String, Object> execute(ReviewTool tool, Map<String, Object> args) {
@@ -61,6 +62,7 @@ public class ReviewCommands {
         int revision = grant.revision();
         String jobId = grant.jobId();
         String pendingRefs = null;
+        String phase = null;
         String status;
         switch (tool) {
             case START -> {
@@ -88,7 +90,12 @@ public class ReviewCommands {
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
                 else {
-                    var missing = missingDetails(grant, requested);
+                    if (config.getCodexSnapshot() != null) {
+                        phase = CodexReadiness.phase(text(args, "instruction", 2048));
+                    }
+                    var missing = phase == null ? missingDetails(grant, requested)
+                            : db.queryForObject("select count(*) from review_commands where grant_ref=? and cli_phase=?",
+                                    Integer.class, ref, phase) == 0 ? requested : List.<String>of();
                     if (missing.isEmpty()) status = "already_applied";
                     else {
                         revision++;
@@ -117,9 +124,9 @@ public class ReviewCommands {
         if (!"cancelled".equals(status) && db.queryForObject(
                 "select count(*) from review_commands where grant_ref=?", Integer.class, ref) >= 32) throw conflict();
         db.update("""
-                insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision)
-                values(?,?,?,?,?,?)
-                """, ref, command, digest, json(result), pendingRefs, revision);
+                insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision,cli_phase)
+                values(?,?,?,?,?,?,?)
+                """, ref, command, digest, json(result), pendingRefs, revision, pendingRefs == null ? null : phase);
         return result;
     }
 

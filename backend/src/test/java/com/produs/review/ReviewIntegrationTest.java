@@ -21,6 +21,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -55,7 +57,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @AutoConfigureMockMvc
 @DirtiesContext
 @Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
-        "/db/changelog/V037__review_pilot_budget.sql"},
+        "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -95,6 +97,7 @@ class ReviewIntegrationTest {
     @BeforeEach
     void createSnapshot() throws Exception {
         config.setSyntheticScanId(null);
+        config.setCodexSnapshot(null);
         config.setPilotId(null);
         config.setSyntheticEvidenceIds(List.of());
         when(runtime.target()).thenReturn("test-target");
@@ -522,6 +525,7 @@ class ReviewIntegrationTest {
                 .andExpect(jsonPath("$.syntheticReview").value(true));
         var request = selection();
         request.put("approveSyntheticReview", true);
+        if (config.getCodexSnapshot() != null) request.put("approvedCodexSnapshot", config.getCodexSnapshot());
         mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isForbidden());
         db.update("update scanner_evidence_items set redaction_status='REDACTED' where id=?",
@@ -632,6 +636,95 @@ class ReviewIntegrationTest {
         var status = commands.execute(ReviewTool.STATUS,args("read"));
         assertThat(status).containsEntry("jobState","failed");
         assertThat(json(status)).contains("AI evidence review failed").doesNotContain("AI priority:");
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void installedCliResumesSameApprovedJobAcrossRestarts(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var input = Files.createDirectory(root.resolve("input"));
+        var homes = Files.createDirectory(root.resolve("homes"));
+        Files.writeString(input.resolve("README.md"), "A synthetic booking app.");
+        Files.writeString(input.resolve("RELEASE.md"), "Publish the approved build.");
+        Files.writeString(input.resolve("ROLLBACK.md"), "Return to the previous release.");
+        Files.writeString(input.resolve("not-approved.txt"), "must-not-appear");
+        config.setCodexSnapshot(hash(json(CodexReadiness.documents(input))));
+        when(provider.ready()).thenReturn(true);
+        var deliveries = new java.util.ArrayList<String>();
+        when(provider.requestOnce(any())).thenAnswer(invocation -> {
+            byte[] bytes = invocation.getArgument(0);
+            deliveries.add(new String(bytes, UTF_8));
+            String choice = switch (deliveries.size()) {
+                case 1 -> "RELEASE_STEPS";
+                case 2 -> "SUCCESS_CRITERIA";
+                default -> "COVERED";
+            };
+            var message = Map.of("role","assistant","type","message","status","completed",
+                    "content",List.of(Map.of("type","output_text","text",json(Map.of("finding",choice,"line",1)))));
+            return Optional.of(json(Map.of("status","completed","model","gpt-5.4-mini","output",List.of(message),
+                    "usage",Map.of("input_tokens",310,"output_tokens",20))).getBytes(UTF_8));
+        });
+        // Synthetic fixture provisioning uses the same heartbeat row as a separately deployed process.
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'cli','pilot',160000)");
+        config.setPilotId("cli");
+        config.setSyntheticScanId((UUID) approval.get("scanId"));
+        UUID item = (UUID) ((List<?>) approval.get("evidenceIds")).getFirst();
+        config.setSyntheticEvidenceIds(List.of(item));
+        db.update("update scanner_evidence_items set redaction_status='REDACTED' where id=?", item);
+        var poll = (Runnable) () -> {
+            var instance = privateWorker();
+            var client = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
+            var reviewer = new CodexReadiness(config.getCodexSnapshot(),input,client,provider);
+            org.springframework.test.util.ReflectionTestUtils.setField(instance,"codex",reviewer);
+            instance.poll();
+        };
+        poll.run();
+        var request = selection();
+        request.put("approveSyntheticReview",true);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        request.put("approvedCodexSnapshot",config.getCodexSnapshot());
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef", saved.snapshotRef());
+            evidence = "e-" + hash(ref + ":" + item).substring(0,32);
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        startReview(request);
+        var receipt = commands.execute(ReviewTool.START,start());
+        poll.run();
+        assertThat(deliveries).hasSize(1);
+        var thread = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
+        assertThat(thread).isNotNull();
+        int revision = 1;
+        for (String phase : List.of("RELEASE","ROLLBACK")) {
+            var args = steer(receipt);
+            args.put("commandId",phase);
+            args.put("instruction",phase);
+            args.put("expectedJobRevision",revision);
+            assertThat(commands.execute(ReviewTool.STEER,args)).containsEntry("status","applied");
+            revision++;
+            poll.run();
+            assertThat(deliveries).hasSize(revision);
+            assertThat(db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref))
+                    .isEqualTo(thread);
+            args.put("commandId",phase+"-repeat");
+            args.put("expectedJobRevision",revision);
+            assertThat(commands.execute(ReviewTool.STEER,args)).containsEntry("status","already_applied");
+            mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.readinessUpdates.length()").value(revision));
+        }
+        assertThat(deliveries.getLast()).contains("synthetic booking", "Publish the approved",
+                "Return to the previous", "Describe how to tell").doesNotContain(
+                "must-not-appear","private","opaque",thread.toString(), "tools",root.toString());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(120000);
+        db.update("update review_grants set next_step=0 where grant_ref=?",ref);
+        poll.run();
+        assertThat(commands.execute(ReviewTool.STATUS,args("read"))).containsEntry("jobState","completed")
+                .containsEntry("eventWatermark",4);
+        verify(provider,never()).review(anyList(),anyBoolean());
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isOne(); }
     }
 
     private int count(String table) {

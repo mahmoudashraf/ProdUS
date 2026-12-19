@@ -12,6 +12,7 @@ export type EvidenceChoice = {
 export type ReviewOptions = {
   available: boolean;
   syntheticReview?: boolean;
+  codexSnapshot?: string | null;
   choices: EvidenceChoice[];
   recent: {
     ref: string;
@@ -29,6 +30,7 @@ export type ReviewSelection = {
   evidenceIds: string[];
   approveReadOnlyReview: true;
   approveSyntheticReview?: true;
+  approvedCodexSnapshot?: string;
 };
 
 type ReviewEvent = {
@@ -47,6 +49,8 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  codexSnapshot?: string;
+  readinessUpdates?: string[];
   productId: string;
   scanId: string;
   ref: string;

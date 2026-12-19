@@ -81,9 +81,13 @@ export default function OwnerEvidenceReview({
     <Surface>
       <Stack spacing={2.5}>
         <Box>
-          <Typography variant="h3">AI evidence review</Typography>
+          <Typography variant="h3">
+            {options.data.codexSnapshot ? 'Release documentation review' : 'AI evidence review'}
+          </Typography>
           <Typography color="text.secondary" mt={0.5}>
-            Get a second opinion on saved findings without running a new scan.
+            {options.data.codexSnapshot
+              ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
+              : 'Get a second opinion on saved findings without running a new scan.'}
           </Typography>
         </Box>
         {recent.length > 0 && (
@@ -130,7 +134,8 @@ export default function OwnerEvidenceReview({
         )}
         {available ? (
           <ReviewSelectionForm
-            key={String(options.data.syntheticReview)}
+            key={options.data.codexSnapshot ?? String(options.data.syntheticReview)}
+            codexSnapshot={options.data.codexSnapshot ?? null}
             syntheticReview={!!options.data.syntheticReview}
             choices={choices}
             pending={start.isPending}
