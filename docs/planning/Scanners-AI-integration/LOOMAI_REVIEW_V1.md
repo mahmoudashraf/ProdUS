@@ -5,14 +5,15 @@ receiver and transport tests (12 passed, no skips) with synthetic scanner eviden
 H2, MockMvc and a delivery double. This is not a networked end-to-end release or
 an active binding. This is a **review of selected scanner evidence**, not a new scan or
 a language-driven coding agent. No process launch, source checkout, URL, provider credential,
-model call, publication or product/workspace write is part of a review.
+direct model call, publication or product/workspace write is part of the ProdUS worker.
+Only the delegated LoomAI Brain performs inference. See the [release handoff](#release-handoff-19-december-2026).
 
 ## Configuration and authority
 
 Use one private service connection per binding. API and isolated scanner-worker processes
 share the ProdUS database and exact `produs.review.binding-id` and
 `produs.review.application-subject`. The latter is the approved Runtime caller's service
-subject, not the browser user ID. Apply Liquibase V035 on the API before enabling either role.
+subject, not the browser user ID. Apply Liquibase through V036 on the API before enabling either role.
 
 - Scanner worker: existing `app.scanner.scheduler-enabled` and `app.scanner.worker-enabled`,
   plus `produs.review.worker-enabled=true`. The scheduler calls the review adapter separately
@@ -33,7 +34,33 @@ subject, not the browser user ID. Apply Liquibase V035 on the API before enablin
   Set it false to drain. Leave existing credentials, application subject, binding, API,
   scanner and delivery enabled until reconciled. Never reuse a binding ID for another target.
 
-## Owner grant
+## Owner experience and API
+
+The new flow is **Product Details > Scanners > AI evidence review**. It is hidden unless
+the backend is configured and the signed-in user owns the product. Start is a separate
+explicit decision for one selection, never a side effect of scanning or opening the page.
+The browser uses only the normal ProdUS session. The backend rechecks ownership, scope,
+expiry and the immutable evidence snapshot on every review operation.
+
+| Authenticated ProdUS request | Behavior |
+| --- | --- |
+| `GET /api/scanner/reviews?productId=<uuid>` | Eligible evidence grouped by scan in the UI, availability and recent unexpired owner requests. No implicit start. |
+| `POST /api/scanner/reviews` | Grant payload below plus a fresh UUID `requestId`. Persist approval, then submit to Runtime outside the DB transaction. Return 202 and the report. |
+| `GET /api/scanner/reviews/{ref}` | Saved progress, current question, suggestions and coverage, plus Runtime status while active. An offline snapshot or stop request is not a final result. |
+| `POST /api/scanner/reviews/{ref}/input` | `expectedRevision`, `inputRequestId`, `answer` (1-4096 characters). Only the answer is additional owner input to the Brain. |
+| `POST /api/scanner/reviews/{ref}/cancel` | `expectedRevision`. Distinguish request acceptance from confirmed remote termination. |
+| `POST /api/scanner/reviews/{ref}/recover` | If start was not confirmed, retry that approval. Otherwise replay Runtime events from the beginning in cursor order (up to 8 pages of 32) through the same validators as signed delivery. |
+
+Changing the selection clears consent. Keep the same request ID across retries. One
+owner/request ID maps to one grant; changed scope conflicts. Runtime gets a stable
+`start:<grantRef>` idempotency key, not a fresh one per attempt. Inputs and cancellations
+use deterministic keys bound to run, operation and revision (and question for input).
+After an uncertain response reopen the saved review instead of creating a new one.
+Active views poll ProdUS every five seconds, backing off on delayed final or offline status.
+Only the latest suggestion revision is shown; final coverage and gaps remain distinct from
+step progress. No review changes scanner findings or the launch verdict.
+
+## Standalone owner grant
 
 The authenticated owner posts to `/api/scanner/review-grants`:
 
@@ -48,9 +75,10 @@ released through opaque references; no artifact, URL, source, log, title or find
 Response: `{bindingId,reviewGrantRef,snapshotRef,evidenceScope,expiresAt}`. Expiry is epoch
 milliseconds, one hour after approval. Only one delegation can bind to a grant.
 
-The trusted backend supplies the refs to Runtime's private `POST /api/worker-runs/v1/runs`
-with `bindingRef`, `objective`, its own service credentials and a stable Idempotency-Key.
-This companion does not submit a run on approval or provide Runtime credentials to browsers.
+This older endpoint **only issues a grant**. It cannot be upgraded to a start via recovery.
+Use the new owner API above for an actual review. The trusted backend supplies the refs to
+Runtime's private `POST /api/worker-runs/v1/runs` with `bindingRef`, a fixed `objective`,
+its own service credentials and a stable Idempotency-Key.
 Do not reuse the older production-target connection labelled as staging. For retirement,
 an authorized service with the separate `worker:drain` scope closes Runtime admissions
 on the current release with `POST /api/worker-runs/v1/releases/{releaseId}/drain`.
@@ -138,3 +166,76 @@ review calls with explicit `Accept: application/json, text/event-stream`, negoti
 `MCP-Protocol-Version` 2025-06-18 or 2025-11-25 and `params._meta.progressToken`. No job,
 authority or evidence is derived from that token. Otherwise use the ordinary JSON response.
 Local transport checks do not prove propagation through the gateway, Platform or observer feed.
+
+## Release handoff: 19 December 2026
+
+**Code:** `mahmoudashraf/ProdUS`, commit `96b35574757cc78a907504783917eb837f7bb3e5`
+on `0ace52f`. Local candidate only. No push, deployment, staging traffic, paid calls or
+production writes in this pass. Review the entire delta from the public base before publishing.
+Use a clean checkout of the reviewed revision, never a local working directory or auth files.
+
+**Host gate:** No running production Studio/API host was verified. The one.com receiver
+test is not an app deployment. Example domains, CORS defaults and staging routes are not
+production targets. Confirm the approved app and API origins with the release owner or
+provision an isolated pilot with its own HTTPS ingress, database, auth and binding.
+Do not repoint staging or the existing chat deployment.
+
+| Role | Build context / file | Pilot configuration |
+| --- | --- | --- |
+| API and MCP receiver | `backend/`, `Dockerfile`, 8080 | Production profile, dedicated PostgreSQL, Liquibase through V036, real auth, mock auth off. Restrict CORS to the pilot UI. Scanner worker and review worker off. |
+| Private worker | `backend/`, `Dockerfile.scanner` | Same revision and pilot DB after migrations, scheduler and worker flags above. No public port or ingress. No additional scan requests, repository or provider credentials. |
+| Owner UI | `frontend/`, `Dockerfile`, 3000 | Build with `NEXT_PUBLIC_API_URL=https://<pilot-api>/api`, pilot public Supabase settings and mock auth off. Never put service keys in public variables. |
+
+**Registration and credentials:** Obtain fresh, dedicated secrets through the approved
+secret store. Keep all IDs and credentials environment-specific. No Platform-wide signing
+key, user token, OpenAI key or second inference path belongs in ProdUS.
+
+1. On the API, set `produs.mcp.require-auth=true`. Register `POST https://<pilot-api>/mcp`
+   (no `/api` prefix) with the dedicated `X-MCP-API-KEY`. Confirm `tools/list` returns
+   exactly the four review tools above. Pin their schemas and actual connection ID.
+   Restrict access to the gateway. Register the two signed callbacks and outbound event
+   route above with independent directional secrets. Keep proxy buffering off.
+2. Set API-only properties under `produs.review.`: `backend-api-key`, `assertion-signing-key`,
+   `issuer`, `audience`, `customer-id`, `tenant-id`, `deployment-id`, `connection-id` and
+   `specialist` alongside the existing binding settings. Use a dedicated private Runtime
+   trust boundary. If a deployment-scoped assertion key cannot be provisioned, stop here:
+   the current client signs locally and does not support a Platform token broker.
+3. Register application subject `produs-backend` (or the exact published subject).
+   Auth: `X-AIFABRIC-RUNTIME-API-KEY` and `X-AIFABRIC-RUNTIME-AUTHORIZATION: Bearer rpa1.…`,
+   mode `PRIVATE_RUNTIME_BACKEND_MEDIATED`, subject and caller types `TRUSTED_BACKEND`,
+   no browser session ID. Match issuer, audience, customer, tenant and deployment exactly.
+4. Start (900 s assertion): `worker:start`, `specialist:<published-name>@<version>`
+   (pilot: `specialist:workflow-manager@1`), `action:worker_record_proposal` and the four
+   published MCP action scopes. Each is `action:mcp_` plus the first 24 lowercase hex
+   characters of SHA-256 over UTF-8 `connectionId + "\n" + fullToolName`. Compare against
+   the published profile before enabling. Read/replay, input and cancel get **only**
+   `worker:read`, `worker:input` or `worker:cancel` respectively (90 s). Never grant drain
+   or admin permissions to the owner backend.
+5. Check worker heartbeat, callback reachability, binding pins, Runtime readiness and
+   approved shared budget. Enable `produs.review.owner-enabled` and opt into
+   `produs.review.progress-enabled` for the pilot. Turn on `starts-enabled` last.
+
+**Synthetic acceptance, pending release authorization:** Seed an isolated product with
+one test owner and a second unrelated account. Use an authorized source, a completed scan
+and completed tool, two linked finding/evidence pairs with different severities and eligible
+redaction states, and one ineligible control. No customer data or actual scan is needed.
+Use the fixture relationships in `ReviewIntegrationTest`. With starts off, verify no
+admission. Then exercise one scoped approval, repeat the same request, and prove a single
+grant and Runtime run. Verify cross-owner denial, no Runtime credentials in the browser,
+an input reply, missing-event replay after reconnect, latest revision, final coverage and
+unchanged product data. Test cancellation separately within the approved budget.
+
+**MCP progress gate:** Hold a synthetic tool response open beyond an owner poll interval.
+Record token-matched progress at the gateway, a `dispatching` event in the same Runtime
+run and the visible step on the authorized owner page **before** releasing the response.
+Require one correlated result, no wrong-token update and no fabricated percentage without
+a total. Then prove later worker observations resume that same run after the call ends.
+These are separate gates. Stop new admissions before teardown and reconcile any unconfirmed
+remote stop before retiring the binding.
+
+**Local verification:** 17 backend review tests (Java 21, offline Maven, H2/MockMvc and
+transport doubles), 9 configured Jest tests including 7 owner-review tests, TypeScript
+and ESLint on the new non-test review sources passed. Chromium exercised the isolated
+selection, approval, partial report and return flow with synthetic responses at 360 and
+1280 px. These checks do not qualify production PostgreSQL, authentication, real Brain
+inference, ingress or end-to-end MCP progress.
