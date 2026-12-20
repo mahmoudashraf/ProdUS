@@ -60,7 +60,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
         "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
-        "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql"},
+        "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql",
+        "/db/changelog/V047__review_method.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";

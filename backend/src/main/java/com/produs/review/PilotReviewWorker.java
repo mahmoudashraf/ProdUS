@@ -74,7 +74,7 @@ class PilotReviewWorker {
                 || connectedSession != null && !connectedSession.ready() || codex != null && !codex.ready()
                 || evidenceSession != null && !evidenceSession.ready()) return;
         long now = System.currentTimeMillis();
-        String scope = config.pilotScope(config.workerMode());
+        String scope = config.admissionScope(config.workerMode());
         String heartbeat = config.sourceReview() ? """
                 update review_pilot_budget set source_scope_hash=?,source_last_seen=? where singleton=1 and pilot_id=?
                 and binding_id=? and (source_scope_hash is null or source_scope_hash=?)
@@ -256,7 +256,7 @@ class PilotReviewWorker {
             }
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
-                    instruction, grant.plan());
+                    instruction, grant.plan(), grant.methodDigest());
         }
         int reserve = config.reservation(grant.mode());
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
@@ -283,6 +283,7 @@ class PilotReviewWorker {
             return null;
         }
         try {
+            grants.requireCurrentMethod(grant);
             return grants.verify(grant);
         } catch (ResponseStatusException blocked) {
             events.stop(grant.grantRef(), "failed");
@@ -317,10 +318,11 @@ class PilotReviewWorker {
             if (decision.advice() != null) saved.put("advice",decision.advice());
             finding = ReviewJson.json(saved);
         }
+        var method = result == null || grant == null || failed ? null : call.task().method();
         int updated = db.update("""
-                update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?
+                update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?,delivered_method=?
                 where job_id=? and step=? and state='reserved'
-                """, state, input, output, grant == null ? null : finding, call.job(), call.step());
+                """, state, input, output, grant == null ? null : finding, method==null?null:method.pin(), call.job(), call.step());
         if (grant == null || updated != 1) return;
         if (failed) {
             fail(grant, call.securityCategory() == null

@@ -33,8 +33,11 @@ class ReviewOutputs {
         if (!grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
         if (grant.jobId() == null) grants.requireAdmission(grant.mode(), grant.plan());
-        return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "snapshotRef", grant.snapshotRef(),
-                "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
+        var response = new LinkedHashMap<String,Object>(Map.of("authorized", true, "reviewGrantRef", grant.grantRef(),
+                "snapshotRef", grant.snapshotRef(), "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt()));
+        String compatibility = grants.deploymentMethods();
+        if (compatibility != null) response.put("workerMethodMapDigest",compatibility);
+        return response;
     }
 
     @Transactional

@@ -295,6 +295,11 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
+      {!!review.deliveredMethods?.length && (
+        <Typography variant="body2" color="text.secondary">
+          Review methods used: {review.deliveredMethods.map(pin => pin.split(':').slice(1, 3).join(' ')).join(', ')}
+        </Typography>
+      )}
       {review.source && !readOnly ? (
         <SourceObservations
           total={total}

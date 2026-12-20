@@ -31,14 +31,15 @@ final class RepositorySession {
         boolean fresh = task.thread() == null;
         if (fresh) Files.createDirectory(home, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         if (!Files.isDirectory(home,LinkOption.NOFOLLOW_LINKS)) throw denied();
-        ReviewSkill.prepare(home, fresh);
+        var method = task.method();
+        var skill = method == null ? null : method.input(home.toRealPath());
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0), 1);
         try {
             server.createContext("/v1/responses",turn::handle);
             server.start();
             Process cli = session.startRepositoryServer(home,server.getAddress().getPort(),turn.token);
             try {
-                var result = new FutureTask<>(() -> new RepositorySession(cli,turn).run(home.toRealPath(),task.thread()));
+                var result = new FutureTask<>(() -> new RepositorySession(cli,turn).run(home.toRealPath(),task.thread(),skill));
                 // This loop blocks on CLI pipes and waits for Git under the tool lock.
                 // On Java 21 it must not occupy the only virtual-thread carrier.
                 Thread.ofPlatform().daemon().name("repository-codex-session").start(result);
@@ -64,10 +65,21 @@ final class RepositorySession {
         }
     }
 
-    private CodexReadiness.Result run(Path home, UUID previous) throws IOException {
+    private CodexReadiness.Result run(Path home, UUID previous, Map<String,String> skill) throws IOException {
         request(1,"initialize",Map.of("clientInfo",Map.of("name","produs","version","1.0"),
                 "capabilities",Map.of("experimentalApi",true)));
         send(Map.of("method","initialized"));
+        var inputs = new ArrayList<Map<String,String>>();
+        if (skill != null) {
+            var roots = request(4, "skills/list", Map.of("cwds", List.of(home.toString()), "forceReload",true));
+            if (!(roots.get("data") instanceof List<?> list) || list.size()!=1
+                    || !(list.getFirst() instanceof Map<?,?> root) || !(root.get("skills") instanceof List<?> skills)
+                    || skills.stream().noneMatch(s -> s instanceof Map<?,?> item && skill.get("path").equals(item.get("path"))
+                    && skill.get("name").equals(item.get("name")) && Boolean.TRUE.equals(item.get("enabled"))))
+                throw denied();
+            inputs.add(skill);
+        }
+        inputs.add(Map.of("type","text","text",turn.input()));
         var params = new HashMap<String,Object>();
         params.put("cwd",home.toString());
         params.put("modelProvider","localrelay");
@@ -81,7 +93,7 @@ final class RepositorySession {
         UUID threadId = UUID.fromString((String)thread.get("id"));
         if (previous != null && !previous.equals(threadId)) throw denied();
         var start = request(3,"turn/start", Map.of("threadId", threadId.toString(),
-                "input",List.of(Map.of("type","text","text",turn.input()))));
+                "input",inputs));
         if (!(start.get("turn") instanceof Map<?,?> started) || !(started.get("id") instanceof String turnId))
             throw invalid();
         String answer = null;

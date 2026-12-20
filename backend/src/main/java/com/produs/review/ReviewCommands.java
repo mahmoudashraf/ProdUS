@@ -88,7 +88,7 @@ public class ReviewCommands {
                             update review_pilot_budget set reserved_micros=reserved_micros+?
                             where singleton=1 and pilot_id=? and binding_id=? and %s=? and reserved_micros+?<=ceiling_micros
                             """.formatted(scopeColumn), budget, config.getPilotId(), grant.bindingId(),
-                            config.pilotScope(grant.mode()), budget) != 1) throw conflict();
+                            config.admissionScope(grant.mode()), budget) != 1) throw conflict();
                     if (grant.ownerEvidence()) prepaid = budget;
                 }
                 jobId = UUID.randomUUID().toString();

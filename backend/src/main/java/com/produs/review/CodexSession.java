@@ -52,8 +52,8 @@ final class CodexSession {
         if (task.thread() == null)
             Files.createDirectory(home, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         if (!Files.isDirectory(home, LinkOption.NOFOLLOW_LINKS)) throw denied();
-        ReviewSkill.prepare(home, task.thread() == null);
         boolean evidence = task.phase().equals("SECURITY_DETAIL");
+        if (evidence) ReviewSkill.prepare(home, task.thread() == null);
         var relay = new Relay(history, complete, evidence);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),1);
         Process process = null;

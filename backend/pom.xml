@@ -138,6 +138,17 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource><directory>src/main/resources</directory></resource>
+            <resource>
+                <directory>../AI-Skills</directory>
+                <targetPath>review/methods</targetPath>
+                <includes>
+                    <include>performance-review/SKILL.md</include>
+                    <include>reliability-review/SKILL.md</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

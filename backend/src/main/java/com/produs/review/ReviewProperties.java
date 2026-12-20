@@ -35,6 +35,16 @@ public class ReviewProperties {
     private boolean openaiEnabled;
     private boolean ownerEvidenceEnabled;
     private boolean connectedRepositories;
+    private String repositoryMethodDigest;
+
+    String methodDigest(Mode mode) {
+        return mode == Mode.SOURCE && connectedRepositories ? PhaseMethod.check(repositoryMethodDigest) : null;
+    }
+
+    String admissionScope(Mode mode) {
+        String method = methodDigest(mode);
+        return method == null ? pilotScope(mode) : ReviewJson.hash(pilotScope(mode) + ":" + method);
+    }
     private String codexSnapshot;
     private ReviewRepository repository;
     private Path repositoryTokenFile;

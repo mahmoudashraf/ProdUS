@@ -15,6 +15,16 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ReviewRepositorySessionTest {
+    static final String MAP="19bd387584f189411c275f1a64237baf4af98912d2ea16ec799814505ab00936";
+    @Test void verifiesReleaseAndInstalledMethod(@TempDir Path home) throws Exception {
+        assertThat(PhaseMethod.check(MAP)).isEqualTo(MAP);
+        assertThatThrownBy(()->PhaseMethod.check("0".repeat(64))).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->PhaseMethod.select(MAP,"UNKNOWN")).isInstanceOf(RuntimeException.class);
+        var skill=PhaseMethod.select(MAP,"PERFORMANCE");
+        var file=Path.of(skill.input(home).get("path"));
+        Files.writeString(file,"changed");
+        assertThatThrownBy(()->skill.input(home)).isInstanceOf(RuntimeException.class);
+    }
     @Test
     @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
     void codexDrivesApprovedReadsAcrossResumedTurns(@TempDir Path root) throws Exception {
@@ -27,6 +37,11 @@ class ReviewRepositorySessionTest {
             byte[] bytes = invocation.getArgument(0);
             String body = new String(bytes,UTF_8);
             int attempt = requests.incrementAndGet();
+            String rules=(String)object(bytes).get("instructions");
+            for (var method:PhaseMethod.ALL) {
+                assertThat(rules.contains(method.instructions())).isEqualTo(attempt>5 &&
+                        method.phase().equals(attempt<=9?"PERFORMANCE":"RELIABILITY"));
+            }
             // The first final answer contains a source line. The real CLI must only see its replacement.
             assertThat(body).doesNotContain("rejected draft");
             if (attempt == 4) {
@@ -68,7 +83,7 @@ class ReviewRepositorySessionTest {
             var checkout = new RepositoryCheckout(target,homes,null,repo.path());
             var runner = new RepositoryReadiness(target,session,provider,checkout);
             String instruction = "brain-directive-"+history.size();
-            var task = new Task(job,thread,topic,history,ids,ids,instruction);
+            var task = new Task(job,thread,topic,history,ids,ids,instruction,ReviewPlan.LEGACY,MAP);
             var result = runner.review(task,()->true).orElseThrow();
             if (thread!=null) assertThat(result.thread()).isEqualTo(thread);
             thread = result.thread();

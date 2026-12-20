@@ -79,14 +79,7 @@ public class LoomAIMcpToolService {
         return switch (toolName) {
             case "produs.catalog.search" -> catalogSearch(args);
             case "produs.catalog.export" -> catalogExport(args);
-            case "produs.product.list" -> productList(args);
-            case "produs.package.inspect" -> packageInspect(args);
-            case "produs.workspace.inspect" -> workspaceInspect(args);
             case "produs.productization_project.create" -> aiAssistedProductCreationService.createFromMcpAction(args);
-            case "produs.scan.status" -> scanStatus(args);
-            case "produs.finding.inspect" -> findingInspect(args);
-            case "produs.evidence.list" -> evidenceList(args);
-            case "produs.milestone.review_evidence" -> milestoneReviewEvidence(args);
             default -> error("UNSUPPORTED_TOOL", "Tool is not supported by the ProdUS MCP read adapter: " + safe(toolName));
         };
     }

@@ -11,23 +11,7 @@ public final class LoomAIToolAllowlist {
         return List.of(
                 read("produs.catalog.search", "Search approved lifecycle service categories, modules, dependencies, and package templates."),
                 read("produs.catalog.export", "Fetch the full active ProdUS lifecycle service catalog for broad service, package, dependency, and capability questions."),
-                read("produs.product.list", "List products visible to the current ProdUS user."),
-                read("produs.package.inspect", "Inspect an authorized product plan package."),
-                read("produs.workspace.inspect", "Inspect an authorized product workspace."),
-                mutation("produs.productization_project.create", "Create the owner-approved initial product from an active AI product creation intent.", false),
-                mutation("produs.requirement.submit", "Submit a product requirement after explicit user confirmation."),
-                mutation("produs.package.build_from_requirement", "Build a package from a confirmed requirement and catalog rules."),
-                mutation("produs.team.shortlist", "Create or update a team shortlist after explicit owner confirmation."),
-                mutation("produs.workspace.create", "Create a product workspace from a confirmed package/cart."),
-                mutation("produs.deliverable.update", "Update deliverable status or evidence after explicit confirmation."),
-                mutation("produs.scan.start", "Start a scan after explicit owner/admin confirmation."),
-                read("produs.scan.status", "Read scanner run status and normalized summary."),
-                mutation("produs.scan.cancel", "Cancel a scan after explicit owner/admin confirmation."),
-                read("produs.finding.inspect", "Inspect a normalized scanner finding visible to the current user."),
-                mutation("produs.finding.accept_risk", "Accept scanner risk after explicit authorized review and reason capture."),
-                read("produs.evidence.list", "List evidence records visible to the current user."),
-                mutation("produs.evidence.upload_ci_result", "Upload CI evidence after explicit authorized confirmation."),
-                read("produs.milestone.review_evidence", "Review milestone evidence against acceptance criteria.")
+                mutation("produs.productization_project.create", "Create the owner-approved initial product from an active AI product creation intent.", false)
         );
     }
 

@@ -76,7 +76,7 @@ class ReviewArchiveTest {
         for (String name : List.of("V035__loomai_review", "V036__owner_review_requests", "V037__review_pilot_budget",
                 "V038__review_cli_turns", "V039__review_modes", "V040__review_evidence_reservation",
                 "V041__connected_review_repositories", "V043__review_allowance", "V044__review_manager_instruction",
-                "V045__review_areas")) {
+                "V045__review_areas", "V047__review_method")) {
             scripts.addScript(new ClassPathResource("db/changelog/" + name + ".sql"));
         }
         scripts.execute(dataSource);

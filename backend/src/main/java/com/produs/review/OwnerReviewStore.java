@@ -223,6 +223,7 @@ class OwnerReviewStore {
         var snapshot = grants.verify(grant);
         var view = new LinkedHashMap<String, Object>();
         view.put("archived", false);
+        ReviewArchive.methods(db, grant, view);
         view.put("ref", ref);
         view.put("scanId", grant.scanId());
         view.put("productId", grant.productId());

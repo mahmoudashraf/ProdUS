@@ -161,21 +161,21 @@ export const buildOwnerLaunchStatus = ({
     };
   }
 
-  if (!hasEvidenceContext) {
+  if ((!hasEvidenceContext || !completeSuite) && !normalizedBlockers && !criticalCount) {
     return {
       label: 'Evidence needed',
-      headline: 'Evidence needed before launch call',
+      headline: completedTools ? 'Some checks are still missing' : 'Evidence needed before launch call',
       score,
       accent: appleColors.amber,
       confidence,
-      reason: 'Add repository, runtime, or scanner evidence before making a launch call.',
+      reason: completedTools ? 'Review the missing checks before deciding to launch.' : 'No completed checks yet.',
       blockerCount: 0,
-      improvementCount: 0,
+      improvementCount: normalizedImprovements,
     };
   }
 
-  if (scannerReadinessScore < 55 || normalizedBlockers > 0 || criticalCount > 0) {
-    const blockers = normalizedBlockers || criticalCount || openFindingCount || mappedFindingCount || 1;
+  if (normalizedBlockers > 0 || criticalCount > 0) {
+    const blockers = normalizedBlockers || criticalCount;
     return {
       label: 'Not ready',
       headline: `Not ready - ${blockers} blocker${blockers === 1 ? '' : 's'} first`,

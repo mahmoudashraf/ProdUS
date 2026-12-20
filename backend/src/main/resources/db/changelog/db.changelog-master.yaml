@@ -91,3 +91,5 @@ databaseChangeLog:
       file: db/changelog/V045__review_areas.sql
   - include:
       file: db/changelog/V046__review_github_links.sql
+  - include:
+      file: db/changelog/V047__review_method.sql

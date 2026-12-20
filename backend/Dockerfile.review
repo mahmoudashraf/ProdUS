@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1.7
+# Supply --build-context methods=../AI-Skills for method-enabled releases.
+FROM scratch AS methods
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /app
+COPY --from=methods / /AI-Skills/
 COPY pom.xml .
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2/repository mvn -B -ntp -DskipTests package

@@ -78,11 +78,11 @@ class LoomAIIntegrationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.enabled").value(false))
                 .andExpect(jsonPath("$.configured").value(false))
-                .andExpect(jsonPath("$.allowedActions[?(@ == 'produs.scan.status')]").exists())
+                .andExpect(jsonPath("$.allowedActions[?(@ == 'produs.scan.status')]").doesNotExist())
                 .andExpect(jsonPath("$.allowedActions[?(@ == 'produs.team.profile.update')]").doesNotExist())
-                .andExpect(jsonPath("$.activeReadActions[?(@ == 'produs.scan.status')]").exists())
+                .andExpect(jsonPath("$.activeReadActions[?(@ == 'produs.catalog.search')]").exists())
                 .andExpect(jsonPath("$.activeReadActions[?(@ == 'produs.scan.start')]").doesNotExist())
-                .andExpect(jsonPath("$.confirmedActionCandidates[?(@ == 'produs.scan.start')]").exists());
+                .andExpect(jsonPath("$.confirmedActionCandidates[?(@ == 'produs.scan.start')]").doesNotExist());
 
         mockMvc.perform(get("/api/ai/loomai/knowledge-preview").with(auth(admin)))
                 .andExpect(status().isOk())
@@ -132,7 +132,7 @@ class LoomAIIntegrationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.provider").value("PRODUS_FALLBACK"))
                 .andExpect(jsonPath("$.mode").value("FALLBACK"))
-                .andExpect(jsonPath("$.allowedActions[?(@ == 'produs.evidence.upload_ci_result')]").exists());
+                .andExpect(jsonPath("$.allowedActions[?(@ == 'produs.evidence.upload_ci_result')]").doesNotExist());
 
         mockMvc.perform(post("/api/ai/assistant/query")
                         .with(auth(owner))
@@ -181,7 +181,8 @@ class LoomAIIntegrationControllerTest {
                 .andExpect(jsonPath("$.ready").value(true))
                 .andExpect(jsonPath("$.profile").value("loomai-productization"))
                 .andExpect(jsonPath("$.tools[?(@.name == 'produs.catalog.export')]").exists())
-                .andExpect(jsonPath("$.tools[?(@.name == 'produs.scan.status')]").exists())
+                .andExpect(jsonPath("$.tools[?(@.name == 'produs.scan.status')]").doesNotExist())
+                .andExpect(jsonPath("$.tools[?(@.name == 'produs.product.list')]").doesNotExist())
                 .andExpect(jsonPath("$.tools[?(@.name == 'produs.project_creation_document.read')]").doesNotExist())
                 .andExpect(jsonPath("$.tools[?(@.name == 'produs.team.profile.update')]").doesNotExist());
 

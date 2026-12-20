@@ -117,6 +117,7 @@ class ReviewArchive {
         view.put("evidenceIds", ids);
         view.put("evidence", mapping);
         view.put("timeline", timeline);
+        methods(db, grant, view);
         return view;
     }
 
@@ -149,6 +150,20 @@ class ReviewArchive {
         });
     }
 
+    static void methods(JdbcTemplate db, Grant grant, Map<String,Object> view) {
+        if (grant.methodDigest()==null) return;
+        String saved = db.queryForObject("select archived_methods from review_grants where grant_ref=?",String.class,grant.grantRef());
+        view.put("methodDigest",grant.methodDigest());
+        view.put("deliveredMethods",saved==null ? delivered(db,grant.grantRef()) : refs(saved));
+    }
+
+    private static List<String> delivered(JdbcTemplate db,String ref) {
+        return db.queryForList("""
+                select c.delivered_method from review_grants g join review_pilot_calls c on g.job_id=c.job_id
+                where g.grant_ref=? and c.state='received' and c.delivered_method is not null order by c.step
+                """,String.class,ref);
+    }
+
     private static void compact(JdbcTemplate db, String ref) {
         List<Map<String, Object>> timeline;
         try {
@@ -157,6 +172,7 @@ class ReviewArchive {
             log.warn("Skipped review archive compaction: could not resolve the saved final. Original retained.");
             return;
         }
+        db.update("update review_grants set archived_methods=? where grant_ref=? and method_digest is not null",json(delivered(db,ref)),ref);
         db.update("delete from review_events where grant_ref=?", ref);
         db.update("delete from review_commands where grant_ref=?", ref);
         db.update("delete from review_outputs where grant_ref=?", ref);

@@ -114,10 +114,19 @@ final class RepositoryTurn {
     }
 
     private boolean hasBrief(List<?> items) {
+        boolean brief = false, skill = task.method()==null;
         for (var item : items.reversed()) {
             if (item instanceof Map<?,?> msg && "user".equals(msg.get("role"))
-                    && msg.get("content") instanceof List<?> parts)
-                return parts.stream().anyMatch(p -> p instanceof Map<?,?> part && input.equals(part.get("text")));
+                    && msg.get("content") instanceof List<?> parts) {
+                for (var p:parts) {
+                    if (!(p instanceof Map<?,?> part) || !(part.get("text") instanceof String text)) return false;
+                    if (input.equals(text)) brief=true;
+                    else if (task.method()!=null && text.startsWith("<skill>")
+                            && text.contains("<name>"+task.method().name()+"</name>")) skill=true;
+                    else return false;
+                }
+                if (brief && skill) return true;
+            }
         }
         return false;
     }
@@ -136,10 +145,12 @@ final class RepositoryTurn {
         request.put("service_tier","default");
         request.put("reasoning",Map.of("effort","none"));
         request.put("input",transcript);
-        request.put("instructions",rewriting ? CONTRACT + """
+        // Rebuild only the pinned method. Never forward CLI history or checkout instructions.
+        String rules = task.method()==null ? CONTRACT : CONTRACT + "\n" + task.method().instructions() + "\n";
+        request.put("instructions",rewriting ? rules + """
                 Give a fresh paraphrase from the same evidence. No tools or further reads.
                 Use only plain language about effects and fixes. Keep one finding per citation, in order:
-                """ + json(reword) : CONTRACT);
+                """ + json(reword) : rules);
         request.put("max_output_tokens",limit);
         boolean hasFiles = explorer.hasReads();
         if (hasFiles) {

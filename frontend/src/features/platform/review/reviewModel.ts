@@ -141,6 +141,8 @@ export type ReviewReport = {
   }[];
   source?: ReviewSource;
   sourceUpdates?: SourceUpdate[];
+  deliveredMethods?: string[];
+  methodDigest?: string;
   codexSnapshot?: string;
   readinessUpdates?: string[];
   productId: string;
