@@ -1,0 +1,38 @@
+[Unit]
+Description=ProdUS isolated staging owner Studio
+AssertPathExists=/run/netns/produs-stage-owner
+
+[Service]
+Type=exec
+User=produs-stage-studio
+Group=produs-stage-studio
+RootDirectory=/srv/produs-native-stage/studio
+MountAPIVFS=yes
+NetworkNamespacePath=/run/netns/produs-stage-owner
+WorkingDirectory=/app
+Environment=NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=127.0.0.1 PORT=13000 HOME=/tmp
+Environment=NEXT_PUBLIC_ENVIRONMENT=staging NEXT_PUBLIC_API_URL=/api NEXT_PUBLIC_MOCK_AUTH_ENABLED=false
+Environment=NEXT_PUBLIC_SUPABASE_URL=https://owner.produs-stage.test:18443 NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-stage-browser
+ExecStartPre=/bin/sh /opt/produs/headroom.sh studio
+ExecStart=/usr/local/bin/node --max-old-space-size=144 /app/server.js
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=50%
+TasksMax=48
+Restart=no
+KillMode=control-group
