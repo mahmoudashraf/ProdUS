@@ -1,7 +1,7 @@
 name: Verify and package owner review
 on:
   push:
-    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill]
+    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill, codex/produs-journey-01084]
 
 permissions:
   contents: read
@@ -30,11 +30,13 @@ jobs:
           mkdir cli
           tar -xzf cli.tgz -C cli --strip-components=4 package/vendor/x86_64-unknown-linux-musl/bin/codex
           printf '%s  %s\n' edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 cli/codex | sha256sum -c -
-      - name: Verify scanner review, signed callbacks, CLI sessions and the owner client
+      - name: Check the four skill packages and external security reference
+        run: node AI-Skills/check.mjs
+      - name: Verify owner decisions, scanner review, signed callbacks, CLI sessions and the owner client
         env:
           PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
         working-directory: backend
-        run: mvn -B -ntp '-Dtest=Review*Test,Connected*Test,RepositoryScan*Test,RepositoryToolsTest,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,Review*Test,Connected*Test,RepositoryScan*Test,RepositoryToolsTest,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
       - name: Exercise the repository tool loop with a single JVM processor
         env:
           PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
