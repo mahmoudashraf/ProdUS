@@ -4,8 +4,8 @@
   "skills": {
     "market-fit-assessment": {
       "path": "market-fit-assessment/SKILL.md",
-      "version": "0.2.2",
-      "sha256": "1198fdad55db6bfd2a1a339a5642ecd502e03cc05069297ea8b969aa9d37ab71",
+      "version": "0.2.3",
+      "sha256": "73528f26447fe6b5041a1fe0de510d222e5bea99a3874af9975c7d111e133626",
       "proposedBinding": {
         "task": "journey-interpret",
         "scope": "buyer-demand"
@@ -29,8 +29,8 @@
     },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
-      "version": "0.2.2",
-      "sha256": "2a894227f852d6ab7733b541addb3e840ee8a9df7ffc7c10736573eb90a9cded",
+      "version": "0.2.3",
+      "sha256": "c628e3834c40715865fc3e5a49086c8980ab18c12fc5aad0931b1d3b65cc9627",
       "proposedBinding": {
         "task": "journey-plan",
         "scope": "accepted-findings"
