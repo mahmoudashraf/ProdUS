@@ -89,3 +89,5 @@ databaseChangeLog:
       file: db/changelog/V044__review_manager_instruction.sql
   - include:
       file: db/changelog/V045__review_areas.sql
+  - include:
+      file: db/changelog/V046__review_github_links.sql

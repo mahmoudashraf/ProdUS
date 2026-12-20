@@ -60,7 +60,9 @@ class OwnerReviewStore {
             try {
                 target.access(config, owner.getId(), product);
             } catch (org.springframework.web.server.ResponseStatusException missing) {
-                privateAccessMissing = true;
+                privateAccessMissing = config.getGithubCredentialsFile() == null || db.queryForList(
+                        "select link_id from review_github_links where owner_id=? and product_id=?",
+                        UUID.class,owner.getId(),product).isEmpty();
             }
             source = target.source();
             digest = target.digest();

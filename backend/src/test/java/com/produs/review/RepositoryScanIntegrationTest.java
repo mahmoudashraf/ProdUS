@@ -84,7 +84,8 @@ class RepositoryScanIntegrationTest {
     @Test
     void ownerEndpointCreatesFreshRunsWithEligibleRedactedEvidenceEvenWhenNextScanIsEmpty() throws Exception {
         when(github.scan(pin)).thenReturn(METRICS, new RepositoryScanMetrics(2, List.of()));
-        var mvc = MockMvcBuilders.standaloneSetup(new RepositoryScanController(scans))
+        var mvc = MockMvcBuilders.standaloneSetup(new RepositoryScanController(scans, mock(ConnectedRepositories.class),
+                        mock(ReviewGitHubLinks.class)))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         UUID first;
         String request = json(Map.of("productId", product));

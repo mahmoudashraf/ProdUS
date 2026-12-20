@@ -15,6 +15,7 @@ export type ReviewRepositories = {
   enabled: boolean;
   repositories: ReviewRepository[];
   privateRepositories?: string[];
+  githubSelfService?: boolean;
 };
 
 export type RepositoryConnection = {

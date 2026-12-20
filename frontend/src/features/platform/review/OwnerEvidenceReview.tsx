@@ -135,6 +135,7 @@ export default function OwnerEvidenceReview({
             productId={productId}
             repositories={connections}
             privateRepositories={repositories.data.privateRepositories ?? []}
+            githubSelfService={!!repositories.data.githubSelfService}
             repository={repository}
             pending={start.isPending}
             onSelect={id => {

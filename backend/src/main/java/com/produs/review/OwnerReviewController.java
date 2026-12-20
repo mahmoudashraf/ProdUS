@@ -21,6 +21,7 @@ class OwnerReviewController {
     private final OwnerReviewStore store;
     private final ReviewGrants grants;
     private final ReviewRuntimeClient runtime;
+    private final ReviewGitHubLinks links;
 
     @GetMapping
     OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam UUID productId,
@@ -31,6 +32,13 @@ class OwnerReviewController {
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     Map<String, Object> start(@AuthenticationPrincipal User owner, @RequestBody OwnerReviewStore.Selection request) {
+        if (links.enabled() && owner != null && request.approveRepositoryReview() && request.approveReadOnlyReview()
+                && request.evidenceIds() != null && request.evidenceIds().size() == 1) {
+            var pin = grants.connectedSource(owner.getId(),request.productId(),request.scanId(),request.evidenceIds());
+            if (!pin.digest().equals(request.approvedCodexSnapshot()) || !pin.revision().equals(request.approvedSourceRevision()))
+                throw denied();
+            links.prepare(owner.getId(),request.productId(),pin);
+        }
         return startOrResume(owner, store.approve(owner, request));
     }
 

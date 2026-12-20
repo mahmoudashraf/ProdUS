@@ -17,11 +17,17 @@ import java.util.UUID;
 @ConditionalOnProperty(name = {"produs.review.enabled", "produs.review.owner-enabled"}, havingValue = "true")
 class RepositoryScanController {
     private final RepositoryScanService scans;
+    private final ConnectedRepositories repositories;
+    private final ReviewGitHubLinks links;
 
     @PostMapping(value = "/api/scanner/reviews/repositories/{id}/scan", consumes = "application/json")
     RepositoryScanService.Result scan(@AuthenticationPrincipal User owner, @PathVariable UUID id,
                                       @RequestBody Map<String, UUID> request) {
         if (request.size() != 1 || request.get("productId") == null) throw ReviewJson.invalid();
+        if (links.enabled() && owner != null && owner.getRole() == User.UserRole.PRODUCT_OWNER) {
+            UUID product = request.get("productId");
+            links.prepare(owner.getId(),product,repositories.require(owner.getId(),product,id));
+        }
         return scans.scan(owner, request.get("productId"), id);
     }
 }

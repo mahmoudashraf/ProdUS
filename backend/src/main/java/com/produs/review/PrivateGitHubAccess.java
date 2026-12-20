@@ -3,6 +3,9 @@ package com.produs.review;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.*;
 
@@ -66,6 +69,59 @@ final class PrivateGitHubAccess {
 
     String filename(String name) {
         return hash(owner + ":" + product + ":" + name.toLowerCase(Locale.ROOT)) + ".json";
+    }
+
+    void publish(String name, ReviewGitHubClient.Grant grant) {
+        if (root == null || !root.isAbsolute() || !Files.isDirectory(root, NOFOLLOW_LINKS)) throw denied();
+        var value = json(Map.of("owner",owner,"product",product,"repository",name,
+                "repositoryId",Long.toString(grant.id),"expiresAt",grant.expiry.toString(),"token",grant.token));
+        try {
+            var staging = Files.createTempFile(root, ".grant-", ".tmp");
+            try {
+                Files.writeString(staging, value, StandardCharsets.UTF_8, NOFOLLOW_LINKS);
+                Files.setPosixFilePermissions(staging, PosixFilePermissions.fromString("rw-r-----"));
+                Files.move(staging,root.resolve(filename(name)),StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } finally {
+                Files.deleteIfExists(staging);
+            }
+        } catch (IOException failure) { throw denied(); }
+    }
+
+    String currentToken(String name) {
+        try {
+            return require(name,null).token;
+        } catch (org.springframework.web.server.ResponseStatusException expired) { return null; }
+    }
+
+    String remove(String name) {
+        var path = root.resolve(filename(name));
+        try {
+            if (!Files.exists(path, NOFOLLOW_LINKS)) return null;
+            Access old = null;
+            try { old = read(path); } catch (RuntimeException ignored) { /* discard invalid grants */ }
+            Files.deleteIfExists(path);
+            return old == null ? null : old.token;
+        } catch (IOException failure) { throw denied(); }
+    }
+
+    List<String> cleanup() {
+        var tokens = new ArrayList<String>();
+        try (var files = Files.newDirectoryStream(root, "*.json")) {
+            for (var path : files) {
+                if (!Files.isRegularFile(path, NOFOLLOW_LINKS) || Files.size(path) > 8192) continue;
+                try {
+                    var fields = object(Files.readAllBytes(path));
+                    var name = text(fields,"repository",250);
+                    if (!path.getFileName().toString().equals(filename(name))) continue;
+                    var token = remove(name);
+                    if (token != null) tokens.add(token);
+                } catch (org.springframework.web.server.ResponseStatusException bad) {
+                    if (bad.getStatusCode().value() != 400) throw bad;
+                }
+            }
+        } catch (IOException failure) { throw denied(); }
+        return tokens;
     }
 
     private Access read(Path file) throws IOException {

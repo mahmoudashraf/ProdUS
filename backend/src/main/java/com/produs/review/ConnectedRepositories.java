@@ -25,8 +25,10 @@ public class ConnectedRepositories {
                       Long privateRepositoryId) {}
     record Listing(boolean enabled, List<Repository> repositories,
                    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
-                   List<String> privateRepositories) {
-        Listing(boolean enabled, List<Repository> repositories) { this(enabled, repositories, List.of()); }
+                   List<String> privateRepositories,
+                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_DEFAULT)
+                   boolean githubSelfService) {
+        Listing(boolean enabled, List<Repository> repositories) { this(enabled, repositories, List.of(), false); }
     }
 
     private record Stored(ReviewRepository pin, long updatedAt, String status) {
@@ -95,7 +97,8 @@ public class ConnectedRepositories {
         if (!config.isConnectedRepositories()) return new Listing(false, List.of());
         var items = db.query(SELECT + " order by c.updated_at desc, c.source_id", ROW, owner, product).stream()
                 .filter(Stored::authorized).map(Stored::item).toList();
-        return new Listing(true, items, config.githubAccess(owner, product).names());
+        boolean selfService = config.getGithubCredentialsFile() != null && config.getGithubGrantDirectory() != null;
+        return new Listing(true, items, selfService ? List.of() : config.githubAccess(owner, product).names(), selfService);
     }
 
     Repository connect(UUID owner, UUID product, String url, String branch, boolean authorized) {

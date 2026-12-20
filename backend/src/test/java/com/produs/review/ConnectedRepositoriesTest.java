@@ -73,7 +73,7 @@ class ConnectedRepositoriesTest {
 
     @Test
     void signedInOwnerGetsOnlyThePublicContract() throws Exception {
-        var mvc = MockMvcBuilders.standaloneSetup(new ConnectedRepositoryController(service))
+        var mvc = MockMvcBuilders.standaloneSetup(new ConnectedRepositoryController(service, mock(ReviewGitHubLinks.class)))
                 .setCustomArgumentResolvers(new AuthenticationPrincipalArgumentResolver()).build();
         mvc.perform(get(PATH).param("productId", product.toString())).andExpect(status().isForbidden());
         var user = User.builder().id(owner).role(User.UserRole.PRODUCT_OWNER).build();

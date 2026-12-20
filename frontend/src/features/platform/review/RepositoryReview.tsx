@@ -17,11 +17,12 @@ import {
   Typography,
 } from '@mui/material';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { postJson } from '../api';
 
 import RepositoryDialog from './RepositoryDialog';
+import { consumeReturn } from './githubAuthorization';
 import {
   dateLabel,
   repositoriesPath,
@@ -37,6 +38,7 @@ export default function RepositoryReview({
   productId,
   repositories,
   privateRepositories,
+  githubSelfService = false,
   repository,
   pending,
   onSelect,
@@ -47,6 +49,7 @@ export default function RepositoryReview({
   productId: string;
   repositories: ReviewRepository[];
   privateRepositories: string[];
+  githubSelfService?: boolean;
   repository: ReviewRepository | undefined;
   pending: boolean;
   onSelect: (id: string) => void;
@@ -56,6 +59,13 @@ export default function RepositoryReview({
 }) {
   const client = useQueryClient();
   const [dialog, setDialog] = useState<'connect' | 'refresh' | null>(null);
+  const [returned, setReturned] = useState(false);
+  useEffect(() => {
+    if (githubSelfService && consumeReturn(productId)) {
+      setReturned(true);
+      setDialog('connect');
+    }
+  }, [githubSelfService, productId]);
   const options = useReviewOptions(productId, !!repository, repository);
   const scan = useMutation({
     mutationFn: (id: string) =>
@@ -77,12 +87,18 @@ export default function RepositoryReview({
   const connected = (item: ReviewRepository) => {
     client.setQueryData<ReviewRepositories>(['review-repositories', productId], current => ({
       enabled: true,
+      githubSelfService,
       privateRepositories: current?.privateRepositories ?? [],
-      repositories: [item, ...(current?.repositories ?? []).filter(repo =>
-        repo.id !== item.id && repo.name.toLowerCase() !== item.name.toLowerCase())],
+      repositories: [
+        item,
+        ...(current?.repositories ?? []).filter(
+          repo => repo.id !== item.id && repo.name.toLowerCase() !== item.name.toLowerCase()
+        ),
+      ],
     }));
     select(item.id);
     setDialog(null);
+    setReturned(false);
     void client.invalidateQueries({ queryKey: ['review-options', productId], exact: true });
     if (item.id === repository?.id && item.revision === repository.revision) {
       void options.refetch();
@@ -135,7 +151,8 @@ export default function RepositoryReview({
                 value={repo.id}
                 sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
               >
-                {repo.name} · {repo.branch}{repo.privateRepositoryId ? ' · Private' : ''}
+                {repo.name} · {repo.branch}
+                {repo.privateRepositoryId ? ' · Private' : ''}
               </MenuItem>
             ))}
           </TextField>
@@ -164,23 +181,29 @@ export default function RepositoryReview({
       </Stack>
       {!repository && (
         <Typography variant="body2" color="text.secondary">
-          Run a maintainability scan or a read-only AI review for performance and reliability.
-          No security scan.
+          Run a maintainability scan or a read-only AI review for performance and reliability. No
+          security scan.
         </Typography>
       )}
       {dialog && (
         <RepositoryDialog
           privateRepositories={privateRepositories}
+          selfService={githubSelfService}
+          returned={returned}
           productId={productId}
           refresh={dialog === 'refresh' && repository ? repository : null}
-          onClose={() => setDialog(null)}
+          onClose={() => {
+            setDialog(null);
+            setReturned(false);
+          }}
           onConnected={connected}
         />
       )}
       {repository && (
         <>
           <Typography variant="body2" color="text.secondary" role="status">
-            {repository.privateRepositoryId ? 'Private · ' : ''}Commit {repository.revision} · Updated {dateLabel(repository.updatedAt)}
+            {repository.privateRepositoryId ? 'Private · ' : ''}Commit {repository.revision} ·
+            Updated {dateLabel(repository.updatedAt)}
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5}>
             <Button

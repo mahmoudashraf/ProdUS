@@ -37,7 +37,7 @@ export const supabase = (!supabaseUrl || !supabaseAnonKey)
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: typeof window === 'undefined' || window.location.pathname !== '/github/callback',
         flowType: 'implicit',
       },
     });

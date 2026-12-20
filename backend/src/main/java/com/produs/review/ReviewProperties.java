@@ -39,6 +39,7 @@ public class ReviewProperties {
     private ReviewRepository repository;
     private Path repositoryTokenFile;
     private Path githubGrantDirectory;
+    private Path githubCredentialsFile;
 
     PrivateGitHubAccess githubAccess(UUID owner, UUID product) {
         return new PrivateGitHubAccess(githubGrantDirectory, owner, product);

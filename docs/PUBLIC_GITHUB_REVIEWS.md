@@ -7,7 +7,9 @@ review types use the same LoomAI manager and separate, read-only worker roles.
 ## Customer path
 
 1. Sign in as the product owner. Open the product, Scanners, then Open reviews.
-   Select Connect GitHub repository. Choose a granted private repository or enter a public GitHub URL, branch
+   Select Connect GitHub repository. Choose Private and Authorize GitHub. On return, choose repositories
+   on GitHub, install the read-only app on selected repositories only, then refresh the list.
+   Select a private repository or enter a public GitHub URL, branch
    and authority to review it. Check the full commit displayed by Studio.
 2. Run a maintainability scan to measure source-file sizes at that commit.
    This is a deterministic rule, not an AI call, performance benchmark or
@@ -34,7 +36,7 @@ review types use the same LoomAI manager and separate, read-only worker roles.
 
 - Use the reviewed API, Studio, evidence worker and Git-enabled repository
   worker images from one release. Keep new starts disabled until all checks
-  pass. Use database migrations V041 through V045 with an independent owner
+  pass. Use database migrations V041 through V046 with an independent owner
   for allowance tables. See REVIEW_ALLOWANCE.md. Preserve all existing
   reservations and manager receipts. No automatic spending renewals.
 - Set produs.review.connected-repositories on the owner API and repository
@@ -71,10 +73,36 @@ Never infer ownership from a URL, an installation number provided by a browser,
 or a shared demo account. Use an isolated product and verify its owner and
 repository authorization before provisioning the binding.
 
-Private access is optional. Mount a dedicated read-only secret directory on
-the receiver and repository worker only. Point
-`produs.review.github-grant-directory` at that directory on each. Leave
-the operator-pinned token-file option unset. On the trusted issuer only,
+### Self-service (demos)
+
+The dedicated GitHub App needs only read access to contents and metadata. For
+a new environment, register once using `node ops/review/register-github-app.cjs
+/absolute/private/directory github-owner` from a trusted operator workstation.
+Never commit the output. Protect and back up the encryption key with the
+registration. Mount credentials.json read-only on the receiver only and set
+`produs.review.github-credentials-file` to its absolute path. Use a dedicated
+setgid grant directory writable by the receiver and mounted read-only by the
+repository worker, with group 10001 and no other readers. Set
+`produs.review.github-grant-directory` on both. Never give the worker an App
+key, OAuth refresh token or database decryption key. Keep repository-token-file unset.
+
+Route GET /github/callback to Studio with no-store, no-referrer and no query
+logging. Under /api/scanner/reviews/repositories/github expose authenticated GET
+status and POST start, finish and disconnect only. Studio uses one-time state
+and a same-tab PKCE verifier. The API checks the authenticated owner, product,
+GitHub identity and repository access. It encrypts rotating user credentials
+per product. Expiring access renews on demand with a five-minute buffer;
+refreshing an existing commit rotates the owner token immediately. Each new
+private connection, scan or review approval requests a fresh one-repository
+grant. Idle products do not generate background traffic. Revoked or expired
+refresh grants need reauthorization. Disconnect in the Private dialog removes
+the local authorization and worker files for this product, attempts remote
+revocation and retains reports. Uninstall the app in GitHub to remove access
+across all products. No connection or refresh starts a review.
+
+### Legacy provisioned access (only without self-service)
+
+Mount the grant directory read-only on both services. On the trusted issuer only,
 `ops/review/issue-github-grant.cjs` takes owner UUID, product UUID and
 GitHub owner/repo. The optional `--filename` returns the non-secret file name.
 The normal command uses APP_SCANNER_GITHUB_APP_ID and
@@ -84,7 +112,7 @@ with restrictive permissions. Never log or commit the contents. Never mount
 the App key in a worker. GitHub must return only that repository and read-only
 contents and metadata. Git uses the scoped grant for this clone only.
 
-This is an operator-provisioned grant, not self-service OAuth. It expires
+This legacy grant expires
 within an hour. Revoke the installation token and remove the file when the
 test ends. To resume new checks, the issuer must renew access. No grant is
 needed to read the owner's saved report; withdrawing the review or revoking
