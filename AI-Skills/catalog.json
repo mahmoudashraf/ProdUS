@@ -4,8 +4,8 @@
   "skills": {
     "market-fit-assessment": {
       "path": "market-fit-assessment/SKILL.md",
-      "version": "0.2.3",
-      "sha256": "73528f26447fe6b5041a1fe0de510d222e5bea99a3874af9975c7d111e133626",
+      "version": "0.2.4",
+      "sha256": "90991d20367e96c283f5d0c9f952e79d5fc2694a6d87413288fff48c41d84155",
       "proposedBinding": {
         "task": "journey-interpret",
         "scope": "buyer-demand"
@@ -13,24 +13,24 @@
     },
     "performance-review": {
       "path": "performance-review/SKILL.md",
-      "version": "0.2.1",
-      "sha256": "ac40f3468a78afc79d4e03738314dae13c19ad278ba3d1f2d5759d496b0173a4",
+      "version": "0.2.2",
+      "sha256": "9296d224c0362afd2f02dae8286c121d3b370e37478afc41fa26eacc6432beae",
       "proposedBinding": {
         "sourcePhase": "PERFORMANCE"
       }
     },
     "reliability-review": {
       "path": "reliability-review/SKILL.md",
-      "version": "0.2.2",
-      "sha256": "1babbeb1793751a4debb0d0dc33a1cc17cac1e4e59f667dd250a616513aec31b",
+      "version": "0.2.3",
+      "sha256": "ec6dca464e430e166954c7f597a7134c0374d6d2e1c0d3d23ae36f9d833de512",
       "proposedBinding": {
         "sourcePhase": "RELIABILITY"
       }
     },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
-      "version": "0.2.3",
-      "sha256": "c628e3834c40715865fc3e5a49086c8980ab18c12fc5aad0931b1d3b65cc9627",
+      "version": "0.2.4",
+      "sha256": "8e3c5086611ecd90a6098c482f1c0950d5f09b5f76aa31a704c21b498df3e7b2",
       "proposedBinding": {
         "task": "journey-plan",
         "scope": "accepted-findings"

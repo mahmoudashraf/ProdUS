@@ -15,12 +15,12 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ReviewRepositorySessionTest {
-    static final String MAP="f7f05ed39c3eddc9712a91541d0b696267505f328155536e9955342f726dd4f2";
+    static final String MAP="835249e01381b0ed5865c80454c7cf7920c64e44c6b3a517281d261f29f3229f";
     @Test void verifiesReleaseAndInstalledMethod(@TempDir Path home) throws Exception {
         assertThat(PhaseMethod.check(MAP)).isEqualTo(MAP);
         assertThat(PhaseMethod.check(null)).isNull();
         assertThat(PhaseMethod.select("", "RELIABILITY")).isNull();
-        assertThatThrownBy(()->PhaseMethod.check("19bd387584f189411c275f1a64237baf4af98912d2ea16ec799814505ab00936"))
+        assertThatThrownBy(()->PhaseMethod.check("f7f05ed39c3eddc9712a91541d0b696267505f328155536e9955342f726dd4f2"))
                 .isInstanceOf(RuntimeException.class);
         assertThatThrownBy(()->PhaseMethod.check("0".repeat(64))).isInstanceOf(RuntimeException.class);
         assertThatThrownBy(()->PhaseMethod.select(MAP,"UNKNOWN")).isInstanceOf(RuntimeException.class);
