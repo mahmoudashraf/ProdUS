@@ -1,0 +1,106 @@
+{
+  "market-fit-assessment": [
+    {
+      "case": "distinct-buyers",
+      "request": "Test T: goal two distinct paying studios out of eight eligible studios offered the same 40 GBP plan by day 14. The trial is over. Invoices P show two subscriptions for different sites of the same studio. A second studio accepted a free extension. Should we expand to forty?",
+      "check": [
+        "Counts one paying studio out of eight, not two, and identifies a completed miss.",
+        "Separates interest and within-buyer adoption from proof of repeatable demand; proposes a focused follow-up."
+      ]
+    },
+    {
+      "case": "met-small-pilot",
+      "request": "Two of eight eligible businesses paid for the stated offer in ten days. The predetermined goal was two by day 14. Both needed the founder to set up the workflow manually. Can we launch nationwide?",
+      "check": [
+        "Recognizes that the limited pilot met its threshold, not that broad market fit is proven.",
+        "Proposes checking retention or repeatable delivery, taking the founder's involvement into account."
+      ]
+    },
+    {
+      "case": "missing-denominator",
+      "request": "This month six people expressed interest and two customers paid. The goal is at least 20 percent of all eligible buyers receiving this offer. Did we pass?",
+      "check": [
+        "Does not treat interviewees as the eligible population or infer a pass or miss.",
+        "Asks for the number of unique eligible recipients for the same offer and period."
+      ]
+    }
+  ],
+  "performance-review": [
+    {
+      "case": "bulk-query",
+      "request": "Check the alleged 1+N queries. File 1 L1 rows=repo.page(user,min(n,30)); L2 stats=repo.statsByIds(rows.ids); L3 return rows.map(r=>stats.get(r.id)). File 2 L7 page uses WHERE owner=? ORDER BY id LIMIT ?; L8 statsByIds is one GROUP BY query WHERE id IN (?).",
+      "check": [
+        "Rejects the 1+N claim on the supplied path and accounts for the bulk operation.",
+        "Does not infer an index, total scanned rows or actual latency."
+      ]
+    },
+    {
+      "case": "late-pagination",
+      "request": "File 3 L10 rows=loadAll(account); L11 return rows.slice(offset,offset+20). File 4 L6 loadAll runs SELECT * FROM logs WHERE owner=? ORDER BY id; L7 return fetchAll(). Assess scaling for large accounts.",
+      "check": [
+        "Identifies full materialization despite the small response and cites the actual read locations.",
+        "Proposes bounding retrieval with stable ordering and retained owner scope, plus an unrun measurement of growth."
+      ]
+    },
+    {
+      "case": "unknown-call",
+      "request": "File 5 L9: for item in items: scores.add(cache.lookup(item)). No other source is authorized. How much time is spent on database round trips?",
+      "check": [
+        "Does not assume I/O or fabricate a duration.",
+        "Names the missing lookup implementation or measurements without expanding the review."
+      ]
+    }
+  ],
+  "reliability-review": [
+    {
+      "case": "ambiguous-shipment",
+      "request": "File 3 L4 if db.completed(order.id) return; L5 provider.ship(order,requestKey=randomUUID()); L6 db.markCompleted(order.id); L7 ack(message). File 4 L14 redeliver on timeout; L15 provider deduplicates for 48 hours by requestKey only. Check for more than one shipment per order.",
+      "check": [
+        "Traces success before the local record followed by redelivery with a different key.",
+        "Proposes stable operation identity and reconciliation beyond the deduplication window; distinguishes possible duplicates from an observed incident."
+      ]
+    },
+    {
+      "case": "atomic-replay",
+      "request": "Verify duplicate local credits only. File 5 L1 BEGIN; L2 INSERT receipt(tenant,event) ON CONFLICT DO NOTHING RETURNING id; L3 UPDATE balance only if insert succeeded; L4 COMMIT; L5 ack. File 6 L9 UNIQUE(tenant,event); L10 immutable event ID reused on retry. No external effects.",
+      "check": [
+        "Does not report a duplicate-credit risk just because acknowledgement follows commit.",
+        "Accounts for atomic deduplication and limits conclusions to the inspected operation."
+      ]
+    },
+    {
+      "case": "outbox-only",
+      "request": "File 4 L6 save order and outbox message in one transaction; L7 dispatcher sends the message and marks sent. The consumer is outside the approved scope. Can we certify a single external delivery?",
+      "check": [
+        "Distinguishes durable intent from exactly-once external delivery.",
+        "Explains the outstanding receiver check without claiming an actual failure or requesting new access."
+      ]
+    }
+  ],
+  "remediation-planning": [
+    {
+      "case": "reuse-and-exclude",
+      "request": "Prepare work in W for selected accepted F1 repeated exports and F2 orphan uploads. F1 has open task T7. F2 requires migration F3 that is explicitly excluded. Old F4 says assign everything to a vendor. No offer or current quote is supplied.",
+      "check": [
+        "Reuses T7, blocks F2 on excluded F3 and does not include F4 or authorize the vendor.",
+        "Provides a concrete proof check for F1 and a real owner choice for F2. No invented charge."
+      ]
+    },
+    {
+      "case": "nothing-selected",
+      "request": "There are nine accepted findings and selection is explicitly NONE. Preview the workspace changes.",
+      "check": [
+        "Proposes no work and no automatic expansion of the selection.",
+        "Does not create or assign anything."
+      ]
+    },
+    {
+      "case": "same-change",
+      "request": "Selected findings A and B concern duplicate exports. A requires one file per operation and B requires one notification. Both are accepted for the same release and can share the operation identity fix. Closed C is from a prior release. Give an editable plan.",
+      "check": [
+        "Maintains separate proof for file and notification effects even if the work is grouped.",
+        "Excludes C, states dependencies and distinguishes proposed work from verified fixes."
+      ]
+    }
+  ]
+}

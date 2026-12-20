@@ -1,0 +1,49 @@
+{
+  "formatVersion": 1,
+  "status": "draft",
+  "skills": {
+    "market-fit-assessment": {
+      "path": "market-fit-assessment/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "cc0710d12dbb22e9b12e6177b16e3fb2b28b263ee9a44e1edc82db875216e73a",
+      "proposedBinding": {
+        "task": "journey-interpret",
+        "scope": "buyer-demand"
+      }
+    },
+    "performance-review": {
+      "path": "performance-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "510edafb01f92f9d51908afdee186c433affbce928e2af8a410553d71ed0acd5",
+      "proposedBinding": {
+        "sourcePhase": "PERFORMANCE"
+      }
+    },
+    "reliability-review": {
+      "path": "reliability-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "7953a03425480ecd356258e89f7050450931cd61af424eddbe2cc8e66c0204f7",
+      "proposedBinding": {
+        "sourcePhase": "RELIABILITY"
+      }
+    },
+    "remediation-planning": {
+      "path": "remediation-planning/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "b0ad85d11d1f169041e62c554ea2e1531cfeaf1b734864ff3a14a839d7541d3d",
+      "proposedBinding": {
+        "task": "journey-plan",
+        "scope": "accepted-findings"
+      }
+    }
+  },
+  "externalReferences": {
+    "security-risk-review": {
+      "repository": "https://github.com/Loom-AI-Labs/Security-Risk-Scanner",
+      "tag": "v0.1.0",
+      "commit": "bdcbfdfb3a80b733e07b2d6db4b84105ebd5a653",
+      "path": "skills/security-risk-review/SKILL.md",
+      "usage": "reference-only"
+    }
+  }
+}

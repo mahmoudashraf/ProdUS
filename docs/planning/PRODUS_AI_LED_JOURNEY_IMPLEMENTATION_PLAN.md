@@ -70,6 +70,12 @@ Audit baseline: ProdUS `release/produs-connected-review-01082-0875` at `fbc28b6`
 
 **Example:** six interviews expressing interest but no paid commitments should lead to a demand test, not a market-fit verdict. The owner can edit and approve criteria. If two of eight studios pay, use the frozen criteria and actual results to propose a limited delivery trial, not a broad launch. If none pays, revisit the segment or offer. If the denominator is missing, keep the result inconclusive. The next action changes the product record through the existing approval loop, not just the text in chat.
 
+#### Source and status
+
+The four first-edition drafts live in the ordinary [AI-Skills folder](../../AI-Skills/README.md) of this repository. No separate repository, submodule or checkout step is required. The [catalogue](../../AI-Skills/catalog.json) records their versions, exact content digests and proposed bindings. It references the upstream security skill at its verified release commit, without bundling it or changing the restricted saved-detail profile.
+
+Version 0.1.0 is a development baseline. The [synthetic evaluation cases](../../AI-Skills/evaluations/cases.json) and offline checks support iteration. They are not evidence of published Brain configuration, Codex phase delivery, live quality or approval to activate the skills. Keep J0 and fixture D open until verified.
+
 #### Which method runs where
 
 The first four new methods are in bold. The remaining names describe intended coverage, not a requirement to ship a separate package per row or to run every method on every visit. Reuse a method where evidence and output needs match. These are proposed bindings, not deployed capabilities.
@@ -93,7 +99,7 @@ Architecture or deeper source security review would require a separately approve
 
 #### How a skill becomes part of a release
 
-1. **Author in ProdUS.** Maintain one reviewed source per method, proposed under `skills/<name>/SKILL.md`, following the [Agent Skills format](https://agentskills.io/specification). Include when to use or skip it, evidence needed, investigation steps, contrary cases, uncertainty, stopping criteria and the useful result. Keep short references, examples, licence and attribution with it. Keep synthetic evaluation cases and expected outcomes outside the runtime payload. Start with text only.
+1. **Author in ProdUS.** Maintain one reviewed source per method under `AI-Skills/<name>/SKILL.md`, following the [Agent Skills format](https://agentskills.io/specification). Include when to use or skip it, evidence needed, investigation steps, contrary cases, uncertainty, stopping criteria and the useful result. Keep short references, examples, licence and attribution with it. Keep synthetic evaluation cases and expected outcomes outside the runtime payload. Start with text only.
 2. **Publish in LoomAI.** Approve a numbered version and exact content digest, including selected references. Record compatible execution contexts, required capabilities and result schema. Bind to an existing Brain task, profile or authorized review phase. The manager sets the objective and limits; do not maintain competing copies of the method in the manager, worker and frontend. No package supplied by the product being reviewed.
 3. **Use the right executor.** For business tasks, compile the selected method into reviewed Brain instructions. Codex is not a dependency. For source review, activate only the selected phase's verified material in the existing Codex thread. Both must demonstrate that the method reached the actual model request. An installed file or successful task status is insufficient. See 010.84 for binding, size limits and upgrade checks.
 4. **Return useful work.** Show the proposed result, why, evidence, uncertainty and next action on the existing product surface. Put method name, version and coverage under **Why this?** Keep the editable draft separate from approved work. Manual work and expert feedback can resume the same decision. Rejection is not an instruction to retry or charge again.
