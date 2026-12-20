@@ -3,6 +3,7 @@ import { estimate, roleFor, type Context, type Journey, type Offer } from '../jo
 import { SupportHint } from '../journey/Support';
 import { Reply } from '../journey/Reply';
 import { Work } from '../journey/Work';
+import Assist from '../journey/Assist';
 import { consultationTotals } from '../journey/ConsultationTotals';
 import { buildOwnerLaunchStatus } from '../ownerWorkspaceModel';
 jest.mock('../PlatformComponents', () => ({ appleColors: {} }));
@@ -22,6 +23,67 @@ const j: Journey = {
   },
 };
 const context: Context = { j, go: jest.fn(), save: jest.fn(), page: 'goal', busy: false };
+test('a request for more evidence does not open an empty task editor or accept the same finding twice', () => {
+  const go = jest.fn();
+  const finding = {
+    time: 1,
+    command: 'a',
+    version: 1,
+    kind: 'finding',
+    data: { review: 'report', step: 0, index: 0, text: 'Observation' },
+  };
+  const output = {
+    nextAction: 'request-evidence',
+    evidenceRefs: ['e1'],
+    suggestedOutcome: 'Which workflow?',
+    why: 'Unknown impact',
+    steps: [],
+  };
+  const suggestion = {
+    time: 2,
+    command: 'b',
+    version: 2,
+    kind: 'assistance',
+    data: { task: 'journey-plan', status: 'draft', output },
+  };
+  const state = {
+    ...j,
+    flags: { ...j.flags, assistance: true },
+    version: 2,
+    entries: [finding, suggestion],
+  };
+  const view = { ...context, j: state, go, page: 'suggestion' };
+  const item = { step: 1, focus: 'a', reason: 'SEVERITY', check: 'Check the import' };
+  const review = {
+    ref: 'report',
+    productId: 'one',
+    scanId: null,
+    started: true,
+    outcome: 'completed',
+    deadline: null,
+    expiresAt: Date.now() + 300000,
+    jobState: 'completed',
+    evidenceIds: [],
+    evidence: {},
+    timeline: [],
+    evidenceUpdates: [item],
+  };
+  const { rerender } = render(<Assist {...view} review={review} />);
+  expect(screen.queryByText('Review and edit')).toBeNull();
+  fireEvent.click(screen.getByText('Add evidence'));
+  expect(go).toHaveBeenCalledWith('fact');
+  const more = {
+    ...review,
+    evidenceUpdates: [item, { ...item, step: 2, check: 'Check the upload' }],
+  };
+  rerender(<Assist {...view} review={more} />);
+  fireEvent.click(screen.getByText('Review another finding'));
+  expect(go).toHaveBeenCalledWith('plan:2');
+  rerender(<Work {...view} page="plan" review={more} source={suggestion} />);
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Saved observation/ }));
+  expect(screen.queryByText(/Check the import/)).toBeNull();
+  expect(screen.getByText(/Check the upload/)).toBeVisible();
+});
 const offer: Offer = {
   recipient: 'test',
   role: 'Business analyst',

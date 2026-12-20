@@ -11,7 +11,7 @@ import {
 import { useState } from 'react';
 
 import { Details } from './Controls';
-import { last, type Context, type Fields, type Entry } from './journey';
+import { last, savedFindings, type Context, type Fields, type Entry } from './journey';
 
 function reference(e: Entry) {
   const d = e.data;
@@ -23,7 +23,7 @@ function reference(e: Entry) {
   if (e.kind === 'proof') return d.status + ': ' + d.coverage;
   return String(d.text || e.kind);
 }
-export default function Assist({ j, page, save, busy, go }: Context) {
+export default function Assist({ j, page, save, busy, go, review }: Context) {
   const [task, setTask] = useState('journey-next');
   const [refs, setRefs] = useState<string[]>([]);
   const result = last(j, 'result');
@@ -74,6 +74,15 @@ export default function Assist({ j, page, save, busy, go }: Context) {
       verify: 'proof',
       hold: 'decision',
     };
+    const hasSteps = Array.isArray(output.steps) && output.steps.length > 0;
+    const editor = hasSteps ? 'plan' : output.experiment ? 'experiment' : '';
+    const needsEvidence = output.nextAction === 'request-evidence';
+    const moreFindings =
+      !editor &&
+      needsEvidence &&
+      draft.data.task === 'journey-plan' &&
+      savedFindings(j, review).some(o => !o.accepted);
+    const nextPage = moreFindings ? 'plan' : actions[String(output.nextAction)] || 'fact';
     return (
       <>
         <Typography variant="h4" sx={{ fontSize: '1.35rem', fontWeight: 600 }}>
@@ -94,28 +103,28 @@ export default function Assist({ j, page, save, busy, go }: Context) {
           data={{
             unknowns: output.unknowns,
             experiment: output.experiment,
-            steps: output.steps,
+            steps: hasSteps ? output.steps : undefined,
           }}
         />
         <Button
           variant="contained"
           onClick={() =>
             go(
-              (output.steps
-                ? 'plan'
-                : output.experiment
-                  ? 'experiment'
-                  : actions[String(output.nextAction)] || 'fact') +
-                ':' +
-                draft.version
+              moreFindings
+                ? 'plan:' + draft.version
+                : editor
+                  ? editor + ':' + draft.version
+                  : nextPage
             )
           }
         >
-          {output.experiment || output.steps
+          {editor
             ? 'Review and edit'
-            : output.nextAction === 'request-evidence'
-              ? 'Add evidence'
-              : 'Review next step'}
+            : moreFindings
+              ? 'Review another finding'
+              : needsEvidence
+                ? 'Add evidence'
+                : 'Review next step'}
         </Button>
         <Button onClick={() => save('dismiss', { version: draft.version })} disabled={busy}>
           Dismiss suggestion

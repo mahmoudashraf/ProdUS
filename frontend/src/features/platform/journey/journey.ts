@@ -88,6 +88,32 @@ export const last = (j: Journey, k: string) =>
   j.entries.findLast(
     e => e.kind === k || (k === 'guide' && e.kind === 'response' && !!e.data.guide)
   );
+export function savedFindings(j: Journey, review?: ReviewReport) {
+  if (!review) return [];
+  const goal = last(j, 'goal')?.version ?? 0;
+  const used = new Set(
+    j.entries
+      .filter(e => e.kind === 'finding' && e.version > goal && e.data.review === review.ref)
+      .map(e => e.data.step + ':' + e.data.index)
+  );
+  // Keep the report's original positions: the API checks these against the saved review.
+  const observations = review.sourceUpdates
+    ? review.sourceUpdates.flatMap((s, i) =>
+        s.findings.map((f, k) => ({
+          id: i + ':' + k,
+          name: f.title,
+          summary: f.title,
+          proof: f.verify,
+        }))
+      )
+    : (review.evidenceUpdates || []).map((s, i) => ({
+        id: i + ':0',
+        name: i + 1 + '. ' + (s.check || s.reason),
+        summary: s.check || s.reason,
+        proof: s.check,
+      }));
+  return observations.map(o => ({ ...o, accepted: used.has(o.id) }));
+}
 export const money = (cents: unknown, currency = 'USD') =>
   typeof cents === 'number'
     ? new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100)

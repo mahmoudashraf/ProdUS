@@ -12,7 +12,7 @@ import Link from 'next/link';
 import { useState } from 'react';
 
 import { Form, type Input } from './Controls';
-import { last, type Context, type Fields } from './journey';
+import { last, savedFindings, type Context, type Fields } from './journey';
 type Step = {
   ref: string;
   title: string;
@@ -66,12 +66,9 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
   const steps = (page === 'preview' ? preview : page === 'approve' ? approval : applied)?.data
     .steps as Step[] | undefined;
   const options = j.choices;
-  const observations =
-    review?.sourceUpdates?.flatMap((s, i) =>
-      s.findings.map((f, k) => ({ id: i + ':' + k, name: f.title, proof: f.verify }))
-    ) ||
-    review?.evidenceUpdates?.map((s, i) => ({ id: i + ':0', name: s.reason, proof: s.check })) ||
-    [];
+  const observations = savedFindings(j, review).filter(
+    o => !o.accepted || source?.data.task !== 'journey-plan'
+  );
   const observation = observations.find(o => o.id === obs);
   const riskRows =
     options?.risks?.filter(r => !r.workspace && (!r.service || r.service === service)) || [];
@@ -166,7 +163,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
             }}
           />
         )}
-        {observation && (
+        {observation && !observation.accepted && (
           <Form
             key={obs}
             memoryKey={'finding:' + review?.ref + ':' + obs}
@@ -175,7 +172,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
                 'text',
                 'Summary to use for planning (no private content)',
                 'notes',
-                observation.name,
+                observation.summary,
               ],
             ]}
             action="Accept this finding for planning"
