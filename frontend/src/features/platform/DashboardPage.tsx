@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import useAuth from '@/hooks/useAuth';
+import JourneyEntry from './journey/JourneyEntry';
 import { UserRole } from '@/types/auth';
 import { getJson, postJson } from './api';
 import AdminDashboardContent from './AdminDashboardContent';
@@ -35,7 +36,7 @@ export default function DashboardPage() {
   }
 
   if (user?.role === UserRole.TEAM_MANAGER || user?.role === UserRole.SPECIALIST || user?.role === UserRole.ADVISOR) {
-    return <TeamDeliveryWorkspace />;
+    return <><JourneyEntry inbox /><TeamDeliveryWorkspace /></>;
   }
 
   return <AdminOperationsDashboard />;

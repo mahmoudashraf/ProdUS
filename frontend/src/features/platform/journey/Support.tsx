@@ -1,0 +1,373 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  Stack,
+  TextField,
+  MenuItem,
+  Typography,
+} from '@mui/material';
+import { useState } from 'react';
+
+import { ConsultationTotals } from './ConsultationTotals';
+import { Form } from './Controls';
+import {
+  last,
+  money,
+  roles,
+  estimate,
+  roleFor,
+  outcomes,
+  stepForHelp,
+  today,
+  type Context,
+  type Offer,
+  type Brief,
+} from './journey';
+import { Reply } from './Reply';
+export function OfferSummary({ offer: o }: { offer: Offer }) {
+  return (
+    <Stack spacing={0.5}>
+      <Typography variant="h4">{o.name}</Typography>
+      <Typography color="text.secondary">
+        {o.role} · {o.language} · {o.timezone} · {o.availability.toLowerCase()}
+      </Typography>
+      <Typography>{o.deliverable}</Typography>
+      <Typography fontWeight={600}>{estimate(o)}</Typography>
+      <Typography variant="body2">
+        {o.basis === 'hourly'
+          ? o.minMinutes +
+            ' to ' +
+            o.maxMinutes +
+            ' min at ' +
+            money(o.rate, o.currency) +
+            '/hour. '
+          : ''}
+        {o.basis !== 'quote' ? 'Includes fees of ' + money(o.fees, o.currency) + '. ' : ''}
+        {o.terms}
+      </Typography>
+      <Typography variant="body2">
+        {o.window} · Valid through {o.valid} · Updated {new Date(o.updated).toLocaleDateString()}
+      </Typography>
+    </Stack>
+  );
+}
+function matching(offers: Offer[] | undefined, role: string) {
+  const rank: Record<string, number> = { fixed: 0, hourly: 1, quote: 2 };
+  return (
+    offers
+      ?.filter(o => o.role === role && o.valid >= today())
+      .sort(
+        (a, b) =>
+          (rank[a.basis] ?? 3) - (rank[b.basis] ?? 3) ||
+          Number(a.availability !== 'AVAILABLE') - Number(b.availability !== 'AVAILABLE')
+      ) || []
+  );
+}
+export function SupportHint({ j, page, go, question }: Context & { question: string }) {
+  const role = roleFor(j, page, question || undefined);
+  const match = matching(j.offers, role)[0];
+  const reply = j.briefs?.find(
+    b =>
+      (page === 'home' || b.brief.step === stepForHelp(page)) &&
+      !['declined', 'cancelled', 'reviewed'].includes(b.state)
+  );
+  if (!j.flags.help) return null;
+  return (
+    <Stack
+      spacing={1.25}
+      alignItems="flex-start"
+      sx={{
+        borderLeft: 3,
+        borderColor: 'primary.main',
+        bgcolor: 'action.hover',
+        borderRadius: 1,
+        p: 2.5,
+      }}
+    >
+      <Typography variant="subtitle1" color="text.secondary">
+        {reply ? 'Your request' : 'Who can help?'}
+      </Typography>
+      {reply ? (
+        <>
+          <Typography>
+            {reply.brief.offer?.name || 'Your colleague'} · {reply.state}
+          </Typography>
+          <Button onClick={() => go('responses')}>Review request</Button>
+        </>
+      ) : (
+        <>
+          {match ? (
+            <>
+              <Stack>
+                <Typography fontWeight={700}>{match.name}</Typography>
+                <Typography color="text.secondary">{role}</Typography>
+              </Stack>
+              <Typography>{match.deliverable}</Typography>
+              <Typography fontWeight={600}>{estimate(match)}</Typography>
+              <Typography variant="body2">
+                {match.window} · {match.mode === 'lead' ? 'Expert-led' : 'Review together'}
+              </Typography>
+            </>
+          ) : (
+            <>
+              <Typography fontWeight={600}>{role}</Typography>
+              <Typography>{outcomes[role]}</Typography>
+              <Typography color="text.secondary">No current offer. Quote needed.</Typography>
+            </>
+          )}
+          <Button variant="outlined" onClick={() => go('help')}>
+            See help options
+          </Button>
+        </>
+      )}
+    </Stack>
+  );
+}
+type Selection = { role: string; style: string; selected: string };
+export function Support({
+  j,
+  page,
+  go,
+  save,
+  busy,
+  origin = 'home',
+  question,
+  selection,
+  select,
+}: Context & { question: string; selection: Selection; select: (s: Selection) => void }) {
+  const step = stepForHelp(origin.split(':')[0] || 'home');
+  const role = selection.role || roleFor(j, step, question || undefined);
+  const style = selection.style || matching(j.offers, role)[0]?.mode || 'review';
+  const { selected } = selection;
+  const [language, setLanguage] = useState('');
+  const [budget, setBudget] = useState('');
+  const [currency, setCurrency] = useState('USD');
+  const options = matching(j.offers, role).filter(o => o.mode === style);
+  const matches = options.filter(
+    o =>
+      (!language || o.language === language) &&
+      (!budget ||
+        (o.currency === currency && o.max != null && o.max <= Math.round(Number(budget) * 100)))
+  );
+  const offer = matches.find(o => o.recipient === selected) || matches[0];
+  const team = style === 'colleague';
+  const guide = last(j, 'guide');
+  const [includeGuide, setIncludeGuide] = useState(false);
+  const draft = last(j, 'brief');
+  if (page === 'brief' && draft) {
+    const shared = draft.data.shared as Brief['brief'];
+    return (
+      <>
+        <Typography variant="h4">For {String(draft.data.address)}</Typography>
+        <Typography>{shared.question}</Typography>
+        {shared.questions?.map((q, i) => (
+          <Typography key={q}>
+            {i + 1}. {q}
+          </Typography>
+        ))}
+        <Typography>
+          Requested: {shared.output} · Due {shared.due}
+        </Typography>
+        {shared.offer ? (
+          <>
+            <OfferSummary offer={shared.offer} />
+            <Typography>Maximum: {money(shared.ceiling, shared.offer.currency)}</Typography>
+          </>
+        ) : (
+          <Typography>No expert fee.</Typography>
+        )}
+        <Alert severity="info">
+          Only this brief will be sent. No files, product access, bookings or payments.
+        </Alert>
+        <Button
+          variant="contained"
+          disabled={busy || j.version !== draft.version}
+          onClick={() => save('send', { brief: draft.version }, 'responses')}
+        >
+          {shared.offer ? 'Send quote request' : 'Send brief'}
+        </Button>
+        <Button onClick={() => go('help')}>Revise request</Button>
+      </>
+    );
+  }
+  if (page === 'responses')
+    return (
+      <>
+        <ConsultationTotals briefs={j.briefs || []} />
+        {j.briefs?.map(b => (
+          <Reply key={b.id + b.version} brief={b} j={j} save={save} busy={busy} />
+        ))}
+        <Button onClick={() => go('help')}>Ask someone else</Button>
+      </>
+    );
+  return (
+    <>
+      <TextField
+        select
+        label="How would you like to work?"
+        value={style}
+        onChange={e => {
+          select({ role, style: e.target.value, selected: '' });
+          setBudget('');
+          setLanguage('');
+          setIncludeGuide(false);
+        }}
+      >
+        <MenuItem value="review">Review together</MenuItem>
+        <MenuItem value="lead">Let an expert lead</MenuItem>
+        <MenuItem value="colleague">Use my team</MenuItem>
+      </TextField>
+      {!team && (
+        <>
+          <TextField
+            select
+            label="Who could help?"
+            value={role}
+            onChange={e => {
+              select({ role: e.target.value, style: '', selected: '' });
+              setBudget('');
+              setLanguage('');
+              setIncludeGuide(false);
+            }}
+          >
+            {roles.map(r => (
+              <MenuItem key={r} value={r}>
+                {r}
+              </MenuItem>
+            ))}
+          </TextField>
+          {options.length > 1 && (
+            <Stack spacing={2}>
+              <TextField
+                select
+                label="Language"
+                value={language}
+                onChange={e => setLanguage(e.target.value)}
+              >
+                <MenuItem value="">Any language</MenuItem>
+                {Array.from(new Set(options.map(o => o.language))).map(l => (
+                  <MenuItem key={l} value={l}>
+                    {l}
+                  </MenuItem>
+                ))}
+              </TextField>
+              <Stack direction="row" spacing={1}>
+                <TextField
+                  select
+                  label="Currency"
+                  value={currency}
+                  onChange={e => setCurrency(e.target.value)}
+                >
+                  {['USD', 'GBP', 'EUR'].map(v => (
+                    <MenuItem key={v} value={v}>
+                      {v}
+                    </MenuItem>
+                  ))}
+                </TextField>
+                <TextField
+                  label="Maximum estimate"
+                  type="number"
+                  value={budget}
+                  onChange={e => setBudget(e.target.value)}
+                  slotProps={{ htmlInput: { min: 0, step: 0.01 } }}
+                />
+              </Stack>
+            </Stack>
+          )}
+          {matches.length > 1 && (
+            <TextField
+              select
+              label="Compare specialists"
+              value={offer?.recipient || ''}
+              onChange={e => {
+                select({ role, style, selected: e.target.value });
+                setIncludeGuide(false);
+              }}
+            >
+              {matches.map(m => (
+                <MenuItem key={m.recipient} value={m.recipient}>
+                  {m.name} · {estimate(m)}
+                </MenuItem>
+              ))}
+            </TextField>
+          )}
+          {offer ? (
+            <OfferSummary offer={offer} />
+          ) : (
+            <Alert severity="info">
+              No matching offer yet. Ask a colleague or continue independently.
+            </Alert>
+          )}
+        </>
+      )}
+      {!j.id ? (
+        <>
+          <Typography>
+            Save a private question before contacting anyone. A product isn’t required.
+          </Typography>
+          <Form
+            fields={[['goal', 'Your private question', 'notes', question]]}
+            action="Save and continue"
+            busy={busy}
+            submit={d =>
+              save(
+                'goal',
+                {
+                  audience: 'Not sure yet',
+                  milestone: 'First customer',
+                  constraints: 'Unknown',
+                  geography: 'Unknown',
+                  revision: 'Idea',
+                  ...d,
+                },
+                'help'
+              )
+            }
+          />
+        </>
+      ) : (
+        (team || offer) && (
+          <Form
+            key={team ? 'team' : offer?.recipient}
+            memoryKey={style + ':' + (offer?.recipient || 'team') + ':' + step}
+            busy={busy}
+            fields={[
+              team
+                ? ['email', 'Colleague’s ProdUS email', 'email']
+                : ['ceiling', 'Maximum total (' + offer?.currency + ')', 'price'],
+              ['question', 'Question to share', 'notes'],
+              ['output', 'What do you want back?', 'notes', team ? '' : offer?.deliverable],
+              ['due', 'Needed by', 'date'],
+            ]}
+            action="Preview what will be shared"
+            submit={d =>
+              save(
+                'brief',
+                {
+                  ...d,
+                  mode: style,
+                  step,
+                  ...(includeGuide && guide ? { guide: guide.version } : {}),
+                  ...(team ? {} : { recipient: offer?.recipient, offer: offer?.revision }),
+                },
+                'brief'
+              )
+            }
+          >
+            {guide && (
+              <FormControlLabel
+                control={
+                  <Checkbox checked={includeGuide} onChange={(_, on) => setIncludeGuide(on)} />
+                }
+                label="Include my saved interview questions"
+              />
+            )}
+          </Form>
+        )
+      )}
+      <Button onClick={() => go(origin)}>Continue independently</Button>
+    </>
+  );
+}

@@ -19,6 +19,7 @@ import { deleteJson, getJson, postJson } from '../api';
 import { Surface } from '../PlatformComponents';
 
 import EvidencePriorities from './EvidencePriorities';
+import JourneyEntry from '../journey/JourneyEntry';
 import {
   dateLabel,
   defaultAreas,
@@ -295,6 +296,9 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
+      {review.outcome === 'completed' && !readOnly && (
+        <JourneyEntry product={review.productId} review={review.ref} />
+      )}
       {!!review.deliveredMethods?.length && (
         <Typography variant="body2" color="text.secondary">
           Review methods used: {review.deliveredMethods.map(pin => pin.split(':').slice(1, 3).join(' ')).join(', ')}

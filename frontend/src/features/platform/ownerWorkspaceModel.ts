@@ -192,11 +192,11 @@ export const buildOwnerLaunchStatus = ({
     const improvements = normalizedImprovements || openFindingCount || mappedFindingCount;
     return {
       label: 'Needs attention',
-      headline: `Needs attention - ${improvements} improvement${improvements === 1 ? '' : 's'} to plan`,
+      headline: improvements ? `Needs attention - ${improvements} improvement${improvements === 1 ? '' : 's'} to plan` : 'Review the readiness score before launch',
       score: scannerReadinessScore,
       accent: appleColors.amber,
       confidence,
-      reason: `No launch blockers are confirmed, but ${improvements} improvement${improvements === 1 ? '' : 's'} should be scheduled before a public launch or paid beta.`,
+      reason: improvements ? `No launch blockers are confirmed, but ${improvements} improvement${improvements === 1 ? '' : 's'} should be scheduled before a public launch or paid beta.` : 'The score is below the review threshold. No specific improvement was listed.',
       blockerCount: 0,
       improvementCount: improvements,
     };

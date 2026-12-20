@@ -1,6 +1,7 @@
 'use client';
 
 import NextLink from 'next/link';
+import JourneyEntry from './journey/JourneyEntry';
 import { useEffect, useRef } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
@@ -133,6 +134,8 @@ export default function ProductizationLaunchpad() {
         description="Your owner Home: portfolio metrics, selected products, Planning, and active workspaces in one place."
         action={
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
+            <JourneyEntry inbox />
+            <JourneyEntry />
             <Button component={NextLink} href="/products/new" variant="contained" startIcon={<AddOutlined />} sx={{ minHeight: 44, minWidth: 150 }}>
               Create product
             </Button>

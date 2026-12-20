@@ -1,0 +1,259 @@
+'use client';
+import ArrowBack from '@mui/icons-material/ArrowBack';
+import { Alert, Box, Button, Stack, Typography, LinearProgress } from '@mui/material';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef, useState } from 'react';
+
+import useAuth from '@/hooks/useAuth';
+import apiClient from '@/lib/api-client';
+
+import { getJson } from '../api';
+import { reviewPath, type ReviewReport } from '../review/reviewModel';
+
+import Assist from './Assist';
+import { FormMemory } from './Controls';
+import {
+  last,
+  names,
+  pathFor,
+  apiFor,
+  type Context,
+  type Entry,
+  type Fields,
+  type Journey,
+} from './journey';
+import { Overview, History } from './Overview';
+import { Support, SupportHint } from './Support';
+import { Validation } from './Validation';
+import { Work } from './Work';
+
+export default function JourneyPage() {
+  const { user } = useAuth();
+  const params = useParams<{ id?: string }>();
+  const product = params?.id || '';
+  if (!user) return null;
+  return <View key={user.id + ':' + product} owner={user.id} product={product} />;
+}
+function View({ owner, product }: { owner: string; product: string }) {
+  const search = useSearchParams();
+  const router = useRouter();
+  const client = useQueryClient();
+  const ref = search?.get('review') || '';
+  const step = search?.get('step') || 'home';
+  const origin = search?.get('from') || 'home';
+  const drafts = useRef(new Map<string, Fields>());
+  const [question, setQuestion] = useState('');
+  const [specialist, setSpecialist] = useState({ role: '', style: '', selected: '' });
+  const key = ['journey', owner, product];
+  const query = useQuery({
+    queryKey: key,
+    queryFn: () => getJson<Journey>(apiFor(product)),
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const report = useQuery({
+    queryKey: ['journey-review', owner, product, ref],
+    queryFn: () => getJson<ReviewReport>(reviewPath + '/' + encodeURIComponent(ref)),
+    enabled: !!product && !!ref && !!query.data?.flags.enabled,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const j = query.data;
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const path = (to: string) => {
+    const p = new URLSearchParams();
+    if (to !== 'home') p.set('step', to);
+    if (['help', 'brief', 'responses'].includes(to)) {
+      const from = ['help', 'brief', 'responses'].includes(step) ? origin : step;
+      if (from !== 'home') p.set('from', from);
+    }
+    if (ref) p.set('review', ref);
+    return pathFor(product) + (p.size ? '?' + p.toString() : '');
+  };
+  const go = (to: string) => {
+    if (to === 'help' && !['brief', 'responses'].includes(step))
+      setSpecialist({ role: '', style: '', selected: '' });
+    router.push(path(to));
+  };
+  const mutation = useMutation({
+    retry: false,
+    mutationFn: async ({ kind, data }: { kind: string; data: Fields; after: string }) => {
+      const body = { command: crypto.randomUUID(), version: j?.version ?? 0, kind, data };
+      const url = j?.id
+        ? '/journeys/' + j.id + (kind === 'assistance' ? '/assist' : '')
+        : apiFor(product);
+      return (await apiClient.post<Entry>(url, body, { timeout: 145000 })).data;
+    },
+    onSuccess: async (entry, { after, kind }) => {
+      for (const k of drafts.current.keys())
+        if (k.startsWith(step + ':') && kind !== 'brief') drafts.current.delete(k);
+      if (kind === 'goal') setQuestion('');
+      await client.invalidateQueries({ queryKey: key });
+      if (!active.current) return;
+      if (kind === 'product') {
+        await client.invalidateQueries({ queryKey: ['products'] });
+        router.replace(pathFor(String(entry.data.product)));
+        return;
+      }
+      if (kind === 'apply') await client.invalidateQueries({ queryKey: ['workspaces'] });
+      if (kind === 'goal' && after === 'help') router.replace(path('help'));
+      else go(kind === 'goal' && ref ? 'plan' : after);
+    },
+  });
+  if (query.isLoading) return <LinearProgress />;
+  if (!j?.flags.enabled || query.isError)
+    return (
+      <Alert severity="warning">
+        This decision is unavailable. <Link href="/dashboard">Home</Link>
+      </Alert>
+    );
+  const [requested, version] = step.split(':');
+  const page = !j.id && requested !== 'help' ? 'goal' : requested || 'home';
+  const source = j.entries.find(
+    e =>
+      e.version === Number(version) &&
+      (page === 'entry' ||
+        e.kind === page ||
+        (e.kind === 'assistance' && e.data.status === 'draft'))
+  );
+  const review =
+    report.data?.productId === product &&
+    report.data.ref === ref &&
+    report.data.outcome === 'completed' &&
+    !report.data.archived &&
+    !report.data.awaitingFinal
+      ? report.data
+      : undefined;
+  const ctx: Context = {
+    j,
+    go,
+    source,
+    review,
+    page,
+    origin,
+    busy: mutation.isPending || !j.flags.drafts,
+    save: (kind, data, after = 'home') => {
+      if (!mutation.isPending && j.flags.drafts) mutation.mutate({ kind, data, after });
+    },
+  };
+  const atRoot = page === 'home' || (!j.id && page === 'goal');
+  const help = ['help', 'brief', 'responses'].includes(page);
+  const work = ['plan', 'preview', 'approve', 'apply', 'proof'].includes(page);
+  const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
+  const back = help && origin !== 'home' && !!names[origin.split(':')[0] || ''] ? origin : 'home';
+  const showHint = !help && !secondary && j.flags.help;
+  const hint = <SupportHint {...ctx} question={question} />;
+  return (
+    <FormMemory.Provider value={{ drafts: drafts.current, step, question: setQuestion }}>
+      <Box sx={{ maxWidth: 1050, mx: 'auto', pb: 18, overflowWrap: 'anywhere' }}>
+        <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap" mb={3}>
+          <Button
+            startIcon={<ArrowBack />}
+            component={Link}
+            href={atRoot ? (product ? '/products/' + product : '/dashboard') : path(back)}
+          >
+            {atRoot
+              ? product
+                ? 'Product details'
+                : 'Home'
+              : back === 'home'
+                ? 'Back to decision'
+                : 'Back to ' + names[back.split(':')[0]!]}
+          </Button>
+          <Typography variant="subtitle1" fontWeight={600}>
+            {j.name || 'Private idea'}
+          </Typography>
+        </Stack>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: {
+              xs: 'minmax(0,1fr)',
+              md: !showHint ? 'minmax(0,720px)' : 'minmax(0,1fr) 315px',
+            },
+            gap: 3,
+            alignItems: 'start',
+          }}
+        >
+          <Stack spacing={2.5} key={step + ':' + j.version} minWidth={0}>
+            <Typography
+              component="h1"
+              variant="h2"
+              sx={{ fontSize: { xs: '1.6rem', md: '2rem' }, fontWeight: 700, lineHeight: 1.2 }}
+            >
+              {page === 'home'
+                ? String(last(j, 'goal')?.data.goal)
+                : page === 'goal' && !j.id && !product
+                  ? 'Start with a question'
+                  : names[page] || names[source?.kind || ''] || 'Your decision'}
+            </Typography>
+            {!j.flags.drafts && (
+              <Alert severity="info">Saving is paused. You can still read past decisions.</Alert>
+            )}
+            {showHint && !['home', 'goal'].includes(page) && (
+              <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>
+            )}
+            {mutation.isPending && (
+              <>
+                <LinearProgress />
+                <Typography role="status">
+                  {mutation.variables.kind === 'assistance'
+                    ? 'Preparing your recommendation'
+                    : 'Saving changes'}
+                </Typography>
+              </>
+            )}
+            {mutation.error && (
+              <Alert severity="error">
+                Could not confirm this change. Check the details and reload before retrying.
+                <Button
+                  onClick={() => {
+                    mutation.reset();
+                    void query.refetch();
+                  }}
+                >
+                  Reload
+                </Button>
+              </Alert>
+            )}
+            {ref && !review && !report.isLoading && (
+              <Alert severity="info">
+                The saved review is not available for planning. No new review was started.
+              </Alert>
+            )}
+            {page === 'home' || page === 'steps' ? (
+              <Overview {...ctx} />
+            ) : page === 'history' || page === 'entry' ? (
+              <History {...ctx} />
+            ) : source?.kind === 'assistance' &&
+              (source.version !== j.version || j.optedOut || !j.flags.assistance) ? (
+              <Alert severity="warning">This suggestion is no longer current.</Alert>
+            ) : help ? (
+              <Support {...ctx} question={question} selection={specialist} select={setSpecialist} />
+            ) : work ? (
+              <Work {...ctx} />
+            ) : secondary ? (
+              <Assist {...ctx} />
+            ) : (
+              <Validation {...ctx} />
+            )}
+            {showHint && ['home', 'goal'].includes(page) && (
+              <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>
+            )}
+          </Stack>
+          {showHint && <Box display={{ xs: 'none', md: 'block' }}>{hint}</Box>}
+        </Box>
+      </Box>
+    </FormMemory.Provider>
+  );
+}

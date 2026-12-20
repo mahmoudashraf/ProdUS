@@ -1,6 +1,7 @@
 'use client';
 
 import { Box, Stack } from '@mui/material';
+import JourneyEntry from './journey/JourneyEntry';
 import OwnerWorkspaceActionsArea from './OwnerWorkspaceActionsArea';
 import OwnerWorkspaceAiArea from './OwnerWorkspaceAiArea';
 import OwnerWorkspaceFindingsArea from './OwnerWorkspaceFindingsArea';
@@ -404,6 +405,7 @@ export default function OwnerProductizationWorkspace({
         }}
       >
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
+          {isProductHome && selectedProduct && <JourneyEntry product={selectedProduct.id} />}
           <OwnerProductizationWorkspaceLead
             currentAreaLabel={currentAreaLabel}
             currentDetailLabel={currentDetailLabel}

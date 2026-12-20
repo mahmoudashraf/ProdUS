@@ -1,0 +1,162 @@
+import ArrowForward from '@mui/icons-material/ArrowForward';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+
+import { Details } from './Controls';
+import { last, names, title, today, type Context } from './journey';
+export function Overview({ j, go, save, busy, page }: Context) {
+  const recent = j.entries.at(-1);
+  const outstanding = j.outstanding?.length || 0;
+  const test = last(j, 'start');
+  const currentTest = test && test.version > (last(j, 'goal')?.version ?? 0);
+  const currentDecision = (last(j, 'decision')?.version ?? 0) > (last(j, 'goal')?.version ?? 0);
+  const reply = j.briefs?.some(b => ['quoted', 'replied'].includes(b.state));
+  const primary =
+    (j.reminder && j.reminder <= today() ? 'followup' : undefined) ||
+    (recent?.kind === 'followup'
+      ? (
+          {
+            incident: 'fact',
+            capacity: 'costs',
+            retention: 'guide',
+            review: 'decision',
+            evidence: 'followup',
+          } as Record<string, string>
+        )[String(recent.data.next)]
+      : undefined) ||
+    (reply ? 'responses' : undefined) ||
+    (
+      {
+        approve: 'approve',
+        preview: 'preview',
+        brief: 'brief',
+        experiment: 'start',
+        apply: 'apply',
+        costs: 'calculated',
+        assistance: j.flags.assistance && !j.optedOut ? 'suggestion' : 'fact',
+        send: 'responses',
+      } as Record<string, string>
+    )[recent?.kind || ''] ||
+    (outstanding
+      ? 'proof'
+      : currentTest && (last(j, 'result')?.version ?? 0) < test.version
+        ? 'result'
+        : j.flags.assistance && !j.optedOut
+          ? 'assist'
+          : recent?.kind === 'fact'
+            ? 'experiment'
+            : 'fact');
+  const choices = [
+    'goal',
+    'fact',
+    'guide',
+    'experiment',
+    ...(currentTest ? ['result'] : []),
+    'costs',
+    'plan',
+    ...(last(j, 'apply') ? ['proof', 'apply'] : []),
+    'decision',
+    ...(currentDecision ? ['followup'] : []),
+    ...(!j.product ? ['product'] : []),
+    ...(j.briefs?.length ? ['responses'] : []),
+    'history',
+  ];
+  if (page === 'steps')
+    return (
+      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
+        {choices.map(x => (
+          <Button
+            key={x}
+            sx={{ justifyContent: 'space-between', minHeight: 44 }}
+            endIcon={<ArrowForward />}
+            onClick={() => go(x)}
+          >
+            {names[x]}
+          </Button>
+        ))}
+      </Box>
+    );
+  return (
+    <>
+      <Typography variant="body1" sx={{ fontSize: '1.1rem', lineHeight: 1.5 }}>
+        {j.next}
+      </Typography>
+      {recent && (
+        <Typography>
+          Last saved: {names[recent.kind] || title(recent.kind)} ·{' '}
+          {new Date(recent.time).toLocaleDateString()}
+        </Typography>
+      )}
+      {j.safeSummary && (
+        <Typography>
+          Decision: {title(j.safeSummary.outcome)} ·{' '}
+          {new Date(j.safeSummary.asOf).toLocaleDateString()}
+        </Typography>
+      )}
+      {j.reminder && (
+        <Alert
+          severity="info"
+          action={
+            <Button disabled={busy} onClick={() => save('reminder', { enabled: false })}>
+              Dismiss
+            </Button>
+          }
+        >
+          {j.reminder <= today() ? 'Pilot review due' : 'Reminder set for ' + j.reminder}
+        </Alert>
+      )}
+      {j.activity?.[0] && ['pending', 'stale', 'unconfirmed'].includes(j.activity[0].status) && (
+        <Alert severity="info">
+          Last AI request: {j.activity[0].status}. Your manual work is available.
+        </Alert>
+      )}
+      <Button
+        sx={{ alignSelf: 'flex-start' }}
+        variant="contained"
+        endIcon={<ArrowForward />}
+        onClick={() => go(primary)}
+      >
+        {names[primary]}
+      </Button>
+      <Button sx={{ alignSelf: 'flex-start' }} onClick={() => go('steps')}>
+        Choose another step
+      </Button>
+      {j.flags.assistance && (
+        <Stack direction="row" flexWrap="wrap">
+          {!j.optedOut && primary !== 'assist' && (
+            <Button onClick={() => go('assist')}>Ask LoomAI</Button>
+          )}
+          <Button disabled={busy} onClick={() => save('preference', { optedOut: !j.optedOut })}>
+            {j.optedOut ? 'Allow AI help' : 'Continue without AI'}
+          </Button>
+        </Stack>
+      )}
+    </>
+  );
+}
+export function History({ j, page, source, go }: Context) {
+  if (page === 'entry' && source)
+    return (
+      <>
+        <Details data={source.data} />
+        {['experiment', 'guide', 'goal'].includes(source.kind) && (
+          <Button onClick={() => go(source.kind + ':' + source.version)}>
+            Edit a copy of this version
+          </Button>
+        )}
+      </>
+    );
+  return (
+    <>
+      {[...j.entries].reverse().map(e => (
+        <Button
+          key={e.version}
+          sx={{ justifyContent: 'space-between', textAlign: 'left' }}
+          endIcon={<ArrowForward />}
+          onClick={() => go('entry:' + e.version)}
+        >
+          {e.version}. {names[e.kind] || title(e.kind)} · {new Date(e.time).toLocaleDateString()}
+        </Button>
+      ))}
+    </>
+  );
+}

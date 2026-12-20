@@ -1,0 +1,186 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  TextField,
+  MenuItem,
+  Typography,
+  Stack,
+} from '@mui/material';
+import { useState } from 'react';
+
+import { Details } from './Controls';
+import { last, type Context, type Fields, type Entry } from './journey';
+
+function reference(e: Entry) {
+  const d = e.data;
+  if (e.kind === 'result')
+    return (
+      d.converted + ' of ' + d.reached + ' met the target (' + d.target + ' planned). ' + d.notes
+    );
+  if (e.kind === 'costs') return d.basis + ' costs for ' + d.period;
+  if (e.kind === 'proof') return d.status + ': ' + d.coverage;
+  return String(d.text || e.kind);
+}
+export default function Assist({ j, page, save, busy, go }: Context) {
+  const [task, setTask] = useState('journey-next');
+  const [refs, setRefs] = useState<string[]>([]);
+  const result = last(j, 'result');
+  const goal = last(j, 'goal');
+  const draft = last(j, 'assistance');
+  const findings = j.entries.filter(e => e.kind === 'finding' && e.version > Number(goal?.version));
+  const canInterpret =
+    j.flags.reassessment &&
+    result &&
+    result.version > Number(goal?.version) &&
+    result.version > Number(last(j, 'start')?.version);
+  const facts = j.entries.filter(e =>
+    task === 'journey-plan'
+      ? findings.includes(e)
+      : task === 'journey-interpret'
+        ? e === result ||
+          (e.kind === 'fact' &&
+            ['alternative', 'demand', 'retention'].includes(String(e.data.topic)) &&
+            e.version > Number(goal?.version))
+        : ['result', 'proof', 'fact', 'costs', 'followup'].includes(e.kind)
+  );
+  if (!j.flags.assistance || j.optedOut)
+    return <Alert severity="info">AI is off. Manual work is still available.</Alert>;
+  if (page === 'suggestion' && draft) {
+    const output = draft.data.output as Fields | undefined;
+    if (draft.version !== j.version)
+      return (
+        <Alert severity="info">
+          Your decision changed. Request a new suggestion to use the latest evidence.
+        </Alert>
+      );
+    if (!output)
+      return (
+        <>
+          <Alert severity="warning">
+            {String(
+              draft.data.question || 'The response could not be confirmed. No automatic retry.'
+            )}
+          </Alert>
+          <Button onClick={() => go('fact')}>Add evidence myself</Button>
+        </>
+      );
+    const actions: Record<string, string> = {
+      'request-evidence': 'fact',
+      'prepare-test': 'experiment',
+      'review-results': 'result',
+      'prepare-plan': 'plan',
+      verify: 'proof',
+      hold: 'decision',
+    };
+    return (
+      <>
+        <Typography variant="h4" sx={{ fontSize: '1.35rem', fontWeight: 600 }}>
+          {String(output.suggestedOutcome)}
+        </Typography>
+        <Typography>{String(output.why)}</Typography>
+        {j.entries
+          .filter(e => (output.evidenceRefs as string[]).includes('e' + e.version))
+          .map(e => (
+            <Stack key={e.version}>
+              <Typography variant="body2" color="text.secondary">
+                Based on your {e.kind}
+              </Typography>
+              <Typography>{reference(e)}</Typography>
+            </Stack>
+          ))}
+        <Details
+          data={{
+            unknowns: output.unknowns,
+            experiment: output.experiment,
+            steps: output.steps,
+          }}
+        />
+        <Button
+          variant="contained"
+          onClick={() =>
+            go(
+              (output.steps
+                ? 'plan'
+                : output.experiment
+                  ? 'experiment'
+                  : actions[String(output.nextAction)] || 'fact') +
+                ':' +
+                draft.version
+            )
+          }
+        >
+          {output.experiment || output.steps
+            ? 'Review and edit'
+            : output.nextAction === 'request-evidence'
+              ? 'Add evidence'
+              : 'Review next step'}
+        </Button>
+        <Button onClick={() => save('dismiss', { version: draft.version })} disabled={busy}>
+          Dismiss suggestion
+        </Button>
+      </>
+    );
+  }
+  const need =
+    (task === 'journey-plan' && !refs.length) ||
+    (task === 'journey-interpret' && !refs.includes('e' + result?.version));
+  return (
+    <>
+      <TextField
+        select
+        label="What would help?"
+        value={task}
+        onChange={e => {
+          setTask(e.target.value);
+          setRefs([]);
+        }}
+      >
+        <MenuItem value="journey-next">Choose the next step</MenuItem>
+        <MenuItem value="journey-experiment">Prepare a customer test</MenuItem>
+        {canInterpret && <MenuItem value="journey-interpret">Interpret this demand test</MenuItem>}
+        {!!findings.length && (
+          <MenuItem value="journey-plan">Plan work for accepted findings</MenuItem>
+        )}
+      </TextField>
+      <Typography>
+        Share this goal, its scope, recent action labels and only the evidence you select. Test
+        results include the original test.
+      </Typography>
+      <Details data={goal?.data} />
+      {facts.map(e => (
+        <Stack key={e.version}>
+          <FormControlLabel
+            label={e.kind + ' · ' + reference(e)}
+            control={
+              <Checkbox
+                checked={refs.includes('e' + e.version)}
+                onChange={(_, on) =>
+                  setRefs(on ? [...refs, 'e' + e.version] : refs.filter(x => x !== 'e' + e.version))
+                }
+              />
+            }
+          />
+          {e.kind === 'result' && (
+            <Details
+              data={
+                j.entries.find(item => item.version === e.data.baseline && item.kind === 'start')
+                  ?.data.spec
+              }
+            />
+          )}
+          <Details data={e.kind === 'finding' ? undefined : e.data} />
+        </Stack>
+      ))}
+      <Alert severity="info">Uses one AI request. No customer contact or workspace changes.</Alert>
+      <Button
+        variant="contained"
+        disabled={busy || need}
+        onClick={() => save('assistance', { refs, task, confirm: true }, 'suggestion')}
+      >
+        Send selected context to LoomAI
+      </Button>
+    </>
+  );
+}

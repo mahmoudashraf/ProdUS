@@ -68,7 +68,7 @@ const MenuList = () => {
         .filter(item => !item.roles || (user?.role ? item.roles.includes(user.role) : true)),
     [user?.role]
   );
-  const productWorkspaceMatch = pathname.match(/^\/products\/([^/]+)$/);
+  const productWorkspaceMatch = pathname.match(/^\/products\/([^/]+)(?:\/journey)?$/);
   const routeProductId =
     productWorkspaceMatch?.[1] && productWorkspaceMatch[1] !== 'new'
       ? productWorkspaceMatch[1]

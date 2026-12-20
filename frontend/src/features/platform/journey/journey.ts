@@ -1,0 +1,200 @@
+import type { ReviewReport } from '../review/reviewModel';
+export type Flags = {
+  enabled: boolean;
+  help: boolean;
+  drafts: boolean;
+  execution: boolean;
+  assistance: boolean;
+  reassessment: boolean;
+};
+export type Fields = Record<string, unknown>;
+export type Entry = { version: number; command: string; kind: string; time: number; data: Fields };
+export type Option = {
+  id: string;
+  name: string;
+  service?: string;
+  workspace?: string;
+  state?: string;
+};
+export type Offer = {
+  recipient: string;
+  name: string;
+  role: string;
+  mode: string;
+  revision: number;
+  availability: string;
+  language: string;
+  timezone: string;
+  updated: number;
+  deliverable: string;
+  window: string;
+  valid: string;
+  currency: string;
+  basis: string;
+  min?: number;
+  max?: number;
+  rate?: number;
+  fees?: number;
+  minMinutes?: number;
+  maxMinutes?: number;
+  terms: string;
+};
+export type Brief = {
+  id: string;
+  recipient: string;
+  version: number;
+  state: string;
+  brief: {
+    mode: string;
+    step?: string;
+    questions?: string[];
+    question: string;
+    output: string;
+    due: string;
+    offer?: Offer;
+    ceiling?: number;
+  };
+  quote?: { scope: string; total: number; currency: string; due: string; valid: string };
+  feedback?: { note: string; limits: string; edits: { index: number; text: string }[] };
+};
+export type Journey = {
+  id: string | null;
+  product: string | null;
+  name?: string;
+  version: number;
+  next?: string;
+  flags: Flags;
+  entries: Entry[];
+  choices?: { risks: Option[]; services: Option[]; workspaces: Option[] };
+  offers?: Offer[];
+  briefs?: Brief[];
+  activity?: { time: number; status: string }[];
+  outstanding?: string[];
+  safeSummary?: { outcome: string; asOf: number };
+  optedOut?: boolean;
+  reminder?: string;
+};
+export type Context = {
+  j: Journey;
+  go: (page: string) => void;
+  save: (kind: string, data: Fields, after?: string) => void;
+  busy: boolean;
+  review?: ReviewReport | undefined;
+  page: string;
+  origin?: string;
+  source?: Entry | undefined;
+};
+export const last = (j: Journey, k: string) =>
+  j.entries.findLast(
+    e => e.kind === k || (k === 'guide' && e.kind === 'response' && !!e.data.guide)
+  );
+export const money = (cents: unknown, currency = 'USD') =>
+  typeof cents === 'number'
+    ? new Intl.NumberFormat('en', { style: 'currency', currency }).format(cents / 100)
+    : 'Not known';
+export function estimate(o: Offer) {
+  if (o.basis === 'quote' || o.min == null || o.max == null) return 'Quote needed';
+  return (
+    money(o.min, o.currency) +
+    (o.min === o.max ? '' : ' to ' + money(o.max, o.currency)) +
+    ' ' +
+    o.currency
+  );
+}
+export const roles = [
+  'Business analyst',
+  'Business developer',
+  'Market researcher',
+  'Product designer',
+  'Operations specialist',
+  'Security engineer',
+  'DevOps engineer',
+];
+export const outcomes: Record<string, string> = {
+  'Business analyst': 'A clear buyer, problem and first test.',
+  'Business developer': 'A target buyer, pilot offer and outreach draft.',
+  'Market researcher': 'A sourced comparison of alternatives and reasons to switch.',
+  'Product designer': 'A customer flow to try and features to defer.',
+  'Operations specialist': 'A monthly cost and time estimate with a realistic customer limit.',
+  'Security engineer': 'A review of data handling and a plan to verify improvements.',
+  'DevOps engineer': 'A release and recovery rehearsal with named responders.',
+};
+export function roleFor(j: Journey, page: string, question?: string) {
+  const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
+  if (['costs', 'calculated'].includes(page)) return 'Operations specialist';
+  if (['proof', 'decision'].includes(page)) return 'DevOps engineer';
+  if (['experiment', 'start', 'result'].includes(page)) return 'Business developer';
+  if (page === 'fact') return 'Market researcher';
+  if (page === 'guide') return 'Business analyst';
+  if (/security|sensitive|personal data|privacy|customer data/i.test(goal))
+    return 'Security engineer';
+  if (page === 'plan') return 'Product designer';
+  if (
+    last(j, 'costs')?.version === j.version ||
+    /support load|cost|capacity|onboarding/i.test(goal)
+  )
+    return 'Operations specialist';
+  if (/recovery|reliability|deployment|release/i.test(goal)) return 'DevOps engineer';
+  if (/competitor|alternative|switch/i.test(goal)) return 'Market researcher';
+  if (last(j, 'start') || /sales|paying|pilot offer/i.test(goal)) return 'Business developer';
+  return 'Business analyst';
+}
+export const stepForHelp = (step: string) =>
+  (
+    ({
+      calculated: 'costs',
+      start: 'experiment',
+      preview: 'plan',
+      approve: 'plan',
+      apply: 'proof',
+    }) as Record<string, string>
+  )[step] ||
+  (['goal', 'fact', 'guide', 'experiment', 'result', 'costs', 'plan', 'proof', 'decision'].includes(
+    step
+  )
+    ? step
+    : 'home');
+export const pathFor = (product?: string | null) =>
+  product ? '/products/' + product + '/journey' : '/journey';
+export const apiFor = (product?: string | null) =>
+  '/journeys' + (product ? '?product=' + encodeURIComponent(product) : '');
+export const today = () => new Date().toISOString().slice(0, 10);
+export const lines = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map(s => s.trim())
+    .filter(Boolean);
+export const title = (key: string) =>
+  key
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replaceAll('-', ' ')
+    .replace(/^./, s => s.toUpperCase());
+export const names: Record<string, string> = {
+  steps: 'Choose another step',
+  goal: 'Your next decision',
+  fact: 'Add evidence',
+  guide: 'Interview questions',
+  experiment: 'Design a test',
+  start: 'Confirm the test',
+  result: 'Record results',
+  costs: 'Time and cost',
+  calculated: 'Monthly capacity',
+  plan: 'Plan the work',
+  preview: 'Review changes',
+  approve: 'Confirm work',
+  proof: 'Check the result',
+  decision: 'Record your decision',
+  followup: 'Review pilot results',
+  reminder: 'Review reminder',
+  history: 'Decision history',
+  assist: 'Ask LoomAI',
+  suggestion: 'Review suggestion',
+  help: 'Who can help?',
+  brief: 'Review the brief',
+  responses: 'Replies and quotes',
+  product: 'Create product',
+  apply: 'Work saved',
+  response: 'Feedback',
+  assistance: 'LoomAI suggestion',
+  send: 'Request sent',
+};
