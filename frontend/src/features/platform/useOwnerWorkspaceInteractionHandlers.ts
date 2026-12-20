@@ -5,7 +5,6 @@ import type { Dispatch, FormEventHandler, SetStateAction } from 'react';
 import type {
   CartServicePayload,
   CartTalentPayload,
-  CartUpdatePayload,
   FindingStatusPayload,
   ProductProfilePayload,
   RequirementPayload,
@@ -16,7 +15,6 @@ import type {
   NormalizedFinding,
   PackageInstance,
   ProductProfile,
-  ProductizationCart,
   ServiceModule,
   Team,
   TeamRecommendation,
@@ -42,7 +40,6 @@ interface VoidMutationLike {
 interface OwnerWorkspaceInteractionHandlersInput {
   addServiceToCart: MutationLike<CartServicePayload>;
   addTalentToCart: MutationLike<CartTalentPayload>;
-  cart: ProductizationCart | undefined;
   createProduct: VoidMutationLike;
   createRequirement: VoidMutationLike;
   findingReasonById: Record<string, string>;
@@ -57,7 +54,6 @@ interface OwnerWorkspaceInteractionHandlersInput {
   selectedProductId: string;
   setSelectedPackageId: Dispatch<SetStateAction<string>>;
   setSelectedProductId: Dispatch<SetStateAction<string>>;
-  updateCart: MutationLike<CartUpdatePayload>;
   updateFindingStatus: MutationLike<{ findingId: string; payload: FindingStatusPayload }>;
   upsertShortlist: MutationLike<ShortlistPayload>;
 }
@@ -65,7 +61,6 @@ interface OwnerWorkspaceInteractionHandlersInput {
 export function useOwnerWorkspaceInteractionHandlers({
   addServiceToCart,
   addTalentToCart,
-  cart,
   createProduct,
   createRequirement,
   findingReasonById,
@@ -80,7 +75,6 @@ export function useOwnerWorkspaceInteractionHandlers({
   selectedProductId,
   setSelectedPackageId,
   setSelectedProductId,
-  updateCart,
   updateFindingStatus,
   upsertShortlist,
 }: OwnerWorkspaceInteractionHandlersInput) {
@@ -101,16 +95,6 @@ export function useOwnerWorkspaceInteractionHandlers({
       setSelectedProductId(productId);
     }
   }, [productId, selectedProductId, setSelectedProductId]);
-
-  useEffect(() => {
-    if (selectedProduct?.id && cart?.status === 'DRAFT' && cart.productProfile?.id !== selectedProduct.id && !updateCart.isPending) {
-      updateCart.mutate({
-        productProfileId: selectedProduct.id,
-        title: `${selectedProduct.name} Planning`,
-        businessGoal: cart.businessGoal || `Move ${selectedProduct.name} toward production-ready delivery with selected lifecycle services and verified talent.`,
-      });
-    }
-  }, [cart?.businessGoal, cart?.productProfile?.id, cart?.status, selectedProduct?.id]);
 
   const submitProduct = productForm.handleSubmit(() => createProduct.mutate());
   const submitRequirement = requirementForm.handleSubmit(() => {
@@ -137,13 +121,6 @@ export function useOwnerWorkspaceInteractionHandlers({
     const businessGoal = `Add ${serviceModule.name} to ${selectedProduct.name} so the product can move toward production-ready delivery.`;
     requirementForm.setValue('requestedServiceModuleId', serviceModule.id);
     requirementForm.setValue('businessGoal', businessGoal);
-    if (cart?.productProfile?.id !== selectedProduct.id) {
-      updateCart.mutate({
-        productProfileId: selectedProduct.id,
-        title: `${selectedProduct.name} Planning`,
-        businessGoal,
-      });
-    }
     addServiceToCart.mutate({
       serviceModuleId: serviceModule.id,
       notes: categoryName ? `Owner selected from ${categoryName}.` : 'Owner selected from lifecycle services.',
@@ -192,18 +169,6 @@ export function useOwnerWorkspaceInteractionHandlers({
     });
   };
 
-  const selectProduct = (nextProductId: string) => {
-    setSelectedProductId(nextProductId);
-    const product = productList.find((item) => item.id === nextProductId);
-    if (product) {
-      updateCart.mutate({
-        productProfileId: product.id,
-        title: `${product.name} Planning`,
-        businessGoal: cart?.businessGoal || `Move ${product.name} toward production-ready delivery with selected lifecycle services and verified talent.`,
-      });
-    }
-  };
-
   return {
     addExpertToCart,
     addLifecycleService,
@@ -211,7 +176,6 @@ export function useOwnerWorkspaceInteractionHandlers({
     addTeamToCart,
     recordFindingDecision,
     recordShortlist,
-    selectProduct,
     submitProduct,
     submitRequirement,
   };

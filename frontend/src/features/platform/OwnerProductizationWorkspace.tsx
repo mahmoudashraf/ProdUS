@@ -123,6 +123,9 @@ export default function OwnerProductizationWorkspace({
     selectedPackageId,
     selectedFindingId,
   });
+  const productCart = cart.data?.productProfile && cart.data.productProfile.id !== selectedProduct?.id
+    ? undefined
+    : cart.data;
   const productWorkspaces = (workspaces.data || []).filter(
     (workspace) => workspace.packageInstance?.productProfile?.id === selectedProduct?.id
   );
@@ -151,7 +154,7 @@ export default function OwnerProductizationWorkspace({
   } = scannerOperations;
 
   const productActions = useOwnerWorkspaceProductActions({
-    cartBusinessGoal: cart.data?.businessGoal,
+    cart: cart.data,
     diagnosisForm,
     productForm,
     projectName,
@@ -178,7 +181,6 @@ export default function OwnerProductizationWorkspace({
     productActionError,
     removeServiceFromCart,
     removeTalentFromCart,
-    updateCart,
     upsertShortlist,
   } = productActions;
   const {
@@ -228,7 +230,7 @@ export default function OwnerProductizationWorkspace({
     verdictRisks,
     workspaceTimeline,
   } = buildOwnerWorkspaceViewModel({
-    cart: cart.data,
+    cart: productCart,
     diagnoses: diagnoses.data || [],
     experts: experts.data || [],
     filteredScannerEvidence,
@@ -323,7 +325,6 @@ export default function OwnerProductizationWorkspace({
   } = useOwnerWorkspaceInteractionHandlers({
     addServiceToCart,
     addTalentToCart,
-    cart: cart.data,
     createProduct,
     createRequirement,
     findingReasonById,
@@ -338,7 +339,6 @@ export default function OwnerProductizationWorkspace({
     selectedProductId,
     setSelectedPackageId,
     setSelectedProductId,
-    updateCart,
     updateFindingStatus,
     upsertShortlist,
   });
@@ -632,11 +632,11 @@ export default function OwnerProductizationWorkspace({
             blockers={cartBlockers}
             buildTargetRequirementId={buildTargetRequirementId}
             canStartWorkspace={canStartProjectWorkspace}
-            cart={cart.data}
+            cart={productCart}
             deliveryMilestones={milestones.data || []}
             fallbackReason={assistantSuggestions.data?.fallbackReason}
             hasServicePlan={!!selectedPackage}
-            hasStartWorkspace={!!(selectedWorkspace || cart.data?.convertedWorkspace)}
+            hasStartWorkspace={!!(selectedWorkspace || productCart?.convertedWorkspace)}
             hasWorkspace={!!selectedWorkspace}
             isAddingService={addServiceToCart.isPending}
             isBuildingPlan={buildPackage.isPending}

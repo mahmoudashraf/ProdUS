@@ -451,9 +451,9 @@ test('answers use the current question and revision; cancellation is not a confi
     target: { value: 'Bookings' },
   });
   fireEvent.click(screen.getByRole('button', { name: 'Send answer' }));
-  await screen.findByText('Checks finished. Preparing your recommendation');
-  expect(screen.getByText(/The checks finished/)).toBeInTheDocument();
-  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  await screen.findByText('Preparing your recommendation');
+  expect(screen.queryByRole('button', { name: 'Recover updates' })).not.toBeInTheDocument();
+  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
   expect(post).toHaveBeenCalledWith('/scanner/reviews/approved/input', {
     expectedRevision: 2,
     inputRequestId: 'q1',
@@ -541,8 +541,8 @@ test('completion in progress needs no owner intervention and delayed state canno
   expect(reviewProgress(pending)).toMatchObject({
     needsOwner: false,
     needsRecovery: false,
-    busy: false,
-    title: 'Checks finished. Preparing your recommendation',
+    busy: true,
+    title: 'Preparing your recommendation',
   });
   await openSaved({
     ...pending,
@@ -556,6 +556,34 @@ test('completion in progress needs no owner intervention and delayed state canno
   expect(screen.queryByLabelText('Your answer to LoomAI')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Recover updates' })).toBeEnabled();
   expect(post).not.toHaveBeenCalled();
+});
+
+test.each(['completed', 'failed'])('polls through final delivery until the saved result is %s', async outcome => {
+  const waiting = {
+    ...report,
+    status: 'SUCCEEDED',
+    awaitingFinal: true,
+    delayed: true,
+    timeline: [{ type: 'progress' as const, cursor: '1', progress: 3, total: 3 }],
+  };
+  await openSaved(waiting);
+  await screen.findByText('Preparing your recommendation');
+  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+  expect(screen.queryByText(/Final assessment not received|Recover updates|100%/)).toBeNull();
+  get.mockResolvedValue({ ...report, outcome });
+  await screen.findByText(outcome === 'completed' ? 'Review complete' : 'Review failed', {}, { timeout: 8000 });
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+}, 12000);
+
+test('actual failure, pause, cancellation and timeout take priority over final delivery', () => {
+  const waiting = { ...report, awaitingFinal: true };
+  expect(reviewProgress({ ...waiting, status: 'FAILED' }).title).toBe('Review failed');
+  expect(reviewProgress({ ...waiting, status: 'PAUSED' }).title).toBe('Review paused');
+  expect(reviewProgress({ ...waiting, status: 'CANCELLED' }).title).toBe('Review cancelled');
+  expect(reviewProgress({ ...waiting, deadline: Date.now() - 1 })).toMatchObject({
+    title: 'Time limit reached', needsRecovery: true, busy: false,
+  });
 });
 
 test('a saved final cannot outlive its approval or imply a confirmed remote stop', async () => {
@@ -615,7 +643,7 @@ test('reopens the review and recovers missing results without a new grant', asyn
       available: false,
       recent: [{ ref: 'approved', selected: 1, expiresAt }],
     })
-    .mockResolvedValue({ ...report, awaitingFinal: true });
+    .mockResolvedValue({ ...report, awaitingFinal: true, deadline: Date.now() - 1 });
   post.mockResolvedValueOnce({
     ...report,
     outcome: 'partial',

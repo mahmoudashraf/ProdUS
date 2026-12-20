@@ -83,7 +83,7 @@ export default function ReviewResult({
         Date.now() >= data.expiresAt
       )
         return false;
-      return data.offline || data.awaitingFinal || data.stopUnconfirmed ? 15000 : 5000;
+      return data.offline || data.stopUnconfirmed ? 15000 : 5000;
     },
     retry: false,
     gcTime: 0,
@@ -153,12 +153,13 @@ function Assessment({
   submit: (request: Control) => void;
   pending: boolean;
 }) {
-  const { step, proposals, final, title, needsRecovery, needsOwner, busy } = reviewProgress(review);
+  const { step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } = reviewProgress(review);
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
-  const canControl = active && !review.stopping && !review.awaitingFinal && !!review.revision;
+  const canControl = active && !review.stopping && !managerStopped &&
+    (!review.awaitingFinal || needsOwner) && !!review.revision;
   const missingAssessment =
     review.jobState === 'completed' &&
     review.sourceUpdates?.length === 3 &&

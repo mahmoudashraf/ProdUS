@@ -30,6 +30,7 @@ const customJestConfig = {
     },
   },
   testMatch: [
+    '<rootDir>/src/features/platform/__tests__/**/*.test.tsx',
     '<rootDir>/src/features/platform/review/__tests__/**/*.test.tsx',
     '<rootDir>/src/components/enterprise/**/__tests__/**/*.{js,jsx,ts,tsx}',
     '<rootDir>/src/hooks/enterprise/**/__tests__/**/*.{js,jsx,ts,tsx}',

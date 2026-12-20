@@ -61,20 +61,24 @@ export const errorMessageFromUnknown = (
 ) => {
   if (!error) return fallback;
 
-  const responseData =
+  const response =
     typeof error === 'object' && error !== null && 'response' in error
-      ? (error as { response?: { data?: unknown } }).response?.data
+      ? (error as { response?: { data?: unknown; status?: number; headers?: Record<string, unknown> } }).response
       : undefined;
+  const responseData = response?.data;
+  const readable = (value: string) => !/<(?:!doctype|!--|\/?[a-z][\w:-]*(?:\s[^>]*)?\/?>)/i.test(value);
+  if (response?.status === 405) return 'This action is not available here.';
+  if (/text\/html/i.test(String(response?.headers?.['content-type']))) return fallback;
 
   if (typeof responseData === 'string' && responseData.trim()) {
-    return responseData;
+    return readable(responseData) ? responseData : fallback;
   }
 
   if (responseData && typeof responseData === 'object') {
     const data = responseData as Record<string, unknown>;
     for (const key of ['message', 'error', 'detail', 'title']) {
       const value = data[key];
-      if (typeof value === 'string' && value.trim()) {
+      if (typeof value === 'string' && value.trim() && readable(value)) {
         return value;
       }
     }
@@ -92,12 +96,13 @@ export const errorMessageFromUnknown = (
         }
       );
       if (validationMessages.length > 0) {
-        return validationMessages.join(' ');
+        const message = validationMessages.join(' ');
+        return readable(message) ? message : fallback;
       }
     }
   }
 
-  if (error instanceof Error && error.message.trim()) {
+  if (error instanceof Error && error.message.trim() && readable(error.message)) {
     return error.message;
   }
 

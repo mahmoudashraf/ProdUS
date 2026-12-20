@@ -184,6 +184,7 @@ export function reviewProgress(review: ReviewReport) {
   }
   const pastDeadline = !!review.deadline && Date.now() >= review.deadline;
   const paused = review.status === 'PAUSED' || review.status === 'WAITING_FOR_INPUT';
+  const managerStopped = ['FAILED', 'CANCELLED', 'EXPIRED', 'TIMED_OUT'].includes(review.status ?? '');
   const workerFinished = ['completed', 'failed', 'expired', 'cancelled'].includes(review.jobState);
   const needsOwner =
     !!review.inputRequestId &&
@@ -191,18 +192,20 @@ export function reviewProgress(review: ReviewReport) {
     !review.delayed &&
     !review.offline &&
     !pastDeadline &&
-    !review.awaitingFinal;
+    !managerStopped;
+  // The manager can finish before its signed final event reaches ProdUS.
   const preparing =
-    review.jobState === 'completed' && !paused && !review.inputRequestId && !!review.deadline;
-  const needsRecovery =
+    review.started && !review.outcome && !review.archived && !review.stopping && !review.offline &&
+    !paused && !managerStopped && !review.inputRequestId && !pastDeadline &&
+    (review.jobState === 'completed' || !!review.awaitingFinal);
+  const needsRecovery = !preparing && !review.outcome && !review.stopping && (
     !review.started ||
     review.offline ||
+    managerStopped ||
     review.delayed ||
     review.awaitingFinal ||
     pastDeadline ||
-    (!needsOwner &&
-      !review.stopping &&
-      ((workerFinished && !preparing) || !!review.inputRequestId));
+    (!needsOwner && (workerFinished || !!review.inputRequestId)));
   const state = () => {
     if (review.outcome === 'completed') {
       if (
@@ -224,11 +227,15 @@ export function reviewProgress(review: ReviewReport) {
     if (review.stopping)
       return review.cancelRequested ? 'Cancellation requested' : 'Review stopping';
     if (pastDeadline) return 'Time limit reached';
-    if (review.awaitingFinal) return 'Final assessment not received';
+    if (managerStopped) {
+      if (review.status === 'CANCELLED') return 'Review cancelled';
+      if (review.status === 'EXPIRED' || review.status === 'TIMED_OUT') return 'Review expired';
+      return 'Review failed';
+    }
+    if (preparing) return 'Preparing your recommendation';
     if (needsOwner) return 'LoomAI has a question';
     if (review.delayed || review.inputRequestId) return 'Checking for missing updates';
     if (paused) return 'Review paused';
-    if (review.jobState === 'completed') return 'Checks finished. Preparing your recommendation';
     if (['failed', 'expired', 'cancelled'].includes(review.jobState))
       return 'Worker stopped. Waiting for the final assessment';
     if (review.jobState === 'running')
@@ -239,15 +246,17 @@ export function reviewProgress(review: ReviewReport) {
     title: state(),
     proposals: [...proposals.values()],
     final,
-    step: stepUpdate(progress),
+    step: stepUpdate(preparing ? undefined : progress),
+    preparing,
+    managerStopped,
     needsRecovery,
     needsOwner,
-    busy:
+    busy: preparing || (
       !workerFinished &&
       !review.outcome &&
       !review.stopping &&
       !paused &&
       !review.inputRequestId &&
-      !needsRecovery,
+      !needsRecovery),
   };
 }
