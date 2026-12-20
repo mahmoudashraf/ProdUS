@@ -22,6 +22,27 @@ The owner wants AI to do work across the journey, including idea validation, com
 
 **First proof:** Can someone start with a sentence, save a real demand test, return with results and get a materially different next action? In parallel, prove that an owner with an existing review can turn a finding into approved work without another paid review. Both must use the same decision, plan, approval and receipt model.
 
+### AI-first, not AI-dependent
+
+AI can lead the journey, but no supported manual operation may require a model response, AI credentials, an AI allowance or a previous AI review. ProdUS must start, let users sign in and open their work when LoomAI is disconnected. Keep manual controls available on the same pages, including mobile, without choosing a mode, opening chat or waiting for an AI timeout. Both paths use the same product records, business operations, permissions, validation and approval rules.
+
+| When AI would help with | What the customer can do without it |
+| --- | --- |
+| Idea and product setup | Create or edit a product without a repository. Record a goal, assumptions and the next decision. |
+| Alternatives and demand | Add competitors, dated sources and unknowns. Design a test, set success criteria, enter results and revise the decision. |
+| Pricing and operating capacity | Edit costs, prices, volume and available time. Recalculate using ProdUS formulas, with missing inputs visible. |
+| Product review | Run supported non-AI checks, inspect existing findings and attach evidence or owner observations. A new autonomous source review is unavailable, not passed. |
+| Planning and delivery | Select findings, create and prioritise tasks, work independently or configure a service workspace, milestones and deliverables. |
+| People and cost | Browse available specialists, involve a colleague, review a quote or decline help. Do not require an AI match to proceed. |
+| Verification and release | Compare proof with the original criteria, record unresolved items and make an authorized decision to proceed, hold or stop. Manual notes cannot satisfy a required independent check. |
+
+**When assistance fails or disappoints:**
+
+- If disabled, unavailable, timed out or out of budget, explain what is unavailable beside that action. Keep current work editable. Do not substitute a fabricated review, recommendation or source. Distinguish owner entries and calculated results from AI suggestions.
+- A plausible but poor suggestion needs no system error to be dismissed. Let the owner edit, reject or select items individually, supply better context for an explicit retry, or continue manually. Preserve inputs, evidence and accepted work. Allow restoration of earlier reversible drafts from history; never imply an external commitment or payment was undone.
+- Keep incomplete, invalid or stale suggestions out of accepted records. A late response must not overwrite newer edits. If an approved action may already have happened, check its receipt before allowing the same effect again, including via manual controls. Only the affected action waits.
+- On recovery, resume from current saved facts and permissions at the owner's request. Do not replay rejected suggestions, revive old approvals or start a paid attempt on reconnect or reload.
+
 ## 2. Start from the existing software
 
 Audit baseline: ProdUS `release/produs-connected-review-01082-0875` at `fbc28b6`, not the divergent local main branch; LoomAI release source `3095a2430`, cross-checked with Platform `bf426751a`; AI Fabric Framework `0.8.75`. Reconfirm exact revisions before implementation. The following distinguishes implementation from production evidence.
@@ -42,6 +63,47 @@ Audit baseline: ProdUS `release/produs-connected-review-01082-0875` at `fbc28b6`
 - **AI Fabric Runtime and Framework:** execute bounded tasks and the existing autonomous review, validate schemas and identities, mediate tools, enforce execution limits and return outcomes. Do not teach the framework business stages, pricing rules or ProdUS permissions.
 - **ProdUS:** own user identity, product state, grants, evidence, calculations, plan versions, approvals, actions, specialist access and proof. It supplies permitted context, executes real domain operations and controls re-entry. It does not invent an alternative LLM planner.
 - **Specialist workers:** Codex explores the approved revision in a read-only session. The evidence reviewer uses approved metadata. Neither has consultation, billing or workspace authority. Human specialists and software workers are not interchangeable.
+
+### Reusable skills across the journey
+
+**Joint decision, 20 December 2026.** Capture how an expert performs a repeatable assessment once, in a portable, tested skill. The Brain chooses the next useful objective; the skill describes how to investigate it; the executor works within its existing permissions; ProdUS verifies the result and owns the business action. A skill is not a new agent, tool, service, permission or mandatory screen. A customer should never have to install one, choose a model or write a prompt.
+
+**Example:** six interviews expressing interest but no paid commitments should lead to a demand test, not a market-fit verdict. The owner can edit and approve criteria. If two of eight studios pay, use the frozen criteria and actual results to propose a limited delivery trial, not a broad launch. If none pays, revisit the segment or offer. If the denominator is missing, keep the result inconclusive. The next action changes the product record through the existing approval loop, not just the text in chat.
+
+#### Source and status
+
+The four first-edition drafts live in the ordinary [AI-Skills folder](../../AI-Skills/README.md) of this repository. No separate repository, submodule or checkout step is required. The [catalogue](../../AI-Skills/catalog.json) records their versions, exact content digests and proposed bindings. It references the upstream security skill at its verified release commit, without bundling it or changing the restricted saved-detail profile.
+
+Version 0.1.0 is a development baseline. The [synthetic evaluation cases](../../AI-Skills/evaluations/cases.json) and offline checks support iteration. They are not evidence of published Brain configuration, Codex phase delivery, live quality or approval to activate the skills. Keep J0 and fixture D open until verified.
+
+#### Which method runs where
+
+The first four new methods are in bold. The remaining names describe intended coverage, not a requirement to ship a separate package per row or to run every method on every visit. Reuse a method where evidence and output needs match. These are proposed bindings, not deployed capabilities.
+
+| Decision | Method | Where it runs and what it prepares |
+| --- | --- | --- |
+| What problem, whose problem? | `idea-validation` | `journey-next`: one testable problem, reachable buyer, unknowns and the next evidence request. |
+| What alternatives matter? | `competitor-research` | `journey-interpret`: dated comparisons, current workarounds and a switching hypothesis. Owner sources first; no implied internet access. |
+| Is there evidence people will pay? | **`market-fit-assessment`** | `journey-interpret`: supporting and contrary evidence, missing facts, scope of the decision and a proposed next test. |
+| How do we test it? | `demand-experiment-design`, `pricing-strategy` | `journey-experiment`: offer, reachable population, denominator, threshold, cost and stop date. No outreach or pricing change. |
+| Can a customer complete the core task? | `customer-workflow-validation` | `journey-experiment` or `journey-interpret`: test the smallest product against unaided completion, effort and failures. |
+| Can we sustain it? | `unit-economics`, `operational-readiness` | `journey-interpret`: challenge assumptions against ProdUS calculations; propose capacity tests, not invented figures. |
+| Can the implementation deliver? | **`performance-review`**, **`reliability-review`** | After overview, the authorized PERFORMANCE and RELIABILITY phases of one source review. Trace growth or partial failures, check counterevidence, cite observed lines and propose a reproducible check. No edits. |
+| What does an existing finding mean? | Existing restricted `security-risk-review` | Approved saved security detail only. Use redacted metadata to suggest a conditional fix and a check. No repository discovery or claims of confirmed impact. Other saved findings retain their approved path. |
+| What work is justified? | **`remediation-planning`** | `journey-plan`: turn accepted findings into selected tasks, exclusions, dependencies and proof criteria. No new scan, purchase or assignment. |
+| Who can help? | `expert-matching` | `journey-plan`: propose a brief and eligible offers, with DIY and colleague options. Check real availability and fresh quotes before approval. |
+| Did it work, and should we release? | `evidence-comparison`, `production-readiness` | `journey-interpret`: compare like-for-like evidence, expose gaps and prepare a decision for the owner. No automatic launch. |
+| Should we grow or reconsider? | `post-launch-evaluation` | `journey-next`: revisit the affected decision using actual, authorized observations. No implied continuous monitoring. |
+
+Architecture or deeper source security review would require a separately approved scope, tools and qualification. Do not add either under OVERVIEW or reuse a saved finding's authority. No change to the current review topics is implied.
+
+#### How a skill becomes part of a release
+
+1. **Author in ProdUS.** Maintain one reviewed source per method under `AI-Skills/<name>/SKILL.md`, following the [Agent Skills format](https://agentskills.io/specification). Include when to use or skip it, evidence needed, investigation steps, contrary cases, uncertainty, stopping criteria and the useful result. Keep short references, examples, licence and attribution with it. Keep synthetic evaluation cases and expected outcomes outside the runtime payload. Start with text only.
+2. **Publish in LoomAI.** Approve a numbered version and exact content digest, including selected references. Record compatible execution contexts, required capabilities and result schema. Bind to an existing Brain task, profile or authorized review phase. The manager sets the objective and limits; do not maintain competing copies of the method in the manager, worker and frontend. No package supplied by the product being reviewed.
+3. **Use the right executor.** For business tasks, compile the selected method into reviewed Brain instructions. Codex is not a dependency. For source review, activate only the selected phase's verified material in the existing Codex thread. Both must demonstrate that the method reached the actual model request. An installed file or successful task status is insufficient. See 010.84 for binding, size limits and upgrade checks.
+4. **Return useful work.** Show the proposed result, why, evidence, uncertainty and next action on the existing product surface. Put method name, version and coverage under **Why this?** Keep the editable draft separate from approved work. Manual work and expert feedback can resume the same decision. Rejection is not an instruction to retry or charge again.
+5. **Improve deliberately.** Compare one changed method at a time against the current approach on identical cases. Record omissions, unsupported claims, reviewer corrections, useful next steps, completion, time and cost. Publish a new reviewed version only after qualification. Owner corrections are feedback, not automatic instructions, training data or permission to retain private evidence.
 
 ## 3. What gets done for the customer
 
@@ -82,6 +144,7 @@ Use small additive migrations and existing repositories first. These are logical
 | Record | Minimum contract and invariants |
 | --- | --- |
 | Decision | Goal, audience, geography, next commitment, milestone, product revision, constraints, operating budget, state, rationale, next step, due date and owner decision. One current decision per selected goal; retain history. |
+| Method used | Link each assisted attempt to its decision or review, task or accepted phase, release, method ID, version, digest, result contract and actual delivery status. Preserve the original attribution on reload and upgrade. Never label manual work as AI or treat a proposed method as executed. Keep raw prompts, private excerpts and credentials out of this record. |
 | Evidence | Stable reference, source type, date, origin, allowed use, freshness, subject and scope, confidence/limits, supports or contradicts, supersession and retention. Distinguish observed, owner-reported, vendor-stated, calculated, AI-inferred and unknown. |
 | Experiment | Buyer segment, offer, channel, metric, denominator, threshold, time window, effort ceiling, fallback, baseline version, actual observations and interpretation. Lock agreed criteria once started. Amend as a new version, not a retrospective win. |
 | Operating scenario | Period, currency, counts, revenue, fixed and variable costs, unpaid time, capacity, source per input, stress assumptions and formula version. Forecasts and actuals stay separate. |
@@ -156,7 +219,17 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 | J5. Release and return | ProdUS after J4 | Scoped launch decision, post-launch measurements, safe report, authorized reminders and cause-specific re-entry. | New revision cannot inherit approval. No private notes, economics, code or expert details in public summaries. Monitoring gaps visible. |
 | J6. Extend based on use | Joint after pilot | More verified roles, provider adapters, public research or specialized profiles where measured benefit justifies complexity. | Explicit provider, privacy, budget and rollout decision. No implicit billing, marketplace expansion or framework dependency. |
 
-### First two end-to-end acceptance fixtures
+### Skill delivery within J0–J6
+
+| Package | Work and exit condition |
+| --- | --- |
+| J0 | Agree package, allowed bindings and release record. Capture the current task and worker baselines. Verify immutable selection, delivery to the provider, existing report access, scope and cost controls with synthetic inputs before enabling any skill. |
+| J1–J2 | Make the market-fit assessment the first business proof. Run fixture A including disagreement, incomplete counts and a change of recommendation. Extend to discovery, alternatives and experiment design only when the distinct method improves the result. |
+| J3 | Exercise both review methods in one approved source thread and remediation planning from already accepted evidence. Keep the restricted saved-detail profile intact. Run B and D. |
+| J4–J5 | Add customer workflow, pricing, capacity, expert brief, comparison, launch and post-launch methods against verified product capabilities. Use fixture C throughout. Repeat D for each newly supported execution path. |
+| J6 | Reuse a qualified package in another assistant or provider before claiming portability. Introduce additional methods or dynamic selection only for demonstrated gaps. No dependency on public distribution. |
+
+### End-to-end acceptance fixtures
 
 **A. No code, optional analyst.** Owner says: "I want to help small studios collect client files. I have weekends." Identify the buyer or ask one missing question. Save the current alternative, sources or explicit unknowns, an interview guide and an adjustable test. Offer analyst help before requiring a product. Verify the solo, colleague, consultation and decline paths. Approve a hypothetical test of two paid trials from eight qualified studios in 14 days. Return after closing the browser:
 
@@ -167,15 +240,28 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 
 **B. Real product, saved review.** Use an authorized saved result or synthetic equivalent containing an uncertain file-deletion observation. Reconcile with one existing finding. Show the smallest verification step and a second, excluded issue. Try a DIY brief without purchasing. Then preview one selected service, finding and milestone in a specific workspace. Require approval, execute, read back and show links. Replaying the request, closing during execution or retrying a failed step creates no duplicate. Selecting no findings adds none. A delayed final review cannot claim completion. Compare changed evidence, accept one fix and leave unrelated performance work unverified. No second review, invitation, payment or release is started implicitly.
 
+**C. Complete the manual journey with LoomAI disconnected (mandatory release gate).** This is a required test, not a claim of current coverage. Run the applicable steps in every delivery package and the full journey before rollout.
+
+1. Start ProdUS with no AI credentials and deny access to LoomAI and model providers. Sign in, start an idea without GitHub, add a dated alternative, define a demand test, save results and recalculate costs. Reload and confirm the same records. No AI request, reservation or charge is allowed on this path.
+2. Run an available non-AI check or record manual evidence. Create prioritised work, exercise both DIY and service workspace paths, select or decline available human help, attach proof and record the owner's decision. Verify missing checks remain open. Return to the product and confirm the history and outstanding work without chat.
+3. On an existing product, interrupt assistance after a draft, then separately return incomplete, stale and credible but wrong suggestions. Edit one, reject another, continue manually and restore a reversible draft. Simulate a lost acknowledgement during approved execution. Check that unrelated work continues and reconciliation prevents a duplicate.
+4. Reconnect. Verify no automatic retry, overwritten edits or unexpected charge. Request fresh assistance explicitly and verify it uses the latest authorized state. Block rollout if any manual step depends on AI, evidence is misrepresented or saved work is lost.
+
+**D. Skill delivery, quality and safe upgrade (mandatory for skill-enabled releases).** Use controlled cases and inspect the assistant's actual request, not just its final prose.
+
+1. Run the market-fit example through a non-Codex task and a compatible assistant adapter from one package. Require the same evidence rules and decision boundaries, not identical wording. A missing research tool must remain a visible limitation.
+2. On a synthetic repository, exercise overview, then both authorized topics in the same thread. Include a bounded query that refutes an apparent performance issue and an interrupted write needing a recovery check. Verify topic-specific guidance, actual reads, citations and unreviewed scope. A saved security detail sees no source. The subsequent plan uses only accepted items and can be declined without a write.
+3. Change the package between turns. No running job silently adopts it. Test missing, altered or incompatible versions, revoked access, new release, rollback and reopening an older report. Preserve approvals only for unchanged effects. Check no duplicate work, budget reset or hidden fallback. Run C with a missing method as well as an unavailable provider.
+
 ### Testing, rollout and rollback
 
 1. **Offline first:** deterministic fixtures, contract and migration tests, fake task/provider responses, clock and cost boundaries. Include forged references, revoked access, expired approvals, duplicate deliveries, reordered events, incomplete results, unsupported actions, dependency cycles, changed inputs and unavailable providers. Verify data retention and redaction under owner, collaborator, expert and public access.
-2. **Integrated locally:** load both entry paths against one test deployment. Prove a real business change with a test database and a receipt, not just JSON. Run both fixtures through existing pages including keyboard, mobile, Back, account switching and reload. Simulate one interruption between side effect and acknowledgement. Confirm no AI call on page view.
+2. **Integrated locally:** load both entry paths against one test deployment. Prove a real business change with a test database and a receipt, not just JSON. Run fixtures A, B and C through existing pages including keyboard, mobile, Back, account switching and reload, plus D for skill-enabled releases. Simulate one interruption between side effect and acknowledgement. Confirm no AI call on page view.
 3. **Isolated demos only after approval:** use scoped synthetic owners, non-sensitive evidence, separate authorized funding and a test analyst. Check the deployed Brain release, worker readiness, scopes, allowances, task traces, receipts and actual saved records. Inspect one negative owner case. Do not touch shared staging, launch publicly, contact real customers or spend existing review funds. Any new paid run needs its own authority.
 4. **Roll back independently:** default-off switches for recommendations, draft saves, approved execution, expert requests, research and reassessment. Disable new writes first; reconcile in-flight commands before rolling back a compatible Brain version. Retain decisions, immutable records, approvals and cost history; never resurrect revoked access. Manual product flows remain. No destructive rollback migrations.
 5. **Measure before expansion:** instrument requested decision, saved draft, approval, confirmed effect, repeat visit, proof and changed decision. Track time to first useful artifact, model cost per confirmed outcome, duplicated side effects, unverified claims, reversals and recovery time. Exclude raw prompts, customer data and code. Proposed ten-owner pilot: eight explain their next action, six return with evidence and four identify a changed or confirmed decision. These are learning targets. Any unauthorized effect, charge, disclosure or false launch approval halts expansion.
 
-**Definition of done:** an owner can go from an idea or existing product to a traceable decision, approve real work, see exactly what changed and return with evidence. The next recommendation changes when the evidence warrants it. The same outcome is recoverable without chat history. A simulated handoff, polished summary or green run status alone is insufficient.
+**Definition of done:** an owner can go from an idea or existing product to a traceable decision, approve real work, see exactly what changed and return with evidence. The next recommendation changes when the evidence warrants it. The same outcome is recoverable without chat history. The supported manual journey passes fixture C with LoomAI disconnected. A simulated handoff, polished summary or green run status alone is insufficient.
 
 ### References for implementation
 
