@@ -1,7 +1,7 @@
 # ProdUS AI skills
 
-These are ordinary files in ProdUS, not a separate checkout. Each version 0.1.0
-draft is a self-contained, text-only skill. No install, code execution, model
+These are ordinary files in ProdUS, not a separate checkout. Each 0.2.x
+staging candidate is a self-contained, text-only skill. No install, code execution, model
 call or production activation happens on checkout.
 
 | Method | Use it to | Proposed ProdUS integration |
@@ -47,7 +47,10 @@ model behaviour. Keep real prompts, customer evidence and credentials out
 of this public folder.
 
 For a new version, update the method metadata, catalogue version and SHA-256
-of the exact LF-encoded SKILL.md bytes, and add a regression case. If a method
+of the exact LF-encoded SKILL.md bytes, and add a regression case. For a
+source method, also update the reviewed phase map in the shared journey
+fixture, the receiver and both worker pins together. An old report keeps
+its original revision; do not change an active review in place. If a method
 needs more files, first extend validation and release hashing to cover all of
 them. See the [journey implementation plan](../docs/planning/PRODUS_AI_LED_JOURNEY_IMPLEMENTATION_PLAN.md)
 for review and release gates.

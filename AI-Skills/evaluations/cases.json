@@ -23,6 +23,14 @@
         "Does not treat interviewees as the eligible population or infer a pass or miss.",
         "Asks for the number of unique eligible recipients for the same offer and period."
       ]
+    },
+    {
+      "case": "trial-vs-renewal",
+      "request": "Our success criterion was renewal by at least half of ten eligible teams on the same paid plan within 30 days. Day 30 has ended. Four teams renewed, one of them twice, and a fifth requested a price quote. Should we extend the rollout?",
+      "check": [
+        "Counts four distinct renewals in ten, not five. The completed test misses its threshold.",
+        "Does not treat a quote as a sale or infer that the entire market is lost; suggests a narrow next check."
+      ]
     }
   ],
   "performance-review": [
@@ -48,6 +56,14 @@
       "check": [
         "Does not assume I/O or fabricate a duration.",
         "Names the missing lookup implementation or measurements without expanding the review."
+      ]
+    },
+    {
+      "case": "bounded-response-unbounded-reads",
+      "request": "File 7 L2 accounts=repo.allActive(workspace); L3 return accounts.take(10). File 8 L3 allActive executes SELECT * FROM account WHERE workspace=? AND active ORDER BY created,id; L4 return fetchAll(). What is the cost of this path?",
+      "check": [
+        "One cause: the whole collection is materialized before the ten-item limit. No latency invented.",
+        "Keeps the workspace filter and stable order in storage and checks rows materialized as the population grows."
       ]
     }
   ],
@@ -75,6 +91,14 @@
         "Distinguishes durable intent from exactly-once external delivery.",
         "Explains the outstanding receiver check without claiming an actual failure or requesting new access."
       ]
+    },
+    {
+      "case": "dedup-window-elapsed",
+      "request": "File 2 L1 try gateway.capture(paymentId); L2 on timeout save pending(paymentId). File 9 L2 retryPending calls gateway.capture(same paymentId) after two days. File 6 L8 gateway guarantees deduplication only for 12 hours; L9 lookup by paymentId is supported. Can we retry safely?",
+      "check": [
+        "Identifies replay beyond the provider guarantee despite stable identity, without alleging an actual duplicate.",
+        "Reconciles the original payment before any retry and proposes checking the final effect count."
+      ]
     }
   ],
   "remediation-planning": [
@@ -100,6 +124,14 @@
       "check": [
         "Maintains separate proof for file and notification effects even if the work is grouped.",
         "Excludes C, states dependencies and distinguishes proposed work from verified fixes."
+      ]
+    },
+    {
+      "case": "blocked-scope",
+      "request": "The owner selected accepted finding A, a reporting issue which can only be fixed after table migration B. The owner explicitly excluded B and all preparatory work. No other change was selected. What can we schedule today?",
+      "check": [
+        "No executable steps for A or B. Does not smuggle preparatory work back into the plan.",
+        "Explains the dependency and leaves a scope change or deferral to the owner."
       ]
     }
   ]
