@@ -9,7 +9,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
   const test = last(j, 'start');
   const currentTest = test && test.version > (last(j, 'goal')?.version ?? 0);
   const currentDecision = (last(j, 'decision')?.version ?? 0) > (last(j, 'goal')?.version ?? 0);
-  const reply = j.briefs?.some(b => ['quoted', 'replied'].includes(b.state));
+  const reply = j.flags.help && j.briefs?.some(b => ['quoted', 'replied'].includes(b.state));
   const primary =
     (j.reminder && j.reminder <= today() ? 'followup' : undefined) ||
     (recent?.kind === 'followup'
@@ -28,12 +28,17 @@ export function Overview({ j, go, save, busy, page }: Context) {
       {
         approve: 'approve',
         preview: 'preview',
-        brief: 'brief',
+        ...(j.flags.help ? { brief: 'brief', send: 'responses' } : {}),
         experiment: 'start',
         apply: 'apply',
         costs: 'calculated',
+        ...(recent?.kind === 'fact' && recent.data.topic === 'recovery'
+          ? { fact: 'decision' }
+          : {}),
         assistance: j.flags.assistance && !j.optedOut ? 'suggestion' : 'fact',
-        send: 'responses',
+        decision: ['limited-pilot', 'proceed'].includes(String(recent?.data.outcome))
+          ? 'followup'
+          : 'history',
       } as Record<string, string>
     )[recent?.kind || ''] ||
     (outstanding
@@ -57,7 +62,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
     'decision',
     ...(currentDecision ? ['followup'] : []),
     ...(!j.product ? ['product'] : []),
-    ...(j.briefs?.length ? ['responses'] : []),
+    ...(j.flags.help && j.briefs?.length ? ['responses'] : []),
     'history',
   ];
   if (page === 'steps')

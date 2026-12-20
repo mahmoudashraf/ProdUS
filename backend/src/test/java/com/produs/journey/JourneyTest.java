@@ -199,6 +199,52 @@ class JourneyTest {
         assertThatThrownBy(()->api.reply(peer,ref,obj("version",2,"action","reply"))).isInstanceOf(ResponseStatusException.class);
         verify(runtime,never()).execute(any(),any(),any());
     }
+    @Test void specialistKeepsInboxButHasNoOwnerActions(){
+        when(runtime.ready()).thenReturn(true);
+        peer.setRole(User.UserRole.SPECIALIST);
+        var flags=api.capabilities(peer);
+        assertThat(flags.path("help").asBoolean()).isTrue();
+        for(String key:List.of("drafts","assistance","execution","reassessment")){
+            assertThat(flags.path(key).asBoolean()).isFalse();
+            assertThat(api.capabilities(owner).path(key).asBoolean()).isTrue();
+        }
+        assertThatThrownBy(()->api.home(peer,null)).isInstanceOf(ResponseStatusException.class);
+        assertThat(api.inbox(peer)).isEmpty();
+    }
+    @Test void latestRecoveryMustSupportThisRelease(){
+        var check=fact().put("topic","recovery");
+        save("fact",check);
+        var decision=obj("outcome","limited-pilot","recovery",v,"confirm",true,"reason","Small pilot",
+                "limits","5","responder","Founder","exceptions","None","next",LocalDate.now().toString());
+        save("fact",check.deepCopy().put("direction","contradicts"));
+        save("fact",check.deepCopy().put("date",LocalDate.now().minusDays(2).toString()));
+        var home=api.home(owner,null);
+        assertThat(home.at("/recovery/version").asInt()).isEqualTo(3);
+        assertThat(home.at("/recovery/confirmed").asBoolean()).isFalse();
+        assertThatThrownBy(()->save("decision",decision)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(()->save("decision",decision.put("outcome","proceed"))).isInstanceOf(ResponseStatusException.class);
+        assertThat(save("decision",decision.put("outcome","hold")).data().path("recovery").asInt()).isZero();
+        save("fact",check.deepCopy().put("kind","owner-reported"));
+        assertThatThrownBy(()->save("decision",decision.put("outcome","proceed").put("recovery",v)))
+                .isInstanceOf(ResponseStatusException.class);
+        save("fact",check);
+        assertThat(api.home(owner,null).at("/recovery/confirmed").asBoolean()).isTrue();
+        save("decision",decision.put("recovery",v));
+        save("goal",goal().put("revision","two"));
+        assertThat(api.home(owner,null).has("recovery")).isFalse();
+        assertThatThrownBy(()->save("decision",decision)).isInstanceOf(ResponseStatusException.class);
+    }
+    @Test void busyMonthIsNotHiddenByGoodAverageOrCarriedToNewScope(){
+        var costs=obj("currency","USD","basis","forecast","period","December","sources","Estimate","exclusions","Tax",
+                "customers",20,"price",4900,"fixed",10000,"variable",800,"shared",240,"minutes",45,"capacity",1200,
+                "hourly",3000,"stressMinutes",90);
+        save("costs",costs);
+        assertThat(api.home(owner,null).path("next").asText()).contains("Estimate","busy month");
+        save("costs",costs.put("stressVariable",1400));
+        assertThat(api.home(owner,null).path("next").asText()).contains("Plan","busy month");
+        save("goal",goal().put("revision","two"));
+        assertThat(api.home(owner,null).path("next").asText()).contains("assumption");
+    }
     @Test void ownerOnlyFollowUpDoesNotCarryOverToAnotherVersion(){
         var due=LocalDate.now().toString();
         save("decision",obj("outcome","hold","reason","Privately reconsider","responder","Owner","limits","None",

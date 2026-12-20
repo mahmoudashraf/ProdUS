@@ -30,9 +30,11 @@ public class JourneyController {
     @GetMapping("/capabilities")
     public ObjectNode capabilities(@AuthenticationPrincipal User user){
         var f=store.flags;
-        return obj("enabled",user!=null&&f.isEnabled(),"drafts",f.isEnabled()&&f.isDrafts(),
-                "help",f.isEnabled()&&f.isHelp(),"execution",f.isEnabled()&&f.isExecution(),
-                "assistance",f.isEnabled()&&f.isDrafts()&&runtime.ready(),"reassessment",f.isReassessment());
+        boolean enabled=user!=null&&user.getId()!=null&&f.isEnabled();
+        boolean drafts=enabled&&user.getRole()==User.UserRole.PRODUCT_OWNER&&f.isDrafts();
+        return obj("enabled",enabled,"drafts",drafts,"help",enabled&&f.isHelp(),
+                "execution",drafts&&f.isExecution(),"assistance",drafts&&runtime.ready(),
+                "reassessment",drafts&&f.isReassessment());
     }
     @GetMapping @Transactional
     public ObjectNode home(@AuthenticationPrincipal User u,@RequestParam(required=false) UUID product){
@@ -56,6 +58,8 @@ public class JourneyController {
             history.add(row);
         }
         response.set("entries",history);
+        var recovery=ValidationRules.latestRecovery(j);
+        if(recovery!=null)response.set("recovery",obj("version",recovery.version(),"confirmed",ValidationRules.recovered(recovery)));
         response.set("outstanding",JSON.valueToTree(ValidationRules.outstanding(j)));
         response.set("activity",JSON.valueToTree(tasks.activity(j)));
         response.set("briefs",JSON.valueToTree(help.sent(j)));

@@ -1,9 +1,10 @@
 import { Alert, Button, Stack, Typography, Checkbox, FormControlLabel } from '@mui/material';
 import { useState } from 'react';
 
+import { Capacity, costFields } from './Capacity';
 import { Form, Details, type Input } from './Controls';
-import { type Context, type Fields, last, lines, today, money } from './journey';
-export function Validation({ j, page, save, busy, go, source }: Context) {
+import { type Context, type Fields, last, lines, today } from './journey';
+export function Validation({ j, page, save, busy, go, source, origin }: Context) {
   const current = last(j, page);
   const goal = last(j, 'goal');
   const [remind, setRemind] = useState(false);
@@ -82,7 +83,8 @@ export function Validation({ j, page, save, busy, go, source }: Context) {
           ['limits', 'What remains unclear?'],
         ],
         'Save evidence',
-        {}
+        origin === 'decision' ? { topic: 'recovery', kind: 'observed', direction: 'unknown' } : {},
+        origin === 'decision' ? 'decision' : 'home'
       );
     case 'guide':
       return (
@@ -164,59 +166,11 @@ export function Validation({ j, page, save, busy, go, source }: Context) {
             Monthly estimates. Enter prices in the selected currency and unpaid time in minutes.
             Leave unknowns blank.
           </Typography>
-          {form(
-            [
-              ['currency', 'Currency', ['USD', 'EUR', 'GBP']],
-              ['period', 'Month'],
-              ['basis', 'Basis', ['forecast', 'actual']],
-              ['customers', 'Paying customers', 'optional'],
-              ['price', 'Price per customer', 'amount'],
-              ['fixed', 'Fixed costs', 'amount'],
-              ['variable', 'Usage cost per customer', 'amount'],
-              ['shared', 'Shared minutes', 'optional'],
-              ['minutes', 'Support minutes per customer', 'optional'],
-              ['capacity', 'Available minutes', 'optional'],
-              ['hourly', 'Value of unpaid hour', 'amount'],
-              ['stressVariable', 'High usage cost per customer', 'amount'],
-              ['stressMinutes', 'High support minutes per customer', 'optional'],
-              ['sources', 'Which inputs are estimates?', 'notes'],
-              ['exclusions', 'Excluded costs and time'],
-            ],
-            'Calculate and save',
-            values,
-            'calculated'
-          )}
+          {form(costFields, 'Calculate and save', values, 'calculated')}
         </>
       );
-    case 'calculated': {
-      const c = last(j, 'costs')?.data;
-      return c ? (
-        <>
-          {['base', 'stress'].map(key => {
-            const s = c[key] as Fields;
-            return s ? (
-              <Stack key={key}>
-                <Typography variant="h4">
-                  {key === 'base' ? 'Expected month' : 'Busy month'}
-                </Typography>
-                <Typography>
-                  {money(s.cash, String(c.currency))} cash remaining · {Number(s.minutes) / 60}{' '}
-                  hours
-                </Typography>
-                <Typography>
-                  {money(s.afterTime, String(c.currency))} after unpaid time · {Number(s.over) / 60}{' '}
-                  hours over capacity
-                </Typography>
-              </Stack>
-            ) : null;
-          })}
-          {(c.missing as string[]).length > 0 && (
-            <Alert severity="info">Unknown: {(c.missing as string[]).join(', ')}</Alert>
-          )}
-          <Button onClick={() => go('costs')}>Change assumptions</Button>
-        </>
-      ) : null;
-    }
+    case 'calculated':
+      return <Capacity j={j} go={go} page={page} />;
     case 'followup': {
       const decision = last(j, 'decision');
       if (!decision || decision.version < Number(goal?.version))
@@ -249,26 +203,46 @@ export function Validation({ j, page, save, busy, go, source }: Context) {
       );
     }
     case 'decision': {
-      const recoveries = j.entries.filter(
-        e =>
-          e.kind === 'fact' &&
-          e.version > (goal?.version ?? 0) &&
-          e.data.topic === 'recovery' &&
-          e.data.kind === 'observed' &&
-          e.data.direction === 'supports'
-      );
+      const latest = j.entries.find(e => e.version === j.recovery?.version && e.kind === 'fact');
+      const recovery = j.recovery?.confirmed ? latest : undefined;
       return (
         <>
           <Alert severity="info">
-            This records your decision. It does not release the product.{' '}
-            {j.outstanding?.length || 0} tasks still need proof.
+            This records your decision without releasing the product.
+            {!!j.outstanding?.length && (
+              <Stack alignItems="flex-start">
+                <Typography>
+                  {j.outstanding.length === 1
+                    ? 'One task still needs proof.'
+                    : j.outstanding.length + ' tasks still need proof.'}
+                </Typography>
+                <Button onClick={() => go('proof')}>Check the work</Button>
+              </Stack>
+            )}
           </Alert>
+          <Capacity j={j} go={go} page={page} />
+          <Stack alignItems="flex-start" spacing={1}>
+            {latest && (
+              <Typography>
+                Latest recovery check ({String(latest.data.date)}): {String(latest.data.text)}
+              </Typography>
+            )}
+            {!recovery && (
+              <>
+                <Typography>
+                  Add a successful recovery observation for this version before choosing a pilot or
+                  launch.
+                </Typography>
+                <Button onClick={() => go('fact:recovery')}>Record a recovery check</Button>
+              </>
+            )}
+          </Stack>
           <Form
             fields={[
               [
                 'outcome',
                 'Decision',
-                recoveries.length
+                recovery
                   ? [
                       'hold',
                       'limited-pilot',
@@ -289,7 +263,9 @@ export function Validation({ j, page, save, busy, go, source }: Context) {
             submit={d =>
               save('decision', {
                 ...d,
-                recovery: recoveries.at(-1)?.version,
+                recovery: ['proceed', 'limited-pilot'].includes(String(d.outcome))
+                  ? recovery?.version
+                  : undefined,
                 confirm: true,
                 reminder: remind,
               })
@@ -299,11 +275,6 @@ export function Validation({ j, page, save, busy, go, source }: Context) {
               control={<Checkbox checked={remind} onChange={(_, checked) => setRemind(checked)} />}
               label="Show a reminder here on my review date"
             />
-            <Typography>
-              {recoveries.length
-                ? 'Recovery evidence: ' + String(recoveries.at(-1)?.data.text)
-                : 'Add a successful recovery observation for this version before choosing a release.'}
-            </Typography>
           </Form>
         </>
       );

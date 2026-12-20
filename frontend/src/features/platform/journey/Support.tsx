@@ -57,11 +57,14 @@ function matching(offers: Offer[] | undefined, role: string) {
   const rank: Record<string, number> = { fixed: 0, hourly: 1, quote: 2 };
   return (
     offers
-      ?.filter(o => o.role === role && o.valid >= today())
+      ?.filter(
+        o =>
+          o.role === role && o.valid >= today() && ['AVAILABLE', 'LIMITED'].includes(o.availability)
+      )
       .sort(
         (a, b) =>
-          (rank[a.basis] ?? 3) - (rank[b.basis] ?? 3) ||
-          Number(a.availability !== 'AVAILABLE') - Number(b.availability !== 'AVAILABLE')
+          Number(a.availability !== 'AVAILABLE') - Number(b.availability !== 'AVAILABLE') ||
+          (rank[a.basis] ?? 3) - (rank[b.basis] ?? 3)
       ) || []
   );
 }
@@ -83,7 +86,7 @@ export function SupportHint({ j, page, go, question }: Context & { question: str
         borderColor: 'primary.main',
         bgcolor: 'action.hover',
         borderRadius: 1,
-        p: 2.5,
+        p: { xs: 1.5, md: 2.5 },
       }}
     >
       <Typography variant="subtitle1" color="text.secondary">
@@ -107,13 +110,18 @@ export function SupportHint({ j, page, go, question }: Context & { question: str
               <Typography>{match.deliverable}</Typography>
               <Typography fontWeight={600}>{estimate(match)}</Typography>
               <Typography variant="body2">
+                {match.availability === 'LIMITED' && 'Limited availability · '}
                 {match.window} · {match.mode === 'lead' ? 'Expert-led' : 'Review together'}
               </Typography>
             </>
           ) : (
             <>
               <Typography fontWeight={600}>{role}</Typography>
-              <Typography>{outcomes[role]}</Typography>
+              <Typography
+                sx={{ display: { xs: page === 'decision' ? 'none' : 'block', md: 'block' } }}
+              >
+                {outcomes[role]}
+              </Typography>
               <Typography color="text.secondary">No current offer. Quote needed.</Typography>
             </>
           )}
@@ -137,7 +145,7 @@ export function Support({
   selection,
   select,
 }: Context & { question: string; selection: Selection; select: (s: Selection) => void }) {
-  const step = stepForHelp(origin.split(':')[0] || 'home');
+  const step = stepForHelp(origin === 'fact:recovery' ? origin : origin.split(':')[0] || 'home');
   const role = selection.role || roleFor(j, step, question || undefined);
   const style = selection.style || matching(j.offers, role)[0]?.mode || 'review';
   const { selected } = selection;

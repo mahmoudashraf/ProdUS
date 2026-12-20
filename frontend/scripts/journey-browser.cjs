@@ -114,6 +114,7 @@ async function run() {
   const choose = async (p, label, value) => {
     await p.getByRole('combobox', { name: label }).click();
     await p.getByRole('option', { name: value }).click();
+    await p.getByRole('listbox', { includeHidden: true }).waitFor({ state: 'detached' });
   };
   const capture = async (p, name) => {
     await p.evaluate(() => scrollTo(0, 0));
@@ -225,7 +226,34 @@ async function run() {
       });
       await click(p, 'Calculate and save');
       await check(p, /420.00 after/);
+      await check(p, '34 h needed · 22 h over capacity');
       await capture(p, 'capacity');
+      await p.setViewportSize({ width: 390, height: 844 });
+      await click(p, 'Review launch decision');
+      await check(p, /Add a successful recovery/);
+      await click(p, 'Record a recovery check');
+      await choose(p, /Effect on your case/, 'Supports');
+      await fill(p, {
+        text: 'Restored one sample file',
+        source: 'Pilot rehearsal',
+        limits: 'One studio',
+      });
+      await click(p, 'Save evidence');
+      await check(p, /Latest recovery check/);
+      await choose(p, /Decision/, 'Limited pilot');
+      await fill(p, {
+        reason: 'Two customers paid',
+        limits: 'Two studios only',
+        responder: 'Founder',
+        exceptions: 'Not enough time for twenty studios',
+        next: '2099-01-01',
+      });
+      await capture(p, 'decision-phone');
+      await click(p, 'Confirm and record decision');
+      await check(p, /Decision: Limited pilot/);
+      await p.reload();
+      await check(p, /Decision: Limited pilot/);
+      await check(p, 'Review pilot results');
     } else {
       const p = await visit('owner', 390);
       await click(p, 'Ask LoomAI');

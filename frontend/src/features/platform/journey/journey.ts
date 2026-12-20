@@ -70,6 +70,7 @@ export type Journey = {
   briefs?: Brief[];
   activity?: { time: number; status: string }[];
   outstanding?: string[];
+  recovery?: { version: number; confirmed: boolean };
   safeSummary?: { outcome: string; asOf: number };
   optedOut?: boolean;
   reminder?: string;
@@ -169,6 +170,7 @@ export const stepForHelp = (step: string) =>
   (
     ({
       calculated: 'costs',
+      'fact:recovery': 'decision',
       start: 'experiment',
       preview: 'plan',
       approve: 'plan',

@@ -3,6 +3,7 @@ import { estimate, roleFor, type Context, type Journey, type Offer } from '../jo
 import { SupportHint } from '../journey/Support';
 import { Reply } from '../journey/Reply';
 import { Work } from '../journey/Work';
+import { Validation } from '../journey/Validation';
 import Assist from '../journey/Assist';
 import { consultationTotals } from '../journey/ConsultationTotals';
 import { buildOwnerLaunchStatus } from '../ownerWorkspaceModel';
@@ -23,6 +24,77 @@ const j: Journey = {
   },
 };
 const context: Context = { j, go: jest.fn(), save: jest.fn(), page: 'goal', busy: false };
+test('a later failed recovery supersedes a successful attempt on the decision screen', () => {
+  const recovery = {
+    version: 2,
+    command: 'a',
+    kind: 'fact',
+    time: 1,
+    data: {
+      topic: 'recovery',
+      direction: 'supports',
+      kind: 'observed',
+      text: 'Rehearsal passed',
+      date: '2026-11-20',
+    },
+  };
+  const failure = {
+    ...recovery,
+    version: 3,
+    data: { ...recovery.data, direction: 'contradicts', text: 'Restore failed' },
+  };
+  const state = {
+    ...j,
+    version: 3,
+    entries: [recovery, failure],
+    recovery: { version: 3, confirmed: false },
+  };
+  const go = jest.fn();
+  render(<Validation {...context} j={state} page="decision" go={go} />);
+  expect(screen.getByText(/Restore failed/)).toBeVisible();
+  expect(screen.queryByText(/Rehearsal passed/)).toBeNull();
+  fireEvent.click(screen.getByText('Record a recovery check'));
+  expect(go).toHaveBeenCalledWith('fact:recovery');
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Decision/ }));
+  expect(screen.queryByText('Proceed')).toBeNull();
+  expect(screen.queryByText('Limited pilot')).toBeNull();
+});
+test('capacity review shows minutes, missing costs and only estimates for this scope', () => {
+  const costs = {
+    version: 1,
+    command: 'a',
+    time: 1,
+    kind: 'costs',
+    data: {
+      period: 'December',
+      basis: 'forecast',
+      currency: 'USD',
+      capacity: 60,
+      base: { cash: 500, afterTime: 240, minutes: 75, over: 15 },
+      missing: ['stressVariable'],
+    },
+  };
+  const state = { ...j, version: 1, entries: [costs] };
+  const go = jest.fn();
+  const view = render(<Validation {...context} page="calculated" j={state} go={go} />);
+  expect(screen.getByText(/1 h 15 min needed/)).toBeVisible();
+  expect(screen.getByText(/high usage cost per customer/)).toBeVisible();
+  fireEvent.click(screen.getByText('Review launch decision'));
+  expect(go).toHaveBeenCalledWith('decision');
+  view.rerender(
+    <Validation
+      {...context}
+      page="decision"
+      j={{
+        ...state,
+        version: 2,
+        entries: [costs, { version: 2, command: 'b', kind: 'goal', time: 2, data: {} }],
+      }}
+    />
+  );
+  expect(screen.queryByText(/1 h 15 min needed/)).toBeNull();
+  expect(screen.getByText('Estimate time and cost')).toBeVisible();
+});
 test('a request for more evidence does not open an empty task editor or accept the same finding twice', () => {
   const go = jest.fn();
   const finding = {
@@ -117,7 +189,13 @@ test('no invented prices, no stale offers, one current match', () => {
   const { rerender } = render(
     <SupportHint
       {...context}
-      j={{ ...j, offers: [{ ...offer, valid: '2020-01-01' }] }}
+      j={{
+        ...j,
+        offers: [
+          { ...offer, valid: '2020-01-01' },
+          { ...offer, availability: 'UNAVAILABLE' },
+        ],
+      }}
       question=""
     />
   );

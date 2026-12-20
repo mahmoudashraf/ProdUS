@@ -140,7 +140,7 @@ function View({ owner, product }: { owner: string; product: string }) {
     source,
     review,
     page,
-    origin,
+    origin: step === 'fact:recovery' ? 'decision' : origin,
     busy: mutation.isPending || !j.flags.drafts,
     save: (kind, data, after = 'home') => {
       if (!mutation.isPending && j.flags.drafts) mutation.mutate({ kind, data, after });
@@ -150,9 +150,16 @@ function View({ owner, product }: { owner: string; product: string }) {
   const help = ['help', 'brief', 'responses'].includes(page);
   const work = ['plan', 'preview', 'approve', 'apply', 'proof'].includes(page);
   const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
-  const back = help && origin !== 'home' && !!names[origin.split(':')[0] || ''] ? origin : 'home';
+  const back =
+    step === 'fact:recovery'
+      ? 'decision'
+      : help && origin !== 'home' && !!names[origin.split(':')[0] || '']
+        ? origin
+        : 'home';
   const showHint = !help && !secondary && j.flags.help;
-  const hint = <SupportHint {...ctx} question={question} />;
+  const hint = (
+    <SupportHint {...ctx} page={step === 'fact:recovery' ? 'decision' : page} question={question} />
+  );
   return (
     <FormMemory.Provider value={{ drafts: drafts.current, step, question: setQuestion }}>
       <Box sx={{ maxWidth: 1050, mx: 'auto', pb: 18, overflowWrap: 'anywhere' }}>
