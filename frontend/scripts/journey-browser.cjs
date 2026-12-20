@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const port = Number(process.argv[2]);
 const manual = process.argv[3] === 'manual';
+const walkthrough = process.argv[3] === 'walkthrough' ? require('./journey-walkthrough.cjs') : null;
 assert(Number.isInteger(port) && port > 0);
 const root = 'http://127.0.0.1:' + port;
 const shell = `
@@ -22,7 +23,7 @@ const bridge = `
 import React,{useSyncExternalStore} from 'react';
 function subscribe(f){window.addEventListener('popstate',f);return ()=>window.removeEventListener('popstate',f)}
 export function useSearchParams(){return new URLSearchParams(useSyncExternalStore(subscribe,()=>location.search))}
-export function useParams(){return {}}
+export function useParams(){return {id:location.pathname.match(/^\\/products\\/([a-f0-9-]+)\\/journey$/)?.[1]}}
 function route(url){history.pushState({},'',url);dispatchEvent(new PopStateEvent('popstate'));scrollTo(0,0)}
 export function useRouter(){return {push:route,replace:route}}
 export const auth=()=>({user:{role:window.actor==='owner'?'PRODUCT_OWNER':'SPECIALIST',id:window.actor}});
@@ -36,6 +37,7 @@ export const postJson=getJson;
 export const client={post:async (p,d)=>({data:await getJson(p,d)})};
 `;
 async function run() {
+  const isolated = walkthrough?.session(root, process.argv[4]);
   const result = await build({
     write: false,
     bundle: true,
@@ -71,16 +73,17 @@ async function run() {
   });
   const errors = [];
   async function visit(actor, width) {
-    const p = await browser.newPage({ viewport: { width, height: 850 } });
+    const p = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
     p.setDefaultTimeout(6500);
     p.on('pageerror', e => {
-      console.error(e.message);
+      if (!isolated) console.error(e.message);
       errors.push(e.message);
     });
     await p.route('**/*', async route => {
       const u = new URL(route.request().url());
       if (u.origin !== root) return route.abort();
       if (u.pathname.startsWith('/api/journeys')) {
+        if (isolated) return isolated.forward(route);
         const token = actor === 'owner' ? process.env.JOURNEY_OWNER : process.env.JOURNEY_PEER;
         return route.continue({
           headers: { ...route.request().headers(), Authorization: 'Bearer ' + token },
@@ -100,9 +103,9 @@ async function run() {
       });
     });
     p.on('response', r => {
-      if (r.status() >= 400) console.error(r.status(), new URL(r.url()).pathname);
+      if (!isolated && r.status() >= 400) console.error(r.status(), new URL(r.url()).pathname);
     });
-    await p.goto(root + '/journey' + (actor === 'peer' ? '/inbox' : ''));
+    await p.goto(isolated?.home || root + '/journey' + (actor === 'peer' ? '/inbox' : ''));
     return p;
   }
   const click = (p, name) =>
@@ -131,7 +134,9 @@ async function run() {
     await click(p, action);
   };
   try {
-    if (manual) {
+    if (isolated) {
+      await isolated.run(await visit('owner', 390), { click, field, choose, check, capture });
+    } else if (manual) {
       const peer = await visit('peer', 1240);
       await click(peer, 'Manage my offer');
       await choose(peer, /Price basis/, 'Hourly');
@@ -268,8 +273,9 @@ async function run() {
       await p.reload();
       await check(p, 'Allow AI help');
     }
-    assert.deepEqual(errors, []);
+    assert.equal(errors.length, 0);
   } catch (e) {
+    if (isolated) throw e;
     for (const context of browser.contexts())
       for (const p of context.pages())
         console.error((await p.locator('body').innerText()).slice(0, 550));
@@ -279,6 +285,12 @@ async function run() {
   }
 }
 run().catch(e => {
-  console.error(e.message);
+  if (walkthrough) {
+    const where = e.stack?.match(/journey-walkthrough\.cjs:\d+/)?.[0];
+    if (where) console.error('Walkthrough: stopped at ' + where);
+  }
+  console.error(
+    walkthrough ? 'Walkthrough stopped. Check the local ledger before any follow-up.' : e.message
+  );
   process.exitCode = 1;
 });
