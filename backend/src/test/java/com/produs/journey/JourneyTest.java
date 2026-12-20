@@ -1,0 +1,178 @@
+package com.produs.journey;
+
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.produs.entity.User;
+import com.produs.repository.UserRepository;
+import com.produs.review.ReviewObservation;
+import com.produs.service.S3Service;
+import com.produs.catalog.*;
+import com.produs.experts.*;
+import com.produs.packages.*;
+import com.produs.product.*;
+import com.produs.scanner.*;
+import com.produs.workspace.*;
+import org.junit.jupiter.api.*;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.jdbc.Sql;
+import org.springframework.web.server.ResponseStatusException;
+import java.util.*;
+import java.time.LocalDate;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+import static com.produs.journey.JourneyData.*;
+import static com.produs.journey.JourneyStore.*;
+
+@SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:journey;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
+        "produs.journey.enabled=true","produs.journey.drafts=true","produs.journey.execution=true",
+        "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=local"})
+@ActiveProfiles("test")
+@Sql(scripts="/db/changelog/V048__owner_journey.sql",executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+class JourneyTest {
+    @Autowired JourneyController api;
+    @Autowired UserRepository users;
+    @Autowired ProjectWorkspaceRepository workspaces;
+    @Autowired ProductProfileRepository products;
+    @Autowired PackageInstanceRepository packages;
+    @Autowired CatalogCoreSeedService seed;
+    @Autowired ServiceModuleRepository modules;
+    @Autowired ScannerRiskThreadRepository risks;
+    @Autowired ExpertProfileRepository experts;
+    @Autowired JdbcTemplate db;
+    @MockBean S3Service s3;
+    @MockBean ReviewObservation observations;
+    @MockBean JourneyRuntime runtime;
+
+    User owner,peer;
+    int v;
+    UUID j;
+    private User user(){
+        var user=User.builder().email(UUID.randomUUID()+"@example.invalid").role(User.UserRole.PRODUCT_OWNER)
+                .firstName("Test").lastName("Owner").supabaseId(UUID.randomUUID().toString()).build();
+        return users.save(user);
+    }
+    private Command cmd(String kind,ObjectNode d){return new Command(UUID.randomUUID(),v,kind,d);}
+    private Entry save(String kind,ObjectNode d){
+        var result=api.save(owner,j,cmd(kind,d));
+        assertThat(result.version()).isEqualTo(++v);
+        return result;
+    }
+    private ObjectNode goal(){return obj("goal","Test a pilot","constraints","Weekends","revision","one",
+            "audience","Studios","milestone","First pilot","geography","UK");}
+    @BeforeEach void open(){
+        owner=user();peer=user();
+        j=id(api.open(owner,null,cmd("goal",goal())),"id");v=1;
+    }
+    private ObjectNode test(){return obj("buyer","Studio lead","offer","File help","channel","Direct","metric","Paid",
+            "denominator",8,"threshold",2,"days",14,"effort","Two hours","fallback","Revise","guide",List.of("Who pays?"));}
+    private ObjectNode fact(){return obj("source","Customer interview","kind","observed","direction","supports","text","Uses email",
+            "topic","alternative","limits","One buyer","date",LocalDate.now().toString());}
+    @Test void withoutCodeOrAi(){
+        assertThatThrownBy(()->api.save(peer,j,cmd("fact",fact()))).isInstanceOf(ResponseStatusException.class);
+        save("fact",fact());save("experiment",test());save("start",obj("version",v));
+        var result=obj("baseline",v,"reached",2,"converted",0,"notes","Likes it","date",LocalDate.now().toString());
+        assertThat(save("result",result).data().path("status").asText()).isEqualTo("incomplete");
+        assertThat(save("result",result.put("reached",8)).data().path("status").asText()).isEqualTo("revisit-offer");
+        assertThat(save("result",result.put("converted",2)).data().path("status").asText()).isEqualTo("limited-trial");
+        assertThatThrownBy(()->save("result",result.put("converted",9))).isInstanceOf(ResponseStatusException.class);
+        assertThat(api.home(owner,null).path("next").asText()).contains("small pilot");
+        var c=cmd("product",obj("name","Relaybox"));
+        var product=id(api.save(owner,j,c).data(),"product");
+        assertThat(api.save(owner,j,c).data().path("product").asText()).isEqualTo(product.toString());
+        assertThat(api.home(owner,product).path("entries")).hasSize(v+1);
+        assertThat(api.home(owner,null).path("id").isNull()).isTrue();
+        assertThatThrownBy(()->api.home(peer,product)).isInstanceOf(ResponseStatusException.class);
+        verify(runtime,never()).execute(any(),any(),any());
+        assertThat(db.queryForObject("select count(*) from journey_attempts where journey_id=?",Integer.class,j)).isZero();
+    }
+    @Test void analystOnlySeesApprovedFields(){
+        save("guide",obj("guide",List.of("Old","Keep")));
+        var p=new ExpertProfile();p.setUser(peer);p.setDisplayName("Analyst");experts.save(p);
+        String due=LocalDate.now().plusDays(5).toString();
+        var offer=api.publish(peer,obj("role","Business analyst","mode","review","terms","Tax unknown","deliverable","Brief",
+                "window","2 days","basis","hourly","fees",0,"language","English","rate",9000,"currency","USD","minMinutes",40,"maxMinutes",60,"valid",due));
+        assertThat(offer.path("min").asLong()).isEqualTo(6000);
+        var brief=obj("mode","review","recipient",peer.getId(),"offer",1,"ceiling",9000,"question","Check these","output","Two edits","due",due);
+        save("brief",brief);
+        assertThat(api.inbox(peer)).isEmpty();
+        var sent=save("send",obj("brief",v));var id=id(sent.data(),"id");
+        assertThat(api.inbox(peer).toString()).doesNotContain("Weekends","Test a pilot",owner.getEmail());
+        var quote=obj("version",1,"action","quote","total",9100,"scope","Two edits","valid",due,"due",due);
+        assertThatThrownBy(()->api.reply(user(),id,quote)).isInstanceOf(ResponseStatusException.class);
+        api.reply(peer,id,quote);
+        var accept=obj("id",id,"version",2,"action","accept-quote");
+        assertThatThrownBy(()->save("response",accept)).isInstanceOf(ResponseStatusException.class);
+        api.reply(peer,id,quote.put("version",2).put("total",8000));
+        assertThatThrownBy(()->save("response",accept)).isInstanceOf(ResponseStatusException.class);
+        save("response",accept.put("version",3));
+        api.reply(peer,id,obj("version",4,"action","reply","note","Ask buyer","limits","Advice only","edits",
+                List.of(obj("index",0,"text","Who approved it?"),obj("index",1,"text","Who paid?"))));
+        var applied=save("response",obj("id",id,"version",5,"action","apply-feedback","guide",2,"selected",List.of("0")));
+        assertThat(applied.data().path("guide").toString()).isEqualTo("[\"Who approved it?\",\"Keep\"]");
+        assertThat(api.inbox(peer)).isEmpty();
+    }
+    @Test void taskTimeoutStaleAndExplicitRecovery(){
+        var request=obj("task","journey-next","refs",List.of(),"confirm",true);
+        assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",request))).isInstanceOf(ResponseStatusException.class);
+        when(runtime.ready()).thenReturn(true);
+        var first=cmd("assistance",request);
+        when(runtime.execute(any(),any(),any())).thenThrow(new RuntimeException("lost"))
+            .thenAnswer(a->{save("fact",fact());return obj("status","draft","output",obj());})
+            .thenReturn(obj("status","draft","output",obj("nextAction","hold","why","Example","evidenceRefs",List.of("e3"),
+                    "unknowns",List.of(),"suggestedOutcome","Test")));
+        assertThat(api.assist(owner,j,first).path("status").asText()).isEqualTo("unconfirmed");
+        api.assist(owner,j,first);v++;
+        assertThat(api.assist(owner,j,cmd("assistance",request)).path("status").asText()).isEqualTo("stale");
+        request.set("refs",JSON.valueToTree(List.of("e3")));
+        assertThat(api.assist(owner,j,cmd("assistance",request)).path("status").asText()).isEqualTo("draft");v++;
+        save("dismiss",obj("version",v));save("experiment",test());
+        var old=v;save("experiment",test().put("buyer","Changed"));save("restore",obj("version",old,"kind","experiment"));
+        verify(runtime,times(3)).execute(any(),any(),any());
+    }
+    @Test void workspaceAndProof(){
+        seed.seedCoreCatalog();
+        UUID product=id(save("product",obj("name","Pilot")).data(),"product");
+        var profile=products.findById(product).orElseThrow();
+        var pack=new PackageInstance();pack.setProductProfile(profile);pack.setOwner(owner);pack.setName("Delivery");packages.save(pack);
+        var w=new ProjectWorkspace();w.setPackageInstance(pack);w.setOwner(owner);w.setName("Pilot");workspaces.save(w);
+        var service=modules.findAll().stream().filter(m->m.isActive()&&m.isVisible()).findFirst().orElseThrow();
+        var selected=risk(profile,service);var excluded=risk(profile,service);
+        var review=UUID.randomUUID();
+        when(observations.identity(owner,product,review,1,0)).thenReturn("signed");
+        var step=obj("ref","s1","kind","fix","title","Confirm recovery","proof","Rehearsal","route","workspace",
+                "dependsOn",List.of(),"evidenceRefs",List.of(),"assignee","Me","workspace",w.getId(),"service",service.getId(),
+                "observation",obj("review",review,"step",1,"index",0),"risks",List.of(selected));
+        var draft=obj("steps",List.of(step));
+        save("preview",draft);
+        assertThatThrownBy(()->save("approve",obj("preview",v,"selected",List.of()))).isInstanceOf(ResponseStatusException.class);
+        save("approve",obj("preview",v,"selected",List.of("s1")));
+        var c=cmd("apply",obj("approval",v));
+        var receipt=api.save(owner,j,c);v++;
+        assertThat(api.save(owner,j,c)).isEqualTo(receipt);
+        assertThat(risks.findById(excluded).orElseThrow().getWorkspace()).isNull();
+        assertThat(receipt.data().at("/receipts/s1/milestones")).hasSize(1);
+        assertThat(db.queryForObject("select count(*) from milestones where workspace_id=?",Integer.class,w.getId())).isOne();
+        int work=v;
+        save("fact",fact().put("topic","recovery"));
+        var proof=obj("work",work,"step","s1","target","other","status","fixed","accept",true,"fact",v,"coverage","Sample restore");
+        assertThatThrownBy(()->save("proof",proof)).isInstanceOf(ResponseStatusException.class);
+        save("proof",proof.put("target","one"));
+        assertThat(api.home(owner,product).path("outstanding")).isEmpty();
+        save("decision",obj("outcome","limited-pilot","recovery",work+1,"confirm",true,"reason","Test",
+                "limits","5","responder","Founder","exceptions","None","next",LocalDate.now().toString()));
+        save("goal",goal().put("revision","two"));
+        assertThat(api.home(owner,product).at("/safeSummary/outcome").asText()).isEqualTo("revisit");
+        step.remove("observation");step.putArray("risks");
+        save("preview",obj("steps",List.of(step))); save("approve",obj("preview",v,"selected",List.of("s1")));
+        save("apply",obj("approval",v));
+        assertThat(risks.findById(excluded).orElseThrow().getWorkspace()).isNull();
+    }
+    UUID risk(ProductProfile profile,ServiceModule module){
+        var risk=new ScannerRiskThread();risk.setProductProfile(profile);risk.setRecommendedModule(module);
+        risk.setTitle("Interrupted deletion");risk.setDescription("Confirm recovery");risk.setFingerprint(UUID.randomUUID().toString());
+        return risks.save(risk).getId();
+    }
+}
