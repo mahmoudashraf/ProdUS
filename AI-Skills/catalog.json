@@ -29,8 +29,8 @@
     },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
-      "version": "0.2.5",
-      "sha256": "4986b0ec80ac20df902f4d342c86055c1962792467259298a42eb3885585cb81",
+      "version": "0.2.6",
+      "sha256": "fe917db51fa908e75829eacb569bd21889c8d22a1692e1c3ee6840fa68e31586",
       "proposedBinding": {
         "task": "journey-plan",
         "scope": "accepted-findings"

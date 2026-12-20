@@ -2,7 +2,7 @@
 name: remediation-planning
 description: Turn selected, accepted findings into an editable remediation plan with dependencies, exclusions and verification criteria. Use after triage, not for a new review, automatic fixes or assigning work.
 metadata:
-  version: "0.2.5"
+  version: "0.2.6"
 ---
 
 # Prepare a plan from accepted findings
@@ -16,7 +16,9 @@ Otherwise classify EACH selected effect independently:
 2. Existing work: reuse it in the rationale. When proof is missing, add a test step for the observed failure, not a second fix or a ticket lookup. An open task is not verification.
 3. Unresolved: propose the smallest supported change or a focused verification if the cause is unknown. Never invent an implementation, owner, price or approval.
 
-Make tests concrete. Choose inputs that distinguish the right behavior from the reported failure. For independent effects vary one at a time. State input, repeat or interruption, expected outcome, and what to record. To check duplicates use one logical operation, send the original and retry it. Count effects across ALL attempts combined: one total, zero additional effects on retry. Never one per attempt. Group common work once but preserve proof for every outcome. Describe recovery for persistent changes.
+Separate planning from performing a test. This proposal changes nothing, but a test that writes, deletes or sends is not read-only. Specify disposable records in an isolated environment and simulated external effects for such steps. If only inspection is allowed, keep it non-mutating. Never suggest a live destructive rehearsal.
+
+Make tests concrete. Choose inputs that distinguish correct behavior from the reported failure. For a wrong mapping, use different example values and check against the intended source. For independent effects vary one at a time. State input, repeat or interruption, expected outcome, and what to record. To check duplicates use one logical operation, send the original and retry it. Count effects across ALL attempts combined: one total, zero additional effects on retry. Never one per attempt. Group common work once but preserve proof for every outcome. Describe recovery for persistent changes.
 
 For example, if publishing a report has an open fix and importing history is on hold, plan just a test of the report fix. Do not test the hold or ask to confirm it.
 
