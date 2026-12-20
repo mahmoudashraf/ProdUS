@@ -26,6 +26,11 @@ final class RepositoryTurn {
             Cite only returned file numbers and nonblank lines. In findings, describe behavior in short, original prose.
             Never quote source lines or include secrets, tokens, paths, hashes or long identifier strings.
             Refer to the code only through the citation field, not by pasting expressions into prose.
+            Use short labels for title and service. For impact, reason, recommendation and verify, write
+            one complete plain-language sentence each, about 10-18 words. End each with a period.
+            Keep well below the character limits. If too long, rewrite more simply; never cut a word
+            or use ellipses. Explain observed behavior separately from possible effects. For verification,
+            say what to try and what should happen; never imply an unrun test passed.
             At most four reads; return empty findings if the observed code does not support a finding.
             """;
 

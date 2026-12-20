@@ -105,8 +105,10 @@ class ReviewSourceTest {
 
     static Map<String,Object> issue() {
         return new HashMap<>(Map.of("file",1, "line",28, "priority","medium", "confidence","high",
-                "title","Late limit", "impact","Large inboxes load slowly", "reason","All rows are loaded first",
-                "recommendation","Limit the query", "service","Performance review", "verify","Check row counts"));
+                "title","Late limit", "impact","Large inboxes can take longer to open.",
+                "reason","The query loads all rows before selecting the first five.",
+                "recommendation","Limit the database query to five rows.", "service","Performance review",
+                "verify","Open an inbox with 100 messages and confirm the query returns only five rows."));
     }
 
     @Test

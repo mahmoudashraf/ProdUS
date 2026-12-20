@@ -179,6 +179,63 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void rejectsUnfinishedProseBeforeStreamingWithNoRepairOrFakeEnding() throws Exception {
+        when(checkout.lines(job,blob,active)).thenReturn(List.of("fixture"));
+        for (String key : List.of("impact","reason","recommendation","verify")) {
+            for (String value : List.of("A ".repeat(98)+"ver","Check the output...","Check the output\u2026",
+                    "A ".repeat(110)+"z.", "   .")) {
+                var turn = turn();
+                dispatch(turn,"repo_read","call_a",args);
+                var row = issue("1:1");
+                row.put(key,value);
+                assertThat(send(turn,message(json(Map.of("findings",List.of(row)))),400)).isEmpty();
+                assertThat(turn.diagnostics().stage()).isEqualTo(value.length()>220
+                        ? "observation-text-limit" : "observation-incomplete-prose");
+                assertThat(turn.diagnostics().replies()).isEqualTo(2);
+            }
+        }
+    }
+
+    @Test
+    void bothFullLengthFindingsFitWithFourLongPathsAndReceipt() throws Exception {
+        var tree = new ArrayList<RepositoryCheckout.Blob>();
+        for (int i=0; i<4; i++) {
+            var file = new RepositoryCheckout.Blob("p".repeat(196)+i+".ts","blob"+i,16);
+            tree.add(file);
+            when(checkout.lines(job,file,active)).thenReturn(List.of("fixture"));
+        }
+        var task = new CodexReadiness.Task(job,null,"OVERVIEW",List.of(),List.of(),List.of(),"Private brief");
+        var turn = turn(task,tree);
+        for (int i=0; i<4; i++) {
+            dispatch(turn,"repo_read","read_"+i,Map.of("path",tree.get(i).path(),"startLine",1));
+        }
+        var first = issue("1:1");
+        var second = issue("4:1");
+        String full = "Sample ".repeat(30)+"\"result\"s.";
+        assertThat(full).hasSize(220);
+        for (var row : List.of(first,second)) {
+            row.put("title","Title ".repeat(16)+"more");
+            row.put("service","Service ".repeat(9)+"planning");
+            for (String field : List.of("impact","reason","recommendation","verify")) row.put(field,full);
+        }
+        String answer = json(Map.of("findings",List.of(first,second)));
+        complete(turn,answer);
+        var result = turn.finish(UUID.randomUUID(),answer);
+        assertThat(result.finding().length()).isLessThanOrEqualTo(3936);
+        var observation = ReviewJson.object(result.finding());
+        observation.put("remainingTopics",List.of("PERFORMANCE","RELIABILITY"));
+        observation.put("lastReceipt",Map.of("jobRevision",1,"status","accepted"));
+        assertThat(json(observation).length()).isLessThanOrEqualTo(4096);
+        var rows = new ObjectMapper().readTree(result.finding()).path("findings");
+        assertThat(rows.size()).isEqualTo(2);
+        for (var row : rows) {
+            for (String field : List.of("impact","reason","recommendation","verify")) {
+                assertThat(row.path(field).asText()).isEqualTo(full);
+            }
+        }
+    }
+
+    @Test
     void onlyTheCleanParaphraseReachesTheCliAndAllUsageCounts() throws Exception {
         String line = "return records.get(\"latest\");";
         when(checkout.lines(job,blob,active)).thenReturn(List.of(line,"other"));
@@ -186,7 +243,7 @@ class ReviewRepositoryTurnTest {
         dispatch(turn,"repo_read","call_a",args);
         var draft = issue("1:1");
         draft.put("title","Discard this draft");
-        draft.put("reason",line);
+        draft.put("reason",line+" is the expression.");
         String clean = json(Map.of("findings",List.of(issue("1:1"))));
         var first = message(json(Map.of("findings",List.of(draft))));
         first.put("usage",Map.of("input_tokens",321,"output_tokens",1100));
@@ -220,7 +277,7 @@ class ReviewRepositoryTurnTest {
         String line = "return privateFixtureData;";
         when(checkout.lines(job,blob,active)).thenReturn(List.of(line,"other"));
         var draft = issue("1:1");
-        draft.put("reason",line);
+        draft.put("reason",line+" is the expression.");
         var quoted = message(json(Map.of("findings",List.of(draft))));
         var secret = issue("1:1");
         secret.put("reason","x".repeat(48));
@@ -253,7 +310,7 @@ class ReviewRepositoryTurnTest {
         String line = "return privateFixtureData;";
         when(checkout.lines(job,blob,active)).thenReturn(List.of(line));
         var draft = issue("1:1");
-        draft.put("reason",line);
+        draft.put("reason",line+" is the expression.");
         var quoted = message(json(Map.of("findings",List.of(draft))));
         var full = turn();
         for (int i=0; i<5; i++) dispatch(full,"repo_find","find_"+i,Map.of("query","unit","content",false));
@@ -283,7 +340,7 @@ class ReviewRepositoryTurnTest {
         // Simulate an earlier long transcript leaving room for only one tool-free request.
         org.springframework.test.util.ReflectionTestUtils.setField(turn,"requestBytes",96_000);
         var row = issue("1:1");
-        row.put("reason",line);
+        row.put("reason",line+" is the expression.");
         assertThat(send(turn,message(json(Map.of("findings",List.of(row)))),400)).isEmpty();
         assertThat(turn.diagnostics().stage()).isEqualTo("observation-quote-limits");
         assertThat(turn.diagnostics().replies()).isEqualTo(2);
@@ -295,7 +352,7 @@ class ReviewRepositoryTurnTest {
         String line = "return privateFixtureData;";
         when(checkout.lines(job,blob,active)).thenReturn(List.of(line));
         var draft = issue("1:1");
-        draft.put("reason",line);
+        draft.put("reason",line+" is the expression.");
         var quoted = message(json(Map.of("findings",List.of(draft))));
         for (boolean revoke : List.of(false,true)) {
             var turn = turn();
@@ -362,10 +419,14 @@ class ReviewRepositoryTurnTest {
         var options = fields.at("/citation/enum");
         assertThat(options.size()).isEqualTo(240);
         for (int i=0; i<240; i++) assertThat(options.get(i).asText()).isEqualTo("1:"+(500001+i));
-        Map.of("title",100,"impact",200,"reason",200,"recommendation",200,"verify",160,"service",80)
+        Map.of("title",100,"impact",220,"reason",220,"recommendation",220,"verify",220,"service",80)
                 .forEach((key,limit) -> {
                     assertThat(fields.path(key).path("minLength").asInt()).isOne();
                     assertThat(fields.path(key).path("maxLength").asInt()).isEqualTo(limit);
+                    if (limit == 220) {
+                        assertThat(fields.path(key).path("description").asText()).contains("Aim for");
+                        assertThat(fields.path(key).path("pattern").asText()).endsWith("$");
+                    }
                 });
         int size = mapper.writeValueAsBytes(format).length;
         assertThat(size).isLessThan(4096);

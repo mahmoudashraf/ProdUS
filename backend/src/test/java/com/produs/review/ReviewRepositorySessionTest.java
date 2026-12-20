@@ -34,7 +34,7 @@ class ReviewRepositorySessionTest {
                 draft.remove("file");
                 draft.remove("line");
                 draft.put("citation","2:2");
-                draft.put("reason","rejected draft: export const show = () => orders();");
+                draft.put("reason","rejected draft: export const show = () => orders(); is the expression.");
                 var answer = json(Map.of("findings",List.of(draft)));
                 var message = Map.of("role","assistant","type","message","status","completed",
                         "content",List.of(Map.of("type","output_text","text",answer)));

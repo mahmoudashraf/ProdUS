@@ -1441,6 +1441,17 @@ class ReviewIntegrationTest {
             poll.run();
             outbox.deliverNext();
             assertThat(events).hasSize(3);
+            var reopened = mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk());
+            for (int step=0; step<2; step++) {
+                var data = object(json(events.get(step).get("data")));
+                var findings = (List<?>)object((String)data.get("text")).get("findings");
+                var stored = (Map<?,?>)findings.getFirst();
+                for (String field : List.of("impact","reason","recommendation","verify")) {
+                    String expected = (String)ReviewSourceTest.issue().get(field);
+                    assertThat(stored.get(field)).isEqualTo(expected);
+                    reopened.andExpect(jsonPath("$.sourceUpdates["+step+"].findings[0]."+field).value(expected));
+                }
+            }
             var args = manager.next(3,events);
             if (!manager.connected()) args.put("fromSequence",4);
             var status = sourceTool("status",args);

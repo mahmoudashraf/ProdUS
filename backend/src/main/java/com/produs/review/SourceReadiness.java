@@ -97,6 +97,15 @@ final class SourceReadiness {
 
     private static final Map<String,Integer> FIELDS = Map.of("title",100, "impact",200, "reason",200,
             "recommendation",200, "verify",160, "service",80);
+    // These are writing targets, not truncation points. Leave room for two findings, paths and receipt.
+    private static final Map<String,String> SENTENCES = Map.of(
+            "impact","Aim for 100 chars: who is affected and how.",
+            "reason","Aim for 120 chars: what the cited code does and why it matters.",
+            "recommendation","Aim for 110 chars: one specific change to make.",
+            "verify","Aim for 130 chars: test action and observable expected result.");
+    private static final int REPOSITORY_PROSE_LIMIT = 220;
+    private static final String SENTENCE_END = "^.*[^.?! \u2026][.!?]$";
+    private static final java.util.regex.Pattern COMPLETE = java.util.regex.Pattern.compile(SENTENCE_END);
     private static final List<String> LEVELS = List.of("high","medium","low");
 
     static Map<String,Object> format(List<Integer> focus) {
@@ -116,9 +125,15 @@ final class SourceReadiness {
 
     private static Map<String,Object> format(Map<String,Object> fields, boolean repository) {
         for (String key : List.of("priority","confidence")) fields.put(key, Map.of("type","string","enum",LEVELS));
-        FIELDS.forEach((key,limit) -> fields.put(key, repository
-                ? Map.of("type","string","minLength",1,"maxLength",limit)
-                : Map.of("type","string","description","Nonempty, at most " + limit + " characters")));
+        FIELDS.forEach((key,limit) -> {
+            if (repository && SENTENCES.containsKey(key)) {
+                fields.put(key, Map.of("type","string","minLength",1,"maxLength",REPOSITORY_PROSE_LIMIT,
+                        "description",SENTENCES.get(key),"pattern",SENTENCE_END));
+            } else {
+                fields.put(key, repository ? Map.of("type","string","minLength",1,"maxLength",limit)
+                        : Map.of("type","string","description","Nonempty, at most " + limit + " characters"));
+            }
+        });
         var item = Map.of("type","object","additionalProperties",false,"properties",fields,"required",fields.keySet());
         var schema = Map.of("type","object","additionalProperties",false,"required",List.of("findings"),
                 "properties", Map.of("findings",Map.of("type","array","maxItems",2,"items",item)));
@@ -176,10 +191,15 @@ final class SourceReadiness {
             if (line > file.lines().size() || file.lines().get(line-1).isBlank()) throw invalid();
             FIELDS.forEach((key,limit) -> {
                 stage.accept("observation-text-limit");
-                String value = text(fields,key,limit);
+                boolean sentence = citations != null && SENTENCES.containsKey(key);
+                String value = text(fields,key,sentence ? REPOSITORY_PROSE_LIMIT : limit);
                 stage.accept("observation-text-policy");
                 if (value.chars().anyMatch(Character::isISOControl) || value.contains("PRIVATE KEY-----")
                         || value.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
+                if (sentence) {
+                    stage.accept("observation-incomplete-prose");
+                    if (!COMPLETE.matcher(value).matches() || value.chars().noneMatch(Character::isLetter)) throw invalid();
+                }
             });
             fields.put("path",file.path());
             stage.accept("observation-duplicate");
