@@ -90,6 +90,40 @@ This is a targeted code review, not a scan of every line or a release verdict.
   its own authorized provisioned scope; do not reset the ledger to switch
   products. Dynamic selection of arbitrary connected repos is not included.
 
+## Worker preflight
+
+Every native repository worker must prove command isolation once at startup,
+before updating the source heartbeat or claiming jobs. Installation of Git
+and the CLI alone does not prove this. The check creates a temporary
+writable tree and an adjacent file in the private session root. It requires
+the native read-only profile to read the marker, deny a neighbouring read
+and deny a write. It does not call a provider or clone a repository.
+This startup check is specific to native source workers.
+
+To check a candidate before connecting any service, compile the two
+standalone classes from the same revision and run with the final worker
+image and its intended unprivileged OS policy. From `backend/`:
+
+```sh
+mkdir -p target/worker-probe
+javac --release 21 -d target/worker-probe \
+  src/main/java/com/produs/review/RepositoryIsolation.java \
+  src/test/java/com/produs/review/RepositoryWorkerSmoke.java
+docker run --rm --network none --cap-drop ALL --security-opt no-new-privileges \
+  --read-only --user 10001:10001 --pids-limit 64 --memory 256m \
+  --tmpfs /tmp:rw,nosuid,size=16m,mode=1777 \
+  --tmpfs /review/sessions:rw,nosuid,size=32m,mode=0700,uid=10001,gid=10001 \
+  -v "$PWD/target/worker-probe:/probe:ro" --entrypoint java \
+  "${REPOSITORY_WORKER_IMAGE:?use a reviewed local image}" \
+  -Xmx36m -cp /probe com.produs.review.RepositoryWorkerSmoke
+```
+
+Require exit 0 and the PASS line. Failure means the host or image is not
+qualified. Keep starts paused, including during the previous worker's
+heartbeat expiry. Do not use privileged containers or disable the host's
+protections. The one.com staging Docker policy refused namespace creation
+with Codex 0.179.0 in a credential-free test. No live worker was replaced.
+
 ## Native qualification (local, 20 December)
 
 Four independent jobs used the real Codex CLI and a live model with the

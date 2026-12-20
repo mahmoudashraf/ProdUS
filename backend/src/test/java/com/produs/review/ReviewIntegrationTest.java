@@ -5,6 +5,7 @@ import com.produs.product.ProductProfile;
 import com.produs.product.ProductProfileRepository;
 import com.produs.repository.UserRepository;
 import com.produs.scanner.*;
+import com.produs.security.SupabaseJwtAuthenticationFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,13 +17,17 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Instant;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -37,6 +42,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:reviews;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
+        "supabase.url=" + ReviewIntegrationTest.IDENTITY, "supabase.api-key=fixture",
         "produs.mcp.require-auth=true", "produs.mcp.api-key=ordinary",
         "produs.review.enabled=true", "produs.review.starts-enabled=true", "produs.review.worker-enabled=true",
         "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
@@ -64,6 +70,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V047__review_method.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
+    static final String IDENTITY = "https://identity.invalid";
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
     static final String WORKER = "test-worker-secret-for-events-only-02";
     static final String MCP = "test-dedicated-review-connection-03";
@@ -1397,28 +1404,38 @@ class ReviewIntegrationTest {
         try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
     }
 
-    private ReviewRepository connectFixture(RepositoryFixture repo,UUID product) throws Exception {
-        var name="team/"+repo.name();
-        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head(name,"main",repo.revision()));
-        var response=mvc.perform(as(owner,post(REVIEWS+"/repositories")).contentType("application/json")
+    private ReviewRepository connectFixture(UUID product, String name, String revision,
+                                             MockHttpServletRequestBuilder connect) throws Exception {
+        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head(name,"main",revision));
+        var response=mvc.perform(connect.contentType("application/json")
                 .content(json(Map.of("productId",product,"url","https://github.com/"+name,
                         "branch","main","authorized",true))))
                 .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray();
         var source=UUID.fromString((String)object(response).get("id"));
+        allowOneReview(owner.getId());
+        return ConnectedRepositories.require(db,owner.getId(),product,source);
+    }
+
+    private void allowOneReview(UUID ownerId) {
         var now=java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1);
         db.update("""
                 insert into review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
                     monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
                 values(?,?,?,?,1,1,300000,300000,'method-fixture')
-                """,owner.getId(),now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
-        return ConnectedRepositories.require(db,owner.getId(),product,source);
+                """,ownerId,now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+    }
+
+    private static String previousRepositoryDigest(ReviewRepository target) {
+        return hash(json(List.of("repository-reliability-performance-v1",target.sourceId(),
+                target.provider(),target.name(),target.branch(),target.revision(),4,60,12000,10000)));
     }
 
     private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas, boolean connected) throws Exception {
         int turns = areas == null ? 3 : areas.size() + 1;
         var product = (UUID)approval.get("productId");
         config.setPilotId("repo");
-        var target = connected ? connectFixture(repo,product) : repo.target(db.queryForObject(
+        var target = connected ? connectFixture(product,"team/"+repo.name(),repo.revision(),
+                as(owner,post(REVIEWS+"/repositories"))) : repo.target(db.queryForObject(
                 "select id from scan_sources where product_profile_id=?",UUID.class,product));
         var source = target.sourceId();
         if (!connected) {
@@ -1481,8 +1498,7 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(obsolete))).andExpect(status().is4xxClientError());
         request.put("approveNativeCheckout",true);
         var old = new HashMap<>(request);
-        old.put("approvedCodexSnapshot",hash(json(List.of("repository-reliability-performance-v1",target.sourceId(),
-                target.provider(),target.name(),target.branch(),target.revision(),4,60,12000,10000))));
+        old.put("approvedCodexSnapshot",previousRepositoryDigest(target));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
         if (areas != null) request.put("reviewAreas", areas);
         when(runtime.start(any())).thenAnswer(call -> {
@@ -1595,6 +1611,122 @@ class ReviewIntegrationTest {
         db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
         return thread;
+    }
+
+    private String reviewBearer(User user) {
+        user.setSupabaseId(UUID.randomUUID().toString());
+        users.save(user);
+        var claims = json(Map.of("iss", IDENTITY + "/auth/v1", "sub", user.getSupabaseId(), "email", user.getEmail()));
+        return "Bearer eyJhbGciOiJIUzI1NiJ9." + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(claims.getBytes(UTF_8)) + ".Zml4dHVyZQ";
+    }
+
+    // Only replace the outbound identity check. Spring still parses each bearer and resolves the local user.
+    private static AutoCloseable localIdentities(SupabaseJwtAuthenticationFilter filter, Set<String> accepted)
+            throws Exception {
+        var transport = mock(HttpClient.class);
+        var valid = mock(HttpResponse.class);
+        var denied = mock(HttpResponse.class);
+        when(valid.statusCode()).thenReturn(200);
+        when(denied.statusCode()).thenReturn(401);
+        when(transport.send(any(), any())).thenAnswer(call -> {
+            HttpRequest check = call.getArgument(0);
+            assertThat(check.method()).isEqualTo("GET");
+            assertThat(check.uri().toString()).isEqualTo(IDENTITY + "/auth/v1/user");
+            assertThat(check.headers().firstValue("apikey")).contains("fixture");
+            return accepted.contains(check.headers().firstValue("Authorization").orElse("")) ? valid : denied;
+        });
+        var original = ReflectionTestUtils.getField(filter, "authClient");
+        ReflectionTestUtils.setField(filter, "authClient", transport);
+        return () -> ReflectionTestUtils.setField(filter, "authClient", original);
+    }
+
+    private MockHttpServletRequestBuilder reviewPost(String bearer, Map<String,Object> request) {
+        return post(REVIEWS).header("Authorization", bearer).contentType("application/json").content(json(request));
+    }
+
+    @Test
+    void authenticatedNativeCheckoutRejectsOldApprovalsAndOtherOwnersAndDebitsOnce(
+            @Autowired SupabaseJwtAuthenticationFilter filter) throws Exception {
+        var other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID() + "@example.invalid").build());
+        var ownerToken = reviewBearer(owner);
+        var otherToken = reviewBearer(other);
+        try (var ignored = localIdentities(filter, Set.of(ownerToken, otherToken))) {
+            for (var identity : Map.of(ownerToken, owner, otherToken, other).entrySet()) {
+                mvc.perform(get("/api/users/me").header("Authorization", identity.getKey()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.id").value(identity.getValue().getId().toString()))
+                        .andExpect(jsonPath("$.role").value("PRODUCT_OWNER"));
+            }
+            config.setPilotId("public");
+            config.setConnectedRepositories(true);
+            var product = (UUID)approval.get("productId");
+            var target = connectFixture(product, "team/orders", "7".repeat(40),
+                    post(REVIEWS + "/repositories").header("Authorization", ownerToken));
+            allowOneReview(other.getId());
+            db.update("""
+                    insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                    values(1,'public','pilot',300000,?,?)
+                    """,config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+            var repository = target.source().repositoryId();
+            var snapshot = hash(json(List.of("repository-native-checkout-v2", repository,
+                    target.provider(), target.name(), target.branch(), target.revision())));
+            mvc.perform(get(REVIEWS).header("Authorization", ownerToken).param("productId", product.toString())
+                            .param("repositoryId", target.sourceId().toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                    .andExpect(jsonPath("$.source.repositoryId").value(repository.toString()))
+                    .andExpect(jsonPath("$.codexSnapshot").value(snapshot));
+
+            var request = selection();
+            var requestId = (UUID)request.get("requestId");
+            request.remove("scanId");
+            request.put("evidenceIds", List.of(repository));
+            request.put("reviewAreas", List.of("PERFORMANCE", "RELIABILITY"));
+            request.put("approvedSourceRevision", target.revision());
+            request.put("approvedCodexSnapshot", snapshot);
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            request.put("approveRepositoryReview", true);
+            mvc.perform(reviewPost(ownerToken, request))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(400, 403));
+            request.remove("approveRepositoryReview");
+            request.put("approveNativeCheckout", true);
+            request.put("approvedCodexSnapshot", previousRepositoryDigest(target));
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            request.put("approvedCodexSnapshot", snapshot);
+            mvc.perform(reviewPost(ownerToken + "AA", request)).andExpect(status().isForbidden());
+            mvc.perform(reviewPost(otherToken, request)).andExpect(status().isForbidden());
+            verify(runtime, never()).start(any());
+            assertThat(db.queryForObject("select count(*) from review_grants where owner_request_id=?",
+                    Integer.class, requestId)).isZero();
+            assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id in (?,?)",
+                    Integer.class, owner.getId(), other.getId())).isZero();
+
+            var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1);
+            when(runtime.start(any())).thenReturn(summary);
+            when(runtime.status("run")).thenReturn(summary);
+            var report = object(mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.started").value(true)).andExpect(jsonPath("$.codexSnapshot").value(snapshot))
+                    .andReturn().getResponse().getContentAsByteArray());
+            String key = (String)report.get("ref");
+            assertThat(report).containsEntry("reviewAreas", request.get("reviewAreas"));
+            mvc.perform(get(REVIEWS + "/" + key).header("Authorization", otherToken)).andExpect(status().isForbidden());
+            mvc.perform(reviewPost(otherToken, request)).andExpect(status().isForbidden());
+            verify(runtime, never()).status(any());
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.ref").value(key)).andExpect(jsonPath("$.started").value(true));
+            verify(runtime).start(argThat(g -> g.ownerId().equals(owner.getId()) && g.productId().equals(product)
+                    && g.grantRef().equals(key) && g.source()));
+            verify(runtime).status("run");
+            verify(runtime, atLeastOnce()).target();
+            verifyNoMoreInteractions(runtime);
+            record Debit(UUID ownerId, UUID requestId, int micros) {}
+            assertThat(db.query("""
+                    select owner_id,request_id,worker_micros from review_allowance_starts where owner_id in (?,?)
+                    """, (rs, row) -> new Debit(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)),
+                    owner.getId(), other.getId()))
+                    .containsExactly(new Debit(owner.getId(), requestId, 3 * SourceReadiness.RESERVATION));
+        }
     }
 
     @Test

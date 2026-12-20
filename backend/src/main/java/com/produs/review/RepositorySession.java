@@ -98,7 +98,7 @@ final class RepositorySession {
         var result = request(2,task.thread()==null ? "thread/start" : "thread/resume",params);
         // A legacy global read-only profile also exposes adjacent jobs and worker files.
         // Never fall back to it if this CLI cannot enforce the scoped review profile.
-        if (!(result.get("activePermissionProfile") instanceof Map<?,?> profile) || !"review".equals(profile.get("id"))
+        if (!(result.get("activePermissionProfile") instanceof Map<?,?> profile) || !RepositoryIsolation.PROFILE.equals(profile.get("id"))
                 || !(result.get("sandbox") instanceof Map<?,?> policy) || !"readOnly".equals(policy.get("type"))
                 || !Boolean.FALSE.equals(policy.get("networkAccess")) || !"never".equals(result.get("approvalPolicy"))
                 || !workspace.toString().equals(result.get("cwd"))

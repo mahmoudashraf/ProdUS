@@ -66,6 +66,9 @@ class PilotReviewWorker {
             codex = new CodexReadiness(config, provider);
             if (!codex.ready()) throw new IllegalStateException("Codex runtime or approved snapshot not available");
         }
+        if (config.repositoryReview()) {
+            RepositoryIsolation.require(java.nio.file.Path.of("/usr/local/bin/codex"), java.nio.file.Path.of("/review/sessions"));
+        }
     }
 
     @Scheduled(fixedDelayString = "${produs.review.poll-ms:2000}")

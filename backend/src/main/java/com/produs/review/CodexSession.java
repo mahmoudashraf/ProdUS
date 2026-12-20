@@ -124,10 +124,9 @@ final class CodexSession {
         // Only its native commands can read the checkout. No user configuration or provider
         // credentials are inherited by those commands.
         var args = new ArrayList<>(List.of(binary.toString(),"app-server","--listen","stdio://"));
+        for (var setting : RepositoryIsolation.SETTINGS) args.addAll(List.of("-c", setting));
         for (var setting : List.of(
-                "default_permissions=\"review\"",
-                "permissions.review.filesystem={\":minimal\"=\"read\",\":workspace_roots\"={\".\"=\"read\"}}",
-                "permissions.review.network.enabled=false",
+                "default_permissions=\"" + RepositoryIsolation.PROFILE + "\"",
                 "model_provider=\"localrelay\"",
                 "model_providers.localrelay={name=\"ProdUS\",base_url=\"http://127.0.0.1:" + port
                 + "/v1\",env_key=\"PRODUS_LOCAL_RELAY\",wire_api=\"responses\",request_max_retries=0,"
