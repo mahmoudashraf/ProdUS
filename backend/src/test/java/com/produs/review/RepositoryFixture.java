@@ -57,10 +57,11 @@ record RepositoryFixture(Path path, String revision, String name) {
             message = Map.of("type","function_call","call_id","call_"+number,"status","completed",
                     "name","repo_read","arguments",json(Map.of("path",initial ? "c.ts" : "b.ts","startLine",1)));
         } else {
-            assertThat(body).contains("source_readiness","data.readAll","export const show");
+            assertThat(body).contains("source_readiness","data.readAll","export const show","\"enum\":[\"1:1\",\"2:2\"]");
             var issue = ReviewSourceTest.issue();
-            issue.put("file",2);
-            issue.put("line",2);
+            issue.remove("file");
+            issue.remove("line");
+            issue.put("citation","2:2");
             if (number == 6) issue.put("title","Unbounded rows");
             String answer = json(Map.of("findings",number == 9 ? List.of() : List.of(issue)));
             message = Map.of("role","assistant","type","message","status","completed",

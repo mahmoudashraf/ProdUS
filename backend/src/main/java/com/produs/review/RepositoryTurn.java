@@ -37,6 +37,7 @@ final class RepositoryTurn {
     private final List<Map<String,?>> transcript = new ArrayList<>();
     private final Set<String> calls = new HashSet<>();
     private Map<String,Object> pending;
+    private Map<String,SourceReadiness.Citation> citations = Map.of();
     private String finalText;
     private int requestBytes;
     private volatile int inputTokens, outputTokens;
@@ -119,8 +120,9 @@ final class RepositoryTurn {
         request.put("max_output_tokens",limit);
         boolean hasFiles = explorer.hasReads();
         if (hasFiles) {
-            var focus = explorer.files().stream().map(SourceReadiness.File::number).toList();
-            request.put("text",Map.of("format",SourceReadiness.format(focus)));
+            // Freeze the exact options offered on this request. No independent file and line guesses.
+            citations = new LinkedHashMap<>(explorer.citations());
+            request.put("text",Map.of("format",SourceReadiness.repositoryFormat(citations.keySet())));
         }
         if (calls.size()<6 && explorer.canRead() && (!hasFiles || requestBytes+2*json(request).getBytes(UTF_8).length+9000<MAX_REQUEST_BYTES)) {
             request.put("parallel_tool_calls",false);
@@ -210,18 +212,26 @@ final class RepositoryTurn {
     }
 
     synchronized Result finish(UUID thread, String text) {
-        stage = "observation";
-        if (!active.getAsBoolean() || pending!=null || finalText==null || !finalText.equals(text)) throw denied();
+        stage = "observation-inactive";
+        if (!active.getAsBoolean()) throw denied();
+        stage = "observation-pending";
+        if (pending!=null || finalText==null) throw denied();
+        stage = "observation-cli-text";
+        if (!finalText.equals(text)) throw denied();
+        stage = "observation-evidence";
         var files = explorer.files();
+        stage = "observation-redaction";
         explorer.validate(text);
         var answer = SourceReadiness.parse(new Answer(text,inputTokens,outputTokens),task.phase(),target.revision(),
-                files,files.stream().map(SourceReadiness.File::number).toList());
+                files,files.stream().map(SourceReadiness.File::number).toList(),citations, label -> stage = label);
+        stage = "observation-envelope";
         var update = object(answer.finding());
         update.put("paths",files.stream().map(SourceReadiness.File::path).toList());
         update.put("eligibleFiles",eligible);
         update.put("reviewedLines",files.stream().flatMap(f->f.lines().stream()).filter(line->!line.isBlank()).count());
         var observation = json(update);
         if (observation.length()>4096-160) throw invalid();
+        stage = "observation-ready";
         return new Result(thread,observation,inputTokens,outputTokens);
     }
 

@@ -103,9 +103,22 @@ final class SourceReadiness {
         var fields = new TreeMap<String,Object>();
         fields.put("file", Map.of("type","integer","enum",focus));
         fields.put("line", Map.of("type","integer","minimum",1));
+        return format(fields, false);
+    }
+
+    static Map<String,Object> repositoryFormat(Set<String> citations) {
+        if (citations == null || citations.isEmpty() || citations.size() > ReviewRepository.READS * ReviewRepository.WINDOW
+                || citations.stream().anyMatch(key -> key == null || key.isBlank())) throw invalid();
+        var fields = new TreeMap<String,Object>();
+        fields.put("citation", Map.of("type","string","description","File number:line number","enum",citations));
+        return format(fields, true);
+    }
+
+    private static Map<String,Object> format(Map<String,Object> fields, boolean repository) {
         for (String key : List.of("priority","confidence")) fields.put(key, Map.of("type","string","enum",LEVELS));
-        FIELDS.forEach((key,limit) -> fields.put(key, Map.of("type","string","description",
-                "Nonempty, at most " + limit + " characters")));
+        FIELDS.forEach((key,limit) -> fields.put(key, repository
+                ? Map.of("type","string","minLength",1,"maxLength",limit)
+                : Map.of("type","string","description","Nonempty, at most " + limit + " characters")));
         var item = Map.of("type","object","additionalProperties",false,"properties",fields,"required",fields.keySet());
         var schema = Map.of("type","object","additionalProperties",false,"required",List.of("findings"),
                 "properties", Map.of("findings",Map.of("type","array","maxItems",2,"items",item)));
@@ -130,23 +143,46 @@ final class SourceReadiness {
     }
 
     static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus) {
+        return parse(answer, phase, revision, files, focus, null, ignored -> {});
+    }
+
+    record Citation(int file, int line) {}
+
+    static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus,
+                        Map<String,Citation> citations, java.util.function.Consumer<String> stage) {
+        stage.accept("observation-json");
         var data = object(answer.finding());
+        stage.accept("observation-shape");
         if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
         List<Map<String,Object>> findings = new ArrayList<>();
         for (var row : rows) {
+            stage.accept("observation-row");
             var fields = object(json(row));
+            if (citations != null) {
+                stage.accept("observation-citation");
+                if (!(fields.remove("citation") instanceof String key) || !citations.containsKey(key)
+                        || fields.containsKey("file") || fields.containsKey("line")) throw invalid();
+                var citation = citations.get(key);
+                fields.put("file",citation.file());
+                fields.put("line",citation.line());
+            }
             int number = positive(fields,"file");
             int line = positive(fields,"line");
+            stage.accept("observation-fields");
             if (fields.size() != FIELDS.size()+4 || !focus.contains(number) || number > files.size()
                     || !LEVELS.contains(id(fields,"priority")) || !LEVELS.contains(id(fields,"confidence"))) throw invalid();
             var file = files.get(number-1);
+            stage.accept("observation-line");
             if (line > file.lines().size() || file.lines().get(line-1).isBlank()) throw invalid();
             FIELDS.forEach((key,limit) -> {
+                stage.accept("observation-text-limit");
                 String value = text(fields,key,limit);
+                stage.accept("observation-text-policy");
                 if (value.chars().anyMatch(Character::isISOControl) || value.contains("PRIVATE KEY-----")
                         || value.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
             });
             fields.put("path",file.path());
+            stage.accept("observation-duplicate");
             if (findings.contains(fields)) throw invalid();
             findings.add(fields);
         }
@@ -156,6 +192,7 @@ final class SourceReadiness {
         update.put("focus", focus);
         if (phase.equals("OVERVIEW")) update.put("paths", files.stream().map(File::path).toList());
         update.put("findings", findings);
+        stage.accept("observation-size");
         String result = json(update);
         // Reserve space in the signed observation for the worker's verified receipt and remaining topics.
         if (result.length() > 4096 - 160) throw invalid();

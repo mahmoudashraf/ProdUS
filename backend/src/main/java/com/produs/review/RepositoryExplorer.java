@@ -20,6 +20,7 @@ final class RepositoryExplorer {
     private final BooleanSupplier active;
     private final List<RepositoryCheckout.Blob> tree;
     private final Map<String, SourceReadiness.File> seen = new LinkedHashMap<>();
+    private final Map<String, SourceReadiness.Citation> citations = new LinkedHashMap<>();
     private int remaining = CODE_BYTES;
     private int attempts;
     private volatile int windows;
@@ -55,6 +56,8 @@ final class RepositoryExplorer {
     boolean canRead() { return attempts < READS && remaining > 0; }
 
     int deliveredWindows() { return windows; }
+
+    Map<String,SourceReadiness.Citation> citations() { return Collections.unmodifiableMap(citations); }
 
     static boolean validArguments(String name, Map<String,Object> args) {
         if (args.size() != 2) return false;
@@ -164,6 +167,7 @@ final class RepositoryExplorer {
             remaining -= bytes;
             allowance -= bytes;
             file.lines().set(i, line);
+            citations.put(file.number() + ":" + (i + 1), new SourceReadiness.Citation(file.number(), i + 1));
         }
         if (snippet.isEmpty()) return Map.of("error","No new readable lines here. Try another range or path.",
                 "totalLines",source.size());

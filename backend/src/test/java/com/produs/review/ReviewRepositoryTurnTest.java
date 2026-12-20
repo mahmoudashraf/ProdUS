@@ -1,8 +1,11 @@
 package com.produs.review;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.io.*;
 import java.net.URI;
@@ -17,7 +20,8 @@ import static org.mockito.Mockito.*;
 
 class ReviewRepositoryTurnTest {
     private final UUID job = UUID.randomUUID();
-    private final BooleanSupplier active = () -> true;
+    private boolean authorized = true;
+    private final BooleanSupplier active = () -> authorized;
     private final RepositoryCheckout checkout = mock(RepositoryCheckout.class);
     private final RepositoryCheckout.Blob blob = new RepositoryCheckout.Blob("unit.ts","blob",16);
     private final OpenAiEvidenceClient provider = mock(OpenAiEvidenceClient.class);
@@ -25,9 +29,13 @@ class ReviewRepositoryTurnTest {
 
     private RepositoryTurn turn() {
         var task = new CodexReadiness.Task(job,null,"OVERVIEW",List.of(),List.of(),List.of(),"Private brief");
+        return turn(task,List.of(blob));
+    }
+
+    private RepositoryTurn turn(CodexReadiness.Task task, List<RepositoryCheckout.Blob> tree) {
         var target = new ReviewRepository(UUID.randomUUID(),"GITHUB","test/unit","main","b".repeat(40));
-        var explorer = new RepositoryExplorer(checkout,job,active,List.of(blob));
-        return new RepositoryTurn(provider,task,target,explorer,1,active,System.nanoTime()+TimeUnit.SECONDS.toNanos(60));
+        var explorer = new RepositoryExplorer(checkout,job,active,tree);
+        return new RepositoryTurn(provider,task,target,explorer,tree.size(),active,System.nanoTime()+TimeUnit.SECONDS.toNanos(60));
     }
 
     private Map<String,Object> read(String id) {
@@ -37,6 +45,24 @@ class ReviewRepositoryTurnTest {
     private Map<String,Object> reply(Object... items) {
         return new HashMap<>(Map.of("model",CodexReadiness.MODEL,"status","completed","output",List.of(items),
                 "usage",Map.of("input_tokens",1683,"output_tokens",52)));
+    }
+
+    private void dispatch(RepositoryTurn turn, String name, String id, Map<String,Object> arguments) throws IOException {
+        send(turn,reply(Map.of("type","function_call","name",name,"call_id",id,"arguments",json(arguments))),200);
+        turn.tool(Map.of("tool",name,"callId",id,"arguments",arguments));
+    }
+
+    private void complete(RepositoryTurn turn, String answer) throws IOException {
+        send(turn,reply(Map.of("type","message","role","assistant","status","completed",
+                "content",List.of(Map.of("type","output_text","text",answer)))),200);
+    }
+
+    private Map<String,Object> issue(Object citation) {
+        var row = ReviewSourceTest.issue();
+        row.remove("file");
+        row.remove("line");
+        row.put("citation",citation);
+        return row;
     }
 
     private String send(RepositoryTurn turn, Map<String,Object> reply, int status) throws IOException {
@@ -61,6 +87,142 @@ class ReviewRepositoryTurnTest {
         when(provider.requestOnce(any(),anyInt())).thenReturn(Optional.of(json(reply).getBytes(UTF_8)));
         turn.handle(exchange);
         verify(exchange).sendResponseHeaders(eq(status),anyLong());
+    }
+
+    @Test
+    void onlyReturnedPairsCanBeCitedAndTheObservationRetainsItsOriginalShape() throws Exception {
+        var other = new RepositoryCheckout.Blob("another.ts","second",64);
+        // Checkout represents redacted lines as empty strings, preserving line numbers.
+        when(checkout.lines(job,blob,active)).thenReturn(List.of("", "one", "   "));
+        when(checkout.lines(job,other,active)).thenReturn(List.of("two", ""));
+        var task = new CodexReadiness.Task(job,null,"OVERVIEW",List.of(),List.of(),List.of(),"Private brief");
+        var cases = Arrays.asList("1:2","2:1","1:1","2:2","1:3","2:3","3:1","1:02","",null,2);
+        for (Object citation : cases) {
+            var turn = turn(task,List.of(blob,other));
+            dispatch(turn,"repo_read","call_a",args);
+            dispatch(turn,"repo_read","call_b",Map.of("path",other.path(),"startLine",1));
+            String answer = json(Map.of("findings",List.of(issue(citation))));
+            complete(turn,answer);
+            if ("1:2".equals(citation) || "2:1".equals(citation)) {
+                var result = turn.finish(UUID.randomUUID(),answer);
+                var observation = new ObjectMapper().readTree(result.finding());
+                var row = observation.at("/findings/0");
+                assertThat(row.has("citation")).isFalse();
+                boolean first = "1:2".equals(citation);
+                assertThat(row.path("file").asInt()).isEqualTo(first ? 1 : 2);
+                assertThat(row.path("line").asInt()).isEqualTo(first ? 2 : 1);
+                assertThat(row.path("path").asText()).isEqualTo(first ? blob.path() : other.path());
+                assertThat(observation.path("reviewedLines").asInt()).isEqualTo(2);
+            } else {
+                assertThatThrownBy(() -> turn.finish(UUID.randomUUID(),answer)).isInstanceOf(ResponseStatusException.class);
+                assertThat(turn.diagnostics().stage()).isEqualTo("observation-citation");
+            }
+        }
+        var requests = ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(3*cases.size())).requestOnce(requests.capture(),anyInt());
+        assertThat(new String(requests.getAllValues().get(1),UTF_8)).contains("\"enum\":[\"1:2\"]");
+        assertThat(new String(requests.getValue(),UTF_8)).contains("\"enum\":[\"1:2\",\"2:1\"]");
+    }
+
+    @Test
+    void emptyOrOversizedCitationListsAreNotOffered() {
+        assertThatThrownBy(() -> SourceReadiness.repositoryFormat(null)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SourceReadiness.repositoryFormat(Set.of())).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> SourceReadiness.repositoryFormat(Set.of(""))).isInstanceOf(ResponseStatusException.class);
+        var excessive = new HashSet<String>();
+        for (int i=1; i<=241; i++) excessive.add("1:"+i);
+        assertThatThrownBy(() -> SourceReadiness.repositoryFormat(excessive)).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void untrustedRepliesStillFailClosedWithContentFreeDiagnostics() throws Exception {
+        String source = "return privateFixtureData;";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(source));
+        var row = issue("1:1");
+        var invalid = new LinkedHashMap<String,String>();
+        invalid.put("null","observation-json");
+        invalid.put("{\"findings\":null}","observation-shape");
+        invalid.put("{\"findings\":[null]}","observation-row");
+        invalid.put(json(Map.of("findings",List.of(ReviewSourceTest.issue()))),"observation-citation");
+        invalid.put(json(Map.of("findings",List.of(row,row))),"observation-duplicate");
+        for (var key : List.of("file","line")) {
+            var both = issue("1:1");
+            both.put(key,1);
+            invalid.put(json(Map.of("findings",List.of(both))),"observation-citation");
+        }
+        for (String title : List.of(source,"x".repeat(48),"ab ".repeat(34)," ","invalid\nrow")) {
+            var modified = issue("1:1");
+            modified.put("title",title);
+            invalid.put(json(Map.of("findings",List.of(modified))),title.equals(source) || title.startsWith("x")
+                    ? "observation-redaction" : title.contains("\n") ? "observation-text-policy" : "observation-text-limit");
+        }
+        for (var entry : invalid.entrySet()) {
+            var turn = turn();
+            dispatch(turn,"repo_read","call_a",args);
+            complete(turn,entry.getKey());
+            assertThatThrownBy(() -> turn.finish(UUID.randomUUID(),entry.getKey())).isInstanceOf(ResponseStatusException.class);
+            assertThat(turn.diagnostics().stage()).isEqualTo(entry.getValue());
+            assertThat(turn.diagnostics().toString()).doesNotContain(source,blob.path(),"Private brief",turn.token);
+        }
+        verify(provider,times(2*invalid.size())).requestOnce(any(),anyInt());
+    }
+
+    @Test
+    void unchangedCliTextAndActiveGrantAreRequiredEvenWithoutFindings() throws Exception {
+        when(checkout.lines(job,blob,active)).thenReturn(List.of("fixture"));
+        String answer = json(Map.of("findings",List.of()));
+        for (String reason : List.of("cli-text","inactive")) {
+            var turn = turn();
+            dispatch(turn,"repo_read","call_a",args);
+            complete(turn,answer);
+            authorized = !reason.equals("inactive");
+            assertThatThrownBy(() -> turn.finish(UUID.randomUUID(),authorized ? answer+" " : answer))
+                    .isInstanceOf(ResponseStatusException.class);
+            assertThat(turn.diagnostics().stage()).isEqualTo("observation-"+reason);
+        }
+    }
+
+    @Test
+    void fullSparseWindowsFitTheSevenRequestBudgetWithProviderFieldLimits() throws Exception {
+        var earlier = new CodexReadiness.Turn("OVERVIEW","Earlier observation","Earlier brief");
+        var task = new CodexReadiness.Task(job,UUID.randomUUID(),"PERFORMANCE",List.of(earlier),List.of(),List.of(),"Private brief");
+        var file = new RepositoryCheckout.Blob("large.ts","blob",524288);
+        var turn = turn(task,List.of(file));
+        var lines = new ArrayList<>(Collections.nCopies(500000,""));
+        // Six digits, separator, 40 source bytes and escaped newline: exactly 3,000 bytes per read.
+        lines.addAll(Collections.nCopies(240,"0123456789".repeat(4)));
+        when(checkout.lines(job,file,active)).thenReturn(lines);
+        for (String query : List.of("","large")) {
+            dispatch(turn,"repo_find","find_"+query,Map.of("query",query,"content",false));
+        }
+        for (int i=0; i<4; i++) {
+            dispatch(turn,"repo_read","read_"+i,Map.of("path",file.path(),"startLine",500001+i*60));
+        }
+        String answer = json(Map.of("findings",List.of()));
+        complete(turn,answer);
+        var result = turn.finish(task.thread(),answer);
+        assertThat(result.finding()).contains("\"findings\":[]","\"reviewedLines\":240");
+        assertThat(turn.diagnostics().readWindows()).isEqualTo(4);
+        var requests = ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(7)).requestOnce(requests.capture(),anyInt());
+        int total = requests.getAllValues().stream().mapToInt(b -> b.length).sum();
+        var mapper = new ObjectMapper();
+        var last = mapper.readTree(requests.getValue());
+        assertThat(last.has("tools")).isFalse();
+        var format = last.at("/text/format");
+        var fields = format.at("/schema/properties/findings/items/properties");
+        assertThat(fields.has("file") || fields.has("line")).isFalse();
+        var options = fields.at("/citation/enum");
+        assertThat(options.size()).isEqualTo(240);
+        for (int i=0; i<240; i++) assertThat(options.get(i).asText()).isEqualTo("1:"+(500001+i));
+        Map.of("title",100,"impact",200,"reason",200,"recommendation",200,"verify",160,"service",80)
+                .forEach((key,limit) -> {
+                    assertThat(fields.path(key).path("minLength").asInt()).isOne();
+                    assertThat(fields.path(key).path("maxLength").asInt()).isEqualTo(limit);
+                });
+        int size = mapper.writeValueAsBytes(format).length;
+        assertThat(size).isLessThan(4096);
+        assertThat(total).isLessThan(100_000);
     }
 
     @Test
