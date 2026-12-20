@@ -27,7 +27,7 @@ class OwnerReviewStore {
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
-                     boolean approveOwnerEvidence, boolean approveRepositoryReview, boolean approveSecurityGuidance,
+                     boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
                      List<String> reviewAreas) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode,
@@ -129,7 +129,7 @@ class OwnerReviewStore {
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;
         var plan = ReviewPlan.approved(selection.reviewAreas(), mode == Mode.SOURCE && config.repositoryReview());
-        if (selection.approveRepositoryReview() != (mode == Mode.SOURCE && config.repositoryReview())
+        if (selection.approveNativeCheckout() != (mode == Mode.SOURCE && config.repositoryReview())
                 || !selection.approveReadOnlyReview()) throw denied();
         if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null
                 || selection.evidenceIds() == null || selection.evidenceIds().isEmpty() || selection.evidenceIds().size() > MAX_REFS

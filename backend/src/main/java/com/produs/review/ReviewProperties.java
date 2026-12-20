@@ -152,8 +152,7 @@ public class ReviewProperties {
         // The worker advertises the policy; each grant separately pins the owner, product and immutable commit.
         if (mode == Mode.SOURCE && connectedRepositories) return ReviewJson.hash(ReviewJson.json(List.of(
                 pilotId, bindingId, applicationSubject, "owner-public-github-v1", ReviewRepository.POLICY,
-                CodexReadiness.MODEL, ReviewRepository.READS, ReviewRepository.WINDOW,
-                ReviewRepository.CODE_BYTES, ReviewRepository.INDEX_BYTES)));
+                CodexReadiness.MODEL)));
         if (mode == Mode.SOURCE && repository != null) return ReviewJson.hash(ReviewJson.json(List.of(pilotId,
                 bindingId, applicationSubject, sourceOwnerId, sourceProductId, ReviewRepository.POLICY,
                 CodexReadiness.MODEL, repository.digest())));

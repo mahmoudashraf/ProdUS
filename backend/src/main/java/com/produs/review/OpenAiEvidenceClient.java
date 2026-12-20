@@ -111,13 +111,26 @@ class OpenAiEvidenceClient {
     }
 
     Optional<byte[]> requestOnce(byte[] request, int timeoutSeconds) {
+        return sendOnce(ENDPOINT,request, timeoutSeconds, MAX_BODY);
+    }
+
+    // Native responses also carry tool invocations and encrypted reasoning items.
+    Optional<byte[]> nativeResponse(byte[] request, int timeoutSeconds) {
+        return sendOnce(ENDPOINT,request, timeoutSeconds, 512 * 1024);
+    }
+
+    Optional<byte[]> nativeTokenCount(byte[] request, int timeoutSeconds) {
+        return sendOnce(URI.create(ENDPOINT + "/input_tokens"),request, timeoutSeconds, 4096);
+    }
+
+    private Optional<byte[]> sendOnce(URI uri, byte[] request, int timeoutSeconds, int maxBytes) {
         try {
-            var req = HttpRequest.newBuilder(ENDPOINT).timeout(Duration.ofSeconds(timeoutSeconds))
+            var req = HttpRequest.newBuilder(uri).timeout(Duration.ofSeconds(timeoutSeconds))
                     .header("Authorization", "Bearer " + credential()).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(request)).build();
             var response = http.sendAsync(req, HttpResponse.BodyHandlers.ofByteArray())
                     .orTimeout(timeoutSeconds+1L, TimeUnit.SECONDS).join();
-            if (response.statusCode() == 200 && response.body().length <= MAX_BODY)
+            if (response.statusCode() == 200 && response.body().length <= maxBytes)
                 return Optional.of(response.body());
         } catch (IOException | RuntimeException ignored) {
             // Do not surface HTTP diagnostics, response bodies, or retry ambiguous requests.

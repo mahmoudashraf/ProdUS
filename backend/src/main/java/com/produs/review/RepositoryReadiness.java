@@ -48,18 +48,12 @@ final class RepositoryReadiness {
         BooleanSupplier current = () -> System.nanoTime() < until && active.getAsBoolean();
         boolean retain = false;
         try {
-            var tree = checkout.open(task.job(), first, current);
-            var explorer = new RepositoryExplorer(checkout, task.job(), current, tree);
-            var turn = new RepositoryTurn(provider, task, target, explorer, tree.size(), current, until);
-            try {
-                var result = RepositorySession.run(session, task, turn, current);
-                if (!current.getAsBoolean()) throw denied();
-                retain = !topics.isEmpty();
-                return Optional.of(result);
-            } catch (IOException | RuntimeException failed) {
-                turn.diagnose();
-                throw failed;
-            }
+            var workspace = checkout.workspace(task.job(), first, current);
+            var turn = new RepositoryTurn(provider, current, until);
+            var result = RepositorySession.run(session, task, target, workspace, turn, current);
+            if (!current.getAsBoolean()) throw denied();
+            retain = !topics.isEmpty();
+            return Optional.of(result);
         } finally {
             if (!retain) checkout.remove(task.job());
         }

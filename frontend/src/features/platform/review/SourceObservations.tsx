@@ -42,7 +42,11 @@ export default function SourceObservations({
           <Typography variant="body2" fontWeight={600} color="text.secondary">
             {i + 1}. {update.topic[0] + update.topic.slice(1).toLowerCase()} ·{' '}
             {source.repositoryId
-              ? `${update.reviewedLines} lines across ${update.paths?.length} of ${update.eligibleFiles} eligible files`
+              ? update.reviewedLines != null && update.eligibleFiles != null
+                ? `${update.reviewedLines} lines across ${update.paths?.length} of ${update.eligibleFiles} eligible files`
+                : update.paths?.length
+                  ? `${update.paths.length} cited file${update.paths.length === 1 ? '' : 's'}`
+                  : 'No files cited'
               : update.focus.map(n => files[n - 1]?.path.split('/').pop()).join(', ')}
           </Typography>
           {source.repositoryId &&
@@ -94,7 +98,7 @@ export default function SourceObservations({
       ))}
       <Typography color="text.secondary" variant="body2">
         {source.repositoryId
-          ? 'These checks cover the excerpts read, not the entire repository.'
+          ? 'These checks cover only the code Codex read.'
           : 'These checks cover selected files only.'}{' '}
         They don&apos;t establish launch readiness.
       </Typography>

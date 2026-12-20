@@ -1,0 +1,156 @@
+package com.produs.review;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+
+import static com.produs.review.ReviewJson.*;
+import static org.assertj.core.api.Assertions.*;
+
+class NativeFindingsTest {
+    @TempDir Path workspace;
+    private final ReviewRepository target = new ReviewRepository(
+            UUID.randomUUID(), "GITHUB", "owner/app", "main", "a".repeat(40));
+
+    private static Map<String,Object> issue(String path, Object line) {
+        var row = ReviewSourceTest.issue();
+        row.remove("file");
+        row.put("path", path);
+        row.put("line", line);
+        return row;
+    }
+
+    private String validate(String answer) throws IOException {
+        return NativeFindings.validate(workspace, target, "PERFORMANCE", answer);
+    }
+
+    private static String answer(Object... rows) {
+        return json(Map.of("findings", List.of(rows)));
+    }
+
+    private void reject(String answer) {
+        assertThatThrownBy(() -> validate(answer)).isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
+    void turnSchemaIsClosedAndUsesPathsWithoutFileNumbersOrExcerpts() {
+        var schema = NativeFindings.schema();
+        assertThat(schema).containsOnlyKeys("type", "properties", "required", "additionalProperties")
+                .containsEntry("type", "object").containsEntry("additionalProperties", false)
+                .containsEntry("required", List.of("findings"));
+        var array = new ObjectMapper().valueToTree(schema).at("/properties/findings");
+        assertThat(array.path("type").asText()).isEqualTo("array");
+        assertThat(array.path("maxItems").asInt()).isEqualTo(2);
+        var item = array.path("items");
+        assertThat(item.path("additionalProperties").asBoolean(true)).isFalse();
+        var fields = issue("orders.ts", 1).keySet();
+        assertThat(object(item.path("properties").toString()).keySet()).isEqualTo(fields);
+        assertThat(refs(item.path("required").toString())).containsExactlyInAnyOrderElementsOf(fields);
+        assertThat(item.at("/properties/path/type").asText()).isEqualTo("string");
+        assertThat(item.at("/properties/line/type").asText()).isEqualTo("integer");
+        assertThat(item.at("/properties/line/minimum").asInt()).isOne();
+    }
+
+    @Test
+    void emptyReviewHasNoImpliedCoverage() throws IOException {
+        var result = NativeFindings.validate(workspace, target, "OVERVIEW", answer());
+        assertThat(object(result)).isEqualTo(Map.of("topic", "OVERVIEW", "revision", target.revision(),
+                "paths", List.of(), "focus", List.of(), "findings", List.of()));
+    }
+
+    @Test
+    void assignsIndicesInCitationOrderAndReusesThemForTheSamePath() throws IOException {
+        Files.createDirectory(workspace.resolve("src"));
+        Files.writeString(workspace.resolve("src/z.ts"), "load();\r\n  \r\nreturn allOrders.slice(0, 5);");
+        Files.writeString(workspace.resolve("a.ts"), "display();");
+        var first = issue("src/z.ts", 3);
+        var second = issue("a.ts", 1);
+        var result = object(validate(answer(first, second)));
+        first.put("file", 1);
+        second.put("file", 2);
+        assertThat(result).isEqualTo(Map.of("topic", "PERFORMANCE", "revision", target.revision(),
+                "paths", List.of("src/z.ts", "a.ts"), "focus", List.of(1, 2), "findings", List.of(first, second)));
+
+        var same = object(validate(answer(issue("src/z.ts", 1), issue("src/z.ts", 3))));
+        assertThat(same).containsEntry("paths", List.of("src/z.ts")).containsEntry("focus", List.of(1));
+        assertThat((List<?>) same.get("findings")).extracting(row -> ((Map<?,?>) row).get("file"))
+                .isEqualTo(List.of(1, 1));
+    }
+
+    @Test
+    void rejectsMissingBlankSensitiveOrNonIntegerLineWithoutMovingTheCitation() throws IOException {
+        Files.writeString(workspace.resolve("a.ts"), "load();\n \t\nconst token = 'private';\nreturn rows;\n");
+        for (Object line : List.of(0, -1, 2, 3, 5, Integer.MAX_VALUE, "1", 1.5)) {
+            reject(answer(issue("a.ts", 1), issue("a.ts", line)));
+        }
+    }
+
+    @Test
+    void rejectsTraversalMetadataAndLinksEvenWhenTheyResolveToRealLines() throws IOException {
+        Path file = Files.writeString(Files.createDirectory(workspace.resolve("src")).resolve("a.ts"), "load();");
+        Files.createSymbolicLink(workspace.resolve("alias.ts"), file);
+        Files.createSymbolicLink(workspace.resolve("alias"), file.getParent());
+        for (String name : List.of(".git", ".CoDeX", ".agents")) {
+            Files.writeString(Files.createDirectory(workspace.resolve("src/" + name)).resolve("a.ts"), "load();");
+            reject(answer(issue("src/" + name + "/a.ts", 1)));
+        }
+        for (String path : List.of(file.toString(), "src", "missing.ts", "../src/a.ts", "src/../src/a.ts",
+                "./src/a.ts", "src//a.ts", "src\\a.ts", "C:/src/a.ts", "alias.ts", "alias/a.ts")) {
+            reject(answer(issue(path, 1)));
+        }
+    }
+
+    @Test
+    void rejectsForgedFieldsDuplicateRowsAndInvalidReviewValues() throws IOException {
+        Files.writeString(workspace.resolve("a.ts"), "load();");
+        var row = issue("a.ts", 1);
+        reject(answer(row, row));
+        reject(answer(row, row, row));
+        reject(json(Map.of("findings", List.of(row), "revision", target.revision())));
+        reject("{\"findings\":[],\"findings\":[]}");
+        reject(answer() + "{}");
+        for (String key : List.of("file", "citation", "excerpt", "priority", "confidence", "service")) {
+            var bad = issue("a.ts", 1);
+            bad.put(key, key.equals("file") ? 1 : "");
+            reject(answer(bad));
+        }
+    }
+
+    @Test
+    void decodedProseCannotContainSecretsOrQuoteAnotherCitedFile() throws IOException {
+        String source = "return orders.get(\"latest\");";
+        Files.writeString(workspace.resolve("a.ts"), "load();\n    " + source);
+        Files.writeString(workspace.resolve("b.ts"), "display();");
+        for (String value : List.of("Check " + source + " here.", "Bearer sample", "x".repeat(48))) {
+            var row = issue("b.ts", 1);
+            row.put("reason", value);
+            String encoded = answer(row, issue("a.ts", 1)).replace("return", "\\u0072eturn").replace("Bearer", "\\u0042earer");
+            assertThatThrownBy(() -> validate(encoded)).isInstanceOf(ResponseStatusException.class)
+                    .hasMessageNotContaining(value).hasMessageNotContaining(source);
+        }
+    }
+
+    @Test
+    void signedLimitIncludesPathsAndJsonEscaping() throws IOException {
+        String path = "folder/".repeat(25) + "orders.ts";
+        Files.createDirectories(workspace.resolve(path).getParent());
+        Files.writeString(workspace.resolve(path), "load();\nreturn rows;");
+        var first = issue(path, 1);
+        var second = issue(path, 2);
+        for (var row : List.of(first, second)) {
+            for (String field : List.of("impact", "reason", "recommendation")) {
+                row.put(field, "\"".repeat(198) + "a.");
+            }
+            row.put("verify", "\"".repeat(158) + "a.");
+        }
+        reject(answer(first, second));
+        first.put("verify", "Check the returned count.");
+        assertThat(validate(answer(first, second)).length()).isLessThanOrEqualTo(3936);
+    }
+}

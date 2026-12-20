@@ -47,6 +47,6 @@ FROM private-worker AS source-worker
 # Only repository reviewers need Git. The file-only worker image stays unchanged.
 FROM source-worker AS repository-worker
 USER root
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep bubblewrap \
     && rm -rf /var/lib/apt/lists/*
 USER 10001:10001

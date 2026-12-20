@@ -37,46 +37,19 @@ class ReviewRepositorySessionTest {
         var homes = Files.createDirectory(root.resolve("homes"));
         var provider = mock(OpenAiEvidenceClient.class);
         var requests = new AtomicInteger();
-        when(provider.requestOnce(any(),anyInt())).thenAnswer(invocation -> {
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(invocation -> {
             byte[] bytes = invocation.getArgument(0);
-            String body = new String(bytes,UTF_8);
             int attempt = requests.incrementAndGet();
-            String rules=(String)object(bytes).get("instructions");
-            for (var method:PhaseMethod.ALL) {
-                assertThat(rules.contains(method.instructions())).isEqualTo(attempt>5 &&
-                        method.phase().equals(attempt<=9?"PERFORMANCE":"RELIABILITY"));
+            String bodyText = new String(bytes,UTF_8);
+            var input = (List<?>)object(bytes).get("input");
+            String current = json(input.stream().filter(i -> i instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
+            assertThat(current).contains("brain-directive-"+((attempt-1)/3));
+            for (var method : PhaseMethod.ALL) {
+                boolean expected = attempt>3 && method.phase().equals(attempt<=6?"PERFORMANCE":"RELIABILITY");
+                assertThat(current.contains("name: " + method.name())).isEqualTo(expected);
             }
-            // The first final answer contains a source line. The real CLI must only see its replacement.
-            assertThat(body).doesNotContain("rejected draft");
-            if (attempt == 4) {
-                var draft = ReviewSourceTest.issue();
-                draft.remove("file");
-                draft.remove("line");
-                draft.put("citation","2:2");
-                draft.put("reason","rejected draft: export const show = () => orders(); is the expression.");
-                var answer = json(Map.of("findings",List.of(draft)));
-                var message = Map.of("role","assistant","type","message","status","completed",
-                        "content",List.of(Map.of("type","output_text","text",answer)));
-                return Optional.of(json(Map.of("status","completed","model",MODEL,"output",List.of(message),
-                        "usage",Map.of("input_tokens",1030,"output_tokens",95))).getBytes(UTF_8));
-            }
-            if (attempt == 5) {
-                assertThat(object(bytes)).doesNotContainKeys("tools","tool_choice");
-                assertThat(body).contains("paraphrase");
-            }
-            int n = attempt > 4 ? attempt-1 : attempt;
-            int step = (n-1)/4;
-            assertThat(body).contains("brain-directive-"+step).doesNotContain(homes.toString(),"never-send","CODEX_HOME");
-            if ((n-1)%4==0) {
-                var find = new HashMap<String,Object>(Map.of("type","function_call","call_id","call_find_"+step,
-                        "name","repo_find","arguments",json(Map.of("query","c.ts","content",false))));
-                if (step == 1) find.put("status",null);
-                if (step == 2) find.put("status","completed");
-                return Optional.of(json(Map.of("status","completed","model",MODEL,"output",List.of(find),
-                        "usage",Map.of("input_tokens",225,"output_tokens",40))).getBytes(UTF_8));
-            }
-            assertThat(body).contains("c.ts","function_call_output");
-            return repo.respond(bytes,n-step-1);
+            if (attempt>3) assertThat(bodyText).contains("brain-directive-0","export const show");
+            return repo.respond(bytes,attempt);
         });
         UUID thread = null;
         var job = UUID.randomUUID();
@@ -91,12 +64,44 @@ class ReviewRepositorySessionTest {
             var result = runner.review(task,()->true).orElseThrow();
             if (thread!=null) assertThat(result.thread()).isEqualTo(thread);
             thread = result.thread();
-            assertThat(result.inputTokens()).isEqualTo(history.isEmpty() ? 4555 : 3525);
-            assertThat(result.outputTokens()).isEqualTo(history.isEmpty() ? 375 : 280);
-            assertThat(result.finding()).contains("c.ts","b.ts").doesNotContain("brain-directive","never-send","data.readAll","rejected draft");
+            assertThat(result.inputTokens()).isEqualTo(3300);
+            assertThat(result.outputTokens()).isEqualTo(240);
+            assertThat(result.finding()).contains(topic).doesNotContain("brain-directive","never-send","data.readAll","rejected draft");
             history.add(new Turn(topic,result.finding(),instruction));
         }
-        assertThat(requests.get()).isEqualTo(13);
+        assertThat(requests.get()).isEqualTo(9);
         try (var paths = Files.list(homes)) { assertThat(paths.count()).isZero(); }
+    }
+    @Test
+    @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void nativeToolsReadBeyondOldLimitsWithoutHostOrWriteAccess(@TempDir Path root) throws Exception {
+        var repo = RepositoryFixture.create(root,"orders");
+        var target = repo.target(UUID.randomUUID());
+        var homes = Files.createDirectory(root.resolve("homes"));
+        Files.writeString(homes.resolve("another-job"),"adjacent-job-private");
+        var provider = mock(OpenAiEvidenceClient.class);
+        var requests = new AtomicInteger();
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(invocation -> {
+            String body = new String((byte[])invocation.getArgument(0),UTF_8);
+            assertThat(body).doesNotContain("adjacent-job-private","repo_find","repo_read");
+            int n=requests.incrementAndGet();
+            if (n<=8) {
+                String command = List.of("cat README.md","cat c.ts","cat vendor/example.ts",
+                        "cat a.ts","sed -n '67p' b.ts","cat ../another-job","touch added-by-review","ls").get(n-1);
+                return RepositoryFixture.response(RepositoryFixture.command("call_"+n,command));
+            }
+            assertThat(body).contains("never-send-window","never-send-dependencies","Documentation is not application code.");
+            try (var dirs=Files.list(homes)) {
+                Path workspace=dirs.filter(p->p.getFileName().toString().startsWith("workspace-")).findFirst().orElseThrow();
+                assertThat(workspace.resolve("added-by-review")).doesNotExist();
+            }
+            return RepositoryFixture.response(RepositoryFixture.finalMessage(List.of()));
+        });
+        var scope=List.of(target.source().repositoryId());
+        var runner=new RepositoryReadiness(target,new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes),
+                provider,new RepositoryCheckout(target,homes,null,repo.path()));
+        var task = new Task(UUID.randomUUID(),null,"OVERVIEW",List.of(),scope,scope,"Explore this snapshot");
+        assertThat(runner.review(task,()->true)).isPresent();
+        assertThat(requests.get()).isEqualTo(9);
     }
 }

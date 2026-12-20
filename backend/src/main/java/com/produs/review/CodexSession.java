@@ -120,7 +120,28 @@ final class CodexSession {
     }
 
     Process startRepositoryServer(Path home, int port, String token) throws IOException {
-        var builder = new ProcessBuilder(command(port,null,true))
+        // The CLI is launched from the isolated job home, never from an untrusted project.
+        // Only its native commands can read the checkout. No user configuration or provider
+        // credentials are inherited by those commands.
+        var args = new ArrayList<>(List.of(binary.toString(),"app-server","--listen","stdio://"));
+        for (var setting : List.of(
+                "default_permissions=\"review\"",
+                "permissions.review.filesystem={\":minimal\"=\"read\",\":workspace_roots\"={\".\"=\"read\"}}",
+                "permissions.review.network.enabled=false",
+                "model_provider=\"localrelay\"",
+                "model_providers.localrelay={name=\"ProdUS\",base_url=\"http://127.0.0.1:" + port
+                + "/v1\",env_key=\"PRODUS_LOCAL_RELAY\",wire_api=\"responses\",request_max_retries=0,"
+                + "stream_max_retries=0,supports_websockets=false}",
+                "shell_environment_policy.inherit=\"none\"",
+                "shell_environment_policy.set={PATH=\"/usr/local/bin:/usr/bin:/bin\"}",
+                "model_reasoning_effort=\"medium\"", "approval_policy=\"never\"",
+                "project_doc_max_bytes=0", "web_search=\"disabled\"", "features.hooks=false",
+                "features.apps=false", "features.plugins=false", "features.multi_agent=false",
+                "features.shell_snapshot=false", "features.goals=false")) {
+            args.add("-c");
+            args.add(setting);
+        }
+        var builder = new ProcessBuilder(args)
                 .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
         builder.environment().clear();
         builder.environment().putAll(Map.of("HOME",home.toString(), "CODEX_HOME",home.toString(),

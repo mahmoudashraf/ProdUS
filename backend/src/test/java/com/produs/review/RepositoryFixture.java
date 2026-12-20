@@ -44,30 +44,34 @@ record RepositoryFixture(Path path, String revision, String name) {
         return new ReviewRepository(source,"GITHUB","team/" + name,"main",revision);
     }
 
+    static Map<String,Object> command(String id, String cmd) {
+        return Map.of("type","function_call","name","exec_command","status","completed",
+                "call_id",id,"arguments",json(Map.of("cmd",cmd)));
+    }
+
+    static Map<String,Object> finalMessage(List<?> findings) {
+        return Map.of("role","assistant","type","message","status","completed","phase","final_answer",
+                "content",List.of(Map.of("type","output_text","text",json(Map.of("findings",findings)))));
+    }
+
+    static Optional<byte[]> response(Map<String,Object> message) {
+        return Optional.of(json(Map.of("status","completed","model",CodexReadiness.MODEL,"output",List.of(message),
+                "usage",Map.of("input_tokens",1100,"output_tokens",80,"total_tokens",1180))).getBytes(UTF_8));
+    }
+
     Optional<byte[]> respond(byte[] request, int number) {
         String body = new String(request,UTF_8);
-        assertThat(body).contains(revision).doesNotContain("never-send", "credentials.ts", "README.md",
-                "other.ts", "vendor/", path.toString(), name.equals("orders") ? "invoices" : "orders");
+        assertThat(body).contains(revision,"exec_command").doesNotContain("never-send","repo_read","repo_find",path.toString());
         if (number > 3) assertThat(body).contains("Late limit");
-        Map<String,Object> message;
-        if (number % 3 != 0) {
-            boolean initial = number % 3 == 1;
-            if (initial) assertThat(body).contains("repo_read","repo_find").doesNotContain("export const show","data.readAll");
-            else assertThat(body).contains("function_call_output","export const show", name+"()").doesNotContain("data.readAll");
-            message = Map.of("type","function_call","call_id","call_"+number,"status","completed",
-                    "name","repo_read","arguments",json(Map.of("path",initial ? "c.ts" : "b.ts","startLine",1)));
-        } else {
-            assertThat(body).contains("source_readiness","data.readAll","export const show","\"enum\":[\"1:1\",\"2:2\"]");
-            var issue = ReviewSourceTest.issue();
-            issue.remove("file");
-            issue.remove("line");
-            issue.put("citation","2:2");
-            if (number == 6) issue.put("title","Unbounded rows");
-            String answer = json(Map.of("findings",number == 9 ? List.of() : List.of(issue)));
-            message = Map.of("role","assistant","type","message","status","completed",
-                    "content",List.of(Map.of("type","output_text","text",answer)));
-        }
-        return Optional.of(json(Map.of("status","completed","model",CodexReadiness.MODEL,"output",List.of(message),
-                "usage",Map.of("input_tokens",1100,"output_tokens",80))).getBytes(UTF_8));
+        if (number % 3 == 1) return response(command("call_"+number,"cat c.ts"));
+        assertThat(body).contains("function_call_output","export const show", name+"()");
+        if (number % 3 == 2) return response(command("call_"+number,"sed -n '2p' b.ts"));
+        assertThat(body).contains("data.readAll");
+        var issue = ReviewSourceTest.issue();
+        issue.remove("file");
+        issue.put("path","b.ts");
+        issue.put("line",2);
+        if (number == 6) issue.put("title","Unbounded rows");
+        return response(finalMessage(number == 9 ? List.of() : List.of(issue)));
     }
 }

@@ -12,11 +12,7 @@ public record ReviewRepository(UUID sourceId, String provider, String name, Stri
     public ReviewRepository(UUID sourceId, String provider, String name, String branch, String revision) {
         this(sourceId, provider, name, branch, revision, null);
     }
-    static final String POLICY = "repository-reliability-performance-v1";
-    static final int READS = 4;
-    static final int WINDOW = 60;
-    static final int CODE_BYTES = 12000;
-    static final int INDEX_BYTES = 10000;
+    static final String POLICY = "repository-native-checkout-v2";
 
     @org.springframework.boot.context.properties.bind.ConstructorBinding
     public ReviewRepository {
@@ -39,12 +35,17 @@ public record ReviewRepository(UUID sourceId, String provider, String name, Stri
     }
 
     String digest() {
-        if (privateRepositoryId != null) return hash(json(List.of(POLICY, "private", privateRepositoryId,
-                sourceId, provider, name, branch, revision, READS, WINDOW, CODE_BYTES, INDEX_BYTES)));
-        return hash(json(List.of(POLICY, sourceId, provider, name, branch, revision, READS, WINDOW, CODE_BYTES, INDEX_BYTES)));
+        return hash(json(List.of(POLICY, source().repositoryId(), provider, name, branch, revision)));
     }
 
+    // Connection IDs predate repository-wide consent. Keep their original encoding so
+    // saved sources still resolve; digest() and the signed grant bind the NEW policy.
     ReviewSource source() {
-        return new ReviewSource(provider, name, revision, List.of(), UUID.nameUUIDFromBytes(digest().getBytes(UTF_8)));
+        var identity = new java.util.ArrayList<Object>();
+        identity.add("repository-reliability-performance-v1");
+        if (privateRepositoryId != null) identity.addAll(List.of("private", privateRepositoryId));
+        identity.addAll(List.of(sourceId, provider, name, branch, revision, 4, 60, 12000, 10000));
+        var repositoryId = UUID.nameUUIDFromBytes(hash(json(identity)).getBytes(UTF_8));
+        return new ReviewSource(provider, name, revision, List.of(), repositoryId);
     }
 }

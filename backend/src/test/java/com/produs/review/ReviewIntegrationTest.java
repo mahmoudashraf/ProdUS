@@ -1429,15 +1429,16 @@ class ReviewIntegrationTest {
         db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'repo','pilot',300000)");
         when(provider.ready()).thenReturn(true);
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        when(provider.requestOnce(any(),anyInt())).thenAnswer(call -> {
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(call -> {
             byte[] payload = call.getArgument(0);
             int index = calls.getAndIncrement();
             if (connected) {
-                var rules = (String)object(payload).get("instructions");
+                var current = (List<?>)object(payload).get("input");
+                var rules = json(current.stream().filter(item -> item instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
                 for (var method:PhaseMethod.ALL) {
                     boolean expected = config.getRepositoryMethodDigest()!=null && index>=3
                             && areas.get(index/3-1).equals(method.phase());
-                    assertThat(rules.contains(method.instructions())).isEqualTo(expected);
+                    assertThat(rules.contains("name: " + method.name())).isEqualTo(expected);
                 }
             }
             return repo.respond(payload,index+1);
@@ -1475,7 +1476,14 @@ class ReviewIntegrationTest {
         request.put("approvedCodexSnapshot",target.digest());
         request.put("approvedSourceRevision",target.revision());
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request))).andExpect(status().isForbidden());
-        request.put("approveRepositoryReview",true);
+        var obsolete = new HashMap<>(request);
+        obsolete.put("approveRepositoryReview",true);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(obsolete))).andExpect(status().is4xxClientError());
+        request.put("approveNativeCheckout",true);
+        var old = new HashMap<>(request);
+        old.put("approvedCodexSnapshot",hash(json(List.of("repository-reliability-performance-v1",target.sourceId(),
+                target.provider(),target.name(),target.branch(),target.revision(),4,60,12000,10000))));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
         if (areas != null) request.put("reviewAreas", areas);
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
@@ -1540,8 +1548,8 @@ class ReviewIntegrationTest {
                         .andExpect(jsonPath("$.sourceUpdates.length()").value(i+1))
                         .andExpect(jsonPath("$.sourceUpdates[0].findings[0].path").value("b.ts"))
                         .andExpect(jsonPath("$.sourceUpdates[0].findings[0].line").value(2))
-                        .andExpect(jsonPath("$.sourceUpdates[0].eligibleFiles").value(3))
-                        .andExpect(jsonPath("$.sourceUpdates[0].reviewedLines").value(2));
+                        .andExpect(jsonPath("$.sourceUpdates[0].eligibleFiles").doesNotExist())
+                        .andExpect(jsonPath("$.sourceUpdates[0].reviewedLines").doesNotExist());
                 if (connected && config.getRepositoryMethodDigest()!=null) {
                     var pins=areas.subList(0,i).stream().map(area ->
                             PhaseMethod.select(ReviewRepositorySessionTest.MAP,area).pin()).toList();
@@ -1632,7 +1640,7 @@ class ReviewIntegrationTest {
         request.remove("scanId");
         request.put("evidenceIds",List.of(target.source().repositoryId()));
         request.put("approvedCodexSnapshot",target.digest());
-        request.put("approveRepositoryReview",true);
+        request.put("approveNativeCheckout",true);
         request.put("approvedSourceRevision","8".repeat(40));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isForbidden());

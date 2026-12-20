@@ -6,14 +6,12 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
-import static com.produs.review.ReviewJson.object;
+import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Explicit operator check only. No model, checkout of a working tree, or application credentials. */
+/** Explicit operator check of a pinned public workspace. No model or application credentials. */
 @EnabledIfEnvironmentVariable(named = "PRODUS_PUBLIC_REPO", matches = "https://github[.]com/.+")
 class PublicRepositoryProbe {
     @Test
@@ -26,25 +24,18 @@ class PublicRepositoryProbe {
         var checkout = new RepositoryCheckout(pin, directory, null, null);
         UUID job = UUID.randomUUID();
         try {
-            var tree = checkout.open(job, true, () -> true);
-            var explorer = new RepositoryExplorer(checkout, job, () -> true, tree);
-            var sample = object(explorer.call("repo_find", Map.of("query","","content",false)));
-            var matches = (List<?>) sample.get("matches");
-            assertFalse(matches.isEmpty());
-            for (var match : matches) {
-                if (!explorer.canRead()) break;
-                var path = ((Map<?,?>) match).get("path");
-                var window = object(explorer.call("repo_read", Map.of("path",path,"startLine",1)));
-                if (window.containsKey("error")) continue;
-                assertEquals(1, window.get("file"));
-                assertEquals(path, explorer.files().getFirst().path());
-                assertTrue(window.get("code") instanceof String code && !code.isBlank());
-                break;
+            var workspace = checkout.workspace(job, true, () -> true);
+            assertTrue(Files.isDirectory(workspace, NOFOLLOW_LINKS));
+            try (var files = Files.find(workspace, Integer.MAX_VALUE, (path, attrs) ->
+                    attrs.isRegularFile() && attrs.size() > 0 && !path.startsWith(workspace.resolve(".git")))) {
+                var sample = files.findFirst().orElseThrow(() -> new AssertionError("No nonempty repository file"));
+                try (var input = Files.newInputStream(sample, NOFOLLOW_LINKS)) {
+                    assertNotEquals(-1, input.read());
+                }
             }
-            assertTrue(explorer.hasReads());
-            assertEquals(tree, checkout.open(job, false, () -> true));
-            System.out.printf("Public repository: %d source files, %d large files, %d eligible files%n",
-                    scan.files(), scan.hotspots().size(), tree.size());
+            assertEquals(workspace, checkout.workspace(job, false, () -> true));
+            System.out.printf("Public repository: %d source files, %d large files%n",
+                    scan.files(), scan.hotspots().size());
         } finally {
             checkout.remove(job);
         }

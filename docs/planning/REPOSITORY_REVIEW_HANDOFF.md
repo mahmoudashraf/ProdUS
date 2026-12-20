@@ -1,8 +1,9 @@
 # Repository review: implementation and qualification
 
-**19 December 2026.** The opt-in repository path is implemented. Do not
-mark the signed-in production journey verified. The paid qualification used
-an isolated LoomAI binding, not the registered production Brain.
+**20 December 2026. Local candidate, not deployed.** Codex opens the
+approved checkout directly for repository reviews. The older hosted and
+isolated results below predate this change; they are not release evidence
+for the native path. Saved findings and fixed-file reviews are separate.
 
 ## What the owner approves
 
@@ -10,31 +11,41 @@ From the product's Scanners area, open reviews. The API checks ownership,
 the authorized source connection and the configured repository identity.
 The owner approves one commit and both performance and reliability checks.
 The request includes the repository evidence ID, policy digest and full
-commit. A file-only approval cannot be upgraded to repository access.
+commit. The owner must explicitly approve native checkout access
+(`approveNativeCheckout`) for `repository-native-checkout-v2`. Neither an
+earlier ranged-read grant nor a file-only approval gives this access.
+Tracked files, including configuration and file names, may go to OpenAI
+as command output. Remove sensitive material before approving the commit.
 This is a targeted code review, not a scan of every line or a release verdict.
 
 ## Worker and manager contract
 
 1. Use one binding, job, private session home and Codex thread per review.
    Never resume a job for a different repository or revision. The worker
-   makes a shallow bare clone, validates HEAD against the approved commit
-   before reading, then reads eligible tracked blobs without running code.
-2. Each Codex CLI turn uses a restricted local provider relay. The model
-   chooses an index page if needed, then selects ranges in two passes,
-   including follow-up reads based on the first excerpts. At most four
-   ranges of 60 lines, 12,000 bytes of selected code per check. Names and
-   selected excerpts go to the model. No interactive shell or direct model
-   access to Git credentials. Filtering is not a guarantee of secret removal.
-3. The worker validates citations against lines actually read. It persists
-   results and emits signed events. LoomAI sees structured observations and
-   evidence references, not a copy of the source tree. The owner can read
-   each check before the manager finishes.
+   checks the approved commit and prepares an isolated, read-only working
+   tree. All tracked files are in scope, including tests, docs, dotfiles
+   and extensionless files. Symlinks are inert text; submodules are not
+   fetched. No Git credentials, history or other jobs in the checkout.
+2. The native Codex thread starts in that tree. Codex decides how to search,
+   inspect and connect files with its own commands. There is no ProdUS
+   repository tool, file selection, excerpt budget or per-read approval.
+   Recheck the checkout and thread binding on resume. Reject unsupported
+   permissions rather than falling back to broader host access.
+   The separate model connection holds the provider key and accounts for
+   usage. It does not serve files or select context. Topic deadlines,
+   cancellation and job spend limits still apply.
+3. Validate the final references against the pinned checkout before saving
+   structured observations and delivering signed events. These checks show
+   that the cited files and lines exist, not that a line was read or that a
+   conclusion is true. Do not generate read counts from citations. LoomAI
+   receives observations and references, not a copy of the source tree.
 4. Start once. After OVERVIEW and the first follow-up, steer the same job
    using its observed reference and current revision. Exact PERFORMANCE or
    RELIABILITY chooses the order. A non-enum steer advances the agreed
    order (performance first, then the unused topic), never a task parsed
-   from prose. The previous check, event and command must match. No request
-   text goes to the CLI. An explicit repeat never schedules a second check.
+   from prose. The previous check, event and command must match. Give Codex
+   the approved phase brief, not file selections. An explicit repeat never
+   schedules a second check.
 5. For repository jobs the third result is the text of the **completed**
    event, not a separate fourth event. Include it along with both earlier
    observations in the assessment. Status from sequence 4 should show
@@ -52,6 +63,14 @@ This is a targeted code review, not a scan of every line or a release verdict.
 - Use the same tested revision for Studio, review API and the separate
   Git-enabled `repository-worker` target of `backend/Dockerfile.review`.
   Keep the registered file-only worker, approvals and spending records separate.
+- Provision v2 on both the review API and worker after previous jobs close.
+  Keep the saved source identity and ledger history. Approve the changed
+  scope explicitly; do not rewrite prior approvals. Roll back API, worker
+  and owner form together. Do not replay a v2 job under the old policy.
+- Verify the Linux image can start the pinned CLI with its named read-only
+  profile and isolated command execution as the worker user. Check direct
+  reads, denied writes and blocked sibling access before enabling starts.
+  No privileged container, network-enabled shell or relaxed fallback.
 - In addition to the existing signed review binding, set matching
   `produs.review` properties on the API and worker: `pilot-id`,
   `binding-id`, `application-subject`, `source-owner-id`, `source-product-id`,
@@ -64,14 +83,28 @@ This is a targeted code review, not a scan of every line or a release verdict.
   regular scanner or scheduler. Only the worker gets the existing model key
   mount and optional read-only `repository-token-file`. Use a private,
   quota-limited, expiring volume at `/review/sessions` for UID 10001.
-  Bare clones are removed after the final check or a failed turn; abandoned
-  clones are swept after an hour. Expire CLI session homes separately.
+  Remove the private clone, checkout and CLI home together after the final
+  check or failed turn. Abandoned jobs are eligible for cleanup after an hour.
 - The worker ledger is pinned to one configured source scope. Reserve
   300,000 micro-USD per job before execution. A different source requires
   its own authorized provisioned scope; do not reset the ledger to switch
   products. Dynamic selection of arbitrary connected repos is not included.
 
-## Isolated live results before follow-up fixes
+## Native qualification (local, 20 December)
+
+Four independent jobs used the real Codex CLI and a live model with the
+[synthetic orders fixture](../../AI-Skills/evaluations/cross-file-review.md).
+Each job resumed its own thread through all three phases and left no job
+files. With and without optional methods, the unbounded fetch and unstable
+retry key were both found on the first snapshot. Neither defect was
+reported on the corrected snapshot. Objective order varied between jobs;
+these runs check feasibility, not the comparative value of the methods.
+
+Still required before release: verify the Linux worker in its actual
+isolation profile and the full signed-in owner journey with a fresh v2
+approval. Do not grant the worker more host access if isolation fails.
+
+## Historical results (previous implementation)
 
 At `4af8026`, the real CLI and live model were exercised with two synthetic
 Git origins via local file transport, a test Spring receiver, real LoomAI

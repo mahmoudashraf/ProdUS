@@ -32,7 +32,7 @@ class OwnerReviewController {
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     Map<String, Object> start(@AuthenticationPrincipal User owner, @RequestBody OwnerReviewStore.Selection request) {
-        if (links.enabled() && owner != null && request.approveRepositoryReview() && request.approveReadOnlyReview()
+        if (links.enabled() && owner != null && request.approveNativeCheckout() && request.approveReadOnlyReview()
                 && request.evidenceIds() != null && request.evidenceIds().size() == 1) {
             var pin = grants.connectedSource(owner.getId(),request.productId(),request.scanId(),request.evidenceIds());
             if (!pin.digest().equals(request.approvedCodexSnapshot()) || !pin.revision().equals(request.approvedSourceRevision()))

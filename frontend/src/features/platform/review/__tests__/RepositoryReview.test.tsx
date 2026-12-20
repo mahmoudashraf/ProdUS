@@ -113,6 +113,24 @@ test('connecting GitHub selects the returned commit but requires separate review
   expect(get).toHaveBeenCalledWith(scoped(second));
   expect(screen.getByText('Read-only AI review')).toBeVisible();
   expect(screen.getByText(/Performance and reliability only. No security scan/)).toBeVisible();
+  const access = screen.getByText(/isolated local checkout of the complete approved repository revision/);
+  expect(access).toBeVisible();
+  expect(access).toHaveTextContent(
+    /read and search files throughout the review with its native read-only tools/
+  );
+  expect(access).toHaveTextContent(/cannot write to the repository/);
+  expect(screen.getByText(/LoomAI manager sets the scope of each approved check/)).toHaveTextContent(
+    /review allowance and time limits still apply/
+  );
+  const disclosure = screen.getByText(/File paths and contents Codex inspects may be sent to OpenAI/);
+  expect(disclosure).toBeVisible();
+  expect(disclosure).toHaveTextContent(/Redaction is not guaranteed/);
+  expect(screen.getByText(/Remove sensitive material before approval/)).toBeVisible();
+  expect(
+    screen.getByRole('checkbox', {
+      name: /read-only review of the entire repository at this commit with OpenAI and LoomAI/,
+    })
+  ).not.toBeChecked();
   expect(review).toBeDisabled();
   approve();
   fireEvent.click(review);
@@ -123,7 +141,7 @@ test('connecting GitHub selects the returned commit but requires separate review
     evidenceIds: [second.id],
     scanId: null,
     approveReadOnlyReview: true,
-    approveRepositoryReview: true,
+    approveNativeCheckout: true,
     reviewAreas: ['PERFORMANCE', 'RELIABILITY'],
     approvedSourceRevision: second.revision,
     approvedCodexSnapshot: snapshot,
@@ -197,6 +215,8 @@ test('only GitHub can be connected or selected, while legacy GitLab snapshots re
     codexSnapshot: snapshot,
   }));
   expect(await screen.findByText('legacy.ts')).toBeVisible();
+  expect(screen.getByText(/Codex sends the selected code to OpenAI/)).toBeVisible();
+  expect(screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)).not.toBeInTheDocument();
   expect(button('Review selected code')).toBeDisabled();
   fireEvent.mouseDown(await screen.findByRole('combobox', { name: /GitHub repository/ }));
   const option = await screen.findByRole('option');
@@ -263,6 +283,8 @@ test('a fresh scan updates both sets of options and opens its own saved findings
   expect(button('Review repository')).toBeDisabled();
   fireEvent.click(button('Review saved findings'));
   fireEvent.click(await screen.findByText('Slow orders'));
+  expect(screen.getByText(/No source code, files or finding descriptions are shared/)).toBeVisible();
+  expect(screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)).not.toBeInTheDocument();
   expect(screen.queryByText('Earlier finding')).not.toBeInTheDocument();
   expect(button('Start AI review')).toBeDisabled();
   approve();

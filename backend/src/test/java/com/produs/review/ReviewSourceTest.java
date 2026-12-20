@@ -9,35 +9,12 @@ import java.nio.file.*;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
-import java.util.function.BooleanSupplier;
 
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.*;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.when;
 
 class ReviewSourceTest {
-    @Test
-    void exactPathReadsReachTheWholeSnapshotButNotPartialPaths() throws IOException {
-        var tree = new ArrayList<RepositoryCheckout.Blob>();
-        for (int i=0;i<400;i++) tree.add(new RepositoryCheckout.Blob("src/production/Service"+i+".java","blob",512));
-        var checkout = mock(RepositoryCheckout.class);
-        var job = UUID.randomUUID();
-        BooleanSupplier active = () -> true;
-        var last = tree.getLast();
-        when(checkout.lines(job,last,active)).thenReturn(List.of("first();","last();"));
-        var explorer = new RepositoryExplorer(checkout,job,active,tree);
-        assertThat(object(explorer.call("repo_find",Map.of("query","Service399.java","content",false))))
-                .containsEntry("matches",List.of(Map.of("path",last.path())));
-        assertThat(object(explorer.call("repo_read",Map.of("path","Service399.java","startLine",2))))
-                .containsKey("error");
-        assertThat(explorer.hasReads()).isFalse();
-        assertThat(object(explorer.call("repo_read",Map.of("path",last.path(),"startLine",2))))
-                .containsEntry("file",1).containsEntry("path",last.path()).containsEntry("code","2: last();\n");
-        assertThat(explorer.files().getFirst().lines()).containsExactly("","last();");
-    }
-
     @Test
     void repositoryBindingCannotReuseAnExportOrMoveToAnotherCommit(@TempDir Path root) throws Exception {
         var repo = RepositoryFixture.create(root,"orders");
@@ -47,33 +24,25 @@ class ReviewSourceTest {
         assertThat(moved.source().repositoryId()).isNotEqualTo(target.source().repositoryId());
         var job = UUID.randomUUID();
         var bad = new RepositoryCheckout(moved, root, null,repo.path());
-        assertThatThrownBy(() -> bad.open(job,true,()->true)).hasMessageContaining("403");
+        assertThatThrownBy(() -> bad.workspace(job,true,()->true)).hasMessageContaining("403");
         bad.remove(job);
         assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/../outside","main",repo.revision()))
                 .isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/repo","--help",repo.revision()))
                 .isInstanceOf(ResponseStatusException.class);
         var good = new RepositoryCheckout(target, root, null,repo.path());
-        assertThatThrownBy(() -> good.open(job,true,()->false)).hasMessageContaining("403");
-        var tree = good.open(job,true,()->true);
-        assertThat(tree).extracting(RepositoryCheckout.Blob::path).containsExactly("a.ts","b.ts","c.ts");
-        var explorer = new RepositoryExplorer(good,job,()->true,tree);
-        assertThat(object(explorer.call("repo_read",Map.of("path","other.ts","startLine",1)))).containsKey("error");
-        var window = explorer.call("repo_read",Map.of("path","b.ts","startLine",1));
-        assertThat(window).doesNotContain("never-send").contains("2: export function orders","readAll");
-        assertThat(object(window)).containsEntry("file",1).containsEntry("nextLine",61).containsEntry("totalLines",67);
-        var issue = issue();
-        for (int line : List.of(1,67)) {
-            issue.put("line",line);
-            assertThatThrownBy(() -> SourceReadiness.parse(new CodexReadiness.Answer(
-                    json(Map.of("findings",List.of(issue))),10,10),"OVERVIEW",repo.revision(),explorer.files(),List.of(1)))
-                    .hasMessageContaining("400");
+        assertThatThrownBy(() -> good.workspace(job,true,()->false)).hasMessageContaining("403");
+        Path workspace;
+        try {
+            workspace = good.workspace(job,true,()->true);
+            assertThat(workspace).isDirectory();
+            assertThat(Files.readString(workspace.resolve("b.ts"))).contains("export function orders");
+            assertThatThrownBy(() -> good.workspace(job,false,()->false)).hasMessageContaining("403");
+        } finally {
+            good.remove(job);
         }
-        var followUp = object(explorer.call("repo_read",Map.of("path","b.ts","startLine",67)));
-        assertThat(followUp).containsEntry("file",1).doesNotContainKey("nextLine");
-        assertThat(explorer.files().getFirst().lines().get(66)).startsWith("function unrequested");
-        good.remove(job);
-        assertThatThrownBy(() -> good.open(job,false,()->true)).hasMessageContaining("403");
+        assertThat(workspace).doesNotExist();
+        assertThatThrownBy(() -> good.workspace(job,false,()->true)).hasMessageContaining("403");
     }
 
     @Test

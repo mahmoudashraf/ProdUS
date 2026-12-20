@@ -54,7 +54,7 @@ export default function SourceReviewForm({
           approveReadOnlyReview: true,
           approvedCodexSnapshot: snapshot,
           approvedSourceRevision: source.revision,
-          ...(repositoryId ? { approveRepositoryReview: true as const, reviewAreas: areas } : {}),
+          ...(repositoryId ? { approveNativeCheckout: true as const, reviewAreas: areas } : {}),
         });
       }}
     >
@@ -74,9 +74,13 @@ export default function SourceReviewForm({
             setRequestId('');
           }} />
           <Typography color="text.secondary" variant="body2">
-            ProdUS clones this commit. Codex chooses which files to read and sends file names and
-            code excerpts to OpenAI. Each check can read up to four sections of 60
-            lines each, limited to 12 KB in total per check.
+            ProdUS gives Codex an isolated local checkout of the complete approved repository
+            revision. Codex can read and search files throughout the review with its native
+            read-only tools. It can run local inspection commands, but cannot write to the repository.
+          </Typography>
+          <Typography color="text.secondary" variant="body2">
+            The LoomAI manager sets the scope of each approved check and receives findings and file
+            references. Your review allowance and time limits still apply.
           </Typography>
         </Stack>
       ) : (
@@ -134,10 +138,18 @@ export default function SourceReviewForm({
         </Box>
       )}
       <Typography color="text.secondary">
-        {!repositoryId &&
-          'Codex sends the selected code to OpenAI for performance and reliability checks only. '}
-        LoomAI receives findings and file references and can request follow-up checks in the same
-        conversation. No code is run or changed.
+        {repositoryId ? (
+          <>
+            File paths and contents Codex inspects may be sent to OpenAI for analysis. Redaction is
+            not guaranteed. <strong>Remove sensitive material before approval.</strong>
+          </>
+        ) : (
+          <>
+            Codex sends the selected code to OpenAI for performance and reliability checks only.
+            LoomAI receives findings and file references and can request follow-up checks in the
+            same conversation. No code is run or changed.
+          </>
+        )}
       </Typography>
       <FormControlLabel
         control={
@@ -149,7 +161,7 @@ export default function SourceReviewForm({
         }
         label={
           repositoryId
-            ? 'I approve a read-only review of this repository at this commit with OpenAI and LoomAI.'
+            ? 'I approve a read-only review of the entire repository at this commit with OpenAI and LoomAI.'
             : 'I approve this review of the selected files with OpenAI and LoomAI.'
         }
       />

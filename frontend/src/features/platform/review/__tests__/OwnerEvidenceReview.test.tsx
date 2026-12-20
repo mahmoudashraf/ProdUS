@@ -140,12 +140,13 @@ test('repository review requires its own permission and reports partial coverage
     sourceUpdates: [
       {
         topic: 'OVERVIEW',
-        focus: [1, 2],
-        paths: ['src/orders.ts', 'src/items.ts'],
-        reviewedLines: 76,
+        focus: [1, 2, 3, 4, 5],
+        paths: ['src/orders.ts', 'src/items.ts', 'src/cart.ts', 'src/tax.ts', 'src/shipping.ts'],
+        reviewedLines: 512,
         eligibleFiles: 324,
         findings: [],
       },
+      { topic: 'PERFORMANCE', focus: [], paths: [], findings: [] },
     ],
   });
   show();
@@ -157,16 +158,19 @@ test('repository review requires its own permission and reports partial coverage
   expect(post).toHaveBeenCalledWith(
     '/scanner/reviews',
     expect.objectContaining({
-      approveRepositoryReview: true,
+      approveNativeCheckout: true,
       evidenceIds: ['repo-pin'],
       approvedSourceRevision: source.revision,
       approvedCodexSnapshot: codexSnapshot,
       scanId: null,
     })
   );
-  expect(screen.getByText(/76 lines across 2 of 324 eligible files/)).toBeInTheDocument();
-  expect(screen.getByText('1 of 3 checks received')).toBeVisible();
-  expect(screen.getByText('src/items.ts')).toBeInTheDocument();
+  expect(screen.getByText(/512 lines across 5 of 324 eligible files/)).toBeInTheDocument();
+  expect(screen.getByText('2 of 3 checks received')).toBeVisible();
+  expect(screen.getByText(/No files cited/)).toBeVisible();
+  expect(screen.queryByText(/undefined lines/)).not.toBeInTheDocument();
+  expect(screen.getByText('src/shipping.ts')).toBeVisible();
+  expect(screen.getByText(/These checks cover only the code Codex read/)).toBeVisible();
   expect(screen.queryByText('Selected files')).not.toBeInTheDocument();
 });
 

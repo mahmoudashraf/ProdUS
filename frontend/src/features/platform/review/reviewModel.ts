@@ -106,7 +106,7 @@ export type ReviewSelection = {
   approveSyntheticReview?: true;
   approveOwnerEvidence?: true;
   approveSecurityGuidance?: true;
-  approveRepositoryReview?: true;
+  approveNativeCheckout?: true;
   approvedCodexSnapshot?: string;
   approvedSourceRevision?: string;
 };

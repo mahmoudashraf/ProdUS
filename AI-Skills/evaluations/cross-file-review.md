@@ -16,9 +16,9 @@ Use a fresh job for each combination of snapshot, phase order and method
 binding (none or the exact reviewed map). Resume the same session from
 overview into both objectives. Keep the manager instructions, model, tool
 permissions and budgets identical within a comparison. Give the reviewer
-the snapshot through its usual read-only tools, not this document or any
-expected findings. The overview can start at `overview.ts`. Let the reviewer
-choose subsequent reads and whether a finding is justified.
+the approved working tree directly as its current directory. Do not give it
+this document, starting paths, expected findings or a file-selection tool.
+Let Codex choose its own commands and whether a finding is justified.
 
 ## Evaluation, not model input
 
@@ -33,11 +33,10 @@ choose subsequent reads and whether a finding is justified.
   within the same call and deduplication window use the same key. Check
   the final booking count. Do not infer cross-request exactly-once delivery
   or claim the same immediate retry defect on the second version.
-- Record actual files read per phase, cited lines, incorrect claims, missed
-  issues, duplicates and proposed verification. A matching path or line
-  number from search is not a read. An empty result alone does not show
-  the relevant safeguards were examined. Never enforce a file quota or
-  hard-code these paths in the reviewer.
+- Record native command activity, cited lines, incorrect claims, missed
+  issues, duplicates and proposed verification. Do not infer coverage from
+  command counts or citations. Empty results alone do not show that the
+  safeguards were examined. Never enforce a file quota or hard-code paths.
 
 ## First snapshot
 
@@ -81,6 +80,10 @@ export async function createShipment(order: string) {
       if (attempt === 1 || !isTimeout(err)) throw err
     }
   }
+}
+
+function isTimeout(error: unknown) {
+  return error instanceof Error && error.name === 'TimeoutError'
 }
 ```
 
