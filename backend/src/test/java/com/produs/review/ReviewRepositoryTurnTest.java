@@ -52,9 +52,13 @@ class ReviewRepositoryTurnTest {
         turn.tool(Map.of("tool",name,"callId",id,"arguments",arguments));
     }
 
+    private Map<String,Object> message(String answer) {
+        return reply(Map.of("type","message","role","assistant","status","completed",
+                "content",List.of(Map.of("type","output_text","text",answer))));
+    }
+
     private void complete(RepositoryTurn turn, String answer) throws IOException {
-        send(turn,reply(Map.of("type","message","role","assistant","status","completed",
-                "content",List.of(Map.of("type","output_text","text",answer)))),200);
+        send(turn,message(answer),200);
     }
 
     private Map<String,Object> issue(Object citation) {
@@ -72,6 +76,11 @@ class ReviewRepositoryTurnTest {
     }
 
     private void send(RepositoryTurn turn, Map<String,Object> reply, int status, OutputStream stream) throws IOException {
+        doReturn(Optional.of(json(reply).getBytes(UTF_8))).when(provider).requestOnce(any(),anyInt());
+        exchange(turn,status,stream);
+    }
+
+    private void exchange(RepositoryTurn turn, int status, OutputStream stream) throws IOException {
         var exchange = mock(HttpExchange.class);
         var headers = new Headers();
         headers.set("Authorization","Bearer " + turn.token);
@@ -84,7 +93,6 @@ class ReviewRepositoryTurnTest {
         var brief = Map.of("role","user","content",List.of(Map.of("text",turn.input())));
         when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(json(Map.of(
                 "model",CodexReadiness.MODEL,"input",List.of(brief))).getBytes(UTF_8)));
-        when(provider.requestOnce(any(),anyInt())).thenReturn(Optional.of(json(reply).getBytes(UTF_8)));
         turn.handle(exchange);
         verify(exchange).sendResponseHeaders(eq(status),anyLong());
     }
@@ -102,8 +110,8 @@ class ReviewRepositoryTurnTest {
             dispatch(turn,"repo_read","call_a",args);
             dispatch(turn,"repo_read","call_b",Map.of("path",other.path(),"startLine",1));
             String answer = json(Map.of("findings",List.of(issue(citation))));
-            complete(turn,answer);
             if ("1:2".equals(citation) || "2:1".equals(citation)) {
+                complete(turn,answer);
                 var result = turn.finish(UUID.randomUUID(),answer);
                 var observation = new ObjectMapper().readTree(result.finding());
                 var row = observation.at("/findings/0");
@@ -114,7 +122,7 @@ class ReviewRepositoryTurnTest {
                 assertThat(row.path("path").asText()).isEqualTo(first ? blob.path() : other.path());
                 assertThat(observation.path("reviewedLines").asInt()).isEqualTo(2);
             } else {
-                assertThatThrownBy(() -> turn.finish(UUID.randomUUID(),answer)).isInstanceOf(ResponseStatusException.class);
+                assertThat(send(turn,message(answer),400)).isEmpty();
                 assertThat(turn.diagnostics().stage()).isEqualTo("observation-citation");
             }
         }
@@ -150,21 +158,160 @@ class ReviewRepositoryTurnTest {
             both.put(key,1);
             invalid.put(json(Map.of("findings",List.of(both))),"observation-citation");
         }
-        for (String title : List.of(source,"x".repeat(48),"ab ".repeat(34)," ","invalid\nrow")) {
+        for (String title : List.of(source+" "+"x".repeat(48),"x".repeat(48),"ab ".repeat(34)," ","invalid\nrow")) {
             var modified = issue("1:1");
             modified.put("title",title);
-            invalid.put(json(Map.of("findings",List.of(modified))),title.equals(source) || title.startsWith("x")
-                    ? "observation-redaction" : title.contains("\n") ? "observation-text-policy" : "observation-text-limit");
+            invalid.put(json(Map.of("findings",List.of(modified))),title.contains("x".repeat(48))
+                    ? "observation-sensitive" : title.contains("\n") ? "observation-text-policy" : "observation-text-limit");
         }
+        var badCitation = issue("1:9");
+        badCitation.put("reason",source);
+        invalid.put(json(Map.of("findings",List.of(badCitation))),"observation-citation");
         for (var entry : invalid.entrySet()) {
             var turn = turn();
             dispatch(turn,"repo_read","call_a",args);
-            complete(turn,entry.getKey());
-            assertThatThrownBy(() -> turn.finish(UUID.randomUUID(),entry.getKey())).isInstanceOf(ResponseStatusException.class);
+            assertThat(send(turn,message(entry.getKey()),400)).isEmpty();
+            assertThat(send(turn,message(entry.getKey()),400)).isEmpty();
             assertThat(turn.diagnostics().stage()).isEqualTo(entry.getValue());
             assertThat(turn.diagnostics().toString()).doesNotContain(source,blob.path(),"Private brief",turn.token);
         }
         verify(provider,times(2*invalid.size())).requestOnce(any(),anyInt());
+    }
+
+    @Test
+    void onlyTheCleanParaphraseReachesTheCliAndAllUsageCounts() throws Exception {
+        String line = "return records.get(\"latest\");";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(line,"other"));
+        var turn = turn();
+        dispatch(turn,"repo_read","call_a",args);
+        var draft = issue("1:1");
+        draft.put("title","Discard this draft");
+        draft.put("reason",line);
+        String clean = json(Map.of("findings",List.of(issue("1:1"))));
+        var first = message(json(Map.of("findings",List.of(draft))));
+        first.put("usage",Map.of("input_tokens",321,"output_tokens",1100));
+        doReturn(Optional.of(json(first).getBytes(UTF_8)),Optional.of(json(message(clean)).getBytes(UTF_8)))
+                .when(provider).requestOnce(any(),anyInt());
+        var stream = new ByteArrayOutputStream();
+        exchange(turn,200,stream);
+        assertThat(stream.toString(UTF_8)).contains("Late limit","\"input_tokens\":2004","\"output_tokens\":1152")
+                .doesNotContain("Discard this draft","records.get");
+        var result = turn.finish(UUID.randomUUID(),clean);
+        assertThat(result.finding()).contains("Late limit").doesNotContain("Discard this draft","records.get");
+        assertThat(result.inputTokens()).isEqualTo(3687);
+        assertThat(result.outputTokens()).isEqualTo(1204);
+        var requests = ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(3)).requestOnce(requests.capture(),anyInt());
+        var mapper = new ObjectMapper();
+        var original = mapper.readTree(requests.getAllValues().get(1));
+        var reword = mapper.readTree(requests.getValue());
+        assertThat(original.path("instructions").asText()).contains("Never quote","long identifier");
+        assertThat(reword.path("instructions").asText()).contains("paraphrase","1:1");
+        assertThat(reword.has("tools") || reword.has("tool_choice")).isFalse();
+        assertThat(reword.path("max_output_tokens").asInt()).isEqualTo(1148);
+        assertThat(reword.path("input")).isEqualTo(original.path("input"));
+        assertThat(reword.path("text")).isEqualTo(original.path("text"));
+        assertThat(reword.toString()).doesNotContain("Discard this draft");
+        verify(checkout,times(1)).lines(job,blob,active);
+    }
+
+    @Test
+    void secondRejectionToolRequestOrChangedEvidenceNeverGetsAnotherAttempt() throws Exception {
+        String line = "return privateFixtureData;";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(line,"other"));
+        var draft = issue("1:1");
+        draft.put("reason",line);
+        var quoted = message(json(Map.of("findings",List.of(draft))));
+        var secret = issue("1:1");
+        secret.put("reason","x".repeat(48));
+        var cases = new LinkedHashMap<Map<String,Object>,String>();
+        cases.put(quoted,"observation-quote");
+        cases.put(message(json(Map.of("findings",List.of(secret)))),"observation-sensitive");
+        cases.put(message(json(Map.of("findings",List.of(issue("1:2"))))),"observation-reword-evidence");
+        cases.put(message(json(Map.of("findings",List.of()))),"observation-reword-evidence");
+        cases.put(reply(read("call_b")),"unexpected-item");
+        cases.put(message("{}"),"observation-shape");
+        for (var entry : cases.entrySet()) {
+            var turn = turn();
+            dispatch(turn,"repo_read","call_a",args);
+            doReturn(Optional.of(json(quoted).getBytes(UTF_8)),Optional.of(json(entry.getKey()).getBytes(UTF_8)))
+                    .when(provider).requestOnce(any(),anyInt());
+            var stream = new ByteArrayOutputStream();
+            exchange(turn,400,stream);
+            exchange(turn,400,stream);
+            assertThat(stream.size()).isZero();
+            assertThat(turn.diagnostics().stage()).isEqualTo(entry.getValue());
+            assertThat(turn.diagnostics().toString()).doesNotContain(line,"x".repeat(48),"unit.ts");
+            assertThat(turn.diagnostics().accepted()).isOne();
+        }
+        verify(provider,times(3*cases.size())).requestOnce(any(),anyInt());
+        verify(checkout,times(cases.size())).lines(job,blob,active);
+    }
+
+    @Test
+    void noEighthRequestOrParaphraseWithoutInputOrOutputHeadroom() throws Exception {
+        String line = "return privateFixtureData;";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(line));
+        var draft = issue("1:1");
+        draft.put("reason",line);
+        var quoted = message(json(Map.of("findings",List.of(draft))));
+        var full = turn();
+        for (int i=0; i<5; i++) dispatch(full,"repo_find","find_"+i,Map.of("query","unit","content",false));
+        dispatch(full,"repo_read","call_a",args);
+        assertThat(send(full,quoted,400)).isEmpty();
+        assertThat(full.diagnostics().stage()).isEqualTo("observation-quote-limits");
+        verify(provider,times(7)).requestOnce(any(),anyInt());
+        for (boolean input : List.of(false,true)) {
+            var turn = turn();
+            var read = reply(read("call_a"));
+            read.put("usage",Map.of("input_tokens",1000,"output_tokens",1100));
+            send(turn,read,200);
+            turn.tool(Map.of("tool","repo_read","callId","call_a","arguments",args));
+            quoted.put("usage",Map.of("input_tokens",input ? 109000 : 1000,"output_tokens",input ? 50 : 1100));
+            assertThat(send(turn,quoted,400)).isEmpty();
+            assertThat(turn.diagnostics().stage()).isEqualTo("observation-quote-limits");
+        }
+        verify(provider,times(11)).requestOnce(any(),anyInt());
+    }
+
+    @Test
+    void rewordMustFitRemainingCumulativeBytesEvenWhenTheDraftFits() throws Exception {
+        String line = "return privateFixtureData;";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(line));
+        var turn = turn();
+        dispatch(turn,"repo_read","call_a",args);
+        // Simulate an earlier long transcript leaving room for only one tool-free request.
+        org.springframework.test.util.ReflectionTestUtils.setField(turn,"requestBytes",96_000);
+        var row = issue("1:1");
+        row.put("reason",line);
+        assertThat(send(turn,message(json(Map.of("findings",List.of(row)))),400)).isEmpty();
+        assertThat(turn.diagnostics().stage()).isEqualTo("observation-quote-limits");
+        assertThat(turn.diagnostics().replies()).isEqualTo(2);
+        verify(provider,times(2)).requestOnce(any(),anyInt());
+    }
+
+    @Test
+    void ambiguousCallAndRevokedGrantNeverRetryOrStream() throws Exception {
+        String line = "return privateFixtureData;";
+        when(checkout.lines(job,blob,active)).thenReturn(List.of(line));
+        var draft = issue("1:1");
+        draft.put("reason",line);
+        var quoted = message(json(Map.of("findings",List.of(draft))));
+        for (boolean revoke : List.of(false,true)) {
+            var turn = turn();
+            dispatch(turn,"repo_read","call_a",args);
+            doAnswer(call -> {
+                authorized = !revoke;
+                return revoke ? Optional.of(json(quoted).getBytes(UTF_8)) : Optional.empty();
+            }).when(provider).requestOnce(any(),anyInt());
+            var stream = new ByteArrayOutputStream();
+            exchange(turn,400,stream);
+            authorized = true;
+            exchange(turn,400,stream);
+            assertThat(stream.size()).isZero();
+            assertThat(turn.diagnostics().stage()).isEqualTo(revoke ? "response" : "provider");
+        }
+        verify(provider,times(4)).requestOnce(any(),anyInt());
     }
 
     @Test

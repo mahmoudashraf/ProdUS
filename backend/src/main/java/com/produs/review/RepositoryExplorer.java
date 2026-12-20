@@ -187,12 +187,13 @@ final class RepositoryExplorer {
         return List.copyOf(seen.values());
     }
 
-    void validate(String finding) {
-        if (RepositoryCheckout.sensitive(finding)) throw invalid();
+    boolean quotesSource(List<String> values) {
         for (var file : seen.values()) {
             for (String line : file.lines()) {
-                if (line.strip().length() >= 16 && finding.contains(line.strip())) throw invalid();
+                String stripped = line.strip();
+                if (stripped.length() >= 16 && values.stream().anyMatch(value -> value.contains(stripped))) return true;
             }
         }
+        return false;
     }
 }

@@ -26,7 +26,26 @@ class ReviewRepositorySessionTest {
         when(provider.requestOnce(any(),anyInt())).thenAnswer(invocation -> {
             byte[] bytes = invocation.getArgument(0);
             String body = new String(bytes,UTF_8);
-            int n = requests.incrementAndGet();
+            int attempt = requests.incrementAndGet();
+            // The first final answer contains a source line. The real CLI must only see its replacement.
+            assertThat(body).doesNotContain("rejected draft");
+            if (attempt == 4) {
+                var draft = ReviewSourceTest.issue();
+                draft.remove("file");
+                draft.remove("line");
+                draft.put("citation","2:2");
+                draft.put("reason","rejected draft: export const show = () => orders();");
+                var answer = json(Map.of("findings",List.of(draft)));
+                var message = Map.of("role","assistant","type","message","status","completed",
+                        "content",List.of(Map.of("type","output_text","text",answer)));
+                return Optional.of(json(Map.of("status","completed","model",MODEL,"output",List.of(message),
+                        "usage",Map.of("input_tokens",1030,"output_tokens",95))).getBytes(UTF_8));
+            }
+            if (attempt == 5) {
+                assertThat(object(bytes)).doesNotContainKeys("tools","tool_choice");
+                assertThat(body).contains("paraphrase");
+            }
+            int n = attempt > 4 ? attempt-1 : attempt;
             int step = (n-1)/4;
             assertThat(body).contains("brain-directive-"+step).doesNotContain(homes.toString(),"never-send","CODEX_HOME");
             if ((n-1)%4==0) {
@@ -53,12 +72,12 @@ class ReviewRepositorySessionTest {
             var result = runner.review(task,()->true).orElseThrow();
             if (thread!=null) assertThat(result.thread()).isEqualTo(thread);
             thread = result.thread();
-            assertThat(result.inputTokens()).isEqualTo(3525);
-            assertThat(result.outputTokens()).isEqualTo(280);
-            assertThat(result.finding()).contains("c.ts","b.ts").doesNotContain("brain-directive","never-send","data.readAll");
+            assertThat(result.inputTokens()).isEqualTo(history.isEmpty() ? 4555 : 3525);
+            assertThat(result.outputTokens()).isEqualTo(history.isEmpty() ? 375 : 280);
+            assertThat(result.finding()).contains("c.ts","b.ts").doesNotContain("brain-directive","never-send","data.readAll","rejected draft");
             history.add(new Turn(topic,result.finding(),instruction));
         }
-        assertThat(requests.get()).isEqualTo(12);
+        assertThat(requests.get()).isEqualTo(13);
         try (var paths = Files.list(homes)) { assertThat(paths.count()).isZero(); }
     }
 }
