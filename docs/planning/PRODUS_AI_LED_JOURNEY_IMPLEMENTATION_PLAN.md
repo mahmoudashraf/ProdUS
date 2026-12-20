@@ -22,6 +22,27 @@ The owner wants AI to do work across the journey, including idea validation, com
 
 **First proof:** Can someone start with a sentence, save a real demand test, return with results and get a materially different next action? In parallel, prove that an owner with an existing review can turn a finding into approved work without another paid review. Both must use the same decision, plan, approval and receipt model.
 
+### AI-first, not AI-dependent
+
+AI can lead the journey, but no supported manual operation may require a model response, AI credentials, an AI allowance or a previous AI review. ProdUS must start, let users sign in and open their work when LoomAI is disconnected. Keep manual controls available on the same pages, including mobile, without choosing a mode, opening chat or waiting for an AI timeout. Both paths use the same product records, business operations, permissions, validation and approval rules.
+
+| When AI would help with | What the customer can do without it |
+| --- | --- |
+| Idea and product setup | Create or edit a product without a repository. Record a goal, assumptions and the next decision. |
+| Alternatives and demand | Add competitors, dated sources and unknowns. Design a test, set success criteria, enter results and revise the decision. |
+| Pricing and operating capacity | Edit costs, prices, volume and available time. Recalculate using ProdUS formulas, with missing inputs visible. |
+| Product review | Run supported non-AI checks, inspect existing findings and attach evidence or owner observations. A new autonomous source review is unavailable, not passed. |
+| Planning and delivery | Select findings, create and prioritise tasks, work independently or configure a service workspace, milestones and deliverables. |
+| People and cost | Browse available specialists, involve a colleague, review a quote or decline help. Do not require an AI match to proceed. |
+| Verification and release | Compare proof with the original criteria, record unresolved items and make an authorized decision to proceed, hold or stop. Manual notes cannot satisfy a required independent check. |
+
+**When assistance fails or disappoints:**
+
+- If disabled, unavailable, timed out or out of budget, explain what is unavailable beside that action. Keep current work editable. Do not substitute a fabricated review, recommendation or source. Distinguish owner entries and calculated results from AI suggestions.
+- A plausible but poor suggestion needs no system error to be dismissed. Let the owner edit, reject or select items individually, supply better context for an explicit retry, or continue manually. Preserve inputs, evidence and accepted work. Allow restoration of earlier reversible drafts from history; never imply an external commitment or payment was undone.
+- Keep incomplete, invalid or stale suggestions out of accepted records. A late response must not overwrite newer edits. If an approved action may already have happened, check its receipt before allowing the same effect again, including via manual controls. Only the affected action waits.
+- On recovery, resume from current saved facts and permissions at the owner's request. Do not replay rejected suggestions, revive old approvals or start a paid attempt on reconnect or reload.
+
 ## 2. Start from the existing software
 
 Audit baseline: ProdUS `release/produs-connected-review-01082-0875` at `fbc28b6`, not the divergent local main branch; LoomAI release source `3095a2430`, cross-checked with Platform `bf426751a`; AI Fabric Framework `0.8.75`. Reconfirm exact revisions before implementation. The following distinguishes implementation from production evidence.
@@ -156,7 +177,7 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 | J5. Release and return | ProdUS after J4 | Scoped launch decision, post-launch measurements, safe report, authorized reminders and cause-specific re-entry. | New revision cannot inherit approval. No private notes, economics, code or expert details in public summaries. Monitoring gaps visible. |
 | J6. Extend based on use | Joint after pilot | More verified roles, provider adapters, public research or specialized profiles where measured benefit justifies complexity. | Explicit provider, privacy, budget and rollout decision. No implicit billing, marketplace expansion or framework dependency. |
 
-### First two end-to-end acceptance fixtures
+### End-to-end acceptance fixtures
 
 **A. No code, optional analyst.** Owner says: "I want to help small studios collect client files. I have weekends." Identify the buyer or ask one missing question. Save the current alternative, sources or explicit unknowns, an interview guide and an adjustable test. Offer analyst help before requiring a product. Verify the solo, colleague, consultation and decline paths. Approve a hypothetical test of two paid trials from eight qualified studios in 14 days. Return after closing the browser:
 
@@ -167,15 +188,22 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 
 **B. Real product, saved review.** Use an authorized saved result or synthetic equivalent containing an uncertain file-deletion observation. Reconcile with one existing finding. Show the smallest verification step and a second, excluded issue. Try a DIY brief without purchasing. Then preview one selected service, finding and milestone in a specific workspace. Require approval, execute, read back and show links. Replaying the request, closing during execution or retrying a failed step creates no duplicate. Selecting no findings adds none. A delayed final review cannot claim completion. Compare changed evidence, accept one fix and leave unrelated performance work unverified. No second review, invitation, payment or release is started implicitly.
 
+**C. Complete the manual journey with LoomAI disconnected (mandatory release gate).** This is a required test, not a claim of current coverage. Run the applicable steps in every delivery package and the full journey before rollout.
+
+1. Start ProdUS with no AI credentials and deny access to LoomAI and model providers. Sign in, start an idea without GitHub, add a dated alternative, define a demand test, save results and recalculate costs. Reload and confirm the same records. No AI request, reservation or charge is allowed on this path.
+2. Run an available non-AI check or record manual evidence. Create prioritised work, exercise both DIY and service workspace paths, select or decline available human help, attach proof and record the owner's decision. Verify missing checks remain open. Return to the product and confirm the history and outstanding work without chat.
+3. On an existing product, interrupt assistance after a draft, then separately return incomplete, stale and credible but wrong suggestions. Edit one, reject another, continue manually and restore a reversible draft. Simulate a lost acknowledgement during approved execution. Check that unrelated work continues and reconciliation prevents a duplicate.
+4. Reconnect. Verify no automatic retry, overwritten edits or unexpected charge. Request fresh assistance explicitly and verify it uses the latest authorized state. Block rollout if any manual step depends on AI, evidence is misrepresented or saved work is lost.
+
 ### Testing, rollout and rollback
 
 1. **Offline first:** deterministic fixtures, contract and migration tests, fake task/provider responses, clock and cost boundaries. Include forged references, revoked access, expired approvals, duplicate deliveries, reordered events, incomplete results, unsupported actions, dependency cycles, changed inputs and unavailable providers. Verify data retention and redaction under owner, collaborator, expert and public access.
-2. **Integrated locally:** load both entry paths against one test deployment. Prove a real business change with a test database and a receipt, not just JSON. Run both fixtures through existing pages including keyboard, mobile, Back, account switching and reload. Simulate one interruption between side effect and acknowledgement. Confirm no AI call on page view.
+2. **Integrated locally:** load both entry paths against one test deployment. Prove a real business change with a test database and a receipt, not just JSON. Run fixtures A, B and C through existing pages including keyboard, mobile, Back, account switching and reload. Simulate one interruption between side effect and acknowledgement. Confirm no AI call on page view.
 3. **Isolated demos only after approval:** use scoped synthetic owners, non-sensitive evidence, separate authorized funding and a test analyst. Check the deployed Brain release, worker readiness, scopes, allowances, task traces, receipts and actual saved records. Inspect one negative owner case. Do not touch shared staging, launch publicly, contact real customers or spend existing review funds. Any new paid run needs its own authority.
 4. **Roll back independently:** default-off switches for recommendations, draft saves, approved execution, expert requests, research and reassessment. Disable new writes first; reconcile in-flight commands before rolling back a compatible Brain version. Retain decisions, immutable records, approvals and cost history; never resurrect revoked access. Manual product flows remain. No destructive rollback migrations.
 5. **Measure before expansion:** instrument requested decision, saved draft, approval, confirmed effect, repeat visit, proof and changed decision. Track time to first useful artifact, model cost per confirmed outcome, duplicated side effects, unverified claims, reversals and recovery time. Exclude raw prompts, customer data and code. Proposed ten-owner pilot: eight explain their next action, six return with evidence and four identify a changed or confirmed decision. These are learning targets. Any unauthorized effect, charge, disclosure or false launch approval halts expansion.
 
-**Definition of done:** an owner can go from an idea or existing product to a traceable decision, approve real work, see exactly what changed and return with evidence. The next recommendation changes when the evidence warrants it. The same outcome is recoverable without chat history. A simulated handoff, polished summary or green run status alone is insufficient.
+**Definition of done:** an owner can go from an idea or existing product to a traceable decision, approve real work, see exactly what changed and return with evidence. The next recommendation changes when the evidence warrants it. The same outcome is recoverable without chat history. The supported manual journey passes fixture C with LoomAI disconnected. A simulated handoff, polished summary or green run status alone is insufficient.
 
 ### References for implementation
 
