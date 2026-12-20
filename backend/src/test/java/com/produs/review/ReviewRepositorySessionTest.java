@@ -16,6 +16,42 @@ import static org.mockito.Mockito.*;
 
 class ReviewRepositorySessionTest {
     static final String MAP="9b53862d986b4e76df4dc2d4768e43a3aaa43cf085442ba4213058291c8fca4c";
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource({"b.ts, 2, 2", "b.ts, 9999, 2", "../b.ts, 2, 1", "b.ts, 1, 1"})
+    @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void correctsOnlyLineOffsetsOnceWithinSameGrant(String path, int line, int calls, @TempDir Path root) throws Exception {
+        var repo = RepositoryFixture.create(root,"orders");
+        var target = repo.target(UUID.randomUUID());
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var provider = mock(OpenAiEvidenceClient.class);
+        var requests = new AtomicInteger();
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(invocation -> {
+            int attempt = requests.incrementAndGet();
+            String body = new String((byte[])invocation.getArgument(0),UTF_8);
+            assertThat(body).contains("Explore this snapshot");
+            if (attempt == 2) assertThat(body).contains("blank or outside the file","9999");
+            var issue = ReviewSourceTest.issue();
+            issue.remove("file");
+            issue.put("path",path);
+            issue.put("line",attempt == 1 && calls == 2 ? 9999 : line);
+            return RepositoryFixture.response(RepositoryFixture.finalMessage(List.of(issue)));
+        });
+        var scope = List.of(target.source().repositoryId());
+        var runner = new RepositoryReadiness(target,new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes),
+                provider,new RepositoryCheckout(target,homes,null,repo.path()));
+        var task = new Task(UUID.randomUUID(),null,"OVERVIEW",List.of(),scope,scope,"Explore this snapshot");
+        if (calls == 2 && line == 2) {
+            var result = runner.review(task,()->true).orElseThrow();
+            assertThat(result.inputTokens()).isEqualTo(2200);
+            assertThat(result.outputTokens()).isEqualTo(160);
+            assertThat(result.finding()).contains("b.ts").doesNotContain("9999");
+        } else {
+            assertThatThrownBy(() -> runner.review(task,()->true)).isInstanceOf(java.io.IOException.class);
+            try (var paths = Files.list(homes)) { assertThat(paths.count()).isZero(); }
+        }
+        assertThat(requests.get()).isEqualTo(calls);
+    }
+
     @Test void verifiesReleaseAndInstalledMethod(@TempDir Path home) throws Exception {
         assertThat(PhaseMethod.check(MAP)).isEqualTo(MAP);
         assertThat(PhaseMethod.check(null)).isNull();

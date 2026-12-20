@@ -79,7 +79,8 @@ final class RepositorySession {
             Do not execute project code, install, change files, access external services,
             inspect credentials or perform security analysis. Previous topics are complete.
             Report only supported findings, with exact repository-relative path and nonblank
-            line. Use short original prose, no copied source, secrets or identifiers.
+            line. Check each citation in a numbered view, counting all lines from 1,
+            including blank lines. Use short original prose, no copied source, secrets or identifiers.
             Use one concise sentence for each impact, cause, recommendation and test.
             Finish each sentence. Never claim a proposed test ran.
             Use an empty findings list when no issue is supported.
@@ -112,8 +113,25 @@ final class RepositorySession {
         scope.put("instruction", task.instruction());
         var method = task.method();
         if (method != null) scope.put("reviewMethod",method.instructions());
-        var start = request(3,"turn/start", Map.of("threadId", threadId.toString(),
-                "input",List.of(Map.of("type","text","text",BRIEF + json(scope))),
+        String answer = complete(3, threadId, BRIEF + json(scope));
+        String observation;
+        try {
+            observation = NativeFindings.validate(workspace,target,task.phase(),answer);
+        } catch (SourceReadiness.UnusableCitation inaccurate) {
+            // Same checkout, CLI thread, deadline and provider reservation. Never guess an offset.
+            String corrected = complete(4, threadId, """
+                    A cited line was blank or outside the file. Recheck your citations in a numbered
+                    view of the same files. Return the complete corrected findings for this topic only.
+                    Omit unsupported claims. Keep the original scope and all reporting rules.
+                    """);
+            observation = NativeFindings.validate(workspace,target,task.phase(),corrected);
+        }
+        return new Result(threadId,observation,turn.inputTokens(),turn.outputTokens());
+    }
+
+    private String complete(int requestId, UUID threadId, String prompt) throws IOException {
+        var start = request(requestId,"turn/start", Map.of("threadId", threadId.toString(),
+                "input",List.of(Map.of("type","text","text",prompt)),
                 "outputSchema",NativeFindings.schema()));
         if (!(start.get("turn") instanceof Map<?,?> started) || !(started.get("id") instanceof String turnId))
             throw invalid();
@@ -133,8 +151,7 @@ final class RepositorySession {
                 if (!(info.get("turn") instanceof Map<?,?> done) || !"completed".equals(done.get("status"))
                         || !turnId.equals(done.get("id"))) throw invalid();
                 turn.verify(answer);
-                var observation = NativeFindings.validate(workspace,target,task.phase(),answer);
-                return new Result(threadId,observation,turn.inputTokens(),turn.outputTokens());
+                return answer;
             }
         }
     }

@@ -105,7 +105,10 @@ final class NativeFindings {
                     for (String value : prose) if (value.contains(stripped)) throw invalid();
                 }
                 count++;
-                if (cited.contains(count) && !RepositoryCheckout.sensitive(line)) selected.put(count - 1, line);
+                if (cited.contains(count)) {
+                    if (RepositoryCheckout.sensitive(line)) throw invalid();
+                    selected.put(count - 1, line);
+                }
             }
         }
         // Preserve exact indices for SourceReadiness without allocating a list proportional to file size.

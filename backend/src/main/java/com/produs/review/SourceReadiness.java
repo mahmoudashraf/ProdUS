@@ -1,5 +1,8 @@
 package com.produs.review;
 
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
+
 import java.io.IOException;
 import java.util.*;
 import java.util.function.BooleanSupplier;
@@ -129,10 +132,15 @@ final class SourceReadiness {
         return body;
     }
 
+    static final class UnusableCitation extends ResponseStatusException {
+        UnusableCitation() { super(HttpStatus.BAD_REQUEST, "Citation line is blank or out of range"); }
+    }
+
     static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus) {
         var data = object(answer.finding());
         if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
         List<Map<String,Object>> findings = new ArrayList<>();
+        boolean unusableCitation = false;
         for (var row : rows) {
             var fields = object(json(row));
             int number = positive(fields,"file");
@@ -140,7 +148,7 @@ final class SourceReadiness {
             if (fields.size() != FIELDS.size()+4 || !focus.contains(number) || number > files.size()
                     || !LEVELS.contains(id(fields,"priority")) || !LEVELS.contains(id(fields,"confidence"))) throw invalid();
             var file = files.get(number-1);
-            if (line > file.lines().size() || file.lines().get(line-1).isBlank()) throw invalid();
+            if (line > file.lines().size() || file.lines().get(line-1).isBlank()) unusableCitation = true;
             FIELDS.forEach((key,limit) -> {
                 String value = text(fields,key,limit);
                 if (value.chars().anyMatch(Character::isISOControl) || value.contains("PRIVATE KEY-----")
@@ -150,6 +158,7 @@ final class SourceReadiness {
             if (findings.contains(fields)) throw invalid();
             findings.add(fields);
         }
+        if (unusableCitation) throw new UnusableCitation();
         var update = new TreeMap<String,Object>();
         update.put("revision", revision);
         update.put("topic", phase);

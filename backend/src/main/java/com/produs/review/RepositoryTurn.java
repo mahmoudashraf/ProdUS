@@ -35,6 +35,7 @@ final class RepositoryTurn {
 
     synchronized void verify(String answer) {
         if (failed || answer == null || !answer.equals(finalText) || !active.getAsBoolean()) throw denied();
+        finalText = null;
     }
 
     synchronized void handle(HttpExchange exchange) throws IOException {

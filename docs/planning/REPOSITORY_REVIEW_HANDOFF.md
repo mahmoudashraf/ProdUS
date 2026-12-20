@@ -1,6 +1,6 @@
 # Repository review: implementation and qualification
 
-**20 December 2026. Local candidate, not deployed.** Codex opens the
+**20 December 2026. Temporary one.com worker verified; hosted release pending.** Codex opens the
 approved checkout directly for repository reviews. The older hosted and
 isolated results below predate this change; they are not release evidence
 for the native path. Saved findings and fixed-file reviews are separate.
@@ -37,7 +37,10 @@ This is a targeted code review, not a scan of every line or a release verdict.
 3. Validate the final references against the pinned checkout before saving
    structured observations and delivering signed events. These checks show
    that the cited files and lines exist, not that a line was read or that a
-   conclusion is true. Do not generate read counts from citations. LoomAI
+   conclusion is true. One blank or missing line can trigger a single correction
+   in the same CLI thread under the original deadline, reservation and grant.
+   Invalid paths, sensitive content and invalid contracts are not retried.
+   Do not generate read counts from citations. LoomAI
    receives observations and references, not a copy of the source tree.
 4. Start once. After OVERVIEW and the first follow-up, steer the same job
    using its observed reference and current revision. Exact PERFORMANCE or
@@ -134,9 +137,61 @@ retry key were both found on the first snapshot. Neither defect was
 reported on the corrected snapshot. Objective order varied between jobs;
 these runs check feasibility, not the comparative value of the methods.
 
-Still required before release: verify the Linux worker in its actual
-isolation profile and the full signed-in owner journey with a fresh v2
-approval. Do not grant the worker more host access if isolation fails.
+## Native qualification on one.com (20 December)
+
+A dedicated VM or nested container is not required. This shared server
+does require an OS boundary: the checkout is not trusted with the worker's
+secrets or other customers' files. Ubuntu 26.04's packaged bubblewrap
+(0.11.1-1ubuntu0.3) and enforced AppArmor policy supported Codex 0.179.0
+in a transient unprivileged service. No profile, capability, SSH or kernel
+exceptions. Native commands read the checkout directly. The server denied
+an adjacent file read and a write. The original Docker policy still refuses
+nested namespaces; do **not** use privileged mode to bypass that.
+
+### Repeat the synthetic worker test
+
+Use an operator-owned, private disk-backed bundle. Check host capacity
+before copying it; do not unpack a JRE or CLI into memory-backed /tmp.
+Avoid concurrent release operations. Use only trusted binaries and classes,
+never a customer checkout as the bundle. The launcher requires the existing
+operator's systemd service permissions, Git, flock and the distro's
+unprivileged bubblewrap. Do not grant deployment privileges to the worker.
+
+- At the bundle root place the verified Linux binaries `codex`, `rg`,
+  `openjdk/bin/java` (with the full Java 21 runtime) and the probe classes
+  above in `smoke/`. Run `bash backend/tools/native-review-linux.sh probe "$BUNDLE"`.
+  Require the PASS line. The test does not need a model or external network.
+- For the opt-in session add `pilot/orders.bundle` with only the synthetic
+  orders fixture on main, the compiled review classes, method resources and
+  test-only StagingWorker classes under `pilot/`, and dependencies in
+  `pilot/lib/`. Use the same revision as the local test. The operator
+  launches `bash backend/tools/native-review-linux.sh session "$BUNDLE"`
+  over an authenticated private connection, with no public port.
+- From backend set `PRODUS_STAGING_SESSION` to a trusted executable outside
+  the checkout, then run
+  `mvn -Dtest=ReviewIntegrationTest#stagingNativeOwnerJourney test`.
+  The executable must implement StagingReviewSession's JSON-lines protocol:
+  hello checks the fixture SHA, brief supplies approved objectives, review
+  passes the task and source ID to StagingWorker, summary receives the
+  three events, report verifies the saved and reopened responses. Only the
+  operator talks to the provider (model/count messages); no API key goes
+  to the test server. Never log requests, model history or authorization.
+- From frontend with Playwright, Chromium and esbuild available, pass only
+  the synthetic `{final,reopened}` report pair to
+  `node scripts/review-report.cjs < "$REPORT"`. Set `JOURNEY_CHROMIUM` if
+  using an installed browser. This offline replay makes no real submissions.
+  Remove the temporary bundle and check the unit has exited.
+
+The split test ran real Linux Codex and a live model for overview,
+performance and reliability on one thread. It identified excess reads at
+reports.ts:4 and changing retry keys at dispatch.ts:6. A local Spring test
+with simulated identity verification, origin and manager transport checked
+owner approval, grant and event handling, rejected cross-owner access,
+one debit and saved/reopened results. Browser replay passed at 1440 and
+390 pixels. This is **not** hosted sign-in or a registered manager release.
+Keep real starts paused until the deployed worker, signed-in staging owner,
+GitHub connection, registered manager, private callbacks, cancellation and
+cleanup pass together under the intended service policy.
 
 ## Historical results (previous implementation)
 

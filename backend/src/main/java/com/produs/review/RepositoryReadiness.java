@@ -8,7 +8,7 @@ import java.util.function.BooleanSupplier;
 import static com.produs.review.CodexReadiness.*;
 import static com.produs.review.ReviewJson.*;
 
-/** Exactly one Codex turn per signed manager command; the grant controls the topics and lifetime. */
+/** One bounded topic per signed manager command, including any citation correction. */
 final class RepositoryReadiness {
     private final ReviewRepository target;
     private final CodexSession session;
