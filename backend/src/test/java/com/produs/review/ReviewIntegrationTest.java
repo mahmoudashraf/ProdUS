@@ -1376,29 +1376,97 @@ class ReviewIntegrationTest {
     }
 
     private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas) throws Exception {
+        return runRepository(repo, homes, areas, false);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"unbound","PERFORMANCE,RELIABILITY","RELIABILITY,PERFORMANCE"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
+    void connectedOwnerSeesOnlyDeliveredMethods(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        boolean enabled = !"unbound".equals(selection);
+        var areas = enabled ? List.of(selection.split(",")) : ReviewPlan.SUPPORTED;
+        config.setConnectedRepositories(true);
+        if (enabled) config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+        var homes = Files.createDirectory(root.resolve("homes"));
+        runRepository(RepositoryFixture.create(root,"orders"),homes,areas,true);
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class,owner.getId())).isOne();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))
+                .isEqualTo(3 * SourceReadiness.RESERVATION);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
+    }
+
+    private ReviewRepository connectFixture(RepositoryFixture repo,UUID product) throws Exception {
+        var name="team/"+repo.name();
+        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head(name,"main",repo.revision()));
+        var response=mvc.perform(as(owner,post(REVIEWS+"/repositories")).contentType("application/json")
+                .content(json(Map.of("productId",product,"url","https://github.com/"+name,
+                        "branch","main","authorized",true))))
+                .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray();
+        var source=UUID.fromString((String)object(response).get("id"));
+        var now=java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1);
+        db.update("""
+                insert into review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
+                    monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
+                values(?,?,?,?,1,1,300000,300000,'method-fixture')
+                """,owner.getId(),now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+        return ConnectedRepositories.require(db,owner.getId(),product,source);
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas, boolean connected) throws Exception {
         int turns = areas == null ? 3 : areas.size() + 1;
         var product = (UUID)approval.get("productId");
-        var source = db.queryForObject("select id from scan_sources where product_profile_id=?",UUID.class,product);
-        var target = repo.target(source);
-        config.setSourceOwnerId(owner.getId());
-        config.setSourceProductId(product);
-        config.setRepository(target);
         config.setPilotId("repo");
+        var target = connected ? connectFixture(repo,product) : repo.target(db.queryForObject(
+                "select id from scan_sources where product_profile_id=?",UUID.class,product));
+        var source = target.sourceId();
+        if (!connected) {
+            config.setSourceOwnerId(owner.getId());
+            config.setSourceProductId(product);
+            config.setRepository(target);
+        }
         db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'repo','pilot',300000)");
         when(provider.ready()).thenReturn(true);
         var calls = new java.util.concurrent.atomic.AtomicInteger();
-        when(provider.requestOnce(any(),anyInt())).thenAnswer(call -> repo.respond(call.getArgument(0),calls.incrementAndGet()));
+        when(provider.requestOnce(any(),anyInt())).thenAnswer(call -> {
+            byte[] payload = call.getArgument(0);
+            int index = calls.getAndIncrement();
+            if (connected) {
+                var rules = (String)object(payload).get("instructions");
+                for (var method:PhaseMethod.ALL) {
+                    boolean expected = config.getRepositoryMethodDigest()!=null && index>=3
+                            && areas.get(index/3-1).equals(method.phase());
+                    assertThat(rules.contains(method.instructions())).isEqualTo(expected);
+                }
+            }
+            return repo.respond(payload,index+1);
+        });
         var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
         var checkout = new RepositoryCheckout(target,homes,null,repo.path());
         Runnable poll = () -> {
             var worker = privateWorker();
+            if (connected) {
+                org.springframework.test.util.ReflectionTestUtils.setField(worker,"connectedSession",session);
+                // Keep the real worker and CLI. Only replace the network checkout with the local Git fixture.
+                try (var ignored = mockConstruction(RepositoryCheckout.class,
+                        withSettings().defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(checkout)),
+                        (mock,context) -> assertThat(context.arguments().getFirst()).isEqualTo(target))) {
+                    worker.poll();
+                }
+                return;
+            }
             org.springframework.test.util.ReflectionTestUtils.setField(worker,"codex",new CodexReadiness(config,session,provider,checkout));
             worker.poll();
         };
         poll.run();
-        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isForbidden());
-        db.update("update scan_sources set provider_type='GITHUB',external_repository_full_name=? where id=?",target.name(),source);
-        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isOk())
+        var options=get(REVIEWS).param("productId",product.toString());
+        if (connected) options.param("repositoryId",source.toString());
+        else {
+            mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isForbidden());
+            db.update("update scan_sources set provider_type='GITHUB',external_repository_full_name=? where id=?",target.name(),source);
+        }
+        mvc.perform(as(owner,options)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()))
                 .andExpect(jsonPath("$.source.files").isEmpty());
         var request = selection();
@@ -1468,12 +1536,18 @@ class ReviewIntegrationTest {
                 thread = actual;
                 assertThat(thread).isNotNull();
                 assertThat(calls.get()).isEqualTo(3*(i+1));
-                mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                var report=mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
                         .andExpect(jsonPath("$.sourceUpdates.length()").value(i+1))
                         .andExpect(jsonPath("$.sourceUpdates[0].findings[0].path").value("b.ts"))
                         .andExpect(jsonPath("$.sourceUpdates[0].findings[0].line").value(2))
                         .andExpect(jsonPath("$.sourceUpdates[0].eligibleFiles").value(3))
                         .andExpect(jsonPath("$.sourceUpdates[0].reviewedLines").value(2));
+                if (connected && config.getRepositoryMethodDigest()!=null) {
+                    var pins=areas.subList(0,i).stream().map(area ->
+                            PhaseMethod.select(ReviewRepositorySessionTest.MAP,area).pin()).toList();
+                    report.andExpect(jsonPath("$.methodDigest").value(ReviewRepositorySessionTest.MAP))
+                            .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
+                } else report.andExpect(jsonPath("$.deliveredMethods").doesNotExist());
             }
             poll.run();
             outbox.deliverNext();

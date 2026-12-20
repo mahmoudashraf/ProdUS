@@ -12,10 +12,10 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Release pins select methodology. Never load instructions from a checkout. */
 record PhaseMethod(String phase, String name, String version, String digest) {
     static final List<PhaseMethod> ALL = List.of(
-            new PhaseMethod("PERFORMANCE", "performance-review", "0.1.0",
-                    "510edafb01f92f9d51908afdee186c433affbce928e2af8a410553d71ed0acd5"),
-            new PhaseMethod("RELIABILITY", "reliability-review", "0.1.0",
-                    "7953a03425480ecd356258e89f7050450931cd61af424eddbe2cc8e66c0204f7"));
+            new PhaseMethod("PERFORMANCE", "performance-review", "0.2.1",
+                    "ac40f3468a78afc79d4e03738314dae13c19ad278ba3d1f2d5759d496b0173a4"),
+            new PhaseMethod("RELIABILITY", "reliability-review", "0.2.2",
+                    "1babbeb1793751a4debb0d0dc33a1cc17cac1e4e59f667dd250a616513aec31b"));
 
     String pin() { return String.join(":", phase, name, version, digest); }
     static String canonical() {
