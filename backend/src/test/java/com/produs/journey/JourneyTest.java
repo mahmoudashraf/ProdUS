@@ -28,7 +28,8 @@ import static com.produs.journey.JourneyStore.*;
 
 @SpringBootTest(properties={"spring.datasource.url=jdbc:h2:mem:journey;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
         "produs.journey.enabled=true","produs.journey.drafts=true","produs.journey.execution=true",
-        "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=local"})
+        "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=local",
+        "produs.journey.task-hash=local-hash","produs.journey.reassessment=true"})
 @ActiveProfiles("test")
 @Sql(scripts="/db/changelog/V048__owner_journey.sql",executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class JourneyTest {
@@ -96,10 +97,11 @@ class JourneyTest {
                 "window","2 days","basis","hourly","fees",0,"language","English","rate",9000,"currency","USD","minMinutes",40,"maxMinutes",60,"valid",due));
         assertThat(offer.path("min").asLong()).isEqualTo(6000);
         var brief=obj("mode","review","recipient",peer.getId(),"offer",1,"ceiling",9000,"question","Check these","output","Two edits","due",due);
-        save("brief",brief);
+        save("brief",brief.put("guide",2).put("step","guide"));
         assertThat(api.inbox(peer)).isEmpty();
         var sent=save("send",obj("brief",v));var id=id(sent.data(),"id");
         assertThat(api.inbox(peer).toString()).doesNotContain("Weekends","Test a pilot",owner.getEmail());
+        assertThat(api.inbox(peer).getFirst().at("/brief/questions")).hasSize(2);
         var quote=obj("version",1,"action","quote","total",9100,"scope","Two edits","valid",due,"due",due);
         assertThatThrownBy(()->api.reply(user(),id,quote)).isInstanceOf(ResponseStatusException.class);
         api.reply(peer,id,quote);
@@ -131,6 +133,89 @@ class JourneyTest {
         save("dismiss",obj("version",v));save("experiment",test());
         var old=v;save("experiment",test().put("buyer","Changed"));save("restore",obj("version",old,"kind","experiment"));
         verify(runtime,times(3)).execute(any(),any(),any());
+    }
+    @Test void buyerTaskUsesOnlyTheCurrentTestAndSelectedFacts(){
+        when(runtime.ready()).thenReturn(true);
+        save("fact",fact().put("topic","operations").put("text","Private time log"));
+        save("experiment",test());save("start",obj("version",v));
+        save("result",obj("baseline",v,"reached",2,"converted",0,"notes","Likes it","date",LocalDate.now().toString()));
+        var req=obj("task","journey-interpret","refs",List.of("e2","e5"),"confirm",true);
+        assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",req))).isInstanceOf(ResponseStatusException.class);
+        req.set("refs",JSON.valueToTree(List.of("e5")));
+        var c=cmd("assistance",req);
+        when(runtime.execute(any(),any(),any())).thenAnswer(a->{
+            ObjectNode input=a.getArgument(1);
+            assertThat(input.toString()).contains("Studio lead","incomplete").doesNotContain("Private time log","prepare-plan");
+            return obj("status","draft","output",obj("nextAction","request-evidence","why","Incomplete test",
+                    "unknowns",List.of("Unreached"),"suggestedOutcome","Reach the remaining buyers","evidenceRefs",List.of("e5")));
+        });
+        var response=api.assist(owner,j,c);v++;
+        assertThat(response.at("/output/why").asText()).isEqualTo("Incomplete test");
+        assertThat(api.home(owner,null).at("/entries/5/data/output/why").asText()).isEqualTo("Incomplete test");
+        assertThat(api.assist(owner,j,c)).isEqualTo(response);
+        assertThatThrownBy(()->api.assist(peer,j,c)).isInstanceOf(ResponseStatusException.class);
+        save("preference",obj("optedOut",true));
+        assertThat(api.home(owner,null).at("/entries/5/data").has("output")).isFalse();
+        assertThat(api.home(owner,null).path("next").asText()).contains("incomplete");
+        assertThatThrownBy(()->api.save(owner,j,c)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(()->api.assist(owner,j,c)).isInstanceOf(ResponseStatusException.class);
+        save("preference",obj("optedOut",false));
+        assertThatThrownBy(()->api.assist(owner,j,c)).isInstanceOf(ResponseStatusException.class);
+        verify(runtime,times(1)).execute(any(),any(),any());
+    }
+    @Test void planOnlyUsesAcceptedFindingsAndRechecksBeforeExecution(){
+        var product=id(save("product",obj("name","Existing product")).data(),"product");
+        when(runtime.ready()).thenReturn(true);
+        UUID review=UUID.randomUUID();
+        when(observations.identity(owner,product,review,1,0)).thenReturn("pinned");
+        save("fact",fact());
+        var request=obj("task","journey-plan","refs",List.of("e3"),"confirm",true);
+        assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",request))).isInstanceOf(ResponseStatusException.class);
+        save("finding",obj("review",review,"step",1,"index",0,"text","Check interrupted deletion"));
+        request.set("refs",JSON.valueToTree(List.of("e4")));
+        var step=obj("ref","one","kind","fix","title","Test interruption","proof","Rehearsal","dependsOn",List.of(),"evidenceRefs",List.of("e4"));
+        when(runtime.execute(any(),any(),any())).thenAnswer(a->{
+            ObjectNode input=a.getArgument(1);
+            assertThat(input.toString()).contains("accepted-finding","Check interrupted deletion")
+                    .doesNotContain(review.toString(),"pinned","Uses email","prepare-test");
+            return obj("status","draft","output",obj("nextAction","prepare-plan","why","Verify first","unknowns",List.of(),
+                    "suggestedOutcome","Confirm recovery","steps",List.of(step),"evidenceRefs",List.of("e4")));
+        });
+        var result=api.assist(owner,j,cmd("assistance",request));v++;
+        assertThat(result.at("/output/steps/0/title").asText()).isEqualTo("Test interruption");
+        save("preview",obj("steps",List.of(step.put("route","DIY").put("assignee","Me"))));
+        save("approve",obj("preview",v,"selected",List.of("one")));
+        when(observations.identity(owner,product,review,1,0)).thenReturn("changed");
+        assertThatThrownBy(()->save("apply",obj("approval",v))).isInstanceOf(ResponseStatusException.class);
+        assertThat(api.home(owner,product).path("outstanding")).isEmpty();
+    }
+    @Test void colleagueCanBeRemovedWithoutAProductOrAnAiRequest(){
+        save("brief",obj("mode","colleague","question","Who buys?","output","Feedback","email",peer.getEmail(),"due",LocalDate.now().plusDays(1).toString()));
+        var sent=save("send",obj("brief",v));
+        var ref=id(sent.data(),"id");
+        assertThat(api.inbox(peer)).hasSize(1);
+        save("response",obj("id",ref,"version",1,"action","cancel"));
+        assertThat(api.inbox(peer)).isEmpty();
+        assertThatThrownBy(()->api.reply(peer,ref,obj("version",2,"action","reply"))).isInstanceOf(ResponseStatusException.class);
+        verify(runtime,never()).execute(any(),any(),any());
+    }
+    @Test void ownerOnlyFollowUpDoesNotCarryOverToAnotherVersion(){
+        var due=LocalDate.now().toString();
+        save("decision",obj("outcome","hold","reason","Privately reconsider","responder","Owner","limits","None",
+                "exceptions","None","next",due,"reminder",true));
+        var home=api.home(owner,null);
+        assertThat(home.path("reminder").asText()).isEqualTo(due);
+        assertThat(home.path("safeSummary").toString()).doesNotContain("Privately","Owner");
+        save("reminder",obj("enabled",false));
+        assertThat(api.home(owner,null).has("reminder")).isFalse();
+        var log=obj("decision",2,"date",due,"source","Support log","notes","Test","eligible",4,"repeated",3);
+        assertThat(save("followup",log).data().path("next").asText()).isEqualTo("retention");
+        save("followup",log.put("capacity",600).put("minutes",1200));
+        assertThat(api.home(owner,null).path("next").asText()).contains("support");
+        save("followup",log.put("incidents",1));
+        assertThat(api.home(owner,null).path("next").asText()).contains("impact");
+        save("goal",goal().put("revision","two"));
+        assertThatThrownBy(()->save("followup",log)).isInstanceOf(ResponseStatusException.class);
     }
     @Test void workspaceAndProof(){
         seed.seedCoreCatalog();

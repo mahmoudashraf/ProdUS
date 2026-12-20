@@ -76,6 +76,7 @@ class ReviewIntegrationTest {
     @Autowired ReviewCommands commands;
     @Autowired ReviewEvents worker;
     @Autowired ReviewGrants grants;
+    @Autowired ReviewObservation observations;
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired ReviewOutbox outbox;
@@ -102,6 +103,7 @@ class ReviewIntegrationTest {
     @BeforeEach
     void createSnapshot() throws Exception {
         config.setOwnerEvidenceEnabled(false);
+        config.setRepositoryMethodDigest(null);
         config.setConnectedRepositories(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
@@ -337,9 +339,16 @@ class ReviewIntegrationTest {
         mvc.perform(as(other, get(OWNER + "/" + ref))).andExpect(status().isForbidden());
         var signed = signed(AUTH, authorization());
         mvc.perform(signed).andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist())
                 .andExpect(jsonPath("$.evidenceScope[0]").value(evidence))
                 .andExpect(jsonPath("$.expiresAt").value(grant.get("expiresAt")));
         mvc.perform(signed).andExpect(status().isUnauthorized());
+        String pin = hash(PhaseMethod.canonical());
+        config.setRepositoryMethodDigest(pin);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.workerMethodMapDigest").value(pin));
+        assertThat(grants.lock(ref).methodDigest()).isNull();
+        config.setRepositoryMethodDigest(null);
         mvc.perform(signed(AUTH, authorization()).content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), WORKER, Instant.now())).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), RUNTIME, Instant.now().minusSeconds(360))).andExpect(status().isUnauthorized());
@@ -725,6 +734,11 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("completed"))
                 .andExpect(jsonPath("$.prioritizedCount").value(2)).andExpect(jsonPath("$.detailCount").value(1));
+        var product=(UUID)approval.get("productId");
+        var review=UUID.fromString(ref);
+        assertThat(observations.identity(owner,product,review,1,0)).hasSize(64);
+        assertThatThrownBy(()->observations.identity(owner,UUID.randomUUID(),review,1,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.identity(owner,product,review,2,0)).isInstanceOf(RuntimeException.class);
     }
 
     @Test

@@ -16,18 +16,37 @@ import static com.produs.journey.JourneyData.*;
 class JourneyTasks {
     private final JourneyStore store;
     private final JourneyRuntime runtime;
+    private final JourneyWork work;
     private final TransactionTemplate tx;
     private final JdbcTemplate db;
     static final List<String> ACTIONS=List.of("request-evidence","prepare-test","review-results","prepare-plan","verify","hold");
 
     record Attempt(String code,ObjectNode input,ObjectNode previous){}
-    static ObjectNode input(Journal j,List<String> refs){
+    static boolean optedOut(Journal j){
+        var preference=j.last("preference");
+        return preference!=null&&preference.data().path("optedOut").asBoolean();
+    }
+    ObjectNode input(User u,Journal j,String code,List<String> refs){
         var goal=j.latest("goal").data();
+        boolean plan=code.equals("journey-plan"),buyer=code.equals("journey-interpret");
+        if(plan)check(!refs.isEmpty());
+        if(buyer){
+            var result=j.latest("result");
+            current(refs.contains("e"+result.version())&&!j.changedSince(result.version(),"goal","start"));
+        }
         var facts=new ArrayList<ObjectNode>();
         for(var ref:refs){
             check(ref.matches("e[1-9][0-9]{0,7}"));int version=Integer.parseInt(ref.substring(1));check(version<=j.version());
             var e=j.entries().get(version-1);
-            check(List.of("fact","result","costs","proof").contains(e.kind()));
+            if(plan){
+                check(e.kind().equals("finding"));work.validateFinding(u,j,e);
+                facts.add(obj("ref",ref,"kind","accepted-finding","text",e.data().get("text")));
+                continue;
+            }
+            check(List.of("fact","result","costs","proof","followup").contains(e.kind()));
+            if(buyer)check(e.equals(j.latest("result"))||e.kind().equals("fact")&&
+                    Set.of("demand","alternative","retention").contains(e.data().path("topic").asText())
+                    &&e.version()>j.latest("goal").version());
             String kind=e.kind().equals("fact")?e.data().path("kind").asText():e.kind().equals("costs")?"calculated":"owner-reported";
             var fact=e.data().deepCopy();fact.remove("reviewer");
             if(e.kind().equals("result"))fact.set("test",j.at(e.data().path("baseline").asInt(),"start").data().path("spec"));
@@ -35,10 +54,20 @@ class JourneyTasks {
         }
         var effects=j.entries().reversed().stream().filter(e->List.of("apply","start","guide","decision","proof").contains(e.kind()))
                 .limit(6).map(e->e.kind()+" recorded: "+e.version()).toList();
+        var available=new ArrayList<>(List.of("request-evidence","hold"));
+        if(plan)available.add("prepare-plan");
+        else if(buyer)available.add("review-results");
+        else if(code.equals("journey-experiment"))available.add("prepare-test");
+        else {
+            available.add("prepare-test");
+            if(j.last("result")!=null)available.add("review-results");
+            if(j.last("finding")!=null)available.add("prepare-plan");
+            if(j.last("apply")!=null)available.add("verify");
+        }
         var value=obj("contract","journey.v1","decisionRef","decision-"+j.version(),"goal",goal.path("goal"),
                 "scope",obj("audience",goal.path("audience"),"milestone",goal.path("milestone"),
                 "constraints",goal.path("constraints").asText()+"; "+goal.path("geography").asText()+"; "+goal.path("revision").asText()),
-                "available",ACTIONS,"facts",facts,"lastEffects",effects);
+                "available",available,"facts",facts,"lastEffects",effects);
         check(value.toString().length()<=24000);
         return value;
     }
@@ -57,22 +86,27 @@ class JourneyTasks {
                 exact(s,"ref kind title evidenceRefs dependsOn proof");
                 var key=text(s,"ref",40);check(key.matches("[a-zA-Z0-9-]+"));
                 one(s,"kind","test","operations","fix");text(s,"title",250);text(s,"proof",500);
-                check(refs.containsAll(strings(s,"evidenceRefs",24,30))&&seen.containsAll(strings(s,"dependsOn",12,40))&&seen.add(key));
+                check(s.path("evidenceRefs").size()>0&&refs.containsAll(strings(s,"evidenceRefs",24,30))&&seen.containsAll(strings(s,"dependsOn",12,40))&&seen.add(key));
             }
         }
         return output;
     }
     private Attempt reserve(User u,UUID journey,Command c){
         var j=store.lock(u,journey);
+        allow(!optedOut(j)&&runtime.ready()&&store.flags.isDrafts());
         var code=one(c.data(),"task","journey-next","journey-interpret","journey-experiment","journey-plan");
+        allow(!code.equals("journey-interpret")||store.flags.isReassessment());
+        var input=input(u,j,code,strings(c.data(),"refs",24,20));
         var previous=db.query("select fingerprint,status,result from journey_attempts where journey_id=? and trigger_id=?",(r,i)->{
-            current(hash(c).equals(r.getString(1)));
-            return r.getString(3)!=null?read(r.getString(3)):obj("status",r.getString(2));
+            current(hash(c).equals(r.getString(1))&&j.version()<=c.version()+1&&!j.changedSince(c.version(),"preference"));
+            if(r.getString(3)==null)return obj("status",r.getString(2));
+            var prior=read(r.getString(3));
+            current(Objects.equals(store.flags.getRelease(),prior.path("release").asText())&&
+                    Objects.equals(store.flags.getTaskHash(),prior.path("taskHash").textValue()));
+            return prior;
         },j.id(),c.command());
         if(!previous.isEmpty())return new Attempt(code,null,previous.getFirst());
         current(store.replay(j,c)==null);
-        allow(runtime.ready()&&store.flags.isDrafts()&&(!code.equals("journey-interpret")||store.flags.isReassessment()));
-        var input=input(j,strings(c.data(),"refs",24,20));
         check(c.data().path("confirm").isBoolean()&&c.data().path("confirm").asBoolean());
         db.queryForObject("select id from users where id=? for update",UUID.class,j.owner());
         long day=LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
@@ -94,16 +128,23 @@ class JourneyTasks {
         ObjectNode reply;
         try {
             reply=runtime.execute(attempt.code(),attempt.input(),c.command());
-            if("draft".equals(reply.path("status").asText()))
+            if("draft".equals(reply.path("status").asText())){
                 validate(attempt.code(),(ObjectNode)reply.get("output"),strings(c.data(),"refs",24,20));
+                check(strings(attempt.input(),"available",6,40).contains(reply.at("/output/nextAction").asText()));
+            }
         }catch(RuntimeException failed){reply=obj("status","unconfirmed");}
         var answer=reply;
         return tx.execute(status->{
             var j=store.lock(u,journey);
-            if(j.version()!=c.version()||!runtime.ready()){
+            boolean valid=j.version()==c.version()&&runtime.ready()&&!optedOut(j);
+            if(valid&&attempt.code().equals("journey-plan")){
+                try {input(u,j,attempt.code(),strings(c.data(),"refs",24,20));}
+                catch(RuntimeException revoked){valid=false;}
+            }
+            if(!valid){
                 answer.removeAll();answer.put("status","stale");
             }
-            answer.put("task",attempt.code()).put("release",store.flags.getRelease());
+            answer.put("task",attempt.code()).put("release",store.flags.getRelease()).put("taskHash",store.flags.getTaskHash());
             answer.set("refs",c.data().path("refs"));
             if(j.version()==c.version())store.append(j,c,answer);
             db.update("update journey_attempts set status=?,result=? where journey_id=? and trigger_id=? and status='pending'",

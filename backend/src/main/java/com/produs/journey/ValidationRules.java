@@ -38,8 +38,31 @@ final class ValidationRules {
         check(!date.isBefore(day(test.data(),"start"))&&!date.isAfter(LocalDate.now()));
         var status=date.isAfter(day(test.data(),"end"))?"outside-window":reached<target?"incomplete":
                 paid>=spec.path("threshold").intValue()?"limited-trial":"revisit-offer";
-        return obj("baseline",test.version(),"reached",reached,"converted",paid,"target",target,"status",status,
+        var result=obj("baseline",test.version(),"reached",reached,"converted",paid,"target",target,"status",status,
                 "date",date.toString(),"notes",text(d,"notes",800));
+        if(d.hasNonNull("attempted"))result.put("attempted",num(d,"attempted",reached,1000000));
+        if(d.hasNonNull("refused"))result.put("refused",num(d,"refused",0,reached-paid));
+        if(d.hasNonNull("assisted"))result.put("assisted",num(d,"assisted",0,reached));
+        return result;
+    }
+    static ObjectNode followUp(Journal j,ObjectNode d){
+        var decision=j.latest("decision");
+        current(decision.version()==num(d,"decision",1,j.version())&&!j.changedSince(decision.version(),"goal"));
+        var date=day(d,"date");
+        check(!date.isAfter(LocalDate.now())&&!date.isBefore(java.time.Instant.ofEpochMilli(decision.time())
+                .atZone(java.time.ZoneId.systemDefault()).toLocalDate()));
+        var input=obj("decision",decision.version(),"date",date.toString(),"source",text(d,"source",200),
+                "notes",text(d,"notes",800),"target",decision.data().get("target"));
+        for(var k:List.of("eligible","repeated","minutes","capacity","incidents"))
+            if(d.hasNonNull(k))input.put(k,num(d,k,0,10000000));
+        check(!input.has("repeated")||input.has("eligible")&&input.get("repeated").asInt()<=input.get("eligible").asInt());
+        String next="evidence";
+        if(input.path("incidents").asInt()>0)next="incident";
+        else if(input.has("capacity")&&input.path("minutes").asInt()>input.get("capacity").asInt())next="capacity";
+        else if(input.has("repeated")&&input.path("eligible").asInt()>input.get("repeated").asInt())next="retention";
+        else if(input.has("incidents")&&input.has("minutes")&&input.has("capacity")&&input.has("repeated")&&input.path("eligible").asInt()>0)
+            next="review";
+        return input.put("next",next);
     }
     static ObjectNode costs(ObjectNode d){
         var result=obj("formula","monthly-v1","currency",one(d,"currency","USD","EUR","GBP"),
@@ -70,9 +93,19 @@ final class ValidationRules {
         var steps=baseline.data().path("receipts");
         check(steps.has(ref));
         var target=text(d,"target",120);
-        boolean same=baseline.data().path("revision").asText().equals(target)&&!j.changedSince(baseline.version(),"goal");
         var evidence=j.at(num(d,"fact",1,j.version()),"fact");
         check(evidence.version()>baseline.version());
+        String topic=evidence.data().path("topic").asText();
+        boolean comparable=false;
+        for(var step:baseline.data().path("steps"))if(step.path("ref").asText().equals(ref)){
+            comparable=switch(step.path("kind").asText()){
+                case "test" -> Set.of("demand","retention").contains(topic);
+                case "operations" -> Set.of("operations","recovery").contains(topic);
+                case "fix" -> Set.of("delivery","recovery").contains(topic);
+                default -> false;
+            };
+        }
+        boolean same=comparable&&baseline.data().path("revision").asText().equals(target)&&!j.changedSince(baseline.version(),"goal");
         var status=one(d,"status","fixed","still-open","new","reopened","unverified");
         if("fixed".equals(status)){
             check(same&&d.path("accept").isBoolean()&&d.path("accept").asBoolean()
@@ -88,12 +121,13 @@ final class ValidationRules {
         var date=day(d,"next");check(!date.isBefore(LocalDate.now()));
         var gaps=outstanding(j);
         if(Set.of("limited-pilot","proceed").contains(outcome)){
+            if(outcome.equals("proceed"))check(gaps.isEmpty());
             check(d.path("confirm").isBoolean()&&d.path("confirm").asBoolean());
             var fact=j.at(num(d,"recovery",1,j.version()),"fact");
             check(fact.version()>scope.version()&&"recovery".equals(fact.data().path("topic").asText())
                     &&"observed".equals(fact.data().path("kind").asText())&&"supports".equals(fact.data().path("direction").asText()));
         }
-        return obj("outcome",outcome,"scope",scope.version(),"target",scope.data().path("revision"),
+        return obj("outcome",outcome,"scope",scope.version(),"target",scope.data().path("revision"),"reminder",d.path("reminder").isBoolean()&&d.path("reminder").asBoolean(),
                 "audience",scope.data().path("audience"),"reason",text(d,"reason",700),"next",date.toString(),
                 "limits",text(d,"limits",500),"responder",text(d,"responder",160),"exceptions",text(d,"exceptions",600),
                 "recovery",d.path("recovery").asInt(),"outstanding",gaps,"owner",j.owner());
@@ -113,9 +147,20 @@ final class ValidationRules {
         var decision=j.last("decision");
         int since=decision==null?0:decision.version();
         var fact=j.last("fact");
+        var follow=j.last("followup");
+        if(follow!=null&&follow.version()>since&&!j.changedSince(follow.version(),"goal","fact","costs","proof")){
+            return switch(follow.data().path("next").asText()){
+                case "incident" -> "Check the customer impact before expanding.";
+                case "capacity" -> "Review the support load before adding customers.";
+                case "retention" -> "Ask why customers did not return.";
+                case "review" -> "Review the pilot limits before expanding.";
+                default -> "Add missing pilot evidence. Unmeasured results are not zero.";
+            };
+        }
+        if(j.entries().stream().anyMatch(e->e.version()>since&&e.kind().equals("fact")&&e.data().path("topic").asText().equals("incident")))
+            return "Check the customer impact before expanding.";
         if(fact!=null&&fact.version()>since){
             var topic=fact.data().path("topic").asText();
-            if(topic.equals("incident"))return "Check the customer impact before expanding.";
             if(topic.equals("retention"))return "Compare repeat use and ask why customers left.";
         }
         var costs=j.last("costs");
@@ -125,7 +170,7 @@ final class ValidationRules {
             if(base.path("over").asLong()>0||base.path("afterTime").asLong()<0)return "Reduce the pilot or the support load before expanding.";
         }
         if(!outstanding(j).isEmpty())return "Compare proof with the agreed work.";
-        if(decision!=null&&!j.changedSince(since,"goal","fact","result","proof","costs","apply","start"))
+        if(decision!=null&&!j.changedSince(since,"goal","fact","result","proof","costs","apply","start","followup"))
             return "Review your decision on "+decision.data().path("next").asText()+".";
         var start=j.last("start");var result=j.last("result");
         if(start==null||j.changedSince(start.version(),"goal"))return "Choose the most important assumption to test.";

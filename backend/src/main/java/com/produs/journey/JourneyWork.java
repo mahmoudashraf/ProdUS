@@ -43,6 +43,17 @@ class JourneyWork {
         return obj("review",review,"step",step,"index",index,"identity",key);
     }
 
+    ObjectNode accepted(User u, Journal j, JsonNode d){
+        var accepted=observation(u,j,d);
+        check(j.entries().stream().noneMatch(e->e.kind().equals("finding")&&e.version()>j.latest("goal").version()
+                &&e.data().get("identity").equals(accepted.get("identity"))));
+        return accepted.put("text",text(d,"text",500));
+    }
+
+    void validateFinding(User u, Journal j,Entry e){
+        current(!j.changedSince(e.version(),"goal")&&e.data().get("identity").equals(observation(u,j,e.data()).get("identity")));
+    }
+
     ObjectNode preview(User u,Journal j,JsonNode d) {
         var goal=j.latest("goal");
         var steps=d.path("steps");check(steps.isArray()&&!steps.isEmpty()&&steps.size()<=12);
@@ -62,7 +73,13 @@ class JourneyWork {
             var refs=strings(s,"evidenceRefs",24,20);
             for(String k:refs){
                 check(k.matches("e[1-9][0-9]{0,7}"));int ver=Integer.parseInt(k.substring(1));
-                check(ver<=j.version()&&List.of("fact","result","costs","proof").contains(j.entries().get(ver-1).kind()));
+                check(ver<=j.version()&&List.of("fact","result","costs","proof","finding").contains(j.entries().get(ver-1).kind()));
+                if(j.entries().get(ver-1).kind().equals("finding")){
+                    var accepted=j.at(ver,"finding");
+                    validateFinding(u,j,accepted);
+                    current(!j.entries().stream().filter(e->e.kind().equals("apply"))
+                        .flatMap(e->stringsForSteps(e).stream()).anyMatch(k::equals));
+                }
             }
             item.set("evidenceRefs",JSON.valueToTree(refs));
             if("workspace".equals(item.path("route").asText())){
@@ -91,8 +108,10 @@ class JourneyWork {
                     var rows=db.query("""
                         select title,current_state,updated_at from scanner_risk_threads where id=? and product_profile_id=?
                         and workspace_id is null and (recommended_module_id is null or recommended_module_id=?)
+                        and not exists(select 1 from workspace_service_findings f where f.risk_thread_id=scanner_risk_threads.id
+                            and f.workspace_id=? and f.service_module_id=? and f.status='EXCLUDED')
                         and current_state not in ('FIXED_BY_LATEST_SCAN','ACCEPTED_RISK','FALSE_POSITIVE') for update
-                        """,(r,i)->obj("title",r.getString(1),"state",r.getString(2),"stamp",r.getString(3)),risk,j.product(),service);
+                        """,(r,i)->obj("title",r.getString(1),"state",r.getString(2),"stamp",r.getString(3)),risk,j.product(),service,w,service);
                     current(rows.size()==1);stamps.add(rows.getFirst());
                 }
                 item.set("risks",JSON.valueToTree(risks));
@@ -101,6 +120,12 @@ class JourneyWork {
         }
         return obj("revision",goal.data().path("revision"),"steps",selected,"scope",goal.version(),
                 "excluded","No other findings, team changes, invitations, payment or release.");
+    }
+
+    private Set<String> stringsForSteps(Entry applied){
+        var refs=new HashSet<String>();
+        for(var step:applied.data().path("steps"))refs.addAll(strings(step,"evidenceRefs",24,20));
+        return refs;
     }
 
     ObjectNode approve(Journal j,ObjectNode d){

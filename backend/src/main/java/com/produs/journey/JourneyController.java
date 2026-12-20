@@ -32,7 +32,7 @@ public class JourneyController {
         var f=store.flags;
         return obj("enabled",user!=null&&f.isEnabled(),"drafts",f.isEnabled()&&f.isDrafts(),
                 "help",f.isEnabled()&&f.isHelp(),"execution",f.isEnabled()&&f.isExecution(),
-                "assistance",f.isEnabled()&&runtime.ready(),"reassessment",f.isReassessment());
+                "assistance",f.isEnabled()&&f.isDrafts()&&runtime.ready(),"reassessment",f.isReassessment());
     }
     @GetMapping @Transactional
     public ObjectNode home(@AuthenticationPrincipal User u,@RequestParam(required=false) UUID product){
@@ -42,17 +42,32 @@ public class JourneyController {
         if(store.flags.isHelp())response.set("offers",JSON.valueToTree(help.offers(u)));
         if(id==null)return response;
         var j=store.lock(u,id);
+        response.put("optedOut",JourneyTasks.optedOut(j));
         response.put("version",j.version()).put("next",ValidationRules.next(j));
-        response.set("entries",JSON.valueToTree(j.entries()));
+        var history=JSON.createArrayNode();
+        for(var e:j.entries()){
+            var row=(ObjectNode)JSON.valueToTree(e);
+            if(e.kind().equals("assistance")&&(!response.at("/flags/assistance").asBoolean()||
+                    j.changedSince(e.version(),"preference")||JourneyTasks.optedOut(j)||
+                    !Objects.equals(store.flags.getRelease(),e.data().path("release").textValue())||
+                    !Objects.equals(store.flags.getTaskHash(),e.data().path("taskHash").textValue()))){
+                row.set("data",obj("status","stale","task",e.data().path("task")));
+            }
+            history.add(row);
+        }
+        response.set("entries",history);
         response.set("outstanding",JSON.valueToTree(ValidationRules.outstanding(j)));
         response.set("activity",JSON.valueToTree(tasks.activity(j)));
         response.set("briefs",JSON.valueToTree(help.sent(j)));
         response.set("choices",work.choices(j));
         var decision=j.last("decision");
         if(decision!=null){
-            boolean changed=j.changedSince(decision.version(),"goal","fact","apply","proof","result","costs","start");
+            boolean changed=j.changedSince(decision.version(),"goal","fact","apply","proof","result","costs","start","followup","finding");
             response.set("safeSummary",obj("asOf",decision.time(),"outcome",changed?"revisit":decision.data().path("outcome").asText(),
                     "releaseVerified",false));
+            var reminder=j.last("reminder");
+            boolean on=reminder!=null&&reminder.version()>decision.version()?reminder.data().path("enabled").asBoolean():decision.data().path("reminder").asBoolean();
+            if(on&&!j.changedSince(decision.version(),"goal","followup"))response.put("reminder",decision.data().path("next").asText());
         }
         return response;
     }
@@ -65,11 +80,16 @@ public class JourneyController {
     @PostMapping("/{journey}") @Transactional
     public Entry save(@AuthenticationPrincipal User u,@PathVariable UUID journey,@RequestBody Command c){
         var j=store.lock(u,journey);
+        check(c!=null&&!"assistance".equals(c.kind()));
         var previous=store.replay(j,c);
         if(previous!=null)return previous;
         var d=c.data();
         allow(store.flags.isDrafts()||"cancel".equals(c.kind()));
         var result=switch(c.kind()){
+            case "finding" -> work.accepted(u,j,d);
+            case "preference" -> {
+                check(d.path("optedOut").isBoolean());yield obj("optedOut",d.get("optedOut"));
+            }
             case "goal" -> ValidationRules.goal(d);
             case "fact" -> ValidationRules.fact(d);
             case "guide" -> {
@@ -90,6 +110,13 @@ public class JourneyController {
             case "result" -> ValidationRules.result(j,d);
             case "costs" -> ValidationRules.costs(d);
             case "decision" -> ValidationRules.decision(j,d);
+            case "followup" -> ValidationRules.followUp(j,d);
+            case "reminder" -> {
+                var decision=j.latest("decision");
+                current(!j.changedSince(decision.version(),"goal","followup"));
+                check(d.path("enabled").isBoolean());
+                yield obj("enabled",d.get("enabled"),"decision",decision.version());
+            }
             case "proof" -> ValidationRules.proof(j,d);
             case "preview" -> work.preview(u,j,d);
             case "approve" -> {allow(store.flags.isExecution());yield work.approve(j,d);}

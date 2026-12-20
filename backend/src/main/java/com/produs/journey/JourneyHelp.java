@@ -60,6 +60,12 @@ class JourneyHelp {
         var owner=actor(u);
         var mode=one(d,"mode","colleague","review","lead");
         var brief=obj("mode",mode,"question",text(d,"question",500),"output",text(d,"output",400),"due",future(d,"due"));
+        if(d.has("step"))brief.put("step",one(d,"step","goal","fact","guide","experiment","result","costs","plan","proof","decision","home"));
+        var guide=j.last("guide");
+        if(d.has("guide")){
+            current(guide!=null&&guide.version()==num(d,"guide",1,j.version()));
+            brief.set("questions",guide.data().path("guide"));
+        }
         UUID recipient;
         if(mode.equals("colleague")){
             var ids=db.queryForList("select id from users where lower(email)=lower(?) and id<>?",UUID.class,text(d,"email",250),owner);
@@ -72,7 +78,7 @@ class JourneyHelp {
             brief.set("offer",offer.get());brief.put("ceiling",num(d,"ceiling",0,1000000000));
         }
         return obj("recipient",recipient,"address",mode.equals("colleague")?text(d,"email",250):brief.path("offer").path("name").asText(),
-                "shared",brief,"scope",j.version());
+                "shared",brief,"scope",j.version(),"guide",guide==null?0:guide.version());
     }
     ObjectNode execute(User u,Journal j,Command c){
         actor(u);
@@ -102,7 +108,8 @@ class JourneyHelp {
         String after=switch(action){
             case "accept-quote" -> {
                 current("quoted".equals(state));
-                var quote=b.path("quote");future(quote,"valid");
+                var quote=b.path("quote");future(quote,"valid");future(quote,"due");
+                current(offers(u).contains(b.path("brief").path("offer")));
                 check(quote.path("total").asLong()<=b.path("brief").path("ceiling").asLong());
                 result.set("quote",quote);
                 // A scope agreement is not a payment or a booking.
@@ -113,10 +120,14 @@ class JourneyHelp {
                 var selected=strings(d,"selected",12,4);
                 var edits=b.path("feedback").path("edits");
                 var guide=j.last("guide");
-                if(!selected.isEmpty())current(guide!=null&&guide.version()==num(d,"guide",1,j.version()));
+                if(!selected.isEmpty()){
+                    var sent=j.entries().stream().filter(e->e.kind().equals("send")&&e.data().path("id").equals(b.get("id"))).findFirst().orElseThrow(JourneyData::bad);
+                    var draft=j.at(sent.data().path("brief").asInt(),"brief");
+                    current(guide!=null&&guide.version()==num(d,"guide",1,j.version())&&guide.version()==draft.data().path("guide").asInt());
+                }
                 var updated=guide==null?obj():guide.data().deepCopy();
                 for(String key:selected){
-                    check(key.matches("[0-9]{1,2}")&&edits.has(Integer.parseInt(key)));
+                    check(key.matches("0|[1-9][0-9]?")&&edits.has(Integer.parseInt(key)));
                     var edit=edits.get(Integer.parseInt(key));
                     int index=num(edit,"index",0,updated.path("guide").size()-1);
                     ((com.fasterxml.jackson.databind.node.ArrayNode)updated.path("guide")).set(index,edit.path("text"));

@@ -27,8 +27,10 @@ class JourneyRuntime {
                 config.getIssuer(),config.getAudience(),config.getTenantId(),config.getCustomerId(),config.getDeploymentId(),config.getTaskHash()))
             if(value==null||value.isBlank())return false;
         return config.getRelease().matches("[A-Za-z0-9._:-]{1,160}")&&config.getSigningKey().length()>=32
-                &&!config.getSubject().equals(reviews.getApplicationSubject())&&!config.getApiKey().equals(reviews.getBackendApiKey())
-                &&!config.getSigningKey().equals(reviews.getAssertionSigningKey());
+                &&config.getApiKey().length()>=32&&!config.getApiKey().equals(config.getSigningKey())
+                &&!config.getSubject().equals(reviews.getApplicationSubject())
+                &&Collections.disjoint(List.of(config.getApiKey(),config.getSigningKey()),
+                        Arrays.asList(reviews.getBackendApiKey(),reviews.getAssertionSigningKey()));
     }
     HttpRequest request(String code,ObjectNode input,UUID trigger) throws Exception {
         allow(ready()&&Set.of("journey-next","journey-plan","journey-experiment","journey-interpret").contains(code));
