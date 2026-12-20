@@ -2,8 +2,9 @@
 # Run as the operator, with non-interactive systemd-run permission. No Docker socket.
 set -euo pipefail
 case ${1:-} in
-  probe|session) mode=$1 ;;
-  *) echo 'Usage: native-review-linux.sh probe|session /absolute/trusted/bundle' >&2; exit 2 ;;
+  probe|worker-probe) mode=$1; memory_mib=192 ;;
+  session) mode=session; memory_mib=300 ;;
+  *) echo 'Usage: native-review-linux.sh probe|worker-probe|session /absolute/trusted/bundle' >&2; exit 2 ;;
 esac
 [[ $# == 2 && "$2" == /* && "$2" =~ ^/[a-zA-Z0-9_./-]+$ ]] || exit 2
 base=$(realpath -e -- "$2")
@@ -13,8 +14,8 @@ case $(findmnt -n -o FSTYPE -T "$base") in
     echo 'Use a disk-backed bundle, not a memory-backed directory.' >&2
     exit 2 ;;
 esac
-# Keep staging's 1,500,000 KiB launch reserve even at the worker's 300 MiB hard limit.
-if ! awk '/^MemAvailable:/ { ok = ($2 >= 1500000 + 300 * 1024) } END { exit !ok }' /proc/meminfo; then
+# Leave 1,500,000 KiB free even at the unit's hard limit. The probe loads no model session.
+if ! awk -v mib="$memory_mib" '/^MemAvailable:/ { ok = ($2 >= 1500000 + mib * 1024) } END { exit !ok }' /proc/meminfo; then
   echo 'Insufficient spare memory for a native review check.' >&2
   exit 2
 fi
@@ -37,13 +38,21 @@ mounts=(
 if [[ $mode == session ]]; then
   [[ -d "$base/pilot" && ! -L "$base/pilot" && -r "$base/pilot/orders.bundle" ]] || exit 2
   mounts+=(-p "BindReadOnlyPaths=$base/pilot:/usr/local/pilot")
+elif [[ $mode == worker-probe ]]; then
+  [[ -f "$base/app.jar" && ! -L "$base/app.jar" ]] || exit 2
+  marker="$base/review-worker-offline-marker.txt"
+  [[ -f "$marker" && ! -L "$marker" && "$(<"$marker")" == offline-qualification-not-a-key ]] || exit 2
+  mounts+=(
+    -p "BindReadOnlyPaths=$base/app.jar:/usr/local/app.jar"
+    -p "BindReadOnlyPaths=$marker:/run/secrets/produs_review_openai_key"
+  )
 fi
 sudo -n systemd-run --pipe --wait --collect --quiet \
   -p DynamicUser=yes -p PrivateNetwork=yes -p PrivateTmp=yes -p PrivateDevices=yes \
   -p ProtectSystem=strict -p ProtectHome=true -p NoNewPrivileges=yes -p CapabilityBoundingSet= \
   -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectControlGroups=yes \
   -p ProtectKernelLogs=yes -p RestrictSUIDSGID=yes -p LockPersonality=yes -p ProtectProc=invisible \
-  -p LimitCORE=0 -p MemoryMax=300M -p CPUQuota=60% -p TasksMax=96 -p RuntimeMaxSec=290 \
+  -p LimitCORE=0 -p "MemoryMax=${memory_mib}M" -p CPUQuota=60% -p TasksMax=96 -p RuntimeMaxSec=290 \
   -p 'InaccessiblePaths=-/opt -/var/lib -/srv -/media -/mnt -/root' \
   -p 'TemporaryFileSystem=/run:rw,nosuid,nodev,size=32M' \
   -p 'TemporaryFileSystem=/usr/local:ro' \
@@ -52,9 +61,17 @@ sudo -n systemd-run --pipe --wait --collect --quiet \
   --working-directory=/review /bin/sh -ec '
     umask 077
     mkdir sessions
-    if [ "$1" = probe ]; then
+    if [ "$1" != session ]; then
       /usr/local/jre/bin/java -Xmx40m -XX:ActiveProcessorCount=1 -cp /usr/local/smoke com.produs.review.RepositoryWorkerSmoke
+      if [ "$1" = worker-probe ]; then
+        /usr/local/jre/bin/java -Xmx56m -Xss512k -XX:ActiveProcessorCount=1 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 \
+          -Dloader.main=com.produs.review.ReviewWorkerBootstrapSmoke -Dloader.path=/usr/local/smoke \
+          -cp /usr/local/app.jar org.springframework.boot.loader.launch.PropertiesLauncher
+      fi
       test -z "$(ls -A sessions)"
+      group=$(cut -d: -f3 /proc/self/cgroup)
+      peak=/sys/fs/cgroup$group/memory.peak
+      if [ -r "$peak" ]; then echo "Peak bytes: $(cat "$peak")"; fi
     else
       git init -q --bare --initial-branch=main fixture.git
       git -C fixture.git fetch --no-tags --quiet /usr/local/pilot/orders.bundle main:refs/heads/main

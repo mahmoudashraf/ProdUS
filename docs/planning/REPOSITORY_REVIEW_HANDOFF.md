@@ -148,6 +148,29 @@ exceptions. Native commands read the checkout directly. The server denied
 an adjacent file read and a write. The original Docker policy still refuses
 nested namespaces; do **not** use privileged mode to bypass that.
 
+### Smaller standalone worker
+
+Only the separate review worker can opt into `PRODUS_MINIMAL_REVIEW_WORKER=true`.
+Use the same packaged application and private worker configuration. The
+regular API and existing workers do not change by default. The minimal
+bootstrap starts the review poller, role and checkout checks, JDBC and
+transactions. It does not scan the application, serve HTTP, deliver callbacks,
+run Liquibase, start Hibernate or load the normal scanner. Run migrations on
+the matching API first. Never combine the worker's credentials with the API's.
+
+Use `server.port=-1`, `spring.main.web-application-type=none`, disable
+Liquibase and both scanner flags as for a private worker, and set the
+Hikari maximum pool size to 2 and minimum idle to 0. Start with one JVM
+processor and serial GC. Do not use the startup probe's heap or memory
+ceiling for a repository job. Measure the complete unit including Git,
+Codex, checkout, working memory and file cache before admission.
+
+Remote demos host, 20 December: the probe below passed in a temporary
+network-isolated unit. Peak charged memory reached the 192 MiB hard limit.
+This is a startup and isolation result, not a full-session measurement.
+There was no provider call, customer repository, production database,
+hosted owner session or registered staging manager in this probe.
+
 ### Repeat the synthetic worker test
 
 Use an operator-owned, private disk-backed bundle. Check host capacity
@@ -161,6 +184,14 @@ unprivileged bubblewrap. Do not grant deployment privileges to the worker.
   `openjdk/bin/java` (with the full Java 21 runtime) and the probe classes
   above in `smoke/`. Run `bash backend/tools/native-review-linux.sh probe "$BUNDLE"`.
   Require the PASS line. The test does not need a model or external network.
+- For `worker-probe` also include the packaged `app.jar`, the compiled
+  `ReviewWorkerBootstrapSmoke` in `smoke/com/produs/review/`, and
+  `src/test/resources/review-worker-offline-marker.txt` at the bundle root.
+  Run `bash backend/tools/native-review-linux.sh worker-probe "$BUNDLE"`.
+  Require all three PASS lines and exit zero. It uses a disposable in-memory
+  database, a non-secret marker, and no external network. Both probes
+  require 1,696,608 KiB available before launch; the synthetic session
+  still needs 1,807,200 KiB. Each preserves the same 1,500,000 KiB reserve.
 - For the opt-in session add `pilot/orders.bundle` with only the synthetic
   orders fixture on main, the compiled review classes, method resources and
   test-only StagingWorker classes under `pilot/`, and dependencies in
