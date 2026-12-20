@@ -4,7 +4,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import { Session } from '@supabase/supabase-js';
 import axios from 'axios';
 import { supabase } from '@/lib/supabase';
-import { AuthContextType, User, UserRole } from '@/types/auth';
+import { AuthContextType, SocialProvider, User, UserRole } from '@/types/auth';
 
 const SupabaseAuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -29,10 +29,8 @@ export const SupabaseAuthProvider: React.FC<SupabaseAuthProviderProps> = ({ chil
           Authorization: `Bearer ${accessToken}`,
         },
       });
-      console.log('✅ User profile fetched successfully:', response.data);
       return response.data;
-    } catch (error) {
-      console.error('❌ Error fetching user profile:', error);
+    } catch {
       return null;
     }
   };
@@ -130,24 +128,15 @@ export const SupabaseAuthProvider: React.FC<SupabaseAuthProviderProps> = ({ chil
     }
   };
 
-  const signInWithOAuth = async (provider: 'google' | 'apple' | 'facebook' | 'linkedin'): Promise<void> => {
-    try {
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider,
-        options: {
-          redirectTo: `${window.location.origin}/auth/callback`,
-          queryParams: {
-            access_type: 'offline',
-            prompt: 'consent',
-          },
-        },
-      });
-
-      if (error) throw error;
-    } catch (error: any) {
-      console.error('OAuth sign in error:', error);
-      throw new Error(error.message || 'Failed to sign in with OAuth');
-    }
+  const signInWithOAuth = async (provider: SocialProvider): Promise<void> => {
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider,
+      options: {
+        redirectTo: `${window.location.origin}/auth/callback`,
+        ...(provider === 'linkedin_oidc' ? { scopes: 'openid profile email' } : {}),
+      },
+    });
+    if (error || !data?.url) throw new Error('Could not start sign-in.');
   };
 
   const signOut = async (): Promise<void> => {

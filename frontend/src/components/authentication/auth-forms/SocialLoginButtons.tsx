@@ -1,182 +1,110 @@
 'use client';
 
-import React, { useState } from 'react';
-import {
-  Box,
-  Button,
-  Stack,
-  Typography,
-  CircularProgress,
-  Alert,
-} from '@mui/material';
-import {
-  Apple as AppleIcon,
-  Google as GoogleIcon,
-  LinkedIn as LinkedInIcon,
-  Facebook as FacebookIcon,
-} from '@mui/icons-material';
-import { supabase } from '@/lib/supabase';
+import Apple from '@mui/icons-material/Apple';
+import Facebook from '@mui/icons-material/Facebook';
+import Google from '@mui/icons-material/Google';
+import LinkedIn from '@mui/icons-material/LinkedIn';
+import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material';
+import { useEffect, useState } from 'react';
 
-interface SocialLoginButtonsProps {
-  onError?: (error: string) => void;
-  onSuccess?: () => void;
+import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import type { SocialProvider as Provider } from '@/types/auth';
+
+const options = [
+  { provider: 'google', name: 'Google', Icon: Google },
+  { provider: 'apple', name: 'Apple', Icon: Apple },
+  { provider: 'linkedin_oidc', name: 'LinkedIn', Icon: LinkedIn },
+  { provider: 'facebook', name: 'Facebook', Icon: Facebook },
+] as const;
+
+// Operators opt in only after verifying both callback routes for this release.
+// A public client key alone says nothing about which providers are usable.
+async function providers(registration: boolean, signal: AbortSignal): Promise<Provider[]> {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const apikey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
+  const allowed = process.env.NEXT_PUBLIC_SOCIAL_PROVIDERS?.split(',').map(p => p.trim());
+  const candidates = options.filter(({ provider }) => allowed?.includes(provider));
+  if (!url || !apikey || !candidates.length) return [];
+
+  const res = await fetch(new URL(url.replace(/\/+$/, '') + '/auth/v1/settings'), {
+    signal,
+    headers: { apikey },
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+  });
+  if (!res.ok) return [];
+  const settings = await res.json();
+  if (registration && settings?.disable_signup !== false) return [];
+  return candidates
+    .filter(({ provider }) => settings?.external?.[provider] === true)
+    .map(({ provider }) => provider);
 }
 
-const SocialLoginButtons: React.FC<SocialLoginButtonsProps> = ({ 
-  onError, 
-  onSuccess 
-}) => {
-  const [loading, setLoading] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+export default function SocialLoginButtons({ registration = false }: { registration?: boolean }) {
+  const { signInWithOAuth } = useSupabaseAuth();
+  const [available, setAvailable] = useState<Provider[]>([]);
+  const [loading, setLoading] = useState<Provider | null>(null);
+  const [error, setError] = useState(false);
 
-  // Check if Supabase is properly configured
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
-  const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
-  const isSupabaseConfigured = supabaseUrl && supabaseAnonKey && 
-    supabaseUrl !== 'https://your-project.supabase.co' && 
-    supabaseAnonKey !== 'your-anon-key';
+  useEffect(() => {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 4000);
+    setAvailable([]);
+    void providers(registration, controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setAvailable(list);
+      })
+      .catch(() => {
+        /* Password sign-in stays usable when settings are unavailable. */
+      })
+      .finally(() => window.clearTimeout(timeout));
+    return () => {
+      controller.abort();
+      window.clearTimeout(timeout);
+    };
+  }, [registration]);
 
-  // If Supabase is not configured, show a message instead of buttons
-  if (!isSupabaseConfigured) {
-    return (
-      <Box sx={{ mt: 3 }}>
-        <Typography
-          variant="body2"
-          color="textSecondary"
-          sx={{ textAlign: 'center', mb: 2 }}
-        >
-          Social login requires Supabase configuration
-        </Typography>
-        <Alert severity="info" sx={{ textAlign: 'center' }}>
-          <Typography variant="body2">
-            To enable social login, please configure Supabase credentials in your environment variables.
-          </Typography>
-        </Alert>
-      </Box>
-    );
-  }
-
-  const handleSocialLogin = async (provider: 'google' | 'apple' | 'linkedin' | 'facebook') => {
+  async function signIn(provider: Provider) {
     setLoading(provider);
-    setError(null);
-
+    setError(false);
     try {
-      // Use LinkedIn OIDC provider instead of legacy LinkedIn
-      const actualProvider = provider === 'linkedin' ? 'linkedin_oidc' : provider;
-      
-      const options: any = {
-        redirectTo: `${window.location.origin}/auth/callback`,
-      };
-
-      // Add LinkedIn-specific scopes
-      if (provider === 'linkedin') {
-        options.scopes = 'openid profile email';
-      } else {
-        options.queryParams = {
-          access_type: 'offline',
-          prompt: 'consent',
-        };
-      }
-
-      const { error } = await supabase.auth.signInWithOAuth({
-        provider: actualProvider,
-        options,
-      });
-
-      if (error) {
-        throw error;
-      }
-
-      // The OAuth flow will redirect the user, so we don't need to handle success here
-      console.log('OAuth redirect initiated for', provider);
-      onSuccess?.();
-    } catch (err: any) {
-      const errorMessage = err.message || `Failed to sign in with ${provider}`;
-      setError(errorMessage);
-      onError?.(errorMessage);
-      console.error(`Error signing in with ${provider}:`, err);
+      await signInWithOAuth(provider);
+      // The auth callback, not the start of a redirect, confirms the session.
+    } catch {
+      setError(true);
     } finally {
       setLoading(null);
     }
-  };
+  }
 
-  const socialButtons = [
-    {
-      provider: 'google' as const,
-      label: 'Continue with Google',
-      icon: <GoogleIcon />,
-      color: '#4285F4',
-      textColor: '#ffffff',
-    },
-    {
-      provider: 'apple' as const,
-      label: 'Continue with Apple',
-      icon: <AppleIcon />,
-      color: '#000000',
-      textColor: '#ffffff',
-    },
-    {
-      provider: 'linkedin' as const,
-      label: 'Continue with LinkedIn',
-      icon: <LinkedInIcon />,
-      color: '#0077B5',
-      textColor: '#ffffff',
-    },
-    {
-      provider: 'facebook' as const,
-      label: 'Continue with Facebook',
-      icon: <FacebookIcon />,
-      color: '#1877F2',
-      textColor: '#ffffff',
-    },
-  ];
-
+  if (!available.length) return null;
   return (
-    <Box>
+    <Stack spacing={2}>
+      <Typography variant="body2" color="text.secondary" align="center">
+        Or continue with
+      </Typography>
       {error && (
-        <Alert severity="error" sx={{ mb: 2 }}>
-          {error}
-        </Alert>
+        <Alert severity="error">Could not start sign-in. Please try again or use email.</Alert>
       )}
-
-      <Stack spacing={2}>
-        {socialButtons.map(({ provider, label, icon, color, textColor }) => (
+      {options
+        .filter(o => available.includes(o.provider))
+        .map(({ provider, name, Icon }) => (
           <Button
             key={provider}
             fullWidth
             variant="outlined"
             size="large"
-            onClick={() => handleSocialLogin(provider)}
-            disabled={loading === provider}
-            startIcon={loading === provider ? <CircularProgress size={20} /> : icon}
-            sx={{
-              backgroundColor: color,
-              color: textColor,
-              borderColor: color,
-              '&:hover': {
-                backgroundColor: color,
-                opacity: 0.9,
-                borderColor: color,
-              },
-              '&:disabled': {
-                backgroundColor: color,
-                opacity: 0.6,
-                color: textColor,
-              },
-            }}
+            onClick={() => void signIn(provider)}
+            disabled={!!loading}
+            startIcon={loading === provider ? <CircularProgress size={20} /> : <Icon />}
           >
-            {loading === provider ? 'Connecting...' : label}
+            Continue with {name}
           </Button>
         ))}
-      </Stack>
-
-      <Box sx={{ mt: 2, textAlign: 'center' }}>
-        <Typography variant="body2" color="textSecondary">
-          By continuing, you agree to our Terms of Service and Privacy Policy
-        </Typography>
-      </Box>
-    </Box>
+      <Typography variant="body2" align="center" color="text.secondary">
+        By continuing, you agree to our Terms of Service and Privacy Policy
+      </Typography>
+    </Stack>
   );
-};
-
-export default SocialLoginButtons;
+}

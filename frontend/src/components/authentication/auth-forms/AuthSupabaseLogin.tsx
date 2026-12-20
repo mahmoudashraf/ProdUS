@@ -268,21 +268,7 @@ const AuthSupabaseLogin = () => {
           </Box>
         )}
 
-        {!shouldUseMockAuth && (
-          <Box sx={{ mt: 3 }}>
-            <Typography
-              variant="body2"
-              color="textSecondary"
-              sx={{ textAlign: 'center', mb: 2 }}
-            >
-              Or continue with
-            </Typography>
-            <SocialLoginButtons
-              onError={(error) => setErrors({ general: error })}
-              onSuccess={() => router.push(DASHBOARD_PATH)}
-            />
-          </Box>
-        )}
+        {!shouldUseMockAuth && <SocialLoginButtons />}
       </Stack>
     </form>
   );
