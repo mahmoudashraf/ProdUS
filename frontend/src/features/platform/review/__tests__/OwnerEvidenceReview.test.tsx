@@ -83,7 +83,7 @@ test('a GitHub list failure does not interrupt saved findings or their selection
     return { enabled: true, repositories: [] };
   });
   show();
-  await screen.findByText(/load public GitHub repositories/);
+  await screen.findByText(/load GitHub repositories/);
   fireEvent.click(screen.getByText('Bookings'));
   failed = false;
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -165,8 +165,27 @@ test('repository review requires its own permission and reports partial coverage
     })
   );
   expect(screen.getByText(/76 lines across 2 of 324 eligible files/)).toBeInTheDocument();
+  expect(screen.getByText('1 of 3 checks received')).toBeVisible();
   expect(screen.getByText('src/items.ts')).toBeInTheDocument();
   expect(screen.queryByText('Selected files')).not.toBeInTheDocument();
+});
+
+test('a completed one-area review counts only the overview and requested area', async () => {
+  get
+    .mockResolvedValueOnce({ ...options, recent: [{ ref: 'approved', selected: 1, expiresAt }] })
+    .mockResolvedValue({
+      ...report, outcome: 'completed', jobState: 'completed', reviewAreas: ['RELIABILITY'],
+      source: { repository: 'example/orders', repositoryId: 'repo', revision: 'a'.repeat(40), files: [] },
+      sourceUpdates: ['OVERVIEW','RELIABILITY'].map(topic => ({
+        topic, focus: [1], paths: ['Orders.java'], reviewedLines: 12, eligibleFiles: 4, findings: [],
+      })),
+      timeline: [{ type: 'final', status: 'completed', summary: 'No new issues were reported.' }],
+    });
+  show();
+  fireEvent.click(await screen.findByText(/1 finding/));
+  expect(await screen.findByText('Review complete')).toBeVisible();
+  expect(screen.getByText('2 of 2 checks received')).toBeVisible();
+  expect(screen.queryByText(/Performance|missed|incomplete/)).not.toBeInTheDocument();
 });
 
 test('keeps the three checks visible when LoomAI stops and groups repeat citations', async () => {

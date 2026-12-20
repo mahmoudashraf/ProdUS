@@ -27,13 +27,14 @@ class OwnerReviewStore {
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
-                     boolean approveOwnerEvidence, boolean approveRepositoryReview, boolean approveSecurityGuidance) {}
+                     boolean approveOwnerEvidence, boolean approveRepositoryReview, boolean approveSecurityGuidance,
+                     List<String> reviewAreas) {}
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode,
-                  boolean archived) {}
+                  boolean archived, List<String> reviewAreas) {}
     record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
                    String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
-                   boolean sourceAvailable, boolean evidenceAvailable, String admissionNote) {}
+                   boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas) {}
 
     private void check(User owner) {
         if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
@@ -50,11 +51,17 @@ class OwnerReviewStore {
         if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
                 Integer.class, product, owner.getId()) != 1) throw denied();
         ReviewSource source = null;
+        boolean privateAccessMissing = false;
         String digest = config.getCodexSnapshot();
         if (repositoryId != null) {
             if (!config.isConnectedRepositories()) throw denied();
             var target = ConnectedRepositories.require(db, owner.getId(), product, repositoryId);
             if (!"GITHUB".equals(target.provider())) throw denied();
+            try {
+                target.access(config, owner.getId(), product);
+            } catch (org.springframework.web.server.ResponseStatusException missing) {
+                privateAccessMissing = true;
+            }
             source = target.source();
             digest = target.digest();
         } else if (config.sourceReview() && !config.isConnectedRepositories()) {
@@ -82,12 +89,20 @@ class OwnerReviewStore {
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = archive.recent(owner.getId(), product, runtime.target(), choices, source);
         boolean canReadCode = source != null && grants.available(Mode.SOURCE);
+        int maxAreas = canReadCode && source.repositoryId() != null ? 2 : 0;
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
         String note = null;
         if (config.isConnectedRepositories()) {
             String codeNote = source == null ? null : ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.SOURCE));
             String evidenceNote = ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.EVIDENCE));
             canReadCode &= codeNote == null;
+            if (source != null && !canReadCode) {
+                var single = new ReviewPlan(List.of("PERFORMANCE"), true);
+                canReadCode = grants.available(Mode.SOURCE, single)
+                        && ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.SOURCE, single)) == null;
+                maxAreas = canReadCode ? 1 : 0;
+                if (canReadCode) codeNote = "Your remaining allowance covers one review area.";
+            }
             canReadEvidence &= evidenceNote == null;
             if (!config.isStartsEnabled()) note = "New reviews are paused. You can still open saved reports.";
             else if (codeNote != null) note = codeNote;
@@ -95,9 +110,14 @@ class OwnerReviewStore {
             else if (source != null && !canReadCode || !canReadEvidence && !canReadCode)
                 note = "A review worker or its budget is unavailable. No review has started.";
         }
+        if (privateAccessMissing) {
+            canReadCode = false;
+            maxAreas = 0;
+            note = "Private GitHub access needs to be renewed. Saved reports are still available.";
+        }
         return new Options(canReadCode || canReadEvidence, choices, recent, config.synthetic(),
                 source != null || config.synthetic() ? digest : null, source,
-                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode, canReadEvidence, note);
+                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode, canReadEvidence, note, maxAreas);
     }
 
     @Transactional
@@ -106,6 +126,7 @@ class OwnerReviewStore {
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;
+        var plan = ReviewPlan.approved(selection.reviewAreas(), mode == Mode.SOURCE && config.repositoryReview());
         if (selection.approveRepositoryReview() != (mode == Mode.SOURCE && config.repositoryReview())
                 || !selection.approveReadOnlyReview()) throw denied();
         if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null
@@ -119,6 +140,7 @@ class OwnerReviewStore {
         if (connected) {
             ReviewRepository target = grants.connectedSource(owner.getId(), selection.productId(), selection.scanId(), ids);
             if (!target.revision().equals(selection.approvedSourceRevision())) throw denied();
+            target.access(config, owner.getId(), selection.productId());
             approved = target.digest();
         }
         if (!Objects.equals(approved, selection.approvedCodexSnapshot())) throw denied();
@@ -126,16 +148,16 @@ class OwnerReviewStore {
                 String.class, owner.getId(), selection.requestId());
         if (!existing.isEmpty()) {
             Grant grant = owned(owner, existing.getFirst());
-            if (grant.mode() != mode || grant.securityGuidance() != selection.approveSecurityGuidance()
+            if (grant.mode() != mode || !plan.equals(grant.plan()) || grant.securityGuidance() != selection.approveSecurityGuidance()
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             return grant;
         }
         if (config.isConnectedRepositories())
-            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), config.admissionReservation(mode));
+            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), config.admissionReservation(mode, plan));
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
                 selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence(),
-                selection.approveSecurityGuidance());
+                selection.approveSecurityGuidance(), plan);
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);
@@ -222,7 +244,13 @@ class OwnerReviewStore {
                     view.put("codexSnapshot", target.digest());
                 } else view.put("source", config.source());
                 view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());
-                if (updates.size() < 3 && "completed".equals(grant.outcome())) view.put("outcome", "partial");
+                var plan = grant.plan();
+                view.put("reviewAreas", plan.areas());
+                if (grant.active() && grant.revision() > updates.size()) {
+                    grants.managerTurn(grant, grant.revision()).ifPresent(turn ->
+                            view.put("currentCheck", grant.revision() == 1 ? "OVERVIEW" : turn.phase()));
+                }
+                if (updates.size() < plan.turns() && "completed".equals(grant.outcome())) view.put("outcome", "partial");
             } else if (grant.mode() == Mode.EVIDENCE) {
                 var progress = grants.evidenceProgress(grant);
                 view.put("prioritizedCount", progress.prioritized());

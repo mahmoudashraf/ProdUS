@@ -38,6 +38,11 @@ public class ReviewProperties {
     private String codexSnapshot;
     private ReviewRepository repository;
     private Path repositoryTokenFile;
+    private Path githubGrantDirectory;
+
+    PrivateGitHubAccess githubAccess(UUID owner, UUID product) {
+        return new PrivateGitHubAccess(githubGrantDirectory, owner, product);
+    }
 
     public String getCodexSnapshot() {
         return repository == null ? codexSnapshot : repository.digest();
@@ -150,8 +155,12 @@ public class ReviewProperties {
     }
 
     int admissionReservation(Mode mode) {
+        return admissionReservation(mode, ReviewPlan.LEGACY);
+    }
+
+    int admissionReservation(Mode mode, ReviewPlan plan) {
         return reservation(mode) * switch (mode) {
-            case SOURCE -> 3;
+            case SOURCE -> plan.turns();
             case EVIDENCE -> 2;
             case LEGACY -> 1;
         };

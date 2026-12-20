@@ -17,7 +17,7 @@ import static com.produs.review.ReviewJson.denied;
 class ConnectedRepositoryController {
     private final ConnectedRepositories connections;
 
-    record Connect(UUID productId, String url, String branch, Object authorized) {}
+    record Connect(UUID productId, String url, String branch, Object authorized, Object privateAccess) {}
 
     @GetMapping
     ConnectedRepositories.Listing list(@AuthenticationPrincipal User owner, @RequestParam UUID productId) {
@@ -27,7 +27,7 @@ class ConnectedRepositoryController {
     @PostMapping
     ConnectedRepositories.Repository connect(@AuthenticationPrincipal User owner, @RequestBody Connect request) {
         return connections.connect(ownerId(owner), request.productId(), request.url(), request.branch(),
-                Boolean.TRUE.equals(request.authorized()));
+                Boolean.TRUE.equals(request.authorized()), Boolean.TRUE.equals(request.privateAccess()));
     }
 
     private static UUID ownerId(User owner) {

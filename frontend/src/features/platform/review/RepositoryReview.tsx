@@ -36,6 +36,7 @@ import useReviewOptions from './useReviewOptions';
 export default function RepositoryReview({
   productId,
   repositories,
+  privateRepositories,
   repository,
   pending,
   onSelect,
@@ -45,6 +46,7 @@ export default function RepositoryReview({
 }: {
   productId: string;
   repositories: ReviewRepository[];
+  privateRepositories: string[];
   repository: ReviewRepository | undefined;
   pending: boolean;
   onSelect: (id: string) => void;
@@ -75,7 +77,9 @@ export default function RepositoryReview({
   const connected = (item: ReviewRepository) => {
     client.setQueryData<ReviewRepositories>(['review-repositories', productId], current => ({
       enabled: true,
-      repositories: [item, ...(current?.repositories ?? []).filter(repo => repo.id !== item.id)],
+      privateRepositories: current?.privateRepositories ?? [],
+      repositories: [item, ...(current?.repositories ?? []).filter(repo =>
+        repo.id !== item.id && repo.name.toLowerCase() !== item.name.toLowerCase())],
     }));
     select(item.id);
     setDialog(null);
@@ -116,10 +120,10 @@ export default function RepositoryReview({
       <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
         {repositories.length ? (
           <TextField
-            id="public-repository"
+            id="review-repository"
             select
             size="small"
-            label="Public GitHub repository"
+            label="GitHub repository"
             sx={{ flex: '1 1 240px', minWidth: 0 }}
             disabled={busy}
             value={repository?.id ?? ''}
@@ -131,13 +135,13 @@ export default function RepositoryReview({
                 value={repo.id}
                 sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}
               >
-                {repo.name} · {repo.branch}
+                {repo.name} · {repo.branch}{repo.privateRepositoryId ? ' · Private' : ''}
               </MenuItem>
             ))}
           </TextField>
         ) : (
           <Typography variant="h5" sx={{ flex: '1 1 200px' }}>
-            Public GitHub repository
+            GitHub repository
           </Typography>
         )}
         {repository && (
@@ -166,6 +170,7 @@ export default function RepositoryReview({
       )}
       {dialog && (
         <RepositoryDialog
+          privateRepositories={privateRepositories}
           productId={productId}
           refresh={dialog === 'refresh' && repository ? repository : null}
           onClose={() => setDialog(null)}
@@ -175,7 +180,7 @@ export default function RepositoryReview({
       {repository && (
         <>
           <Typography variant="body2" color="text.secondary" role="status">
-            Commit {repository.revision} · Updated {dateLabel(repository.updatedAt)}
+            {repository.privateRepositoryId ? 'Private · ' : ''}Commit {repository.revision} · Updated {dateLabel(repository.updatedAt)}
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5}>
             <Button
@@ -223,6 +228,7 @@ export default function RepositoryReview({
                 source.revision,
                 sourceScanId,
                 codexSnapshot,
+                options.data?.maxReviewAreas,
               ].join(':')}
               source={source}
               scanId={sourceScanId ?? null}
@@ -230,6 +236,7 @@ export default function RepositoryReview({
               pending={busy}
               onStart={onStart}
               showSource={source.repository !== repository.name}
+              maxAreas={options.data?.maxReviewAreas ?? 2}
             />
           ) : (
             <Alert

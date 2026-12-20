@@ -4,7 +4,8 @@ import CodeOutlined from '@mui/icons-material/CodeOutlined';
 import { Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 
-import type { ReviewSelection, ReviewSource } from './reviewModel';
+import ReviewAreas from './ReviewAreas';
+import { defaultAreas, type ReviewArea, type ReviewSelection, type ReviewSource } from './reviewModel';
 
 export default function SourceReviewForm({
   source,
@@ -13,6 +14,7 @@ export default function SourceReviewForm({
   pending,
   onStart,
   showSource = true,
+  maxAreas = 2,
 }: {
   source: ReviewSource;
   scanId: string | null;
@@ -20,10 +22,13 @@ export default function SourceReviewForm({
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
   showSource?: boolean;
+  maxAreas?: number;
 }) {
   const repositoryId = source.repositoryId;
   const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
   const [approved, setApproved] = useState(false);
+  const [areas, setAreas] = useState<ReviewArea[]>(() => defaultAreas.slice(0, maxAreas));
+  const valid = !!selected.length && (!repositoryId || (areas.length > 0 && areas.length <= maxAreas));
   const [requestId, setRequestId] = useState('');
   const all = selected.length === source.files.length;
   const change = (ids: string[]) => {
@@ -39,7 +44,7 @@ export default function SourceReviewForm({
       component="form"
       onSubmit={event => {
         event.preventDefault();
-        if (!approved || !selected.length || pending) return;
+        if (!approved || !valid || pending) return;
         const key = requestId || crypto.randomUUID();
         setRequestId(key);
         onStart({
@@ -49,7 +54,7 @@ export default function SourceReviewForm({
           approveReadOnlyReview: true,
           approvedCodexSnapshot: snapshot,
           approvedSourceRevision: source.revision,
-          ...(repositoryId ? { approveRepositoryReview: true as const } : {}),
+          ...(repositoryId ? { approveRepositoryReview: true as const, reviewAreas: areas } : {}),
         });
       }}
     >
@@ -63,10 +68,14 @@ export default function SourceReviewForm({
       )}
       {repositoryId ? (
         <Stack spacing={1}>
-          {showSource && <Typography fontWeight={600}>Performance and reliability</Typography>}
-          <Typography color="text.secondary">
+          <ReviewAreas areas={areas} max={maxAreas} disabled={pending} onChange={next => {
+            setAreas(next);
+            setApproved(false);
+            setRequestId('');
+          }} />
+          <Typography color="text.secondary" variant="body2">
             ProdUS clones this commit. Codex chooses which files to read and sends file names and
-            code excerpts to OpenAI. Each of the three checks can read up to four sections of 60
+            code excerpts to OpenAI. Each check can read up to four sections of 60
             lines each, limited to 12 KB in total per check.
           </Typography>
         </Stack>
@@ -134,7 +143,7 @@ export default function SourceReviewForm({
         control={
           <Checkbox
             checked={approved}
-            disabled={pending || !selected.length}
+            disabled={pending || !valid}
             onChange={event => setApproved(event.target.checked)}
           />
         }
@@ -148,7 +157,7 @@ export default function SourceReviewForm({
         type="submit"
         variant="contained"
         startIcon={<CodeOutlined />}
-        disabled={!approved || !selected.length || pending}
+        disabled={!approved || !valid || pending}
         sx={{ alignSelf: { sm: 'flex-start' }, minHeight: 44 }}
       >
         {pending ? 'Starting review…' : repositoryId ? 'Review repository' : 'Review selected code'}

@@ -32,11 +32,13 @@ final class RepositoryReadiness {
         var scope = List.of(target.source().repositoryId());
         boolean first = task.previous().isEmpty();
         if (!scope.equals(task.files()) || !scope.equals(task.focus()) || first != (task.thread() == null)
-                || first != task.phase().equals("OVERVIEW") || task.previous().size() > 2) throw denied();
-        var topics = new HashSet<>(List.of("OVERVIEW","PERFORMANCE","RELIABILITY"));
+                || !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();
+        var topics = new HashSet<>(task.plan().areas());
+        topics.add("OVERVIEW");
+        int step = 1;
         for (var turn : task.previous()) {
             var observation = object(turn.finding());
-            if ((topics.size() == 3) != "OVERVIEW".equals(turn.phase()) || !topics.remove(turn.phase())
+            if (!task.plan().permits(step++, turn.phase()) || !topics.remove(turn.phase())
                     || !turn.phase().equals(observation.get("topic")) || !target.revision().equals(observation.get("revision")))
                 throw denied();
         }

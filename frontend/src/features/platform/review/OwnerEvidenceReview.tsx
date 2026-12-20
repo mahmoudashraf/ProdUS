@@ -15,6 +15,7 @@ import RepositoryReview from './RepositoryReview';
 import {
   dateLabel,
   repositoriesPath,
+  reviewAreaLabels,
   reviewPath,
   type ReviewReport,
   type ReviewRepositories,
@@ -126,13 +127,14 @@ export default function OwnerEvidenceReview({
             severity="warning"
             action={<Button onClick={() => repositories.refetch()}>Retry</Button>}
           >
-            Couldn&apos;t load public GitHub repositories.
+            Couldn&apos;t load GitHub repositories.
           </Alert>
         )}
         {!mode && repositories.data?.enabled && (
           <RepositoryReview
             productId={productId}
             repositories={connections}
+            privateRepositories={repositories.data.privateRepositories ?? []}
             repository={repository}
             pending={start.isPending}
             onSelect={id => {
@@ -250,6 +252,11 @@ export default function OwnerEvidenceReview({
                           : 'findings'}{' '}
                       · {item.outcome ?? (item.started ? 'In progress' : 'Start not confirmed')}
                     </Typography>
+                    {item.reviewAreas?.length && (
+                      <Typography variant="body2">
+                        {item.reviewAreas.map(area => reviewAreaLabels[area]).join(' / ')}
+                      </Typography>
+                    )}
                     <Typography variant="body2" color="text.secondary">
                       {item.archived
                         ? 'Archived report (read-only)'

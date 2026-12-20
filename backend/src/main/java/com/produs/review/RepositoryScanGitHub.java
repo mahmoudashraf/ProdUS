@@ -37,11 +37,17 @@ class RepositoryScanGitHub {
     }
 
     RepositoryScanMetrics scan(ReviewRepository pin) {
-        if (!"GITHUB".equals(pin.provider())) throw ReviewJson.denied();
+        return scan(pin, null);
+    }
+
+    RepositoryScanMetrics scan(ReviewRepository pin, PrivateGitHubAccess.Access access) {
+        if (!"GITHUB".equals(pin.provider()) || (access == null) != (pin.privateRepositoryId() == null)
+                || access != null && (access.repositoryId != pin.privateRepositoryId()
+                || !access.name.equalsIgnoreCase(pin.name()))) throw ReviewJson.denied();
         long deadline = System.nanoTime() + TIMEOUT.toNanos();
         String base = "https://api.github.com/repos/" + pin.name() + "/git/";
         // GitHub identifies the root tree by its own SHA, not the commit SHA.
-        byte[] commit = get(base + "commits/" + pin.revision(), COMMIT_LIMIT, deadline);
+        byte[] commit = get(base + "commits/" + pin.revision(), COMMIT_LIMIT, deadline, access);
         Map<String, Object> metadata;
         try {
             metadata = ReviewJson.object(commit);
@@ -50,17 +56,18 @@ class RepositoryScanGitHub {
         }
         if (!pin.revision().equals(metadata.get("sha")) || !(metadata.get("tree") instanceof Map<?, ?> tree)
                 || !(tree.get("sha") instanceof String sha) || !sha.matches("[a-f0-9]{40}")) throw unavailable();
-        byte[] body = get(base + "trees/" + sha + "?recursive=1", TREE_LIMIT, deadline);
+        byte[] body = get(base + "trees/" + sha + "?recursive=1", TREE_LIMIT, deadline, access);
         return RepositoryScanMetrics.measure(sha, body);
     }
 
-    private byte[] get(String url, int limit, long deadline) {
+    private byte[] get(String url, int limit, long deadline, PrivateGitHubAccess.Access access) {
         long remaining = deadline - System.nanoTime();
         if (remaining <= 0) throw unavailable();
         var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofNanos(remaining))
                 .header("Accept", "application/vnd.github+json")
-                .header("User-Agent", "ProdUS-Repository-Scan").GET().build();
-        var response = http.sendAsync(request, info -> new LimitedBody(limit));
+                .header("User-Agent", "ProdUS-Repository-Scan").GET();
+        if (access != null) request.header("Authorization", "Bearer " + access.token);
+        var response = http.sendAsync(request.build(), info -> new LimitedBody(limit));
         try {
             // Bound the entire download, including a stalled body after headers arrived.
             remaining = deadline - System.nanoTime();

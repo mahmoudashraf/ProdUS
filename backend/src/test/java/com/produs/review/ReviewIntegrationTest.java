@@ -60,7 +60,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
         "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
-        "/db/changelog/V044__review_manager_instruction.sql"},
+        "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
@@ -1343,7 +1343,25 @@ class ReviewIntegrationTest {
         try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"PERFORMANCE","RELIABILITY","RELIABILITY,PERFORMANCE","PERFORMANCE,RELIABILITY"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
+    void orderedReviewsStopAtTheApprovedTurn(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var areas = List.of(selection.split(","));
+        runRepository(RepositoryFixture.create(root,"orders"), homes, areas);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))
+                .isEqualTo((areas.size() + 1) * SourceReadiness.RESERVATION);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
+    }
+
     private UUID runRepository(RepositoryFixture repo, Path homes) throws Exception {
+        return runRepository(repo, homes, null);
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas) throws Exception {
+        int turns = areas == null ? 3 : areas.size() + 1;
         var product = (UUID)approval.get("productId");
         var source = db.queryForObject("select id from scan_sources where product_profile_id=?",UUID.class,product);
         var target = repo.target(source);
@@ -1375,6 +1393,7 @@ class ReviewIntegrationTest {
         request.put("approvedSourceRevision",target.revision());
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request))).andExpect(status().isForbidden());
         request.put("approveRepositoryReview",true);
+        if (areas != null) request.put("reviewAreas", areas);
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
             ref = saved.grantRef();
@@ -1391,9 +1410,10 @@ class ReviewIntegrationTest {
         });
         UUID thread = null;
         try (var manager = new ReviewSourceTest.Manager(ref, grant.get("snapshotRef").toString(), scope)) {
-            for (int i=0; i<3; i++) {
+            for (int i=0; i<turns; i++) {
                 var cmd = manager.next(i,events);
-                if (i > 0 && !manager.connected()) cmd.put("instruction", repo.name().equals("orders")
+                if (i > 0 && areas != null) cmd.put("instruction","Examine the next approved area.");
+                else if (i > 0 && !manager.connected()) cmd.put("instruction", repo.name().equals("orders")
                         ? "Continue with the next check. Focus on reliability of the order flow." : i == 1 ? "RELIABILITY" : "PERFORMANCE");
                 var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
                 assertThat(receipt).containsEntry("status",i == 0 ? "accepted" : "applied").containsEntry("jobRevision",i+1);
@@ -1409,22 +1429,24 @@ class ReviewIntegrationTest {
                 poll.run();
                 outbox.deliverNext();
                 assertThat(events).hasSize(i+1);
-                assertThat(events.getLast()).containsEntry("type",i == 2 ? "completed" : "observation").containsEntry("sequence",i+1);
+                assertThat(events.getLast()).containsEntry("type",i == turns-1 ? "completed" : "observation").containsEntry("sequence",i+1);
                 var data = object(json(events.getLast().get("data")));
                 assertThat(data).containsEntry("evidenceRefs", scope);
                 var update = object((String)data.get("text"));
                 assertThat(update).containsEntry("lastReceipt",Map.of("jobRevision",i+1,"status",receipt.get("status")));
-                if (i > 0 && !manager.connected()) assertThat(update).containsEntry("topic",
+                if (areas != null) assertThat(update).containsEntry("topic",i == 0 ? "OVERVIEW" : areas.get(i-1))
+                        .containsEntry("remainingTopics",areas.subList(i,areas.size()));
+                else if (i > 0 && !manager.connected()) assertThat(update).containsEntry("topic",
                         (i == 1) == repo.name().equals("orders") ? "PERFORMANCE" : "RELIABILITY");
-                if (i == 1 && !manager.connected()) {
+                if (i == 1 && !manager.connected() && areas == null) {
                     var duplicate = manager.next(2,events);
                     duplicate.put("commandId","repeat");
                     duplicate.put("instruction",update.get("topic"));
                     assertThat(sourceTool("steer",duplicate)).containsEntry("status","already_applied")
                             .containsEntry("jobRevision",2);
                 }
-                if (i == 2) assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
-                assertDecision(events.getLast(), i < 2 ? (String)cmd.get("commandId") : null);
+                if (i == turns-1) assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
+                assertDecision(events.getLast(), i < turns-1 ? (String)cmd.get("commandId") : null);
                 assertThat(json(events)).doesNotContain("export const","data.readAll","never-send","Focus on reliability of the order flow.");
                 var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
                 if (thread != null) assertThat(actual).isEqualTo(thread);
@@ -1440,7 +1462,7 @@ class ReviewIntegrationTest {
             }
             poll.run();
             outbox.deliverNext();
-            assertThat(events).hasSize(3);
+            assertThat(events).hasSize(turns);
             var reopened = mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk());
             for (int step=0; step<2; step++) {
                 var data = object(json(events.get(step).get("data")));
@@ -1453,10 +1475,10 @@ class ReviewIntegrationTest {
                 }
             }
             var args = manager.next(3,events);
-            if (!manager.connected()) args.put("fromSequence",4);
+            if (!manager.connected()) args.put("fromSequence",turns+1);
             var status = sourceTool("status",args);
-            assertThat(status).containsEntry("eventWatermark",3).containsEntry("coverage",scope)
-                    .containsEntry("jobState","completed").containsEntry("jobRevision",3);
+            assertThat(status).containsEntry("eventWatermark",turns).containsEntry("coverage",scope)
+                    .containsEntry("jobState","completed").containsEntry("jobRevision",turns);
             if (!manager.connected()) assertThat(status).containsEntry("events",List.of());
             manager.receipt(status);
             if (manager.connected()) {
@@ -1469,9 +1491,9 @@ class ReviewIntegrationTest {
             }
             mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
                     .andExpect(jsonPath("$.outcome").value("completed"))
-                    .andExpect(jsonPath("$.sourceUpdates.length()").value(3));
+                    .andExpect(jsonPath("$.sourceUpdates.length()").value(turns));
             assertThat(db.queryForList("select input_tokens from review_pilot_calls order by step",Integer.class))
-                    .containsExactly(3300,3300,3300);
+                    .containsExactlyElementsOf(Collections.nCopies(turns,3300));
         }
         db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
@@ -1528,11 +1550,24 @@ class ReviewIntegrationTest {
         request.put("approvedSourceRevision",revision);
         mvc.perform(as(other,post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isForbidden());
+        for (var invalid : List.of(List.of(), List.of("SECURITY"), List.of("PERFORMANCE", "PERFORMANCE"))) {
+            request.put("reviewAreas",invalid);
+            mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                    .andExpect(status().isBadRequest());
+        }
+        db.update("update review_pilot_budget set ceiling_micros=200000");
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.maxReviewAreas").value(1));
+        request.put("reviewAreas",List.of("RELIABILITY"));
         when(runtime.start(any())).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         var report = startReview(request);
         var key = (String)report.get("ref");
         assertThat(startReview(request)).containsEntry("ref",key);
+        assertThat(report).containsEntry("reviewAreas", List.of("RELIABILITY"));
+        request.put("reviewAreas",List.of("PERFORMANCE"));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
         verify(runtime,times(1)).start(any());
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
                 Integer.class,owner.getId())).isOne();

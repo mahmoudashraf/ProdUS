@@ -7,11 +7,13 @@ export default function SourceObservations({
   updates,
   selected,
   finished,
+  total,
 }: {
   source: ReviewSource;
   updates: SourceUpdate[];
   selected: string[];
   finished: boolean;
+  total: number;
 }) {
   const files = source.files.filter(file => selected.includes(file.id));
   return (
@@ -24,9 +26,9 @@ export default function SourceObservations({
           {source.repository} · {source.revision.slice(0, 12)}
         </Typography>
       </Box>
-      {finished && updates.length < 3 && (
+      {finished && updates.length < total && (
         <Alert severity="warning">
-          Received {updates.length} of 3 planned checks. The assessment is incomplete.
+          Received {updates.length} of {total} planned checks. The assessment is incomplete.
         </Alert>
       )}
       {!updates.length && (

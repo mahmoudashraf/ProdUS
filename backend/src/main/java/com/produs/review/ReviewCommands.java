@@ -67,7 +67,9 @@ public class ReviewCommands {
         String status;
         switch (tool) {
             case START -> {
-                grants.requireAdmission(grant.mode());
+                grants.requireAdmission(grant.mode(), grant.plan());
+                if (grant.source() && config.isConnectedRepositories())
+                    grants.connectedSource(grant).access(config, grant.ownerId(), grant.productId());
                 if (jobId != null || grant.outcome() != null) throw conflict();
                 String instruction = instruction(args);
                 if (grant.source() || grant.ownerEvidence()) brief = instruction;
@@ -80,7 +82,7 @@ public class ReviewCommands {
                     if (selected.size() != approved.size()) throw denied();
                     selected = approved;
                     // Commit the whole allowance with the job and its immutable start receipt.
-                    int budget = config.admissionReservation(grant.mode());
+                    int budget = config.admissionReservation(grant.mode(), grant.plan());
                     String scopeColumn = grant.source() ? "source_scope_hash" : "scope_hash";
                     if (db.update("""
                             update review_pilot_budget set reserved_micros=reserved_micros+?
@@ -119,7 +121,7 @@ public class ReviewCommands {
                             : db.queryForObject("select count(*) from review_commands where grant_ref=? and cli_phase=?",
                                     Integer.class, ref, phase) == 0 ? requested : List.<String>of();
                     if (missing.isEmpty()) status = "already_applied";
-                    else if (grant.source() && (revision >= 3 || grant.watermark() < revision)) status = "rejected";
+                    else if (grant.source() && (revision >= grant.plan().turns() || grant.watermark() < revision)) status = "rejected";
                     else {
                         revision++;
                         pendingRefs = json(missing);
@@ -182,6 +184,13 @@ public class ReviewCommands {
             return rs.getString(1);
         }, grant.jobId(), grant.grantRef(), grant.revision()).stream().filter(Objects::nonNull).toList();
         if (rows.size() != 1) throw conflict();
+        if (grant.plan().ordered()) {
+            if (grant.revision() >= grant.plan().turns()) throw conflict();
+            String next = grant.plan().areas().get(grant.revision() - 1);
+            String area = instruction.strip().toUpperCase(Locale.ROOT);
+            if (ReviewPlan.SUPPORTED.contains(area) && !area.equals(next)) throw conflict();
+            return next;
+        }
         // Only an exact legacy topic can change the order. Prose guides the turn, not its permissions.
         if (overview) return "RELIABILITY".equalsIgnoreCase(instruction.strip()) ? "RELIABILITY" : "PERFORMANCE";
         return SourceReadiness.finalPhase(instruction, rows.getFirst());

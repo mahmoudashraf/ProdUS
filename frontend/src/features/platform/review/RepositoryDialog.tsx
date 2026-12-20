@@ -10,6 +10,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
+  MenuItem,
   Stack,
   TextField,
   Typography,
@@ -28,17 +29,20 @@ import {
 
 export default function RepositoryDialog({
   productId,
+  privateRepositories,
   refresh,
   onClose,
   onConnected,
 }: {
   productId: string;
+  privateRepositories: string[];
   refresh: ReviewRepository | null;
   onClose: () => void;
   onConnected: (repository: ReviewRepository) => void;
 }) {
   const [url, setUrl] = useState(refresh ? 'https://github.com/' + refresh.name : '');
   const [branch, setBranch] = useState(refresh?.branch ?? '');
+  const [privateName, setPrivateName] = useState(refresh?.privateRepositoryId ? refresh.name : '');
   const [authorized, setAuthorized] = useState(false);
   const connect = useMutation({
     mutationFn: (body: RepositoryConnection) =>
@@ -46,7 +50,8 @@ export default function RepositoryDialog({
     onSuccess: onConnected,
     retry: false,
   });
-  const validUrl = isGitHubRepositoryUrl(url);
+  const validUrl = privateName ? privateRepositories.some(item =>
+    item.toLowerCase() === privateName.toLowerCase()) : isGitHubRepositoryUrl(url.trim());
   const canSubmit = validUrl && authorized && !connect.isPending;
 
   return (
@@ -64,14 +69,15 @@ export default function RepositoryDialog({
           if (!canSubmit) return;
           connect.mutate({
             productId,
-            url: url.trim(),
+            url: privateName ? 'https://github.com/' + privateName : url.trim(),
+            ...(privateName ? { privateAccess: true as const } : {}),
             ...(branch.trim() ? { branch: branch.trim() } : {}),
             authorized: true,
           });
         }}
       >
         <DialogTitle id="repository-dialog-title">
-          {refresh ? 'Refresh GitHub commit' : 'Connect a public GitHub repository'}
+          {refresh ? 'Refresh GitHub commit' : 'Connect a GitHub repository'}
         </DialogTitle>
         <DialogContent>
           <Stack spacing={2} pt={0.5} sx={{ overflowWrap: 'anywhere' }}>
@@ -81,7 +87,28 @@ export default function RepositoryDialog({
               </Typography>
             ) : (
               <>
-                <TextField
+                {!!privateRepositories.length && (
+                  <TextField
+                    select
+                    label="Repository access"
+                    size="small"
+                    disabled={connect.isPending}
+                    value={privateName || 'public'}
+                    onChange={event => {
+                      setPrivateName(event.target.value === 'public' ? '' : event.target.value);
+                      setAuthorized(false);
+                      setBranch('');
+                    }}
+                  >
+                    <MenuItem value="public">Public GitHub URL</MenuItem>
+                    {privateRepositories.map(name => (
+                      <MenuItem key={name} value={name} sx={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
+                        Private · {name}
+                      </MenuItem>
+                    ))}
+                  </TextField>
+                )}
+                {!privateName && <TextField
                   label="Public GitHub URL"
                   type="url"
                   placeholder="https://github.com/owner/project"
@@ -96,7 +123,7 @@ export default function RepositoryDialog({
                     setUrl(event.target.value);
                     setAuthorized(false);
                   }}
-                />
+                />}
                 <TextField
                   label="Branch (optional)"
                   placeholder="Default branch"
@@ -121,12 +148,14 @@ export default function RepositoryDialog({
                   onChange={event => setAuthorized(event.target.checked)}
                 />
               }
-              label="I have permission to connect this public GitHub repository to ProdUS."
+              label={`I have permission to connect this ${privateName ? 'private' : 'public'} GitHub repository to ProdUS.`}
             />
+            {privateName && !validUrl && <Alert severity="info">Renew private GitHub access before refreshing.</Alert>}
             {connect.isError && (
               <Alert severity="warning">
-                Couldn&apos;t get the latest GitHub commit. Check that the repository is public
-                and the branch exists, then try again.
+                Couldn&apos;t get the latest GitHub commit. {privateName
+                  ? 'Check the GitHub App still has access and the branch exists.'
+                  : 'Check that the repository is public and the branch exists, then try again.'}
               </Alert>
             )}
           </Stack>

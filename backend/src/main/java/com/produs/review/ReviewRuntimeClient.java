@@ -81,9 +81,14 @@ class ReviewRuntimeClient {
     }
 
     Map<String, Object> start(ReviewGrants.Grant grant) {
+        String brief = objective(grant.source());
+        if (grant.source() && grant.plan().ordered()) {
+            brief += " Approved sequence: OVERVIEW, " + String.join(", ", grant.plan().areas())
+                    + ". Only these checks, in this order, on one job. Reconcile after the last selected check.";
+        }
         return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
                 "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),
-                "snapshotRef", grant.snapshotRef(), "objective", objective(grant.source())));
+                "snapshotRef", grant.snapshotRef(), "objective", brief));
     }
 
     Map<String, Object> status(String run) {

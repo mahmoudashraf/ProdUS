@@ -45,7 +45,7 @@ class PilotReviewWorker {
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
                         List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository,
-                        SecurityDetail.Category securityCategory, String instruction) {}
+                        SecurityDetail.Category securityCategory, String instruction, UUID ownerId, UUID productId) {}
 
     @PostConstruct
     void validateRole() {
@@ -95,8 +95,14 @@ class PilotReviewWorker {
             return false;
         }))) return;
         if (call.task() != null) {
-            // Never change a singleton's repository or pass an operator credential to a customer-selected target.
-            var reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession, provider);
+            CodexReadiness reviewer;
+            try {
+                reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession,
+                        provider, call.repository().access(config, call.ownerId(), call.productId()));
+            } catch (ResponseStatusException unavailable) {
+                tx.executeWithoutResult(status -> finish(call, null, null));
+                return;
+            }
             var result = reviewer.ready() ? reviewer.review(call.task(),
                     () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null))) : Optional.<CodexReadiness.Result>empty();
             tx.executeWithoutResult(status -> finish(call, null, result.orElse(null)));
@@ -160,7 +166,7 @@ class PilotReviewWorker {
                     return null;
                 }
                 if (grant.source() && !grants.sourceComplete(grant)) {
-                    fail(grant, "Incomplete review. Both performance and reliability checks are required.");
+                    fail(grant, "Incomplete review. Not all approved checks were received.");
                     return null;
                 }
                 events.append(grant, "completed", config.sourceReview()
@@ -234,6 +240,10 @@ class PilotReviewWorker {
                 return null;
             }
             if (grant.source()) {
+                if (!grant.plan().permits(step, phase)) {
+                    fail(grant, "The requested check is outside this review.");
+                    return null;
+                }
                 for (int i = 0; i < previous.size(); i++) {
                     var priorTurn = grants.managerTurn(grant, i + 1).orElse(null);
                     var item = previous.get(i);
@@ -246,7 +256,7 @@ class PilotReviewWorker {
             }
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
-                    instruction);
+                    instruction, grant.plan());
         }
         int reserve = config.reservation(grant.mode());
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
@@ -262,7 +272,8 @@ class PilotReviewWorker {
                 """, grant.jobId(), step, now, reserve, task == null ? null : task.phase());
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
         return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
-                connectedSession == null ? null : grants.connectedSource(grant), category, instruction);
+                connectedSession == null ? null : grants.connectedSource(grant), category, instruction,
+                grant.ownerId(), grant.productId());
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {
@@ -325,7 +336,7 @@ class PilotReviewWorker {
         if (!observe(grant, call, result == null ? details(call, decision) : result.finding())) return;
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
-        if (grant.source() && config.repositoryReview() && call.step() == 3) {
+        if (grant.source() && config.repositoryReview() && call.step() == grant.plan().turns()) {
             events.stop(grant.grantRef(), "completed");
             return;
         }
@@ -372,10 +383,10 @@ class PilotReviewWorker {
             return true;
         }
         // Only the signed event gets steering context. Never rewrite the CLI's exact transcript.
-        var remaining = new ArrayList<>(List.of("PERFORMANCE","RELIABILITY"));
+        var remaining = new ArrayList<>(grant.plan().areas());
         for (var turn : call.task().previous()) remaining.remove(turn.phase());
         remaining.remove(call.task().phase());
-        if (remaining.size() != 3 - call.step()) throw ReviewJson.conflict();
+        if (remaining.size() != grant.plan().turns() - call.step()) throw ReviewJson.conflict();
         var data = ReviewJson.object(text);
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));

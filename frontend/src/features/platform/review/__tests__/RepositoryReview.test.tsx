@@ -56,11 +56,12 @@ const sourceOptions = (repo: ReviewRepository): ReviewOptions => ({
 function show(
   connected: ReviewRepository[],
   options: () => ReviewOptions = () => base,
-  selected: (repo: ReviewRepository) => ReviewOptions = sourceOptions
+  selected: (repo: ReviewRepository) => ReviewOptions = sourceOptions,
+  privateRepositories: string[] = []
 ) {
   get.mockImplementation(async url => {
     if (url === repositories + '?productId=product')
-      return { enabled: true, repositories: connected };
+      return { enabled: true, repositories: connected, privateRepositories };
     if (url === productOptions) return options();
     const repo = [github, second].find(item => url === scoped(item));
     if (repo) return selected(repo);
@@ -74,7 +75,7 @@ function show(
 }
 
 async function select(repo: ReviewRepository) {
-  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /Public GitHub repository/ }));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /GitHub repository/ }));
   fireEvent.click(await screen.findByRole('option', { name: new RegExp(repo.name) }));
 }
 
@@ -123,9 +124,45 @@ test('connecting GitHub selects the returned commit but requires separate review
     scanId: null,
     approveReadOnlyReview: true,
     approveRepositoryReview: true,
+    reviewAreas: ['PERFORMANCE', 'RELIABILITY'],
     approvedSourceRevision: second.revision,
     approvedCodexSnapshot: snapshot,
   });
+});
+
+test('only a granted private repository can be connected and approval is separate', async () => {
+  show([], () => base, sourceOptions, [github.name]);
+  post.mockResolvedValueOnce({ ...github, privateRepositoryId: 321 });
+  fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Repository access' }));
+  fireEvent.click(await screen.findByRole('option', { name: /Private.*example\/orders/ }));
+  expect(screen.queryByLabelText(/Public GitHub URL/)).toBeNull();
+  authorize();
+  fireEvent.click(button('Connect'));
+  await screen.findByRole('button', { name: 'Review repository' });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(repositories, {
+    productId: 'product', url: 'https://github.com/' + github.name, authorized: true, privateAccess: true,
+  });
+});
+
+test('the review selection binds the order and invalidates approval on changes', async () => {
+  show([github]);
+  await select(github);
+  const review = await screen.findByRole('button', { name: 'Review repository' });
+  approve();
+  fireEvent.click(button('Switch order'));
+  expect(screen.getByText(/Overview then Reliability then Performance/)).toBeVisible();
+  expect(review).toBeDisabled();
+  approve();
+  fireEvent.click(screen.getByRole('checkbox', {name: /Performance/}));
+  expect(screen.getByText(/2 checks: Overview then Reliability/)).toBeVisible();
+  expect(review).toBeDisabled();
+  approve();
+  post.mockRejectedValueOnce(new Error('offline'));
+  fireEvent.click(review);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledWith(path, expect.objectContaining({reviewAreas: ['RELIABILITY']}));
 });
 
 test('GitHub default branch is optional and a failed connection can be retried', async () => {
@@ -161,7 +198,7 @@ test('only GitHub can be connected or selected, while legacy GitLab snapshots re
   }));
   expect(await screen.findByText('legacy.ts')).toBeVisible();
   expect(button('Review selected code')).toBeDisabled();
-  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /Public GitHub repository/ }));
+  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /GitHub repository/ }));
   const option = await screen.findByRole('option');
   expect(option).toHaveTextContent(github.name);
   fireEvent.click(option);

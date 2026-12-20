@@ -32,7 +32,7 @@ class ReviewOutputs {
         Grant grant = checked.grant();
         if (!grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
-        if (grant.jobId() == null) grants.requireAdmission(grant.mode());
+        if (grant.jobId() == null) grants.requireAdmission(grant.mode(), grant.plan());
         return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "snapshotRef", grant.snapshotRef(),
                 "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
     }

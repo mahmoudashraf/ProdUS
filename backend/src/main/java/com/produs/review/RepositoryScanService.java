@@ -40,7 +40,8 @@ class RepositoryScanService {
         UUID owner = user.getId();
         ReviewRepository pin = require(owner, product, source);
         LocalDateTime started = LocalDateTime.now();
-        var metrics = github.scan(pin);
+        var metrics = pin.privateRepositoryId() == null ? github.scan(pin) :
+                github.scan(pin, config.githubAccess(owner, product).require(pin.name(), pin.privateRepositoryId()));
 
         // No locks or database transaction during GitHub I/O. Keep ownership and the pin stable through commit.
         return tx.execute(status -> {

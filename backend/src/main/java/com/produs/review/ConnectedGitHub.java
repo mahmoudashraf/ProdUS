@@ -59,27 +59,37 @@ class ConnectedGitHub {
     record Head(String name, String branch, String revision) {}
 
     Head resolve(Target target) {
+        return resolve(target, null);
+    }
+
+    Head resolve(Target target, PrivateGitHubAccess.Access access) {
+        if (access != null && !target.name().equalsIgnoreCase(access.name)) throw denied();
         String base = API + target.name();
-        var repository = get(base);
-        if (!Boolean.FALSE.equals(repository.get("private")) || !"public".equals(repository.get("visibility"))
+        var repository = get(base, access);
+        boolean expected = access == null
+                ? Boolean.FALSE.equals(repository.get("private")) && "public".equals(repository.get("visibility"))
+                : Boolean.TRUE.equals(repository.get("private")) && "private".equals(repository.get("visibility"))
+                  && Long.toString(access.repositoryId).equals(String.valueOf(repository.get("id")));
+        if (!expected
                 || !(repository.get("full_name") instanceof String name) || !NAME.matcher(name).matches()
                 || !target.name().equalsIgnoreCase(name))
             throw invalid();
         String branch = target.branch() == null ? text(repository, "default_branch", 180) : target.branch();
         checkBranch(branch);
         // GitHub's exact git/ref route accepts the entire slash-separated ref, not a tag or commit fallback.
-        var ref = get(base + "/git/ref/heads/" + branch);
+        var ref = get(base + "/git/ref/heads/" + branch, access);
         if (!("refs/heads/" + branch).equals(ref.get("ref")) || !(ref.get("object") instanceof Map<?, ?> commit)
                 || !"commit".equals(commit.get("type")) || !(commit.get("sha") instanceof String sha)
                 || !sha.matches("[0-9a-f]{40}")) throw unavailable();
         return new Head(name, branch, sha);
     }
 
-    private Map<String, Object> get(String url) {
+    private Map<String, Object> get(String url, PrivateGitHubAccess.Access access) {
         var request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(5))
-                .header("Accept", "application/vnd.github+json").header("User-Agent", "ProdUS-Review").build();
+                .header("Accept", "application/vnd.github+json").header("User-Agent", "ProdUS-Review");
+        if (access != null) request.header("Authorization", "Bearer " + access.token);
         try {
-            var response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
+            var response = http.send(request.build(), HttpResponse.BodyHandlers.ofInputStream());
             try (var body = response.body()) {
                 switch (response.statusCode()) {
                     case 200 -> { }

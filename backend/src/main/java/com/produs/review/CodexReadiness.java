@@ -26,8 +26,13 @@ final class CodexReadiness {
     }
 
     CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider) {
+        this(target, session, provider, null);
+    }
+
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
+                   PrivateGitHubAccess.Access access) {
         this(target.digest(), null, session, provider, null, new RepositoryReadiness(target, session, provider,
-                new RepositoryCheckout(target, session.root(), null, null)));
+                new RepositoryCheckout(target, session.root(), null, null, access)));
     }
 
     CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider) {
@@ -99,7 +104,11 @@ final class CodexReadiness {
         }
     }
     record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
-                String instruction) {
+                String instruction, ReviewPlan plan) {
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction) {
+            this(job, thread, phase, previous, files, focus, instruction, ReviewPlan.LEGACY);
+        }
         Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
             this(job, thread, phase, previous, files, focus, null);
         }

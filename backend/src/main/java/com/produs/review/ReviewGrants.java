@@ -32,7 +32,12 @@ class ReviewGrants {
     record Grant(String grantRef, String bindingId, String applicationSubject, UUID ownerId, UUID productId,
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
-                 String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros) {
+                 String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros,
+                 String reviewAreas) {
+        ReviewPlan plan() {
+            return ReviewPlan.stored(reviewAreas);
+        }
+
         Mode mode() {
             return Mode.valueOf(reviewMode);
         }
@@ -70,9 +75,9 @@ class ReviewGrants {
     record Snapshot(String ref, Map<String, Fact> facts, Map<String, UUID> ids) {}
     record Approval(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview) {}
 
-    void requireAdmission(Mode mode) {
+    void requireAdmission(Mode mode, ReviewPlan plan) {
         if (!config.ready() || !config.isStartsEnabled()) throw denied();
-        if (!available(mode)) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
+        if (!available(mode, plan)) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Review worker or delivery unavailable");
     }
 
     boolean available() {
@@ -80,6 +85,10 @@ class ReviewGrants {
     }
 
     boolean available(Mode mode) {
+        return available(mode, ReviewPlan.LEGACY);
+    }
+
+    boolean available(Mode mode, ReviewPlan plan) {
         if (!config.supports(mode)) return false;
         if (config.pilot()) {
             boolean source = mode == Mode.SOURCE;
@@ -89,7 +98,7 @@ class ReviewGrants {
                     select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
                     and reserved_micros+?<=ceiling_micros and
                     """ + heartbeat, Integer.class, config.getPilotId(), config.getBindingId(),
-                    config.admissionReservation(mode), config.pilotScope(mode), System.currentTimeMillis() - 30_000) == 1;
+                    config.admissionReservation(mode, plan), config.pilotScope(mode), System.currentTimeMillis() - 30_000) == 1;
         }
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
@@ -104,10 +113,16 @@ class ReviewGrants {
     @Transactional
     public Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
                                      boolean approveOwnerEvidence, boolean securityGuidance) {
+        return issue(user, approval, approveSyntheticReview, sourceRevision, approveOwnerEvidence, securityGuidance, ReviewPlan.LEGACY);
+    }
+
+    Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
+                              boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
+        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview())) throw denied();
         if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
-        requireAdmission(mode);
+        requireAdmission(mode, plan);
         List<UUID> ids = approval.evidenceIds();
         if (approval.productId() == null || (approval.scanId() == null && mode != Mode.SOURCE) || ids == null || ids.isEmpty()
                 || ids.size() > MAX_REFS || ids.stream().anyMatch(java.util.Objects::isNull)
@@ -116,13 +131,13 @@ class ReviewGrants {
                 && !connectedSource(user.getId(), approval.productId(), approval.scanId(), ids).revision().equals(sourceRevision))
             throw denied();
         String ref = UUID.randomUUID().toString();
-        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance);
+        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance, plan);
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at,review_mode) values(?,?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas) values(?,?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
-                approval.scanId(), json(ids), snapshot.ref(), expires, mode.name());
+                approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded());
         return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
                 "expiresAt", expires, "bindingId", config.getBindingId());
     }
@@ -193,10 +208,14 @@ class ReviewGrants {
     }
 
     boolean sourceComplete(Grant grant) {
-        return grant.revision() == 3 && db.queryForObject("""
-                select count(distinct cli_phase) from review_pilot_calls where job_id=? and state='received'
-                and cli_phase in ('OVERVIEW','PERFORMANCE','RELIABILITY') and finding is not null
-                """, Integer.class, grant.jobId()) == 3;
+        var plan = grant.plan();
+        if (grant.revision() != plan.turns()) return false;
+        var phases = db.query("""
+                select step,cli_phase from review_pilot_calls where job_id=? and state='received'
+                and finding is not null order by step
+                """, (rs, i) -> rs.getInt(1) == i + 1 && plan.permits(i + 1, rs.getString(2))
+                        ? rs.getString(2) : null, grant.jobId());
+        return phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
     }
 
     Authorized authorized(Map<String, Object> payload) {
@@ -211,7 +230,7 @@ class ReviewGrants {
         if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
         if (!config.supports(grant.mode()) || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
         Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
-                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance());
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance(), grant.plan());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
         return snapshot;
     }
@@ -272,7 +291,7 @@ class ReviewGrants {
     }
 
     private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
-                             boolean securityGuidance) {
+                             boolean securityGuidance, ReviewPlan plan) {
         if (mode == Mode.SOURCE) {
             ReviewRepository connection = config.isConnectedRepositories() ? connectedSource(owner, product, scan, ids) : null;
             var source = connection == null ? authorizedSource(owner, product, scan) : connection.source();
@@ -285,6 +304,7 @@ class ReviewGrants {
             }
             if (ids.isEmpty() || files.size() != ids.size()) throw denied();
             Object scope = connection == null ? config.pilotScope(mode) : List.of(config.pilotScope(mode), owner, connection.digest());
+            if (plan.ordered()) scope = List.of(scope, plan.areas());
             return new Snapshot("ai-" + hash(json(List.of(ref, product, files, scope))),
                     Map.of(), files);
         }

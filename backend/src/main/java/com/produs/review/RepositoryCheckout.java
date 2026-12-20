@@ -35,8 +35,18 @@ final class RepositoryCheckout {
     private final Path root;
     private final Path token;
     private final Path fixture;
+    private final PrivateGitHubAccess.Access access;
 
     RepositoryCheckout(ReviewRepository target, Path root, Path token, Path fixture) {
+        this(target, root, token, fixture, null);
+    }
+
+    RepositoryCheckout(ReviewRepository target, Path root, Path token, Path fixture, PrivateGitHubAccess.Access access) {
+        if ((access == null) != (target.privateRepositoryId() == null)
+                || access != null && (fixture != null || token != null || !"GITHUB".equals(target.provider())
+                || !target.name().equalsIgnoreCase(access.name) || target.privateRepositoryId() != access.repositoryId))
+            throw denied();
+        this.access = access;
         this.target = target;
         this.root = root;
         this.token = token;
@@ -108,13 +118,13 @@ final class RepositoryCheckout {
             if (token != null || !"GITHUB".equals(target.provider())) throw denied();
             env.put("https_proxy", "http://github-egress:3144");
         }
-        if (clone && token != null) {
-            if (Files.size(token) > 1024) throw denied();
-            var secret = Files.readString(token).strip();
-            if (!secret.matches("[a-zA-Z0-9_.-]{8,1024}")) throw denied();
+        if (clone && (token != null || access != null)) {
+            if (token != null && Files.size(token) > 1024) throw denied();
+            var secret = access == null ? Files.readString(token).strip() : access.token;
+            if (!secret.matches("[a-zA-Z0-9_.-]{8,2048}")) throw denied();
             String user = "GITHUB".equals(target.provider()) ? "x-access-token" : "oauth2";
             env.put("GIT_CONFIG_COUNT","1");
-            env.put("GIT_CONFIG_KEY_0","http.extraHeader");
+            env.put("GIT_CONFIG_KEY_0","http." + target.remote() + ".extraHeader");
             env.put("GIT_CONFIG_VALUE_0","Authorization: Basic "
                     + Base64.getEncoder().encodeToString((user + ":" + secret).getBytes(UTF_8)));
         }

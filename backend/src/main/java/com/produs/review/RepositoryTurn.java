@@ -73,6 +73,10 @@ final class RepositoryTurn {
     }
 
     private String brief(String topic, String instruction) {
+        if (task.plan().ordered()) {
+            return json(Map.of("repository",target.name(),"revision",target.revision(),"topic",topic,
+                    "approvedAreas",task.plan().areas(),"instruction",instruction,"eligibleFiles",eligible));
+        }
         return json(Map.of("repository",target.name(),"revision",target.revision(),"topic",topic,
                 "instruction",instruction,"eligibleFiles",eligible));
     }

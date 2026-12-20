@@ -1,13 +1,13 @@
-# Owner reviews of public GitHub repositories
+# Owner reviews of public and authorized private GitHub repositories
 
 This extends the operator-pinned flow in planning/REPOSITORY_REVIEW_HANDOFF.md.
-Connecting a public repository does not approve an AI review. The two stored
+Connecting a repository does not approve an AI review. The two stored
 review types use the same LoomAI manager and separate, read-only worker roles.
 
 ## Customer path
 
 1. Sign in as the product owner. Open the product, Scanners, then Open reviews.
-   Select Connect GitHub repository. Confirm the public GitHub URL, branch
+   Select Connect GitHub repository. Choose a granted private repository or enter a public GitHub URL, branch
    and authority to review it. Check the full commit displayed by Studio.
 2. Run a maintainability scan to measure source-file sizes at that commit.
    This is a deterministic rule, not an AI call, performance benchmark or
@@ -15,8 +15,10 @@ review types use the same LoomAI manager and separate, read-only worker roles.
    No matches is a valid result. For saved findings, select a scan and the
    items to prioritize. Only approved metadata, including measured bytes
    when available, is sent for that review. No code is required.
-3. Independently, approve Review repository for a read-only performance and
-   reliability assessment. A new scan is not required. Codex searches approved
+3. Independently, choose performance, reliability or both, set their order,
+   then approve the read-only review. The overview and each selected check run
+   sequentially in the same Codex conversation. Changing scope clears consent.
+   A new scan is not required. Codex searches approved
    paths and reads bounded excerpts through tools. Filtered search results
    and those excerpts go to OpenAI. The reviewer uses a shallow bare Git
    clone, not a working tree. It cannot build, execute or push repository code.
@@ -32,7 +34,7 @@ review types use the same LoomAI manager and separate, read-only worker roles.
 
 - Use the reviewed API, Studio, evidence worker and Git-enabled repository
   worker images from one release. Keep new starts disabled until all checks
-  pass. Use database migrations V041 through V044 with an independent owner
+  pass. Use database migrations V041 through V045 with an independent owner
   for allowance tables. See REVIEW_ALLOWANCE.md. Preserve all existing
   reservations and manager receipts. No automatic spending renewals.
 - Set produs.review.connected-repositories on the owner API and repository
@@ -44,12 +46,13 @@ review types use the same LoomAI manager and separate, read-only worker roles.
   worker network use PRODUS_GITHUB_EGRESS_ONLY=true and github-egress:3144
   (ops/review/github-egress.cjs) for GitHub TLS. Do not publish the proxy or
   worker ports. Keep session storage private, writable and bounded. No
-  platform signing key or GitHub credential belongs in the Git container.
+  platform signing key or personal GitHub credential belongs in the Git container.
 - Expose authenticated GET/POST /api/scanner/reviews/repositories and POST
   /api/scanner/reviews/repositories/{sourceId}/scan alongside existing review
   routes. Keep ownership checks on the server. Do not expose worker controls.
 - Confirm the two worker heartbeats, owner allowance, manager expiry and
-  remaining shared budget. A repository start reserves 300,000 worker micros
+  remaining shared budget. A repository start reserves 200,000 worker micros
+  for one area or 300,000 for both (including the overview)
   and a findings start reserves 50,000. Each uses one manager start plus its
   model usage. Provision per owner; an unallocated owner cannot start a run.
 - Verify the public clone and scan without any model calls using the Maven
@@ -59,6 +62,34 @@ review types use the same LoomAI manager and separate, read-only worker roles.
   no outstanding delivery or work. Do not substitute a local check for live
   completion. To roll back, pause admission, drain jobs and receipts and
   restore the matching image/configuration set. Never reset the ledgers.
+
+## Private repositories on demos
+
+The only active application target is the demos stack. A GitHub App name
+containing "staging" identifies an installation, not a separate runtime.
+Never infer ownership from a URL, an installation number provided by a browser,
+or a shared demo account. Use an isolated product and verify its owner and
+repository authorization before provisioning the binding.
+
+Private access is optional. Mount a dedicated read-only secret directory on
+the receiver and repository worker only. Point
+`produs.review.github-grant-directory` at that directory on each. Leave
+the operator-pinned token-file option unset. On the trusted issuer only,
+`ops/review/issue-github-grant.cjs` takes owner UUID, product UUID and
+GitHub owner/repo. The optional `--filename` returns the non-secret file name.
+The normal command uses APP_SCANNER_GITHUB_APP_ID and
+APP_SCANNER_GITHUB_PRIVATE_KEY_PATH. Its stdout is secret: deliver directly
+over the private deployment connection, atomically replacing the named file
+with restrictive permissions. Never log or commit the contents. Never mount
+the App key in a worker. GitHub must return only that repository and read-only
+contents and metadata. Git uses the scoped grant for this clone only.
+
+This is an operator-provisioned grant, not self-service OAuth. It expires
+within an hour. Revoke the installation token and remove the file when the
+test ends. To resume new checks, the issuer must renew access. No grant is
+needed to read the owner's saved report; withdrawing the review or revoking
+the stored source removes that access. No token is saved in the report or DB.
+The security advice flow is separate and applies to existing findings only.
 
 ## Prompt ownership
 
@@ -74,8 +105,11 @@ per job and resumes that same thread for performance and reliability. Codex
 chooses its own searches and reads via repo_find and repo_read. RepositoryTurn
 sends only approved briefs, observations and current tool results to the model;
 resuming does not re-send prior source excerpts. The tools expose no shell,
-checkout or independent network access. Check the three step receipts against
+checkout or independent network access. Check the two or three step receipts against
 one thread, then confirm final coverage and the manager assessment separately.
 For a failed turn, report the gap; do not silently substitute a different thread.
 For a rollout, drain older jobs before activating the new profile and workers:
-commands created before V044 have no manager brief.
+commands created before V044 have no manager brief. Null review_areas preserves
+the previous two-topic contract. New approvals bind the ordered list to the
+signed snapshot. The last selected topic is the terminal event; check the
+matching job revision, event watermark and received phases before finalizing.

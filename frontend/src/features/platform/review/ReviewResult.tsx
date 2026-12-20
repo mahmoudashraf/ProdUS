@@ -21,11 +21,13 @@ import { Surface } from '../PlatformComponents';
 import EvidencePriorities from './EvidencePriorities';
 import {
   dateLabel,
+  defaultAreas,
   reviewPath,
   reviewProgress,
   type EvidenceChoice,
   type ReviewReport,
 } from './reviewModel';
+import ReviewSequence from './ReviewSequence';
 import SourceObservations from './SourceObservations';
 
 type Control = {
@@ -158,11 +160,12 @@ function Assessment({
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
+  const total = 1 + (review.reviewAreas ?? defaultAreas).length;
   const canControl = active && !review.stopping && !managerStopped &&
     (!review.awaitingFinal || needsOwner) && !!review.revision;
   const missingAssessment =
     review.jobState === 'completed' &&
-    review.sourceUpdates?.length === 3 &&
+    review.sourceUpdates?.length === total &&
     (review.outcome === 'partial' || review.outcome === 'failed');
   return (
     <>
@@ -200,9 +203,12 @@ function Assessment({
           </Typography>
         )}
       </Box>
+      {review.source?.repositoryId && !readOnly && (
+        <ReviewSequence review={review} active={busy && review.jobState === 'running'} />
+      )}
       {missingAssessment && (
         <Alert severity="warning">
-          Codex finished all three checks. LoomAI did not finish its assessment. The observations
+          Codex finished {total === 3 ? 'all three checks' : 'both checks'}. LoomAI did not finish its assessment. The observations
           below are saved, but any recommendations are provisional.
         </Alert>
       )}
@@ -289,8 +295,9 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
-      {review.source ? (
+      {review.source && !readOnly ? (
         <SourceObservations
+          total={total}
           source={review.source}
           updates={review.sourceUpdates ?? []}
           selected={review.evidenceIds}

@@ -26,6 +26,45 @@ class ConnectedGitHubTest {
     private final ConnectedGitHub github = new ConnectedGitHub(http);
 
     @Test
+    void scopedCredentialCannotBeUsedForAnotherRepositoryOrOwner(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws Exception {
+        var owner = java.util.UUID.randomUUID();
+        var product = java.util.UUID.randomUUID();
+        var access = new PrivateGitHubAccess(dir, owner, product);
+        var file = dir.resolve(access.filename("org/repo"));
+        var data = new java.util.HashMap<String,Object>();
+        data.put("owner",owner);
+        data.put("product",product);
+        data.put("repository","Org/Repo");
+        data.put("repositoryId","321");
+        data.put("token","ghs_" + "x".repeat(32));
+        data.put("expiresAt", java.time.Instant.now().plusSeconds(600).toString());
+        java.nio.file.Files.writeString(file, ReviewJson.json(data));
+        assertThat(access.names()).containsExactly("Org/Repo");
+        assertThat(new PrivateGitHubAccess(dir, owner, java.util.UUID.randomUUID()).names()).isEmpty();
+        assertThat(new PrivateGitHubAccess(dir, java.util.UUID.randomUUID(), product).names()).isEmpty();
+        assertThatThrownBy(() -> access.require("org/repo", 322L)).hasMessageContaining("403");
+        var grant = access.require("org/repo", 321L);
+        assertThatThrownBy(() -> github.resolve(new Target("org/other",null),grant)).hasMessageContaining("403");
+        verifyNoInteractions(http);
+        var metadata = PUBLIC.replace("false","true").replace("public","private").replace("{","{\"id\":321,");
+        respond(200,metadata,ref("main",SHA));
+        assertThat(github.resolve(new Target("org/repo",null),grant).revision()).isEqualTo(SHA);
+        var requests = ArgumentCaptor.forClass(HttpRequest.class);
+        verify(http, times(2)).send(requests.capture(), any());
+        assertThat(requests.getAllValues()).allSatisfy(req -> {
+            assertThat(req.headers().firstValue("Authorization")).contains("Bearer " + grant.token);
+            assertThat(req.uri().toString()).doesNotContain(grant.token);
+        });
+        respond(200,metadata.replace("321","322"),null);
+        assertThatThrownBy(() -> github.resolve(new Target("org/repo",null),grant)).hasMessageContaining("400");
+        data.put("expiresAt", java.time.Instant.now().minusSeconds(1).toString());
+        java.nio.file.Files.writeString(file, ReviewJson.json(data));
+        assertThat(access.names()).isEmpty();
+        assertThatThrownBy(() -> access.require("org/repo",321L)).hasMessageContaining("403");
+    }
+
+    @Test
     void resolvesPublicBranchUsingTheExactSlashSeparatedRef() throws Exception {
         respond(200, PUBLIC, ref(BRANCH, SHA));
         var target = Target.parse("https://github.com/org/repo.git/", BRANCH);

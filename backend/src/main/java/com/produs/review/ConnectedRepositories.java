@@ -20,17 +20,29 @@ public class ConnectedRepositories {
     private final ReviewProperties config;
     private final ConnectedGitHub github;
 
-    record Repository(UUID id, String provider, String name, String branch, String revision, long updatedAt) {}
-    record Listing(boolean enabled, List<Repository> repositories) {}
+    record Repository(UUID id, String provider, String name, String branch, String revision, long updatedAt,
+                      @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                      Long privateRepositoryId) {}
+    record Listing(boolean enabled, List<Repository> repositories,
+                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_EMPTY)
+                   List<String> privateRepositories) {
+        Listing(boolean enabled, List<Repository> repositories) { this(enabled, repositories, List.of()); }
+    }
 
     private record Stored(ReviewRepository pin, long updatedAt, String status) {
         boolean authorized() { return "AUTHORIZED".equals(status); }
         Repository item() {
-            return new Repository(pin.sourceId(), pin.provider(), pin.name(), pin.branch(), pin.revision(), updatedAt);
+            return new Repository(pin.sourceId(), pin.provider(), pin.name(), pin.branch(), pin.revision(), updatedAt,
+                    pin.privateRepositoryId());
         }
     }
 
     private static final String TAG = "produs-review-public-v1:";
+    private static final String PRIVATE = "produs-review-private-v1:";
+
+    private static String reference(ReviewRepository pin) {
+        return (pin.privateRepositoryId() == null ? TAG : PRIVATE + pin.privateRepositoryId() + ":") + pin.revision();
+    }
     private static final String SELECT = """
             select c.source_id,c.provider,c.repository_name,c.branch,c.revision,c.evidence_id,c.updated_at,
                    s.authorization_status,s.external_reference,
@@ -45,9 +57,16 @@ public class ConnectedRepositories {
 
     // Keep a broken binding distinct from a missing connection: refresh must never adopt its source.
     private static final RowMapper<Stored> ROW = (rs, n) -> {
+        String ref = rs.getString("external_reference");
+        Long privateId = null;
+        if (ref != null && ref.startsWith(PRIVATE)) {
+            try {
+                privateId = Long.valueOf(ref.substring(PRIVATE.length()).split(":", 2)[0]);
+            } catch (NumberFormatException badReference) { throw denied(); }
+        }
         var pin = new ReviewRepository(rs.getObject("source_id", UUID.class), rs.getString("provider"),
-                rs.getString("repository_name"), rs.getString("branch"), rs.getString("revision"));
-        boolean bound = rs.getBoolean("bound") && (TAG + pin.revision()).equals(rs.getString("external_reference"))
+                rs.getString("repository_name"), rs.getString("branch"), rs.getString("revision"), privateId);
+        boolean bound = rs.getBoolean("bound") && reference(pin).equals(ref)
                 && pin.source().repositoryId().equals(rs.getObject("evidence_id", UUID.class));
         return new Stored(pin, rs.getLong("updated_at"), bound ? rs.getString("authorization_status") : null);
     };
@@ -76,15 +95,21 @@ public class ConnectedRepositories {
         if (!config.isConnectedRepositories()) return new Listing(false, List.of());
         var items = db.query(SELECT + " order by c.updated_at desc, c.source_id", ROW, owner, product).stream()
                 .filter(Stored::authorized).map(Stored::item).toList();
-        return new Listing(true, items);
+        return new Listing(true, items, config.githubAccess(owner, product).names());
     }
 
     Repository connect(UUID owner, UUID product, String url, String branch, boolean authorized) {
+        return connect(owner, product, url, branch, authorized, false);
+    }
+
+    Repository connect(UUID owner, UUID product, String url, String branch, boolean authorized, boolean privateAccess) {
         if (!config.isConnectedRepositories() || !authorized) throw denied();
         checkProduct(owner, product, false);
         var target = ConnectedGitHub.Target.parse(url, branch);
         var before = current(owner, product, target.name(), false);
-        var head = github.resolve(target);
+        var access = privateAccess ? config.githubAccess(owner, product).require(target.name(), null) : null;
+        Long privateId = access == null ? null : access.repositoryId;
+        var head = access == null ? github.resolve(target) : github.resolve(target, access);
         // Never hold a connection or row lock while waiting on GitHub. Serialize with owner approval.
         return transactions.execute(tx -> {
             checkProduct(owner, product, true);
@@ -93,7 +118,8 @@ public class ConnectedRepositories {
             long now = System.currentTimeMillis();
             if (previous != null) {
                 var pin = previous.pin();
-                if (previous.authorized() && pin.name().equals(head.name()) && pin.branch().equals(head.branch())
+                if (previous.authorized() && Objects.equals(pin.privateRepositoryId(), privateId)
+                        && pin.name().equals(head.name()) && pin.branch().equals(head.branch())
                         && pin.revision().equals(head.revision())) {
                     db.update("update connected_review_repositories set updated_at=? where source_id=?", now, pin.sourceId());
                     return new Stored(pin, now, previous.status()).item();
@@ -105,7 +131,7 @@ public class ConnectedRepositories {
                 }
                 db.update("delete from connected_review_repositories where source_id=?", pin.sourceId());
             }
-            return insert(owner, product, head, now);
+            return insert(owner, product, head, now, privateId);
         });
     }
 
@@ -124,14 +150,14 @@ public class ConnectedRepositories {
         return current;
     }
 
-    private Repository insert(UUID owner, UUID product, ConnectedGitHub.Head head, long now) {
-        var pin = new ReviewRepository(UUID.randomUUID(), "GITHUB", head.name(), head.branch(), head.revision());
+    private Repository insert(UUID owner, UUID product, ConnectedGitHub.Head head, long now, Long privateId) {
+        var pin = new ReviewRepository(UUID.randomUUID(), "GITHUB", head.name(), head.branch(), head.revision(), privateId);
         db.update("""
                 insert into scan_sources(id,owner_id,product_profile_id,provider_type,display_name,external_reference,
                     external_repository_full_name,default_branch,authorization_status,scope_note,created_by,created_at,updated_at)
-                values(?,?,?,?,?,?,?,?,'AUTHORIZED','Public repository review',?,current_timestamp,current_timestamp)
-                """, pin.sourceId(), owner, product, pin.provider(), pin.name(), TAG + pin.revision(), pin.name(),
-                pin.branch(), owner);
+                values(?,?,?,?,?,?,?,?,'AUTHORIZED',?,?,current_timestamp,current_timestamp)
+                """, pin.sourceId(), owner, product, pin.provider(), pin.name(), reference(pin), pin.name(),
+                pin.branch(), privateId == null ? "Public repository review" : "Private repository review", owner);
         db.update("""
                 insert into connected_review_repositories(source_id,owner_id,product_id,provider,repository_name,
                     branch,revision,evidence_id,updated_at) values(?,?,?,?,?,?,?,?,?)

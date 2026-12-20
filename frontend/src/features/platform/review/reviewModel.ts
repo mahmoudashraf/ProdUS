@@ -8,11 +8,13 @@ export type ReviewRepository = {
   branch: string;
   revision: string;
   updatedAt: number;
+  privateRepositoryId?: number;
 };
 
 export type ReviewRepositories = {
   enabled: boolean;
   repositories: ReviewRepository[];
+  privateRepositories?: string[];
 };
 
 export type RepositoryConnection = {
@@ -20,6 +22,7 @@ export type RepositoryConnection = {
   url: string;
   branch?: string;
   authorized: true;
+  privateAccess?: true;
 };
 
 export type RepositoryScan = { scanId: string; findings: number; files: number };
@@ -64,7 +67,12 @@ export type EvidenceChoice = {
   confidence: string;
 };
 
+export const reviewAreaLabels = { PERFORMANCE: 'Performance', RELIABILITY: 'Reliability' } as const;
+export type ReviewArea = keyof typeof reviewAreaLabels;
+export const defaultAreas: ReviewArea[] = ['PERFORMANCE', 'RELIABILITY'];
+
 export type ReviewOptions = {
+  maxReviewAreas?: number;
   admissionNote?: string;
   sourceAvailable?: boolean;
   evidenceAvailable?: boolean;
@@ -76,6 +84,7 @@ export type ReviewOptions = {
   codexSnapshot?: string | null;
   choices: EvidenceChoice[];
   recent: {
+    reviewAreas?: ReviewArea[];
     archived?: boolean;
     mode?: 'SOURCE' | 'EVIDENCE' | 'LEGACY';
     ref: string;
@@ -88,6 +97,7 @@ export type ReviewOptions = {
 };
 
 export type ReviewSelection = {
+  reviewAreas?: ReviewArea[];
   requestId: string;
   scanId: string | null;
   evidenceIds: string[];
@@ -116,6 +126,8 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  reviewAreas?: ReviewArea[];
+  currentCheck?: ReviewArea | 'OVERVIEW';
   archived?: boolean;
   prioritizedCount?: number;
   detailCount?: number;
@@ -213,7 +225,8 @@ export function reviewProgress(review: ReviewReport) {
         (review.prioritizedCount != null && review.prioritizedCount < review.evidenceIds.length)
       )
         return 'Review incomplete';
-      return review.source && (review.sourceUpdates?.length ?? 0) < 3
+      return review.source && !review.archived &&
+        (review.sourceUpdates?.length ?? 0) < 1 + (review.reviewAreas ?? defaultAreas).length
         ? 'Some checks were missed'
         : 'Review complete';
     }

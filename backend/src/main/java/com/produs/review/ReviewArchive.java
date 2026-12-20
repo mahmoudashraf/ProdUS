@@ -34,7 +34,8 @@ class ReviewArchive {
         Set<UUID> repositories = new HashSet<>();
         if (config.isConnectedRepositories()) {
             for (var pin : connections.list(owner, product).repositories()) {
-                repositories.add(new ReviewRepository(pin.id(), pin.provider(), pin.name(), pin.branch(), pin.revision())
+                repositories.add(new ReviewRepository(pin.id(), pin.provider(), pin.name(), pin.branch(), pin.revision(),
+                        pin.privateRepositoryId())
                         .source().repositoryId());
             }
         }
@@ -46,7 +47,7 @@ class ReviewArchive {
                         and not exists (select 1 from review_pilot_calls c where c.job_id=g.job_id
                             and step=2 and state='received' and finding is not null)
                     then 'partial' else outcome end,
-                    evidence_ids,run_id,review_mode from review_grants g
+                    evidence_ids,run_id,review_mode,review_areas from review_grants g
                 where owner_id=? and product_id=? and owner_target=? and not revoked
                     and binding_id=? and application_subject=?
                     and (expires_at>? or (outcome='completed' and job_state='completed'
@@ -68,7 +69,8 @@ class ReviewArchive {
                 } else if (scan == null || !ids.stream().allMatch(id -> scan.equals(scans.get(id)))) return null;
             }
             return new Recent(rs.getString(1), scan, expires, rs.getString(4), ids.size(),
-                    archived || rs.getString(6) != null, mode.name(), archived);
+                    archived || rs.getString(6) != null, mode.name(), archived,
+                    mode == Mode.SOURCE ? ReviewPlan.stored(rs.getString(8)).areas() : null);
         }, now, owner, product, target, config.getBindingId(), config.getApplicationSubject(), now)
                 .stream().filter(Objects::nonNull).toList();
     }
@@ -95,6 +97,7 @@ class ReviewArchive {
                     : grants.authorizedSource(grant.ownerId(), grant.productId(), grant.scanId());
             if (!matches(source, ids)) throw denied();
             view.put("source", source);
+            view.put("reviewAreas", grant.plan().areas());
         } else {
             requireEvidence(grant, ids);
         }

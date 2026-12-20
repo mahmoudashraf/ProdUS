@@ -225,6 +225,33 @@ class ConnectedRepositoriesTest {
         assertThat(service.list(owner, product).repositories()).isEmpty();
     }
 
+    @Test
+    void privateConnectionKeepsItsIdentityButCannotReuseAnExpiredGrant(@org.junit.jupiter.api.io.TempDir java.nio.file.Path root)
+            throws Exception {
+        config.setGithubGrantDirectory(root);
+        var access = config.githubAccess(owner, product);
+        var file = root.resolve(access.filename("org/repo"));
+        assertThatThrownBy(() -> service.connect(owner, product, URL, BRANCH, true, true)).hasMessageContaining("403");
+        verifyNoInteractions(github);
+        java.nio.file.Files.writeString(file, json(Map.of("owner",owner,"product",product,"repository","org/repo",
+                "repositoryId","27","token","ghs_" + "x".repeat(32),
+                "expiresAt",java.time.Instant.now().plusSeconds(500).toString())));
+        when(github.resolve(any(),any())).thenReturn(HEAD);
+        var linked = service.connect(owner, product, URL, BRANCH, true, true);
+        var pin = service.require(owner,product,linked.id());
+        assertThat(pin.privateRepositoryId()).isEqualTo(27);
+        assertThat(pin.access(config,owner,product)).isNotNull();
+        assertThatThrownBy(() -> pin.access(config,UUID.randomUUID(),product)).hasMessageContaining("403");
+        assertThatThrownBy(() -> new RepositoryCheckout(pin,root,null,null)).hasMessageContaining("403");
+        assertThat(json(service.list(owner,product))).doesNotContain("ghs_").contains("privateRepositories");
+        assertThat(db.queryForObject("select external_reference from scan_sources where id=?",String.class,pin.sourceId()))
+                .isEqualTo("produs-review-private-v1:27:" + SHA);
+        java.nio.file.Files.delete(file);
+        assertThat(service.list(owner,product).repositories()).containsExactly(linked);
+        assertThat(service.list(owner,product).privateRepositories()).isEmpty();
+        assertThatThrownBy(() -> pin.access(config,owner,product)).hasMessageContaining("403");
+    }
+
     private ConnectedRepositories.Repository connect() {
         return service.connect(owner, product, URL, BRANCH, true);
     }
