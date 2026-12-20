@@ -387,6 +387,55 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void resumedPhaseCanFollowACallerToItsImplementationBeforeFinishing() throws Exception {
+        var earlier = new CodexReadiness.Turn("OVERVIEW","Earlier observation","Earlier brief");
+        var task = new CodexReadiness.Task(job,UUID.randomUUID(),"RELIABILITY",List.of(earlier),List.of(),List.of(),"Private brief");
+        var impl = new RepositoryCheckout.Blob("other.ts","implementation",62);
+        var turn = turn(task,List.of(blob,impl));
+        when(checkout.lines(job,blob,active)).thenReturn(List.of("export { run } from './other';"));
+        when(checkout.lines(job,impl,active)).thenReturn(List.of("function run() { return work(); }"));
+        dispatch(turn,"repo_find","locate",Map.of("query","unit","content",false));
+        dispatch(turn,"repo_read","caller",args);
+        dispatch(turn,"repo_read","target",Map.of("path",impl.path(),"startLine",1));
+        var answer = json(Map.of("findings",List.of(issue("2:1"))));
+        complete(turn,answer);
+        assertThat(turn.finish(task.thread(),answer).finding()).contains("other.ts");
+        var requests = ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(4)).requestOnce(requests.capture(),anyInt());
+        var mapper = new ObjectMapper();
+        for(int i=0;i<4;i++){
+            var request=mapper.readTree(requests.getAllValues().get(i));
+            var history=request.path("input");
+            assertThat(history.get(0).path("content").asText()).isEqualTo(json(Map.of("completedPhase","OVERVIEW")));
+            assertThat(history.get(1).path("content").asText()).isEqualTo("Earlier observation");
+            assertThat(history.get(2).path("content").asText()).isEqualTo(turn.input()).contains("RELIABILITY","Private brief");
+            assertThat(history.toString()).doesNotContain("Earlier brief");
+            assertThat(request.path("instructions").asText()).contains("Current phase: RELIABILITY",
+                    "Tool calls left: "+(6-i), "Reads left: "+Math.min(4,5-i));
+            assertThat(request.path("tool_choice").asText()).isEqualTo(i<2?"required":"auto");
+            assertThat(request.path("tools").size()).isEqualTo(2);
+            if(i==2)assertThat(request.path("instructions").asText()).contains("implementation with repo_read in this same phase");
+        }
+    }
+
+    @Test
+    void searchConsumesContinuationSlotsAndExhaustionNeverAdvertisesMoreTools() throws Exception {
+        var turn=turn();
+        when(checkout.lines(job,blob,active)).thenReturn(List.of("export const count = 1;"));
+        for(int i=0;i<5;i++)dispatch(turn,"repo_find","find_"+i,Map.of("query","count","content",false));
+        dispatch(turn,"repo_read","last",args);
+        complete(turn,json(Map.of("findings",List.of())));
+        var requests = ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(7)).requestOnce(requests.capture(),anyInt());
+        var mapper=new ObjectMapper();
+        var lastRead=mapper.readTree(requests.getAllValues().get(5));
+        assertThat(lastRead.path("instructions").asText()).contains("Tool calls left: 1","Reads left: 1");
+        var end=mapper.readTree(requests.getValue());
+        assertThat(end.has("tools")).isFalse();
+        assertThat(end.path("instructions").asText()).contains("No more tools this phase").doesNotContain("Tools now:");
+    }
+
+    @Test
     void fullSparseWindowsFitTheSevenRequestBudgetWithProviderFieldLimits() throws Exception {
         var earlier = new CodexReadiness.Turn("OVERVIEW","Earlier observation","Earlier brief");
         var task = new CodexReadiness.Task(job,UUID.randomUUID(),"PERFORMANCE",List.of(earlier),List.of(),List.of(),"Private brief");
@@ -413,6 +462,7 @@ class ReviewRepositoryTurnTest {
         var mapper = new ObjectMapper();
         var last = mapper.readTree(requests.getValue());
         assertThat(last.has("tools")).isFalse();
+        assertThat(last.path("instructions").asText()).contains("Current phase: PERFORMANCE","No more tools this phase");
         var format = last.at("/text/format");
         var fields = format.at("/schema/properties/findings/items/properties");
         assertThat(fields.has("file") || fields.has("line")).isFalse();

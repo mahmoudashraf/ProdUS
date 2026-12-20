@@ -53,7 +53,9 @@ final class RepositoryExplorer {
 
     boolean hasReads() { return !seen.isEmpty(); }
 
-    boolean canRead() { return attempts < READS && remaining > 0; }
+    int readsLeft() { return remaining > 0 ? READS - attempts : 0; }
+
+    boolean canRead() { return readsLeft() > 0; }
 
     int deliveredWindows() { return windows; }
 

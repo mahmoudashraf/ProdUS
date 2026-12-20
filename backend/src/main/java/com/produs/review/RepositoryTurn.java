@@ -63,22 +63,25 @@ final class RepositoryTurn {
         this.eligible = eligible;
         this.active = active;
         this.deadline = deadline;
-        // Do not resend old excerpts or CLI environment metadata on resume.
+        // A prior brief can restrict its own turn (e.g. overview only). Keep its
+        // observation for continuity without reissuing that instruction on resume.
         for (Turn previous : task.previous()) {
-            transcript.add(Map.of("role","user","content",brief(previous.phase(),previous.instruction())));
+            transcript.add(Map.of("role","user","content",json(Map.of("completedPhase",previous.phase()))));
             transcript.add(Map.of("role","assistant","content",previous.finding()));
         }
-        input = brief(task.phase(),task.instruction());
+        input = brief();
         transcript.add(Map.of("role","user","content",input));
     }
 
-    private String brief(String topic, String instruction) {
-        if (task.plan().ordered()) {
-            return json(Map.of("repository",target.name(),"revision",target.revision(),"topic",topic,
-                    "approvedAreas",task.plan().areas(),"instruction",instruction,"eligibleFiles",eligible));
-        }
-        return json(Map.of("repository",target.name(),"revision",target.revision(),"topic",topic,
-                "instruction",instruction,"eligibleFiles",eligible));
+    private String brief() {
+        var current = new LinkedHashMap<String,Object>();
+        current.put("repository",target.name());
+        current.put("revision",target.revision());
+        current.put("eligibleFiles",eligible);
+        if (task.plan().ordered()) current.put("approvedAreas",task.plan().areas());
+        current.put("topic",task.phase());
+        current.put("instruction",task.instruction());
+        return json(current);
     }
 
     String input() { return input; }
@@ -133,6 +136,18 @@ final class RepositoryTurn {
 
     private record Reply(List<?> items, boolean toolsAllowed) {}
 
+    private String handoff(int toolSlots, boolean hasFiles) {
+        String phase = "\nCurrent phase: " + task.phase() + ". Only the current brief is active. ";
+        if (toolSlots == 0) return phase + "No more tools this phase. Final answer only.";
+        int reads = Math.min(toolSlots, explorer.readsLeft());
+        return phase + "Tools now: repo_read, repo_find. Tool calls left: " + toolSlots
+                + ". Reads left: " + reads + ". These are upper bounds subject to time and byte limits. "
+                + "Search uses a call, not a read. Read the requested implementation directly when its path is known. "
+                + (hasFiles ? "After a caller or export, follow it to the implementation with repo_read in this same phase. "
+                        + "The final answer format does not end tool use. Finish only when ready."
+                        : "Read source in this phase; earlier observations are not reads.");
+    }
+
     private Reply request(List<String> reword) {
         boolean rewriting = !reword.isEmpty();
         stage = rewriting ? "observation-quote-limits" : "limits";
@@ -158,8 +173,14 @@ final class RepositoryTurn {
             if (!rewriting) citations = new LinkedHashMap<>(explorer.citations());
             request.put("text",Map.of("format",SourceReadiness.repositoryFormat(citations.keySet())));
         }
-        if (!rewriting && attempts < MAX_ATTEMPTS-1 && explorer.canRead()
-                && (!hasFiles || requestBytes+2*json(request).getBytes(UTF_8).length+9000<MAX_REQUEST_BYTES)) {
+        // Reserve one response for the final answer. Derive the hint from the same gate as the tools.
+        int toolSlots = rewriting || !explorer.canRead() ? 0 : MAX_ATTEMPTS - attempts - 1;
+        if (!rewriting) request.put("instructions",rules + handoff(toolSlots,hasFiles));
+        if (toolSlots>0 && hasFiles && requestBytes+2*json(request).getBytes(UTF_8).length+9000>=MAX_REQUEST_BYTES) {
+            toolSlots=0;
+            request.put("instructions",rules + handoff(0,true));
+        }
+        if (toolSlots>0) {
             request.put("parallel_tool_calls",false);
             request.put("tools",RepositoryExplorer.tools().stream().map(t->Map.of("type","function",
                     "name",t.get("name"),"description",t.get("description"),"parameters",t.get("inputSchema"),"strict",true)).toList());
