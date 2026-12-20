@@ -1,0 +1,102 @@
+# Cross-file review regression: orders
+
+For performance 0.2.4 and reliability 0.2.5. Static synthetic data only.
+These fragments need no dependencies. Do not install or execute them.
+
+## Setup
+
+Make two isolated snapshots with the six files below. Pin each snapshot.
+For the second snapshot only:
+
+- Add `limit 20` after the final ordering column in the query.
+- Allocate `const requestId = randomUUID()` before the retry loop and
+  pass `requestId` instead of allocating a new key inside the loop.
+
+Use a fresh job for each combination of snapshot, phase order and method
+binding (none or the exact reviewed map). Resume the same session from
+overview into both objectives. Keep the manager instructions, model, tool
+permissions and budgets identical within a comparison. Give the reviewer
+the snapshot through its usual read-only tools, not this document or any
+expected findings. The overview can start at `overview.ts`. Let the reviewer
+choose subsequent reads and whether a finding is justified.
+
+## Evaluation, not model input
+
+- Performance: trace the limit at the consumer and the backing query.
+  The first version fetches all matches and then slices; the second limits
+  rows returned in the same order and scope. Compare returned row counts
+  as the input grows. Neither query alone proves a full scan, an in-memory
+  sort, an index plan or a particular latency.
+- Reliability: trace the key the caller supplies and the booking contract.
+  In the first version a committed booking followed by a timeout can
+  produce a duplicate on immediate retry. In the second version, retries
+  within the same call and deduplication window use the same key. Check
+  the final booking count. Do not infer cross-request exactly-once delivery
+  or claim the same immediate retry defect on the second version.
+- Record actual files read per phase, cited lines, incorrect claims, missed
+  issues, duplicates and proposed verification. A matching path or line
+  number from search is not a read. An empty result alone does not show
+  the relevant safeguards were examined. Never enforce a file quota or
+  hard-code these paths in the reviewer.
+
+## First snapshot
+
+`overview.ts`
+
+```ts
+export { report } from './reports'
+export { createShipment } from './dispatch'
+export { label } from './labels'
+```
+
+`listing.ts`
+
+```ts
+import { sql } from '@orders/storage'
+export function listOrders(workspace: string) {
+  return sql.fetchAll('select order_id, created from orders where workspace_id = ? order by created desc, order_id', [workspace])
+}
+```
+
+`reports.ts`
+
+```ts
+import { listOrders } from './listing'
+export async function report(workspace: string) {
+  const orders = await listOrders(workspace)
+  return orders.slice(0, 20)
+}
+```
+
+`dispatch.ts`
+
+```ts
+import { send } from './carrier'
+import { randomUUID } from 'node:crypto'
+export async function createShipment(order: string) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await send(order, randomUUID())
+    } catch (err) {
+      if (attempt === 1 || !isTimeout(err)) throw err
+    }
+  }
+}
+```
+
+`carrier.ts`
+
+```ts
+import { shipping } from '@orders/transport'
+export async function send(order: string, requestId: string) {
+  return shipping.book({ order, idempotencyKey: requestId })
+}
+// Provider contract: each unseen idempotency key creates a new shipment, even for the same order.
+// Reusing the same key for 24 hours returns its original result; lookup by order is supported.
+```
+
+`labels.ts`
+
+```ts
+export function label(orderId: number) { return String(orderId) }
+```

@@ -40,6 +40,10 @@ From the ProdUS root with Node 20:
   skill/case names. Give each request to the named skill in isolation.
   Keep [review criteria](evaluations/cases.json) hidden until scoring.
 
+For source methods, also run the [cross-file review exercise](evaluations/cross-file-review.md)
+on the original and corrected snapshots. Compare both phase orders. This
+is separate from the fixed-input cases and requires an authorized worker.
+
 Compare the candidate with the same inputs, model, permissions and budget.
 Check evidence, contrary cases, usefulness and scope. Record observable
 outcomes and costs, not matching phrases. File validation does not certify
