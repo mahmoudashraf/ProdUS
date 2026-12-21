@@ -204,7 +204,8 @@ export function DecisionSummary({ j, go, busy, save }: Context) {
     decision &&
     !j.closed &&
     !j.entries.some(e => e.kind === 'followup' && e.version > decision.version);
-  if (!report) return <Button onClick={() => go('decision')}>Record a decision</Button>;
+  if (!report || !decision)
+    return <Button onClick={() => go('decision')}>Record a decision</Button>;
   return (
     <>
       <Typography sx={{ whiteSpace: 'pre-line' }}>{report}</Typography>

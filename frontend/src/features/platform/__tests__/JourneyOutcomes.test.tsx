@@ -1,4 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
+import { Validation } from '../journey/Validation';
+import Assist from '../journey/Assist';
 import { CustomerTrial, DecisionSummary, OutcomeRows, reportText } from '../journey/Outcomes';
 import { type Journey, type Entry, type Fields } from '../journey/journey';
 
@@ -31,6 +33,40 @@ const j: Journey = {
   ],
   safeSummary: { outcome: 'limited-pilot', asOf: Date.UTC(2026, 11, 21) },
 };
+
+test('incident return opens a matching observation, and a new goal never reuses old samples', () => {
+  const ctx = { j, go: jest.fn(), busy: false, save: jest.fn() };
+  const { container, rerender } = render(<Validation {...ctx} page="fact" origin="incident" />);
+  expect(container.querySelector('[name="topic"]')).toHaveValue('incident');
+  expect(container.querySelector('[name="kind"]')).toHaveValue('observed');
+  const updated = { ...j, entries: [...j.entries, entry(7, 'goal')], version: 7 };
+  rerender(<Validation {...ctx} j={updated} page="result" />);
+  expect(screen.getByText('Prepare a test first')).toBeVisible();
+  rerender(<DecisionSummary {...ctx} j={updated} page="summary" />);
+  expect(screen.queryByText('Download summary')).not.toBeInTheDocument();
+});
+
+test('a suggestion to review results opens the exact saved record, not a new blank submission', () => {
+  const go = jest.fn();
+  const advice = entry(7, 'assistance', {
+    task: 'journey-interpret',
+    output: {
+      nextAction: 'review-results',
+      evidenceRefs: ['e3'],
+      why: 'Limited data',
+      suggestedOutcome: 'Check repeat use',
+    },
+  });
+  const journal = {
+    ...j,
+    flags: { ...j.flags, assistance: true },
+    entries: [...j.entries, advice],
+    version: 7,
+  };
+  render(<Assist j={journal} page="suggestion" busy={false} go={go} save={jest.fn()} />);
+  fireEvent.click(screen.getByText('View saved results'));
+  expect(go).toHaveBeenCalledWith('entry:3');
+});
 
 test('purchase, delivery and capacity lead to independent records for this version only', () => {
   const go = jest.fn();

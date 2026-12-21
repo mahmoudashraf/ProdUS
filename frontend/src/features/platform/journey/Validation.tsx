@@ -4,9 +4,10 @@ import { Capacity, CostsForm } from './Capacity';
 import { Form, Details, type Input } from './Controls';
 import { type Context, type Fields, last, lines, today } from './journey';
 import { Release } from './Release';
+import { inScope } from './Outcomes';
 export function Validation({ j, page, save, busy, go, source, origin, review }: Context) {
-  const current = last(j, page);
   const goal = last(j, 'goal');
+  const current = page === 'goal' ? goal : inScope(j, page);
   const draft =
     source?.kind === 'assistance'
       ? ((source.data.output as Fields)?.experiment as Fields)
@@ -93,9 +94,11 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
         'Save evidence',
         origin === 'decision'
           ? { topic: 'recovery', kind: 'observed', direction: 'unknown' }
-          : origin?.startsWith('proof')
-            ? { topic: proofTopic(j.entries, origin), kind: 'observed', direction: 'unknown' }
-            : {},
+          : origin === 'incident'
+            ? { topic: 'incident', kind: 'observed', direction: 'unknown' }
+            : origin?.startsWith('proof')
+              ? { topic: proofTopic(j.entries, origin), kind: 'observed', direction: 'unknown' }
+              : {},
         origin === 'decision' || origin?.startsWith('proof') ? origin : 'home'
       );
     case 'guide':
@@ -121,7 +124,7 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
             ['days', 'Test length in days', 'number'],
             ['effort', 'Time or cost limit'],
             ['fallback', 'What will you change if it fails?'],
-            ['guide', 'Questions, one per line', 'notes', last(j, 'guide')?.data.guide],
+            ['guide', 'Questions, one per line', 'notes', inScope(j, 'guide')?.data.guide],
           ]}
           values={values}
           action="Review test"
@@ -130,7 +133,7 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
         />
       );
     case 'start': {
-      const test = last(j, 'experiment');
+      const test = inScope(j, 'experiment');
       return test ? (
         <>
           <Details data={test.data} />
@@ -142,10 +145,12 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
             Start today with these criteria
           </Button>
         </>
-      ) : null;
+      ) : (
+        <Button onClick={() => go('experiment')}>Prepare a test first</Button>
+      );
     }
     case 'result': {
-      const test = last(j, 'start');
+      const test = inScope(j, 'start');
       return test ? (
         <>
           <Typography>

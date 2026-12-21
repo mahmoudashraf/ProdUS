@@ -1,6 +1,7 @@
 'use client';
 import { Container, AppBar, Box, CssBaseline, Toolbar, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
+import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, FC, ReactNode } from 'react';
 
 // material-ui
@@ -76,6 +77,7 @@ interface Props {
 
 const MainLayout: FC<Props> = ({ children }) => {
   const theme = useTheme();
+  const journey = usePathname()?.replace(/\/$/, '').endsWith('/journey');
   const matchDownMd = useMediaQuery(theme.breakpoints.down('md'));
 
   // Using Context API
@@ -139,10 +141,11 @@ const MainLayout: FC<Props> = ({ children }) => {
           maxWidth={container ? 'lg' : false}
           {...(!container && { sx: { px: { xs: 0 } } })}
         >
+          {journey && <Customization inline />}
           {children}
         </Container>
       </Main>
-      <Customization />
+      {!journey && <Customization />}
     </Box>
   );
 };

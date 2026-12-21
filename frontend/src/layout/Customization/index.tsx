@@ -1,6 +1,7 @@
 'use client';
 
-import { Box,
+import {
+  Box,
   Button,
   Divider,
   Drawer,
@@ -12,7 +13,7 @@ import { Box,
   Tabs,
   Tooltip,
   Typography,
- } from '@mui/material';
+} from '@mui/material';
 import { useTheme } from '@mui/material/styles';
 import { IconSettings, IconPlus, IconTextSize, IconColorSwatch } from '@tabler/icons-react';
 import { useState } from 'react';
@@ -56,11 +57,7 @@ function CustomTabPanel(props: TabPanelProps) {
       aria-labelledby={`simple-tab-${index}`}
       {...other}
     >
-      {value === index && (
-        <Box>
-          {children}
-        </Box>
-      )}
+      {value === index && <Box>{children}</Box>}
     </div>
   ) as any;
 }
@@ -72,7 +69,7 @@ function a11yProps(index: number) {
   };
 }
 
-const Customization = () => {
+const Customization = ({ inline = false }: { inline?: boolean }) => {
   const theme = useTheme();
   const { onReset } = useConfig();
 
@@ -91,39 +88,62 @@ const Customization = () => {
   return (
     <>
       {/* toggle button */}
-      <Tooltip title="Live Customize">
-        <Fab
-          component="div"
-          onClick={handleToggle}
-          size="medium"
-          variant="circular"
-          color="secondary"
-          sx={{
-            borderRadius: 0,
-            borderTopLeftRadius: '50%',
-            borderBottomLeftRadius: '50%',
-            borderTopRightRadius: '50%',
-            borderBottomRightRadius: '4px',
-            top: '25%',
-            position: 'fixed',
-            right: 10,
-            zIndex: 1200,
-            boxShadow: theme.customShadows.secondary,
-          }}
-        >
-          <AnimateButton type="rotate">
-            <Box
-              component="span"
-              sx={{ display: 'grid', placeItems: 'center', width: 48, height: 48, color: 'inherit' }}
-              aria-hidden="true"
-            >
-              <IconSettings />
-            </Box>
-          </AnimateButton>
-        </Fab>
-      </Tooltip>
+      {inline ? (
+        <Tooltip title="Display settings">
+          <IconButton
+            aria-label="Display settings"
+            onClick={handleToggle}
+            sx={{ float: 'right', ml: 1 }}
+          >
+            <IconColorSwatch size={20} />
+          </IconButton>
+        </Tooltip>
+      ) : (
+        <Tooltip title="Live Customize">
+          <Fab
+            component="div"
+            onClick={handleToggle}
+            size="medium"
+            variant="circular"
+            color="secondary"
+            sx={{
+              borderRadius: 0,
+              borderTopLeftRadius: '50%',
+              borderBottomLeftRadius: '50%',
+              borderTopRightRadius: '50%',
+              borderBottomRightRadius: '4px',
+              top: '25%',
+              position: 'fixed',
+              right: 10,
+              zIndex: 1200,
+              boxShadow: theme.customShadows.secondary,
+            }}
+          >
+            <AnimateButton type="rotate">
+              <Box
+                component="span"
+                sx={{
+                  display: 'grid',
+                  placeItems: 'center',
+                  width: 48,
+                  height: 48,
+                  color: 'inherit',
+                }}
+                aria-hidden="true"
+              >
+                <IconSettings />
+              </Box>
+            </AnimateButton>
+          </Fab>
+        </Tooltip>
+      )}
 
-      <Drawer anchor="right" onClose={handleToggle} open={open} PaperProps={{ sx: { width: 375 } }}>
+      <Drawer
+        anchor="right"
+        onClose={handleToggle}
+        open={open}
+        PaperProps={{ sx: { width: 375, maxWidth: '100%' } }}
+      >
         {open && (
           <PerfectScrollbar component="div">
             <MainCard content={false} border={false}>

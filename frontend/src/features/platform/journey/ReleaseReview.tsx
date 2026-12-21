@@ -6,7 +6,7 @@ import { type Context, type Entry, type Fields, last, money, title, today } from
 import { inScope } from './Outcomes';
 
 const actions: Record<string, [string, string]> = {
-  incident: ['Check customer impact', 'fact'],
+  incident: ['Check customer impact', 'fact:incident'],
   workflow: ['Repeat the failed task', 'trial'],
   capacity: ['Review support capacity', 'costs'],
   cost: ['Review costs and revenue', 'costs'],

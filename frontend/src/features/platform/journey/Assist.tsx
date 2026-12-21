@@ -81,7 +81,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
     const actions: Record<string, string> = {
       'request-evidence': 'fact',
       'prepare-test': 'experiment',
-      'review-results': 'result',
+      'review-results': result ? 'entry:' + result.version : 'result',
       'prepare-plan': 'plan',
       verify: 'proof',
       hold: 'decision',
@@ -150,7 +150,9 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
               ? 'Review another finding'
               : needsEvidence
                 ? 'Add evidence'
-                : 'Review next step'}
+                : output.nextAction === 'review-results' && result
+                  ? 'View saved results'
+                  : 'Review next step'}
         </Button>
         <Button onClick={() => save('dismiss', { version: draft.version })} disabled={busy}>
           Dismiss suggestion

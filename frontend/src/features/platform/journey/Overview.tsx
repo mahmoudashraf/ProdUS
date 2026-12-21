@@ -16,7 +16,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
       ? ((returned.data.signals as string[] | undefined) ?? [])
       : [];
   const destinations: Record<string, string> = {
-    incident: 'fact',
+    incident: 'fact:incident',
     workflow: 'trial',
     capacity: 'costs',
     cost: 'costs',
@@ -102,7 +102,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
     ...(last(j, 'apply') ? ['proof', 'apply'] : []),
     'decision',
     ...(currentDecision ? ['followup'] : []),
-    ...(j.safeSummary ? ['summary'] : []),
+    ...(currentDecision && j.safeSummary ? ['summary'] : []),
     ...(!j.product ? ['product'] : []),
     ...(j.flags.help && j.briefs?.length ? ['responses'] : []),
     'history',
@@ -137,7 +137,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
           {new Date(recent.time).toLocaleDateString()}
         </Typography>
       )}
-      {j.safeSummary && (
+      {currentDecision && j.safeSummary && (
         <Button sx={{ alignSelf: 'flex-start' }} onClick={() => go('summary')}>
           Decision: {title(j.safeSummary.outcome)} ·{' '}
           {new Date(j.safeSummary.asOf).toLocaleDateString()}
@@ -179,7 +179,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
         endIcon={<ArrowForward />}
         onClick={() => go(primary)}
       >
-        {names[primary]}
+        {primary === 'fact:incident' ? 'Record incident details' : names[primary]}
       </Button>
       <Button sx={{ alignSelf: 'flex-start' }} onClick={() => go('steps')}>
         Choose another step
@@ -203,6 +203,15 @@ export function History({ j, page, source, go }: Context) {
     return (
       <>
         <Details data={source.data} />
+        {source.kind === 'result' &&
+          source === inScope(j, 'result') &&
+          source.version > (last(j, 'start')?.version ?? 0) &&
+          !j.closed && (
+            <Stack direction="row" gap={1} flexWrap="wrap">
+              <Button onClick={() => go('trial')}>Check a customer task</Button>
+              <Button onClick={() => go('result')}>Record updated results</Button>
+            </Stack>
+          )}
         {['experiment', 'guide', 'goal'].includes(source.kind) && (
           <Button onClick={() => go(source.kind + ':' + source.version)}>
             Edit a copy of this version

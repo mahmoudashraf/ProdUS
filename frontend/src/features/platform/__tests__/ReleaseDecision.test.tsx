@@ -255,7 +255,7 @@ test('a return visit exposes every cause, the budget comparison and unmeasured i
   expect(screen.getByText(/£30.00 over budget/)).toHaveTextContent('Revenue: Not known');
   expect(screen.getByText(/Not measured: revenue/)).toBeVisible();
   for (const [label, route] of [
-    ['Check customer impact', 'fact'],
+    ['Check customer impact', 'fact:incident'],
     ['Repeat the failed task', 'trial'],
     ['Review support capacity', 'costs'],
     ['Review costs and revenue', 'costs'],

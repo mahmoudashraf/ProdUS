@@ -160,7 +160,12 @@ function View({ owner, product }: { owner: string; product: string }) {
     source,
     review,
     page,
-    origin: step === 'fact:recovery' ? 'decision' : proofReturn || origin,
+    origin:
+      step === 'fact:recovery'
+        ? 'decision'
+        : step === 'fact:incident'
+          ? 'incident'
+          : proofReturn || origin,
     proofTarget: page === 'proof' && step.startsWith('proof:') ? step.slice(6) : undefined,
     busy: mutation.isPending || !j.flags.drafts,
     save: (kind, data, after = 'home') => {
