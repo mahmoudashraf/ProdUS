@@ -219,6 +219,55 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 | J5. Release and return | ProdUS after J4 | Scoped launch decision, post-launch measurements, safe report, authorized reminders and cause-specific re-entry. | New revision cannot inherit approval. No private notes, economics, code or expert details in public summaries. Monitoring gaps visible. |
 | J6. Extend based on use | Joint after pilot | More verified roles, provider adapters, public research or specialized profiles where measured benefit justifies complexity. | Explicit provider, privacy, budget and rollout decision. No implicit billing, marketplace expansion or framework dependency. |
 
+### J3 owner workflow (21 December 2026)
+
+Open a completed review and select **Plan work from this review**. The decision
+starts at that product and reviewed revision. Check the scope before saving.
+While detail access is current, select an observation. After expiry, the
+owner can use only the retained assessment, not reopen the checkout or recover
+expired evidence. Edited planning notes are separate from the immutable
+report. A note about another observation must say where it came from.
+
+1. Review and accept notes individually. Choose which notes to include in
+   **Draft plan with LoomAI**, or choose **Plan manually**. The task sees
+   selected note text with the decision scope, not the repository, credentials
+   or full report. A plan is a suggestion; a request for evidence is not work.
+2. Edit priorities, dependencies, evidence, expected proof and the responsible
+   person. Start with DIY. For a fix, choose an owned workspace and service.
+   Add only matching scanner findings explicitly. No selection means none,
+   even if that service normally matches other scanner findings.
+3. Preview, select a dependency-complete subset, approve, then apply before
+   expiry. Withdrawal and preview do not create work. The API checks scope
+   again and records the service, milestone and scanner links atomically.
+   A brief linked to an existing service need not create a milestone.
+4. If the acknowledgement is lost, read the matching command in the journal.
+   Do not start another scan or another paid task. Check **View saved work**
+   and follow the service and milestone links. Return with dated evidence
+   for a specific task. Delivery is not proof. A mismatched revision or
+   missing confirmation cannot mark a fix verified.
+
+**Live development check, 21 December.** [Build a505be6](https://github.com/mahmoudashraf/ProdUS/actions/runs/50758013811)
+passed 184 backend checks (one additional skip) and 72 Studio tests. The
+existing demo API and Studio were updated in place; no new engine, worker,
+review permission or platform release was required. The signed-in owner used
+the archived public ProdUS review of 6e4d90b. Its performance proposal was
+retained. Reliability was an owner note from the prior verified observation,
+linked to the final assessment, not recovered raw evidence.
+
+The deployed Brain proposed two checks in one explicit task. The owner removed
+an unnecessary dependency and made the reliability task a conditional fix.
+The owner approved one DIY brief and one workspace service. Dropping the
+browser acknowledgement after commit recovered the original receipt. Identical
+replay returned that receipt, a stale new request conflicted, and another owner
+was denied. A fresh sign-in confirmed exactly one planned milestone, the
+intended proof, no due date, no new participants and zero scanner links.
+Both applied notes were absent from new planning options. Reviewing the pinned
+create method left reliability still open and performance unverified. There
+was no second repository review, automatic payment or deployment of a fix.
+The empty scanner selection was real; nonempty scanner mapping, proof of
+a completed fix and other negative cases are covered by tests, not claims
+about this specific review. This did not qualify a new skill package.
+
 ### Skill delivery within J0–J6
 
 | Package | Work and exit condition |
