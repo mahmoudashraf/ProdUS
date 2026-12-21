@@ -1,6 +1,6 @@
 # ProdUS + LoomAI | AI-led customer journey implementation plan
 
-**20 December 2026 | Joint engineering proposal | Awaiting owner approval**
+**21 December 2026 | Joint engineering plan | Approved development installation**
 
 **Decision:** Keep one product and one registered ProdUS Brain. Let LoomAI choose the next useful investigation and prepare specific actions. Let ProdUS perform authorized work, record its effects and return those facts to the Brain. A customer may start with an idea, an existing repository, evidence from a pilot, or an operating product. A human specialist is optional from the first decision.
 
@@ -267,6 +267,90 @@ was no second repository review, automatic payment or deployment of a fix.
 The empty scanner selection was real; nonempty scanner mapping, proof of
 a completed fix and other negative cases are covered by tests, not claims
 about this specific review. This did not qualify a new skill package.
+
+### J4–J6 owner workflow (21 December 2026)
+
+Start at **Your decision** in the existing product, or at `/journey` for a
+private idea. Sign in as its owner. The journal, not a chat transcript,
+records the decision. **Choose another step** opens the other paths.
+
+1. **Test demand.** Save an alternative and a dated offer with a metric,
+   recipient count, threshold and deadline. Record actual results separately.
+   Two payments out of eight can meet the pilot threshold without proving
+   renewal, self-service or profitability. A payment is not proof of switching.
+2. **Check a customer task.** Record attempts, completions, help, source,
+   elapsed time and blockers. Assisted completions are part of the completed
+   count. A partial record is not permission to invent missing measurements.
+3. **Time and cost.** Enter a forecast, test a busier month, or log actuals.
+   Change assumptions on a copy. Changing basis does not copy forecast
+   amounts into actuals. Compare the same workload, volume, currency, time
+   period and exclusions. Review cash, unpaid work and spending limits
+   separately. A missing rate or capacity cannot count as zero.
+4. **Plan the work.** Choose evidence, route the task to yourself or the
+   selected service and review the exact effect. In **Work saved**, open
+   **Check this task**. Read the agreed proof and any linked milestone.
+   A fixed result needs a supporting observation from the right subject,
+   dated on or after assignment, the same version and explicit acceptance.
+   A review finishing does not establish a fix.
+5. **Record your decision.** Hold, narrow or stop without release details.
+   A pilot needs observed recovery, stated limits, risk exceptions, responder
+   and a review date. Proceed additionally requires outstanding work to be
+   resolved. Record the customer and cash ceilings for later comparisons.
+   Nothing is published automatically. Optional reminders are in-app only.
+   The downloaded text contains the decision and date, not private evidence.
+6. **Review pilot results.** Compare actual incidents, delivery failures,
+   capacity, revenue, cost, losses and volume with that decision. Follow
+   each concern to the relevant check. Entering a different observation or
+   checking a task does not silently clear a previous incident. Withdraw to
+   close the decision, or set a new goal for a different version. Prior
+   evidence and receipts stay in history; a previous approval cannot launch
+   the new version.
+
+**Live development evidence.** On the existing deployment a separate test
+owner chose **Continue without AI**. The first 16 records required no AI task.
+All work here used synthetic data. A full offer reached eight studios; two
+paid. Eight delivery attempts produced four unaided completions, two assisted
+and two failed. The 20-studio case reproduced the Relaybox figures above.
+A five-studio copy left the earlier forecast intact. Two-studio actuals gave
+USD 56 cash and USD 21.50 after 69 minutes. A later observation exceeded the
+monthly cap by USD 35 with negative USD 37 cash. It kept the earlier incident
+visible alongside five other concerns. A missing first cost stayed unknown.
+
+Opting back in caused no automatic request. Three explicit requests returned
+drafts: one next-step recommendation from the selected trial and follow-up
+and two interpretations of the same paid-pilot result. The last opened the
+exact saved result without inserting another. A signed-in owner verified
+only the pilot arithmetic. Lost browser acknowledgements on the follow-up
+and the DIY application recovered their original receipts. The original
+repository owner's two tasks and one planned milestone remained intact;
+the other owner was denied access (403). No new source review, purchase,
+invitation, actual launch or automatic monitoring was involved.
+
+**J6 decision.** The [paired adapter check](../../AI-Skills/README.md#21-december-2026-paired-external-check)
+uses the same buyer skill in two instruction contexts, not a second provider.
+Keep the current registered manager and review skills. Do not auto-select
+additional methods, add public research, claim live specialist availability,
+or pay for services by default. Manual controls and a role brief cover the
+absence of a matching offer. The disconnected browser job uses a separate
+test database, test identities and an unavailable model boundary before
+enabling a single controlled answer. Its quote and decline are not live
+customer transactions.
+
+**Final release.** [9991fea](https://github.com/mahmoudashraf/ProdUS/actions/runs/50770585367)
+is running in both Studio and the API on the existing development host.
+CI passed 192 backend tests (one staging-only skip), seven native worker
+checks, the disconnected browser test, 99 UI tests across 12 suites and
+11 skill tests. All four packaging jobs passed.
+
+On this pair, the incident remained the next check after confirming an
+unrelated calculation and dismissing a suggestion. The owner withdrew the
+limited pilot (record 27). That closed follow-up and cleared the reminder.
+A new goal (record 28) retained the history but started without demand,
+customer task or cost measurements. No earlier approval, recovery proof,
+export or evidence selection carried over. No new AI call was made.
+At 320 px, keyboard navigation through the steps, history and saved
+decision worked after reload without horizontal overflow or overlapping
+display controls.
 
 ### Skill delivery within J0–J6
 
