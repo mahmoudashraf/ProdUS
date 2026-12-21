@@ -20,6 +20,7 @@ final class RepositoryTurn {
     private final BooleanSupplier active;
     private final long deadline;
     private final int reservation;
+    private final boolean overview;
     private int responses;
     private int inputTokens;
     private int outputTokens;
@@ -27,15 +28,16 @@ final class RepositoryTurn {
     private String finalText;
 
     RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline) {
-        this(provider, active, deadline, ReviewProperties.RepositoryBudget.STANDARD);
+        this(provider, active, deadline, ReviewProperties.RepositoryBudget.STANDARD, false);
     }
 
     RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline,
-                   ReviewProperties.RepositoryBudget budget) {
+                   ReviewProperties.RepositoryBudget budget, boolean overview) {
         this.provider = provider;
         this.active = active;
         this.deadline = deadline;
         this.reservation = budget.micros;
+        this.overview = overview;
     }
 
     // Never log prompts, provider payloads, checkout names, or exception messages.
@@ -101,6 +103,21 @@ final class RepositoryTurn {
         // Quarter-microdollars for gpt-5.4-mini: 3 per input token and 18 per output.
         // Charge uncached rates; allow for protocol overhead before sending, then account actuals.
         int remaining = reservation * 4 - inputTokens * 3 - outputTokens * 18;
+        // Native calls include the whole thread. Leave room for the result and
+        // a citation correction rather than discovering exhaustion after a read.
+        // The overview is orientation; the approved objectives have their own turns.
+        boolean finish = responses > 0 && (seconds <= 32
+                || remaining <= reservation * (overview ? 3 : 1.5));
+        if (finish) {
+            request.put("tool_choice", "none");
+            addGuidance(request, "Return the structured result now from inspected evidence only. "
+                    + "Omit any finding without a verified citation. An empty list is valid.");
+        } else if (responses == 0) {
+            addGuidance(request, (overview
+                    ? "This is brief orientation only. Leave in-depth investigation to the subsequent approved turns. "
+                    : "Prioritize the strongest supported finding for this objective. ")
+                    + "Use focused command output, group related reads, and finish as soon as evidence suffices.");
+        }
         int estimate = json(request).getBytes(UTF_8).length + 1024;
         // Native history contains encrypted reasoning. Bytes become a poor upper bound as
         // a thread grows; count the actual input before denying an otherwise funded call.
@@ -142,6 +159,13 @@ final class RepositoryTurn {
             }
         }
         return stream(items,usage);
+    }
+
+    private static void addGuidance(Map<String,Object> request, String note) {
+        var prior = request.get("instructions");
+        if (prior == null) request.put("instructions", note);
+        else if (prior instanceof String instructions) request.put("instructions", instructions + "\n\n" + note);
+        else throw invalid();
     }
 
     // Adapt the provider's complete response to the Codex app-server wire format.

@@ -54,7 +54,7 @@ final class RepositoryReadiness {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(budget.seconds);
         BooleanSupplier current = () -> System.nanoTime() < until && active.getAsBoolean();
         boolean retain = false;
-        var turn = new RepositoryTurn(provider, current, until, budget);
+        var turn = new RepositoryTurn(provider, current, until, budget, first);
         try {
             var workspace = checkout.workspace(task.job(), first, current);
             var result = RepositorySession.run(session, task, target, workspace, turn, current);

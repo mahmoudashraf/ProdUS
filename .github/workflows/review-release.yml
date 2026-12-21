@@ -153,9 +153,9 @@ jobs:
       - name: Reuse the verified same-origin Studio only for the identical frontend tree
         id: unchanged
         run: |
-          if [ "$(git rev-parse HEAD:frontend)" = '8daed5395e5d3bef07f81d31c9f6f8b70693efd8' ]; then
+          if [ "$(git rev-parse HEAD:frontend)" = '3c6566e1cb581df46f4b8dcd8748aa68a5c3b8c4' ]; then
             ref=ghcr.io/${{ github.repository_owner }}/produs-review-studio
-            digest=sha256:834e2bb38bf8b12b3c1246d9cfe6059def48dabcec77f20652e403c0aa491b68
+            digest=sha256:f497aa1b037cc211b2ee7a0a5ce9e616ca02ff4a33a5ab74d7566dcf08771e6a
             docker buildx imagetools inspect "$ref@$digest"
             echo "digest=$digest" >> "$GITHUB_OUTPUT"
           fi

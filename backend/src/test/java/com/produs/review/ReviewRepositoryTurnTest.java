@@ -45,13 +45,32 @@ class ReviewRepositoryTurnTest {
     @Test
     void extendedTurnAccountsForNativeHistoryAcrossRequestsAndStopsAtItsReservation() throws Exception {
         turn = new RepositoryTurn(provider, ()->active, System.nanoTime() + TimeUnit.MINUTES.toNanos(2),
-                ReviewProperties.RepositoryBudget.EXTENDED);
+                ReviewProperties.RepositoryBudget.EXTENDED, false);
         var large = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
         large.put("usage", Map.of("input_tokens", 121000, "output_tokens", 2000));
         when(provider.nativeResponse(any(), anyInt())).thenReturn(Optional.of(json(large).getBytes(UTF_8)));
         for (int i=0; i<3; i++) exchange(nativeRequest(), 200);
         exchange(nativeRequest(), 400);
         verify(provider, times(3)).nativeResponse(any(), anyInt());
+    }
+
+    @Test
+    void reservesAnAnswerInTheOriginalThreadBeforeSpendingTheLastCallOnExploration() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.SECONDS.toNanos(24));
+        var call = RepositoryFixture.command("call_1","cat src/module.ts");
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(RepositoryFixture.response(call),
+                RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        var request = nativeRequest();
+        request.put("instructions", "Retain original instructions.");
+        exchange(request,200);
+        exchange(request,200);
+        turn.verify("{\"findings\":[]}");
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(2)).nativeResponse(sent.capture(),anyInt());
+        assertThat(object(sent.getAllValues().getFirst())).doesNotContainKey("tool_choice");
+        var last = object(sent.getValue());
+        assertThat(last).containsEntry("tool_choice","none").containsEntry("input",request.get("input"));
+        assertThat((String)last.get("instructions")).startsWith("Retain original instructions.");
     }
 
     private Map<String,Object> nativeRequest() {
