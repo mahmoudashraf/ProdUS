@@ -12,6 +12,7 @@ import { useState } from 'react';
 
 import { Details } from './Controls';
 import { last, savedFindings, type Context, type Fields, type Entry } from './journey';
+import { availableEvidence } from './WorkEvidence';
 
 function reference(e: Entry) {
   const d = e.data;
@@ -29,7 +30,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
   const result = last(j, 'result');
   const goal = last(j, 'goal');
   const draft = last(j, 'assistance');
-  const findings = j.entries.filter(e => e.kind === 'finding' && e.version > Number(goal?.version));
+  const findings = availableEvidence(j).filter(e => e.kind === 'finding');
   const canInterpret =
     j.flags.reassessment &&
     result &&
@@ -89,7 +90,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
       !editor &&
       needsEvidence &&
       draft.data.task === 'journey-plan' &&
-      savedFindings(j, review).some(o => !o.accepted);
+      savedFindings(j, review).some(o => !o.accepted && !o.planned);
     const nextPage = moreFindings ? 'plan' : actions[String(output.nextAction)] || 'fact';
     return (
       <>

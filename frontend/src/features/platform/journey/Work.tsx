@@ -43,7 +43,7 @@ export function Work(context: Context) {
   const draftSteps = (source?.data.output as Fields | undefined)?.steps as Step[] | undefined;
   const options = j.choices;
   const observations = savedFindings(j, review).filter(
-    o => !o.accepted || source?.data.task !== 'journey-plan'
+    o => !o.planned && (!o.accepted || source?.data.task !== 'journey-plan')
   );
   const observation = observations.find(o => o.id === obs);
   const riskRows =

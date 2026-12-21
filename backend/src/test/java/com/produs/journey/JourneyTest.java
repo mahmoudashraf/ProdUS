@@ -217,6 +217,9 @@ class JourneyTest {
         assertThat(applied.data().at("/receipts/verify/state").asText()).isEqualTo("brief-ready");
 
         var finding=save("finding",observation.put("text","Deletion may be interrupted"));
+        when(runtime.ready()).thenReturn(true);
+        var draft=obj("task","journey-plan","refs",List.of("e"+finding.version()),"confirm",true);
+        conflict(()->api.assist(owner,j,cmd("assistance",draft)));
         conflict(()->save("preview",obj("steps",List.of(diy("retry","e"+finding.version())))));
         conflict(()->save("preview",obj("steps",List.of(manual))));
         assertThat(api.home(owner,product).path("outstanding")).hasSize(1);

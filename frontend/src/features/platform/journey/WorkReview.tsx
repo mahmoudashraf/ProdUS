@@ -61,7 +61,11 @@ function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step 
   const receipts = entry.data.receipts as Record<string, Receipt> | undefined;
   const receipt = receipts?.[step.ref];
   const proof = j.entries.findLast(
-    e => e.kind === 'proof' && e.version > entry.version && e.data.work === entry.version && e.data.step === step.ref
+    e =>
+      e.kind === 'proof' &&
+      e.version > entry.version &&
+      e.data.work === entry.version &&
+      e.data.step === step.ref
   );
   const workspace = receipt?.workspace;
   const path =
@@ -75,14 +79,19 @@ function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step 
         <Typography fontWeight={600}>DIY brief ready</Typography>
       ) : receipt?.state === 'assigned' && path && milestones && risks ? (
         <>
-          <Typography fontWeight={600}>Assigned to {step.serviceName}</Typography>
+          <Typography fontWeight={600}>
+            {milestones.length || risks.length
+              ? 'Assigned to '
+              : 'Brief linked to existing service: '}
+            {step.serviceName}
+          </Typography>
           <Typography>
             {risks.length
               ? 'Findings linked: ' +
                 risks
                   .map(id => step.selected?.[step.risks?.indexOf(id) ?? -1]?.title ?? id)
                   .join(', ')
-              : 'No findings added'}
+              : 'No scanner findings linked'}
           </Typography>
           <Typography>
             {milestones.length

@@ -1,28 +1,15 @@
 import { Link, Stack, Typography } from '@mui/material';
 import NextLink from 'next/link';
 
-import { last, pathFor, title, type Entry, type Journey } from './journey';
+import { appliedFindings, last, pathFor, title, type Entry, type Journey } from './journey';
 
 export function availableEvidence(j: Journey) {
   const goal = last(j, 'goal')?.version ?? 0;
-  // A direct observation and a journal finding can refer to the same committed work.
-  const used = new Set<string>();
-  const identities = new Set<unknown>();
-  for (const entry of j.entries) {
-    if (entry.kind !== 'apply') continue;
-    const steps = entry.data.steps as { evidenceRefs?: string[]; observation?: { identity?: string } }[];
-    for (const step of steps) {
-      if (step.observation?.identity) identities.add(step.observation.identity);
-      step.evidenceRefs?.forEach(ref => used.add(ref));
-    }
-  }
-  for (const e of j.entries) {
-    if (e.kind === 'finding' && e.data.identity && used.has('e' + e.version))
-      identities.add(e.data.identity);
-  }
+  const used = new Set(appliedFindings(j));
+  const identities = new Set([...used].map(s => s.identity).filter(Boolean));
   return j.entries.filter(e =>
     e.kind === 'finding'
-      ? e.version > goal && !used.has('e' + e.version) && !identities.has(e.data.identity)
+      ? e.version > goal && !used.has(e.data) && !identities.has(e.data.identity)
       : ['fact', 'result', 'costs', 'proof'].includes(e.kind)
   );
 }

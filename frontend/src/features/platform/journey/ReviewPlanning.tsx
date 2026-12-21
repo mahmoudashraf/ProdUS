@@ -11,7 +11,8 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { last, savedFindings, type Context, type Fields } from './journey';
+import { last, savedFindings, type Context } from './journey';
+import { availableEvidence } from './WorkEvidence';
 
 export function ReviewPlanning({ j, review, go, save, busy }: Context) {
   const [editing, setEditing] = useState('');
@@ -21,12 +22,9 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
 
   const goal = last(j, 'goal');
   const items = savedFindings(j, review);
-  const editingNote = items.some(item => item.id === editing && !item.accepted);
-  const applied = new Set(
-    j.entries
-      .filter(e => e.kind === 'apply')
-      .flatMap(e => (e.data.steps as Fields[]).flatMap(s => (s.evidenceRefs as string[]) || []))
-  );
+  const editingNote = items.some(item => item.id === editing && !item.accepted && !item.planned);
+  const eligible = new Set(availableEvidence(j).map(e => 'e' + e.version));
+  const selected = refs.filter(ref => eligible.has(ref));
   const accepted = j.entries.filter(
     e =>
       e.kind === 'finding' &&
@@ -64,11 +62,11 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
           <Stack key={item.id} spacing={1} sx={{ pb: 2, borderBottom: 1, borderColor: 'divider' }}>
             <Typography fontWeight={600}>{item.name}</Typography>
             {review.archived && <Typography>{item.summary}</Typography>}
-            {entry && ref ? (
-              !ai || applied.has(ref) ? (
-                <Typography>
-                  {applied.has(ref) ? 'Already planned' : 'Accepted'}: {String(entry.data.text)}
-                </Typography>
+            {item.planned || (ref && !eligible.has(ref)) ? (
+              <Typography>Already planned: {String(entry?.data.text ?? item.summary)}</Typography>
+            ) : entry && ref ? (
+              !ai ? (
+                <Typography>Accepted: {String(entry.data.text)}</Typography>
               ) : (
                 <FormControlLabel
                   label={'Include in AI plan: ' + String(entry.data.text)}
@@ -133,7 +131,7 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
           </Stack>
         );
       })}
-      {ai && !!accepted.length && (
+      {ai && accepted.some(e => eligible.has('e' + e.version)) && (
         <>
           {proposal && <Button onClick={() => go('suggestion')}>Reopen saved suggestion</Button>}
           <Typography variant="body2">
@@ -143,9 +141,13 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
           <Button
             startIcon={<AutoAwesome />}
             variant="contained"
-            disabled={busy || !refs.length || editingNote}
+            disabled={busy || !selected.length || editingNote}
             onClick={() =>
-              save('assistance', { refs, task: 'journey-plan', confirm: true }, 'suggestion')
+              save(
+                'assistance',
+                { refs: selected, task: 'journey-plan', confirm: true },
+                'suggestion'
+              )
             }
           >
             Draft plan with LoomAI

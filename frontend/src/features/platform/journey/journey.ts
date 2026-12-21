@@ -89,8 +89,30 @@ export const last = (j: Journey, k: string) =>
   j.entries.findLast(
     e => e.kind === k || (k === 'guide' && e.kind === 'response' && !!e.data.guide)
   );
+// Both a manually attached observation and an accepted note can identify the same work.
+export function appliedFindings(j: Journey) {
+  const refs = new Set<string>();
+  const sources: Fields[] = [];
+  for (const entry of j.entries) {
+    if (entry.kind !== 'apply') continue;
+    for (const step of entry.data.steps as { evidenceRefs?: string[]; observation?: Fields }[]) {
+      if (step.observation) sources.push(step.observation);
+      step.evidenceRefs?.forEach(ref => refs.add(ref));
+    }
+  }
+  for (const e of j.entries) {
+    if (e.kind === 'finding' && refs.has('e' + e.version)) sources.push(e.data);
+  }
+  return sources;
+}
+
 export function savedFindings(j: Journey, review?: ReviewReport) {
   if (!review) return [];
+  const planned = new Set(
+    appliedFindings(j)
+      .filter(s => s.review === review.ref && (s.basis === 'assessment') === !!review.archived)
+      .map(s => s.step + ':' + s.index)
+  );
   const goal = last(j, 'goal')?.version ?? 0;
   const used = new Set(
     j.entries
@@ -123,6 +145,7 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
           summary: event.summary,
           proof: '',
           accepted: used.has(id),
+          planned: planned.has(id),
         },
       ];
     });
@@ -142,7 +165,7 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
         summary: s.check || s.reason,
         proof: s.check,
       }));
-  return observations.map(o => ({ ...o, accepted: used.has(o.id) }));
+  return observations.map(o => ({ ...o, accepted: used.has(o.id), planned: planned.has(o.id) }));
 }
 export const money = (cents: unknown, currency = 'USD') =>
   typeof cents === 'number'

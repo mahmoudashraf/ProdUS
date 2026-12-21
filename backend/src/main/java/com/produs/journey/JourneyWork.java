@@ -70,7 +70,7 @@ class JourneyWork {
 
     // Only committed work claims an observation. Resolve historical refs from the
     // locked journal, without reopening old reports or treating a new ref as new work.
-    private Set<String> appliedIdentities(Journal j){
+    Set<String> appliedIdentities(Journal j){
         var identities=new HashSet<String>();
         for(var entry:j.entries()){
             if(!entry.kind().equals("apply"))continue;
