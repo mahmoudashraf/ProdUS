@@ -31,8 +31,13 @@ final class CodexReadiness {
 
     CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
                    PrivateGitHubAccess.Access access) {
+        this(target, session, provider, access, ReviewProperties.RepositoryBudget.STANDARD);
+    }
+
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
+                   PrivateGitHubAccess.Access access, ReviewProperties.RepositoryBudget budget) {
         this(target.digest(), null, session, provider, null, new RepositoryReadiness(target, session, provider,
-                new RepositoryCheckout(target, session.root(), null, null, access)));
+                new RepositoryCheckout(target, session.root(), null, null, access), budget));
     }
 
     CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider) {

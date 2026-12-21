@@ -87,13 +87,13 @@ public class ReviewEvents {
 
     // The locked grant reflects the watermark before this observation was appended.
     static long sourceDelay(int completed, long remaining) {
-        return sourceDelay(ReviewPlan.LEGACY, completed, remaining);
+        return sourceDelay(ReviewPlan.LEGACY, completed, remaining, ReviewProperties.RepositoryBudget.STANDARD);
     }
 
-    private static long sourceDelay(ReviewPlan plan, int completed, long remaining) {
+    static long sourceDelay(ReviewPlan plan, int completed, long remaining, ReviewProperties.RepositoryBudget budget) {
         int pending = plan.turns() - completed;
         if (pending <= 0) return 0;
-        long slack = remaining - 70_000L * pending - 30_000L;
+        long slack = remaining - (long) budget.windowMillis() * pending - 30_000L;
         return Math.max(0, Math.min(SOURCE_STEER_WINDOW_MS, slack / pending));
     }
 
@@ -101,7 +101,7 @@ public class ReviewEvents {
         String ref = grant.grantRef();
         // Reserve time for delivery and reconciliation even with a short host deadline.
         long remaining = grant.deadline() - now;
-        long delay = grant.source() ? sourceDelay(grant.plan(), grant.watermark() + 1, remaining)
+        long delay = grant.source() ? sourceDelay(grant.plan(), grant.watermark() + 1, remaining, config.repositoryBudget())
                 : Math.min(STEER_WINDOW_MS, remaining * 2 / 3);
         // Detail is the last evidence call. Leave a durable, immediately due close if the worker restarts.
         long next = grant.ownerEvidence() && grant.watermark() == 1 ? now : now + delay;

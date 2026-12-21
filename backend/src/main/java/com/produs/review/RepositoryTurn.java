@@ -19,15 +19,38 @@ final class RepositoryTurn {
     private final OpenAiEvidenceClient provider;
     private final BooleanSupplier active;
     private final long deadline;
+    private final int reservation;
+    private int responses;
     private int inputTokens;
     private int outputTokens;
     private boolean failed;
     private String finalText;
 
     RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline) {
+        this(provider, active, deadline, ReviewProperties.RepositoryBudget.STANDARD);
+    }
+
+    RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline,
+                   ReviewProperties.RepositoryBudget budget) {
         this.provider = provider;
         this.active = active;
         this.deadline = deadline;
+        this.reservation = budget.micros;
+    }
+
+    // Never log prompts, provider payloads, checkout names, or exception messages.
+    void diagnose(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            for (var site : cause.getStackTrace()) {
+                if (!site.getClassName().startsWith("com.produs.review.")
+                        || site.getClassName().equals(ReviewJson.class.getName())) continue;
+                System.getLogger(RepositoryTurn.class.getName()).log(System.Logger.Level.WARNING,
+                        "Repository turn stopped at {0}.{1}:{2}; responses={3}, input={4}, output={5}, expired={6}",
+                        site.getClassName(), site.getMethodName(), site.getLineNumber(), responses,
+                        inputTokens, outputTokens, System.nanoTime() >= deadline);
+                break;
+            }
+        }
     }
 
     int inputTokens() { return inputTokens; }
@@ -57,6 +80,7 @@ final class RepositoryTurn {
                 }
                 failed = false;
             } catch (RuntimeException | IOException rejected) {
+                diagnose(rejected);
                 if (exchange.getResponseCode()==-1) exchange.sendResponseHeaders(400,-1);
             }
         }
@@ -76,7 +100,7 @@ final class RepositoryTurn {
         request.put("service_tier","default");
         // Quarter-microdollars for gpt-5.4-mini: 3 per input token and 18 per output.
         // Charge uncached rates; allow for protocol overhead before sending, then account actuals.
-        int remaining = SourceReadiness.RESERVATION * 4 - inputTokens * 3 - outputTokens * 18;
+        int remaining = reservation * 4 - inputTokens * 3 - outputTokens * 18;
         int estimate = json(request).getBytes(UTF_8).length + 1024;
         // Native history contains encrypted reasoning. Bytes become a poor upper bound as
         // a thread grows; count the actual input before denying an otherwise funded call.
@@ -105,6 +129,7 @@ final class RepositoryTurn {
                 || !(usage.get("output_tokens") instanceof Integer out) || out <= 0 || out > limit
                 || 3L*in + 18L*out > remaining || !active.getAsBoolean()
                 || !(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw invalid();
+        responses++;
         inputTokens += in;
         outputTokens += out;
         finalText = null;

@@ -14,13 +14,20 @@ final class RepositoryReadiness {
     private final CodexSession session;
     private final OpenAiEvidenceClient provider;
     private final RepositoryCheckout checkout;
+    private final ReviewProperties.RepositoryBudget budget;
 
     RepositoryReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
                         RepositoryCheckout checkout) {
+        this(target, session, provider, checkout, ReviewProperties.RepositoryBudget.STANDARD);
+    }
+
+    RepositoryReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
+                        RepositoryCheckout checkout, ReviewProperties.RepositoryBudget budget) {
         this.target = target;
         this.session = session;
         this.provider = provider;
         this.checkout = checkout;
+        this.budget = budget;
     }
 
     void check() throws IOException {
@@ -44,16 +51,19 @@ final class RepositoryReadiness {
         }
         if (!topics.remove(task.phase()) || task.instruction() == null || task.instruction().isBlank()
                 || task.instruction().length() > 2048) throw denied();
-        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(62);
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(budget.seconds);
         BooleanSupplier current = () -> System.nanoTime() < until && active.getAsBoolean();
         boolean retain = false;
+        var turn = new RepositoryTurn(provider, current, until, budget);
         try {
             var workspace = checkout.workspace(task.job(), first, current);
-            var turn = new RepositoryTurn(provider, current, until);
             var result = RepositorySession.run(session, task, target, workspace, turn, current);
             if (!current.getAsBoolean()) throw denied();
             retain = !topics.isEmpty();
             return Optional.of(result);
+        } catch (IOException | RuntimeException stopped) {
+            turn.diagnose(stopped);
+            throw stopped;
         } finally {
             if (!retain) checkout.remove(task.job());
         }

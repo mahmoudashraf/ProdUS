@@ -177,7 +177,7 @@ export default function OwnerWorkspaceFixedChatDock({
         width: { xs: 'calc(100vw - 16px)', sm: 'min(72rem, calc(100vw - 1rem))' },
         maxWidth: 'calc(100vw - 16px)',
         transform: 'translateX(-50%)',
-        zIndex: theme => theme.zIndex.modal + 3,
+        zIndex: theme => theme.zIndex.appBar,
         pointerEvents: 'auto',
       }}
     >

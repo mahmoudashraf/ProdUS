@@ -36,6 +36,25 @@ public class ReviewProperties {
     private boolean ownerEvidenceEnabled;
     private boolean connectedRepositories;
     private String repositoryMethodDigest;
+    private boolean extendedRepositoryReview;
+
+    enum RepositoryBudget {
+        STANDARD(SourceReadiness.RESERVATION, 62), EXTENDED(300_000, 140);
+
+        final int micros;
+        final int seconds;
+
+        RepositoryBudget(int micros, int seconds) {
+            this.micros = micros;
+            this.seconds = seconds;
+        }
+
+        int windowMillis() { return (seconds + 8) * 1000; }
+    }
+
+    RepositoryBudget repositoryBudget() {
+        return connectedRepositories && extendedRepositoryReview ? RepositoryBudget.EXTENDED : RepositoryBudget.STANDARD;
+    }
 
     String methodDigest(Mode mode) {
         return mode == Mode.SOURCE && connectedRepositories ? PhaseMethod.check(repositoryMethodDigest) : null;
@@ -43,7 +62,13 @@ public class ReviewProperties {
 
     String admissionScope(Mode mode) {
         String method = methodDigest(mode);
-        return method == null ? pilotScope(mode) : ReviewJson.hash(pilotScope(mode) + ":" + method);
+        String scope = method == null ? pilotScope(mode) : ReviewJson.hash(pilotScope(mode) + ":" + method);
+        // A receiver must never admit a cheaper review against a more expensive worker.
+        if (mode == Mode.SOURCE && repositoryBudget() == RepositoryBudget.EXTENDED) {
+            var budget = repositoryBudget();
+            return ReviewJson.hash(scope + ":" + budget.micros + ":" + budget.seconds);
+        }
+        return scope;
     }
     private String codexSnapshot;
     private ReviewRepository repository;
@@ -178,7 +203,7 @@ public class ReviewProperties {
 
     int reservation(Mode mode) {
         return switch (mode) {
-            case SOURCE -> SourceReadiness.RESERVATION;
+            case SOURCE -> repositoryBudget().micros;
             case EVIDENCE -> PilotReviewWorker.RESERVATION;
             case LEGACY -> codexSnapshot == null ? PilotReviewWorker.RESERVATION : CodexReadiness.RESERVATION;
         };

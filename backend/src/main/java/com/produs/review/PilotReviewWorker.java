@@ -28,7 +28,7 @@ class PilotReviewWorker {
     // Full 128k input + 256 output at $0.15/$0.60 per million, with margin. No tools or retries.
     static final int RESERVATION = 25_000;
     private long leaseMillis() {
-        return config.sourceReview() ? 80_000 : 30_000;
+        return config.sourceReview() ? config.repositoryBudget().windowMillis() + 10_000L : 30_000;
     }
     private final ReviewProperties config;
     private final ScannerProperties scanner;
@@ -59,7 +59,7 @@ class PilotReviewWorker {
             if (!evidenceSession.ready()) throw new IllegalStateException("Finding review needs local Codex");
         } else if (config.isConnectedRepositories()) {
             connectedSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
-                    java.nio.file.Path.of("/review/sessions"), 65);
+                    java.nio.file.Path.of("/review/sessions"), config.repositoryBudget().seconds + 3);
             if (!connectedSession.ready() || !java.nio.file.Files.isExecutable(java.nio.file.Path.of("/usr/bin/git")))
                 throw new IllegalStateException("Repository reviewer requires Git and a private session directory");
         } else if (config.getCodexSnapshot() != null) {
@@ -101,7 +101,7 @@ class PilotReviewWorker {
             CodexReadiness reviewer;
             try {
                 reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession,
-                        provider, call.repository().access(config, call.ownerId(), call.productId()));
+                        provider, call.repository().access(config, call.ownerId(), call.productId()), config.repositoryBudget());
             } catch (ResponseStatusException unavailable) {
                 tx.executeWithoutResult(status -> finish(call, null, null));
                 return;
@@ -201,7 +201,8 @@ class PilotReviewWorker {
         }
         SecurityDetail.Category category = grant.securityGuidance() && step == 2
                 ? snapshot.facts().get(keys.getFirst()).securityCategory() : null;
-        int requiredMillis = config.sourceReview() ? 70_000 : codex == null && category == null ? 16_000 : 24_000;
+        int requiredMillis = config.sourceReview() ? config.repositoryBudget().windowMillis() :
+                codex == null && category == null ? 16_000 : 24_000;
         if (grant.deadline() - now < requiredMillis || !grant.scope().containsAll(keys) || keys.isEmpty()) {
             fail(grant, "Insufficient time or evidence for a review.");
             return null;

@@ -17,7 +17,42 @@ import static org.mockito.Mockito.*;
 class ReviewRepositoryTurnTest {
     private boolean active = true;
     private final OpenAiEvidenceClient provider = mock(OpenAiEvidenceClient.class);
-    private final RepositoryTurn turn = new RepositoryTurn(provider,()->active,System.nanoTime()+TimeUnit.MINUTES.toNanos(1));
+    private RepositoryTurn turn = new RepositoryTurn(provider,()->active,System.nanoTime()+TimeUnit.MINUTES.toNanos(1));
+
+    @Test
+    void extendedBudgetRequiresMatchingAdmissionAndReservesTimeForBothTopics() {
+        var config = new ReviewProperties();
+        config.setBindingId("test-review");
+        config.setApplicationSubject("owner");
+        config.setPilotId("review-test");
+        config.setConnectedRepositories(true);
+        config.setOwnerEvidenceEnabled(true);
+        var source = ReviewProperties.Mode.SOURCE;
+        var evidence = ReviewProperties.Mode.EVIDENCE;
+        String normal = config.admissionScope(source);
+        String saved = config.admissionScope(evidence);
+        assertThat(config.admissionReservation(source)).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        assertThat(config.admissionScope(source)).isNotEqualTo(normal);
+        assertThat(config.admissionReservation(source)).isEqualTo(900_000);
+        assertThat(config.admissionScope(evidence)).isEqualTo(saved);
+        assertThat(config.admissionReservation(evidence)).isEqualTo(50_000);
+        assertThat(ReviewEvents.sourceDelay(ReviewPlan.LEGACY, 1, 326_000, config.repositoryBudget())).isZero();
+        config.setConnectedRepositories(false);
+        assertThat(config.reservation(source)).isEqualTo(100_000);
+    }
+
+    @Test
+    void extendedTurnAccountsForNativeHistoryAcrossRequestsAndStopsAtItsReservation() throws Exception {
+        turn = new RepositoryTurn(provider, ()->active, System.nanoTime() + TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED);
+        var large = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        large.put("usage", Map.of("input_tokens", 121000, "output_tokens", 2000));
+        when(provider.nativeResponse(any(), anyInt())).thenReturn(Optional.of(json(large).getBytes(UTF_8)));
+        for (int i=0; i<3; i++) exchange(nativeRequest(), 200);
+        exchange(nativeRequest(), 400);
+        verify(provider, times(3)).nativeResponse(any(), anyInt());
+    }
 
     private Map<String,Object> nativeRequest() {
         return new HashMap<>(Map.of("model",CodexReadiness.MODEL,"store",false,"stream",true,
