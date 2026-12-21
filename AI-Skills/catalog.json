@@ -27,6 +27,38 @@
         "sourcePhase": "RELIABILITY"
       }
     },
+    "maintainability-review": {
+      "path": "maintainability-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "98331e3e62c3846b6159f8a927a17d944aee84d3b2d03f8b1077573e34175d58",
+      "proposedBinding": {
+        "sourcePhase": "MAINTAINABILITY"
+      }
+    },
+    "devops-review": {
+      "path": "devops-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "c045ae390f5e017768cf14bdfe73441a6fb5320d9a52c3baff14a1e09a1cd37c",
+      "proposedBinding": {
+        "sourcePhase": "DEVOPS"
+      }
+    },
+    "architecture-review": {
+      "path": "architecture-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "5d837fc53bb73535e7af3a83317ebefeb81cb6325b5d08a08fdc7240c830dd55",
+      "proposedBinding": {
+        "sourcePhase": "ARCHITECTURE"
+      }
+    },
+    "control-evidence": {
+      "path": "control-evidence/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "c0a27ec213e6acdaeb39aa81406a7470beb6bc53ac17bb7ff971e808e66fb7b9",
+      "proposedBinding": {
+        "sourcePhase": "CONTROLS"
+      }
+    },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
       "version": "0.2.7",

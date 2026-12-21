@@ -7,15 +7,39 @@ call or production activation happens on checkout.
 | Method | Use it to | Proposed ProdUS integration |
 | --- | --- | --- |
 | [Market fit assessment](market-fit-assessment/SKILL.md) | Decide what buyer evidence justifies next | Buyer-demand interpretation |
-| [Performance review](performance-review/SKILL.md) | Identify material, avoidable work | Approved performance phase |
-| [Reliability review](reliability-review/SKILL.md) | Protect user-visible guarantees | Approved reliability phase |
+| [Performance](performance-review/SKILL.md) | Identify material, avoidable work | SOURCE `PERFORMANCE` |
+| [Reliability](reliability-review/SKILL.md) | Protect user-visible guarantees | SOURCE `RELIABILITY` |
+| [Code readability](maintainability-review/SKILL.md) | Explain where names or logic make a change hard to understand | SOURCE `MAINTAINABILITY` |
+| [Release readiness](devops-review/SKILL.md) | Review delivery and recovery assumptions in source | SOURCE `DEVOPS` |
+| [Architecture](architecture-review/SKILL.md) | Assess the cost of changing coupled components and contracts | SOURCE `ARCHITECTURE` |
+| [Documented safeguards](control-evidence/SKILL.md) | Inventory existing defensive checks, CI attestations and test evidence only | SOURCE `CONTROLS` |
 | [Remediation planning](remediation-planning/SKILL.md) | Prepare work from accepted, selected findings | Review-to-plan proposal |
 
-Repository review has one setup: autonomous exploration with the approved
-skills. The owner chooses the scope. The manager keeps the same Codex session
-for the overview and selected topics. Each topic's skill describes the goal
-and quality bar. Codex chooses how to investigate the read-only checkout;
-there is no required starting file, command, search order or finding count.
+## Repository review
+
+The six SOURCE rows above are in default display order, not a default grant.
+The full six-topic review is opt-in. Historical defaults and null method
+grants remain limited to Performance and Reliability. A catalogue update never adds
+topics to an existing approval, changes a saved report or starts a rerun.
+The saved-evidence workflow stays separate.
+
+The manager keeps one session for `OVERVIEW` (no skill) followed by each
+selected topic once in the approved order. Each method sets goals and tradeoffs;
+the reviewer chooses how to investigate the read-only revision. There is no
+required starting file, command, search order or finding count.
+
+Distinguish documented intent from observed source and recorded results.
+Release readiness is not a live deployment check. Documented safeguards is
+an inventory, not a security assessment. Cite only existing evidence, identify
+the revision covered by any recorded result and mark effectiveness unverified.
+No gap seeking, vulnerability discovery, scanning, exploit generation, probing
+or secret inspection. No evidence means an empty inventory, not a defect.
+
+The backend packages only the six SOURCE manifests under `review/methods`.
+The historical two-method and opt-in six-method releases have distinct pins.
+For hashing, sort the `PHASE:name:version:sha256` rows by ASCII phase name
+under `produs.skills.v1`, including the final LF. This order does not set
+the review sequence.
 
 For a local trial, point your assistant at one file and provide only the
 approved input. For example:
@@ -115,18 +139,17 @@ authorize security scanning or expand repository access.
 
 From the ProdUS root with Node 20:
 
-The catalogue check currently treats `portable/` as a skill. Its directory
-filter needs to exclude this support folder alongside `evaluations/` before
-either catalogue command below can pass. Do not register it as a method.
-
-- `node AI-Skills/check.mjs` checks local content digests and catalogue/case
-  consistency offline. No additional dependencies.
+- `node AI-Skills/check.mjs` checks local content digests, both reviewed maps
+  and catalogue/case consistency offline. No additional dependencies.
+- `node --test AI-Skills/check.test.mjs AI-Skills/portable/assistant.test.mjs`
+  tests the offline checks and the portable adapter. Neither invokes a skill.
 - `node AI-Skills/check.mjs --inputs` emits just the synthetic requests and
-  skill/case names. Give each request to the named skill in isolation.
+  skill/case names. For a separately authorized evaluation, present each
+  request to the named skill in isolation.
   Keep [review criteria](evaluations/cases.json) hidden until scoring.
 
-For source methods, also run the [cross-file review exercise](evaluations/cross-file-review.md)
-on the original and corrected snapshots. Compare both phase orders. This
+For Performance and Reliability, the [cross-file review exercise](evaluations/cross-file-review.md)
+compares the original and corrected snapshots in both approved orders. This
 is separate from the fixed-input cases and requires an authorized worker.
 
 Compare the candidate with the same inputs, model, permissions and budget.
@@ -137,8 +160,8 @@ of this public folder.
 
 For a new version, update the method metadata, catalogue version and SHA-256
 of the exact LF-encoded SKILL.md bytes, and add a regression case. For a
-source method, also update the reviewed phase map in the shared journey
-fixture, the receiver and both worker pins together. An old report keeps
+source method, coordinate the new release pin in the checker, shared journey
+contract, receiver and workers. Preserve historical pins. An old report keeps
 its original revision; do not change an active review in place. If a method
 needs more files, first extend validation and release hashing to cover all of
 them. See the [journey implementation plan](../docs/planning/PRODUS_AI_LED_JOURNEY_IMPLEMENTATION_PLAN.md)

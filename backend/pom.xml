@@ -146,6 +146,10 @@
                 <includes>
                     <include>performance-review/SKILL.md</include>
                     <include>reliability-review/SKILL.md</include>
+                    <include>maintainability-review/SKILL.md</include>
+                    <include>devops-review/SKILL.md</include>
+                    <include>architecture-review/SKILL.md</include>
+                    <include>control-evidence/SKILL.md</include>
                 </includes>
             </resource>
         </resources>
