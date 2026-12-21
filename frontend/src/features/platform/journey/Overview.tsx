@@ -28,6 +28,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
       {
         approve: 'approve',
         preview: 'preview',
+        finding: j.flags.assistance && !j.optedOut ? 'assist' : 'plan',
         ...(j.flags.help ? { brief: 'brief', send: 'responses' } : {}),
         experiment: 'start',
         apply: 'apply',

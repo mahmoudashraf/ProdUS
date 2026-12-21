@@ -25,6 +25,7 @@ import {
   type Journey,
 } from './journey';
 import { Overview, History } from './Overview';
+import { ReviewPlanning } from './ReviewPlanning';
 import { Support, SupportHint } from './Support';
 import { Validation } from './Validation';
 import { Work } from './Work';
@@ -92,7 +93,21 @@ function View({ owner, product }: { owner: string; product: string }) {
       const url = j?.id
         ? '/journeys/' + j.id + (kind === 'assistance' ? '/assist' : '')
         : apiFor(product);
-      return (await apiClient.post<Entry>(url, body, { timeout: 145000 })).data;
+      try {
+        return (await apiClient.post<Entry>(url, body, { timeout: 145000 })).data;
+      } catch (error) {
+        // A lost acknowledgement is not a reason to issue a second workspace command.
+        if (kind !== 'apply' || !j?.id) throw error;
+        const current = await getJson<Journey>(apiFor(product));
+        const receipt =
+          current.id === j.id &&
+          current.product === j.product &&
+          current.entries.find(
+            e => e.kind === 'apply' && e.command === body.command && e.version === body.version + 1
+          );
+        if (!receipt) throw error;
+        return receipt;
+      }
     },
     onSuccess: async (entry, { after, kind }) => {
       for (const k of drafts.current.keys())
@@ -107,7 +122,7 @@ function View({ owner, product }: { owner: string; product: string }) {
       }
       if (kind === 'apply') await client.invalidateQueries({ queryKey: ['workspaces'] });
       if (kind === 'goal' && after === 'help') router.replace(path('help'));
-      else go(kind === 'goal' && ref ? 'plan' : after);
+      else go(kind === 'goal' && ref ? (step === 'findings' ? 'findings' : 'plan') : after);
     },
   });
   if (query.isLoading) return <LinearProgress />;
@@ -124,13 +139,16 @@ function View({ owner, product }: { owner: string; product: string }) {
       e.version === Number(version) &&
       (page === 'entry' ||
         e.kind === page ||
-        (e.kind === 'assistance' && e.data.status === 'draft'))
+        (e.kind === 'assistance' &&
+          e.data.status === 'draft' &&
+          (page !== 'plan' ||
+            (e.data.task === 'journey-plan' &&
+              (e.data.output as Fields | undefined)?.nextAction === 'prepare-plan'))))
   );
   const review =
     report.data?.productId === product &&
     report.data.ref === ref &&
     report.data.outcome === 'completed' &&
-    !report.data.archived &&
     !report.data.awaitingFinal
       ? report.data
       : undefined;
@@ -156,7 +174,7 @@ function View({ owner, product }: { owner: string; product: string }) {
       : help && origin !== 'home' && !!names[origin.split(':')[0] || '']
         ? origin
         : 'home';
-  const showHint = !help && !secondary && j.flags.help;
+  const showHint = !help && !secondary && page !== 'findings' && j.flags.help;
   const hint = (
     <SupportHint {...ctx} page={step === 'fact:recovery' ? 'decision' : page} question={question} />
   );
@@ -238,7 +256,11 @@ function View({ owner, product }: { owner: string; product: string }) {
                 The saved review is not available for planning. No new review was started.
               </Alert>
             )}
-            {page === 'home' || page === 'steps' ? (
+            {step === 'findings' && report.isLoading ? (
+              <LinearProgress aria-label="Loading saved review" />
+            ) : page === 'findings' ? (
+              <ReviewPlanning {...ctx} />
+            ) : page === 'home' || page === 'steps' ? (
               <Overview {...ctx} />
             ) : page === 'history' || page === 'entry' ? (
               <History {...ctx} />

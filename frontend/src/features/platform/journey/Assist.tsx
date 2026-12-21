@@ -63,6 +63,9 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
               draft.data.question || 'The response could not be confirmed. No automatic retry.'
             )}
           </Alert>
+          {draft.data.task === 'journey-plan' && (
+            <Button onClick={() => go('plan')}>Plan manually</Button>
+          )}
           <Button onClick={() => go('fact')}>Add evidence myself</Button>
         </>
       );
@@ -75,7 +78,12 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
       hold: 'decision',
     };
     const hasSteps = Array.isArray(output.steps) && output.steps.length > 0;
-    const editor = hasSteps ? 'plan' : output.experiment ? 'experiment' : '';
+    const editor =
+      hasSteps && output.nextAction === 'prepare-plan'
+        ? 'plan'
+        : output.experiment
+          ? 'experiment'
+          : '';
     const needsEvidence = output.nextAction === 'request-evidence';
     const moreFindings =
       !editor &&
@@ -103,9 +111,18 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
           data={{
             unknowns: output.unknowns,
             experiment: output.experiment,
-            steps: hasSteps ? output.steps : undefined,
           }}
         />
+        {editor === 'plan' && (
+          <Stack component="ol" spacing={1} sx={{ pl: 3 }}>
+            {(output.steps as Fields[]).map(s => (
+              <li key={String(s.ref)}>
+                <Typography fontWeight={600}>{String(s.title)}</Typography>
+                <Typography variant="body2">Verify: {String(s.proof)}</Typography>
+              </li>
+            ))}
+          </Stack>
+        )}
         <Button
           variant="contained"
           onClick={() =>

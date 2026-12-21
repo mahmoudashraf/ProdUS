@@ -94,16 +94,45 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
   const goal = last(j, 'goal')?.version ?? 0;
   const used = new Set(
     j.entries
-      .filter(e => e.kind === 'finding' && e.version > goal && e.data.review === review.ref)
+      .filter(
+        e =>
+          e.kind === 'finding' &&
+          e.version > goal &&
+          e.data.review === review.ref &&
+          (e.data.basis === 'assessment') === !!review.archived
+      )
       .map(e => e.data.step + ':' + e.data.index)
   );
   // Keep the report's original positions: the API checks these against the saved review.
+  if (review.archived) {
+    return review.timeline.flatMap((event, i) => {
+      const final = event.type === 'final' && event.status === 'completed';
+      if (
+        !event.summary?.trim() ||
+        !(
+          final ||
+          (event.type === 'proposal' && ['revised', 'provisional'].includes(event.status || ''))
+        )
+      )
+        return [];
+      const id = '0:' + i;
+      return [
+        {
+          id,
+          name: final ? 'Final assessment' : 'Recommendation ' + (i + 1),
+          summary: event.summary,
+          proof: '',
+          accepted: used.has(id),
+        },
+      ];
+    });
+  }
   const observations = review.sourceUpdates
     ? review.sourceUpdates.flatMap((s, i) =>
         s.findings.map((f, k) => ({
           id: i + ':' + k,
           name: f.title,
-          summary: f.title,
+          summary: [f.title, f.impact, f.recommendation, f.verify].filter(Boolean).join(' '),
           proof: f.verify,
         }))
       )
@@ -198,6 +227,8 @@ export const title = (key: string) =>
     .replaceAll('-', ' ')
     .replace(/^./, s => s.toUpperCase());
 export const names: Record<string, string> = {
+  findings: 'Plan from your review',
+  finding: 'Accepted observation',
   steps: 'Choose another step',
   goal: 'Your next decision',
   fact: 'Add evidence',

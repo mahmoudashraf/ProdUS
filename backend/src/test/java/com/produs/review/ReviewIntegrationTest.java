@@ -736,6 +736,7 @@ class ReviewIntegrationTest {
                 .containsExactly("observation","observation","completed");
         assertThat(json(events.get(1))).contains(evidence).doesNotContain(scope.getLast());
         var outcome = output("final","done");
+        outcome.put("summary","Verify repeat delivery before approving a fix.");
         outcome.putAll(Map.of("status","completed","coverage",scope,"gaps",List.of()));
         mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
@@ -746,6 +747,14 @@ class ReviewIntegrationTest {
         assertThat(observations.identity(owner,product,review,1,0)).hasSize(64);
         assertThatThrownBy(()->observations.identity(owner,UUID.randomUUID(),review,1,0)).isInstanceOf(RuntimeException.class);
         assertThatThrownBy(()->observations.identity(owner,product,review,2,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,0)).isInstanceOf(RuntimeException.class);
+        db.update("update review_grants set expires_at=? where grant_ref=?",System.currentTimeMillis()-1,ref);
+        assertThat(observations.assessmentIdentity(owner,product,review,0)).hasSize(64);
+        assertThatThrownBy(()->observations.identity(owner,product,review,1,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,UUID.randomUUID(),review,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,1)).isInstanceOf(RuntimeException.class);
+        db.update("update review_grants set revoked=true where grant_ref=?",ref);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,0)).isInstanceOf(RuntimeException.class);
     }
 
     @Test

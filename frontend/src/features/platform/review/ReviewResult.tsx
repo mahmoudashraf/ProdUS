@@ -296,7 +296,7 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
-      {review.outcome === 'completed' && !readOnly && (
+      {review.outcome === 'completed' && (!readOnly || (review.archived && final?.status === 'completed')) && (
         <JourneyEntry product={review.productId} review={review.ref} />
       )}
       {!!review.deliveredMethods?.length && (

@@ -30,7 +30,7 @@ export default function JourneyEntry({
     return null;
   const target = inbox
     ? '/journey/inbox'
-    : pathFor(product) + (review ? '?step=plan&review=' + encodeURIComponent(review) : '');
+    : pathFor(product) + (review ? '?step=findings&review=' + encodeURIComponent(review) : '');
   return (
     <Button
       component={NextLink}

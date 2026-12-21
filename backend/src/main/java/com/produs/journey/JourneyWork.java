@@ -39,6 +39,11 @@ class JourneyWork {
     ObjectNode observation(User u,Journal j,JsonNode d){
         check(j.product()!=null);
         var review=id(d,"review");int step=num(d,"step",0,32),index=num(d,"index",0,32);
+        if (d.has("basis")) {
+            check(step==0 && "assessment".equals(d.path("basis").textValue()));
+            var identity=observations.assessmentIdentity(u,j.product(),review,index);
+            return obj("review",review,"step",step,"index",index,"basis","assessment","identity",identity);
+        }
         var key=observations.identity(u,j.product(),review,step,index);
         return obj("review",review,"step",step,"index",index,"identity",key);
     }
@@ -54,11 +59,39 @@ class JourneyWork {
         current(!j.changedSince(e.version(),"goal")&&e.data().get("identity").equals(observation(u,j,e.data()).get("identity")));
     }
 
+    private Entry evidence(Journal j,String ref){
+        check(ref.matches("e[1-9][0-9]{0,7}"));
+        int version=Integer.parseInt(ref.substring(1));
+        check(version<=j.version());
+        var entry=j.entries().get(version-1);
+        check(List.of("fact","result","costs","proof","finding").contains(entry.kind()));
+        return entry;
+    }
+
+    // Only committed work claims an observation. Resolve historical refs from the
+    // locked journal, without reopening old reports or treating a new ref as new work.
+    private Set<String> appliedIdentities(Journal j){
+        var identities=new HashSet<String>();
+        for(var entry:j.entries()){
+            if(!entry.kind().equals("apply"))continue;
+            for(var step:entry.data().path("steps")){
+                if(step.has("observation"))identities.add(step.at("/observation/identity").asText());
+                for(var ref:step.path("evidenceRefs")){
+                    var source=evidence(j,ref.asText());
+                    if(source.kind().equals("finding"))identities.add(source.data().get("identity").asText());
+                }
+            }
+        }
+        return identities;
+    }
+
     ObjectNode preview(User u,Journal j,JsonNode d) {
         var goal=j.latest("goal");
         var steps=d.path("steps");check(steps.isArray()&&!steps.isEmpty()&&steps.size()<=12);
         var seen=new LinkedHashSet<String>();var selected=new ArrayList<ObjectNode>();
         var unique=new HashSet<String>();
+        var applied=appliedIdentities(j);
+        var validatedFindings=new HashSet<String>();
         for(var s:steps){
             var ref=text(s,"ref",40);check(ref.matches("[a-zA-Z0-9-]+")&&!seen.contains(ref));
             var deps=strings(s,"dependsOn",12,40);check(seen.containsAll(deps));seen.add(ref);
@@ -67,18 +100,17 @@ class JourneyWork {
                     "proof",text(s,"proof",500),"assignee",text(s,"assignee",120),"route",one(s,"route","DIY","workspace"));
             if(s.hasNonNull("observation")){
                 var evidence=observation(u,j,s.path("observation"));
-                check(unique.add(evidence.path("identity").asText()));
+                var identity=evidence.path("identity").asText();
+                current(!applied.contains(identity));
+                check(unique.add(identity));
                 item.set("observation",evidence);
             }
             var refs=strings(s,"evidenceRefs",24,20);
             for(String k:refs){
-                check(k.matches("e[1-9][0-9]{0,7}"));int ver=Integer.parseInt(k.substring(1));
-                check(ver<=j.version()&&List.of("fact","result","costs","proof","finding").contains(j.entries().get(ver-1).kind()));
-                if(j.entries().get(ver-1).kind().equals("finding")){
-                    var accepted=j.at(ver,"finding");
-                    validateFinding(u,j,accepted);
-                    current(!j.entries().stream().filter(e->e.kind().equals("apply"))
-                        .flatMap(e->stringsForSteps(e).stream()).anyMatch(k::equals));
+                var source=evidence(j,k);
+                if(source.kind().equals("finding")&&validatedFindings.add(k)){
+                    validateFinding(u,j,source);
+                    current(!applied.contains(source.data().get("identity").asText()));
                 }
             }
             item.set("evidenceRefs",JSON.valueToTree(refs));
@@ -101,10 +133,15 @@ class JourneyWork {
                         Integer.class,id(target,"packageId"),service)==0;
                 item.setAll(target);
                 item.put("workspace",w.toString()).put("service",service.toString()).put("createMilestone",create);
+                if(create){
+                    // A new package service can create just one approved milestone, even across workspaces.
+                    check(unique.add("new:"+target.path("packageId").asText()+":"+service));
+                    item.set("expectedMilestone",obj("title",item.get("title"),"proof",item.get("proof")));
+                }
                 var risks=strings(s,"risks",20,36);
                 var stamps=item.putArray("selected");
                 for(String k:risks){
-                    check(unique.add(k));var risk=id(obj("id",k),"id");
+                    var risk=id(obj("id",k),"id");check(unique.add(risk.toString()));
                     var rows=db.query("""
                         select title,current_state,updated_at from scanner_risk_threads where id=? and product_profile_id=?
                         and workspace_id is null and (recommended_module_id is null or recommended_module_id=?)
@@ -120,12 +157,6 @@ class JourneyWork {
         }
         return obj("revision",goal.data().path("revision"),"steps",selected,"scope",goal.version(),
                 "excluded","No other findings, team changes, invitations, payment or release.");
-    }
-
-    private Set<String> stringsForSteps(Entry applied){
-        var refs=new HashSet<String>();
-        for(var step:applied.data().path("steps"))refs.addAll(strings(step,"evidenceRefs",24,20));
-        return refs;
     }
 
     ObjectNode approve(Journal j,ObjectNode d){
@@ -149,34 +180,48 @@ class JourneyWork {
         var receipts=resolved.putObject("receipts");
         for(var step:resolved.path("steps")){
             var ref=step.path("ref").asText();
-            if(step.has("observation")){
-                String key=step.path("observation").path("identity").asText();
-                for(var prior:j.entries())if(prior.kind().equals("apply"))
-                    for(var s:prior.data().path("steps"))current(!key.equals(s.path("observation").path("identity").asText()));
-            }
             var receipt=receipts.putObject(ref);
             receipt.put("command",approved.command()+":"+ref);
             receipt.put("state","brief-ready");
-            if(!step.has("workspace"))continue;
-            UUID workspace=id(step,"workspace"),service=id(step,"service");
-            var ids=strings(step,"risks",20,36).stream().map(UUID::fromString).toList();
-            var before=milestones(workspace);
-            var result=workspaces.addService(u,workspace,new WorkspaceController.WorkspaceServiceRequest(
-                    service,null,null,true,!ids.isEmpty(),ids,false));
-            em.flush();
-            var saved=result.service().id();
-            current(db.queryForObject("select count(*) from package_modules where id=? and package_instance_id=? and service_module_id=?",
-                    Integer.class,saved,id(step,"packageId"),service)==1);
-            current(result.addedFindingCount()==ids.size());
-            for(var risk:ids)current(db.queryForObject("select count(*) from scanner_risk_threads where id=? and workspace_id=? and recommended_module_id=?",
-                    Integer.class,risk,workspace,service)==1);
-            var created=milestones(workspace);created.removeAll(before);
-            current(created.size()==(step.path("createMilestone").asBoolean()?1:0));
-            receipt.put("state","assigned").put("module",saved.toString()).put("workspace",workspace.toString());
-            receipt.set("milestones",JSON.valueToTree(created));receipt.set("risks",JSON.valueToTree(ids));
+            if(step.has("workspace"))assign(u,j,step,receipt);
         }
         return resolved;
     }
+
+    private void assign(User u,Journal j,JsonNode step,ObjectNode receipt){
+        UUID workspace=id(step,"workspace"),service=id(step,"service");
+        var ids=strings(step,"risks",20,36).stream().map(UUID::fromString).toList();
+        var before=milestones(workspace);
+        // The workspace API defaults to all matches on an empty selection and a catalogue milestone.
+        var result=workspaces.addService(u,workspace,new WorkspaceController.WorkspaceServiceRequest(
+                service,null,null,false,!ids.isEmpty(),ids,false));
+        var expected=step.path("expectedMilestone");
+        UUID milestone=null;
+        if(step.path("createMilestone").asBoolean()){
+            milestone=workspaces.createMilestone(u,workspace,new WorkspaceController.MilestoneRequest(
+                    expected.get("title").asText(),expected.get("proof").asText(),null,null)).id();
+        }
+        em.flush();
+        var saved=result.service().id();
+        current(db.queryForObject("select count(*) from package_modules where id=? and package_instance_id=? and service_module_id=?",
+                Integer.class,saved,id(step,"packageId"),service)==1);
+        var added=result.addedFindings().stream().map(WorkspaceController.WorkspaceFindingBriefResponse::id).toList();
+        current(result.addedFindingCount()==ids.size()&&added.size()==ids.size()&&added.containsAll(ids));
+        for(var risk:ids)current(db.queryForObject("""
+            select count(*) from scanner_risk_threads r join workspace_service_findings f on f.risk_thread_id=r.id
+            and f.workspace_id=r.workspace_id and f.service_module_id=r.recommended_module_id and f.status='INCLUDED'
+            where r.id=? and r.product_profile_id=? and r.workspace_id=? and r.recommended_module_id=?
+            """,Integer.class,risk,j.product(),workspace,service)==1);
+
+        var created=milestones(workspace);created.removeAll(before);
+        current(created.equals(milestone==null?Set.of():Set.of(milestone)));
+        if(milestone!=null)current(db.queryForObject("""
+            select count(*) from milestones where id=? and workspace_id=? and title=? and description=?
+            """,Integer.class,milestone,workspace,expected.get("title").asText(),expected.get("proof").asText())==1);
+        receipt.put("state","assigned").put("module",saved.toString()).put("workspace",workspace.toString());
+        receipt.set("milestones",JSON.valueToTree(created));receipt.set("risks",JSON.valueToTree(ids));
+    }
+
     private Set<UUID> milestones(UUID w) {
         return new HashSet<>(db.queryForList("select id from milestones where workspace_id=?",UUID.class,w));
     }

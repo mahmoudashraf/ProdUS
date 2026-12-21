@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { Capacity, costFields } from './Capacity';
 import { Form, Details, type Input } from './Controls';
 import { type Context, type Fields, last, lines, today } from './journey';
-export function Validation({ j, page, save, busy, go, source, origin }: Context) {
+export function Validation({ j, page, save, busy, go, source, origin, review }: Context) {
   const current = last(j, page);
   const goal = last(j, 'goal');
   const [remind, setRemind] = useState(false);
@@ -57,7 +57,16 @@ export function Validation({ j, page, save, busy, go, source, origin }: Context)
           ],
         ],
         j.id ? 'Save new scope' : 'Save my decision',
-        values
+        review && !j.id
+          ? {
+              goal: 'Which review findings should we address before the next release?',
+              audience: 'Product users',
+              milestone: 'Verify the selected fixes',
+              constraints: 'Reproduce the issue first. Do not assume any fix has been made.',
+              geography: 'Not applicable',
+              revision: review.source?.revision || 'Current product',
+            }
+          : values
       );
     case 'fact':
       return form(

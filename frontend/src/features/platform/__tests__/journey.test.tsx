@@ -3,6 +3,7 @@ import { estimate, roleFor, type Context, type Journey, type Offer } from '../jo
 import { SupportHint } from '../journey/Support';
 import { Reply } from '../journey/Reply';
 import { Work } from '../journey/Work';
+import { ReviewPlanning } from '../journey/ReviewPlanning';
 import { Validation } from '../journey/Validation';
 import Assist from '../journey/Assist';
 import { consultationTotals } from '../journey/ConsultationTotals';
@@ -24,6 +25,53 @@ const j: Journey = {
   },
 };
 const context: Context = { j, go: jest.fn(), save: jest.fn(), page: 'goal', busy: false };
+test('planning from an archive accepts an edited note and sends only the chosen reference', () => {
+  const save = jest.fn();
+  const review: NonNullable<Context['review']> = {
+    ref: 'r',
+    productId: 'p',
+    scanId: null,
+    archived: true,
+    started: true,
+    expiresAt: 0,
+    outcome: 'completed',
+    jobState: 'completed',
+    deadline: null,
+    evidenceIds: [],
+    evidence: {},
+    timeline: [
+      { type: 'proposal', cursor: 'a', status: 'withdrawn', summary: 'Withdrawn' },
+      { type: 'proposal', cursor: 'b', status: 'revised', summary: 'Use smaller queries' },
+      { type: 'final', cursor: 'c', status: 'completed', summary: 'Check the workspace' },
+    ],
+  };
+  const data = { goal: 'Which fixes?' };
+  const scope = { version: 1, kind: 'goal', command: 'start', time: 0, data };
+  const journal = { ...j, flags: { ...j.flags, assistance: true }, entries: [scope], version: 1 };
+  const view = { ...context, save, review, j: journal };
+  const { rerender } = render(<ReviewPlanning {...view} />);
+  expect(screen.queryByText('Withdrawn')).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByText('Review and edit note')[0]!);
+  fireEvent.change(screen.getByLabelText('Planning note'), {
+    target: { value: 'Check query size' },
+  });
+  fireEvent.click(screen.getByText('Accept for planning'));
+  const note = { review: 'r', step: 0, index: 1, basis: 'assessment', text: 'Check query size' };
+  expect(save).toHaveBeenCalledWith('finding', note, 'findings');
+  const entry = { version: 2, kind: 'finding', command: 'next', time: 1, data: note };
+  rerender(<ReviewPlanning {...view} j={{ ...journal, version: 2, entries: [scope, entry] }} />);
+  expect(screen.getByText('Draft plan with LoomAI')).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox'));
+  fireEvent.click(screen.getByText('Draft plan with LoomAI'));
+  expect(save).toHaveBeenLastCalledWith(
+    'assistance',
+    { refs: ['e2'], task: 'journey-plan', confirm: true },
+    'suggestion'
+  );
+  rerender(<ReviewPlanning {...view} j={{ ...journal, optedOut: true }} />);
+  expect(screen.queryByText('Draft plan with LoomAI')).not.toBeInTheDocument();
+  expect(screen.getByText('Plan manually')).toBeVisible();
+});
 test('a later failed recovery supersedes a successful attempt on the decision screen', () => {
   const recovery = {
     version: 2,

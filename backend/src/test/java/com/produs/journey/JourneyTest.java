@@ -11,10 +11,12 @@ import com.produs.packages.*;
 import com.produs.product.*;
 import com.produs.scanner.*;
 import com.produs.workspace.*;
+import jakarta.persistence.EntityManager;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
@@ -36,6 +38,10 @@ class JourneyTest {
     @Autowired JourneyController api;
     @Autowired UserRepository users;
     @Autowired ProjectWorkspaceRepository workspaces;
+    @Autowired WorkspaceServiceFindingRepository scopes;
+    @Autowired MilestoneRepository milestones;
+    @Autowired EntityManager em;
+    @SpyBean WorkspaceController workspaceApi;
     @Autowired ProductProfileRepository products;
     @Autowired PackageInstanceRepository packages;
     @Autowired CatalogCoreSeedService seed;
@@ -189,6 +195,66 @@ class JourneyTest {
         assertThatThrownBy(()->save("apply",obj("approval",v))).isInstanceOf(ResponseStatusException.class);
         assertThat(api.home(owner,product).path("outstanding")).isEmpty();
     }
+    private ObjectNode diy(String ref,String... refs){
+        return obj("ref",ref,"kind","test","title","Interrupt deletion","proof","Restore the file once",
+                "assignee","Me","route","DIY","dependsOn",List.of(),"evidenceRefs",List.of(refs));
+    }
+    private void conflict(Runnable action){
+        assertThatThrownBy(action::run).isInstanceOfSatisfying(ResponseStatusException.class,
+                ex->assertThat(ex.getStatusCode().value()).isEqualTo(409));
+    }
+    @Test void manuallyAssignedObservationCannotBeAssignedAgainThroughAnAcceptedRef(){
+        var product=id(save("product",obj("name","Pilot")).data(),"product");
+        var review=UUID.randomUUID();
+        when(observations.identity(owner,product,review,1,0)).thenReturn("deletion");
+        var observation=obj("review",review,"step",1,"index",0,"identity","client-value");
+        var manual=diy("verify");
+        manual.set("observation",observation);
+        save("preview",obj("steps",List.of(manual)));
+        save("approve",obj("preview",v,"selected",List.of("verify")));
+        var applied=save("apply",obj("approval",v));
+        assertThat(applied.data().at("/steps/0/observation/identity").asText()).isEqualTo("deletion");
+        assertThat(applied.data().at("/receipts/verify/state").asText()).isEqualTo("brief-ready");
+
+        var finding=save("finding",observation.put("text","Deletion may be interrupted"));
+        conflict(()->save("preview",obj("steps",List.of(diy("retry","e"+finding.version())))));
+        conflict(()->save("preview",obj("steps",List.of(manual))));
+        assertThat(api.home(owner,product).path("outstanding")).hasSize(1);
+        verify(runtime,never()).execute(any(),any(),any());
+    }
+    @Test void oneApprovalCanShareAFindingButLaterManualAndReacceptedAliasesCannot(){
+        var product=id(save("product",obj("name","Pilot")).data(),"product");
+        var review=UUID.randomUUID();
+        when(observations.identity(owner,product,review,1,0)).thenReturn("deletion");
+        when(observations.identity(owner,product,review,1,1)).thenReturn("performance");
+        var observation=obj("review",review,"step",1,"index",0);
+        var finding=observation.deepCopy().put("text","Check interrupted deletion");
+        String ref="e"+save("finding",finding).version();
+        String other="e"+save("finding",observation.deepCopy().put("index",1).put("text","Measure latency")).version();
+        String shared="e"+save("fact",fact()).version();
+        var fix=diy("repair",ref).put("kind","fix").put("title","Make deletion recoverable");
+        fix.putArray("dependsOn").add("verify");
+        var excluded=diy("performance",other,shared);
+        save("preview",obj("steps",List.of(diy("verify",ref,shared),fix,excluded)));
+        assertThatThrownBy(()->save("approve",obj("preview",v,"selected",List.of("repair"))))
+                .isInstanceOf(ResponseStatusException.class);
+        var approval=save("approve",obj("preview",v,"selected",List.of("verify","repair")));
+        var applied=save("apply",obj("approval",v));
+        assertThat(hash(applied.data().path("steps"))).isEqualTo(approval.data().path("digest").asText());
+        assertThat(applied.data().path("receipts")).hasSize(2);
+        for(var step:List.of("verify","repair"))
+            assertThat(applied.data().at("/receipts/"+step+"/command").asText()).isEqualTo(approval.command()+":"+step);
+        var manual=diy("manual");
+        manual.set("observation",observation.put("identity","different"));
+        conflict(()->save("preview",obj("steps",List.of(manual))));
+        conflict(()->save("preview",obj("steps",List.of(diy("retry",ref)))));
+        save("preview",obj("steps",List.of(excluded)));
+
+        save("goal",goal().put("revision","two"));
+        String alias="e"+save("finding",finding).version();
+        conflict(()->save("preview",obj("steps",List.of(diy("retry",alias)))));
+        verify(runtime,never()).execute(any(),any(),any());
+    }
     @Test void colleagueCanBeRemovedWithoutAProductOrAnAiRequest(){
         save("brief",obj("mode","colleague","question","Who buys?","output","Feedback","email",peer.getEmail(),"due",LocalDate.now().plusDays(1).toString()));
         var sent=save("send",obj("brief",v));
@@ -263,29 +329,152 @@ class JourneyTest {
         save("goal",goal().put("revision","two"));
         assertThatThrownBy(()->save("followup",log)).isInstanceOf(ResponseStatusException.class);
     }
-    @Test void workspaceAndProof(){
+    private record Delivery(ProductProfile product,ProjectWorkspace workspace,ServiceModule service,UUID selected,UUID excluded){
+        ObjectNode step(){
+            return obj("ref","s1","kind","fix","title","Confirm recovery","proof","Rehearse interrupted deletion",
+                    "route","workspace","dependsOn",List.of(),"evidenceRefs",List.of(),"assignee","Me",
+                    "workspace",workspace.getId(),"service",service.getId(),"risks",List.of(selected));
+        }
+    }
+    private Delivery delivery(){
         seed.seedCoreCatalog();
         UUID product=id(save("product",obj("name","Pilot")).data(),"product");
         var profile=products.findById(product).orElseThrow();
         var pack=new PackageInstance();pack.setProductProfile(profile);pack.setOwner(owner);pack.setName("Delivery");packages.save(pack);
         var w=new ProjectWorkspace();w.setPackageInstance(pack);w.setOwner(owner);w.setName("Pilot");workspaces.save(w);
         var service=modules.findAll().stream().filter(m->m.isActive()&&m.isVisible()).findFirst().orElseThrow();
-        var selected=risk(profile,service);var excluded=risk(profile,service);
+        return new Delivery(profile,w,service,risk(profile,service),risk(profile,service));
+    }
+    private void assertNoAssignment(Delivery d){
+        assertThat(db.queryForObject("select count(*) from package_modules where package_instance_id=?",
+                Integer.class,d.workspace().getPackageInstance().getId())).isZero();
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(d.workspace().getId())).isEmpty();
+        assertThat(scopes.findByWorkspaceIdAndServiceModuleIdOrderByUpdatedAtDesc(d.workspace().getId(),d.service().getId()))
+                .noneMatch(scope->scope.getStatus()==WorkspaceServiceFinding.WorkspaceServiceFindingStatus.INCLUDED);
+        assertThat(risks.findById(d.selected()).orElseThrow().getWorkspace()).isNull();
+        assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();
+        assertThat(db.queryForObject("select count(*) from journey_entries where journey_id=? and kind='apply'",Integer.class,j)).isZero();
+    }
+    private Entry approveStep(ObjectNode step){
+        save("preview",obj("steps",List.of(step)));
+        return save("approve",obj("preview",v,"selected",List.of("s1")));
+    }
+    @Test void stalePreviewAndApprovalWithoutMilestoneTermsCannotExecute(){
+        var d=delivery();
+        var old=save("preview",obj("steps",List.of(d.step())));
+        save("fact",fact());
+        conflict(()->save("approve",obj("preview",old.version(),"selected",List.of("s1"))));
+
+        // Simulate a still-unexpired approval issued before milestone terms were previewed.
+        var legacy=approveStep(d.step()).data().deepCopy();
+        ((ObjectNode)legacy.at("/steps/0")).remove("expectedMilestone");
+        legacy.put("digest",hash(legacy.get("steps")));
+        db.update("update journey_entries set body=? where journey_id=? and revision=?",legacy.toString(),j,v);
+        conflict(()->save("apply",obj("approval",v)));
+        assertNoAssignment(d);
+    }
+    @Test void recheckWorkspaceOwnerProductAndExclusionsAtExecution(){
+        var d=delivery();
+        approveStep(d.step());
+        var c=cmd("apply",obj("approval",v));
+        assertThatThrownBy(()->api.save(peer,j,c)).isInstanceOfSatisfying(ResponseStatusException.class,
+                ex->assertThat(ex.getStatusCode().value()).isEqualTo(403));
+        var w=d.workspace();
+        db.update("update project_workspaces set owner_id=? where id=?",peer.getId(),w.getId());
+        assertThatThrownBy(()->api.save(owner,j,c)).isInstanceOfSatisfying(ResponseStatusException.class,
+                ex->assertThat(ex.getStatusCode().value()).isEqualTo(403));
+        db.update("update project_workspaces set owner_id=? where id=?",owner.getId(),w.getId());
+        var other=new ProductProfile();other.setOwner(owner);other.setName("Other product");products.save(other);
+        var pack=w.getPackageInstance().getId();
+        db.update("update package_instances set product_profile_id=? where id=?",other.getId(),pack);
+        assertThatThrownBy(()->api.save(owner,j,c)).isInstanceOfSatisfying(ResponseStatusException.class,
+                ex->assertThat(ex.getStatusCode().value()).isEqualTo(403));
+        db.update("update package_instances set product_profile_id=? where id=?",d.product().getId(),pack);
+
+        var excluded=new WorkspaceServiceFinding();
+        excluded.setWorkspace(w);excluded.setServiceModule(d.service());
+        excluded.setRiskThread(risks.findById(d.selected()).orElseThrow());
+        excluded.setStatus(WorkspaceServiceFinding.WorkspaceServiceFindingStatus.EXCLUDED);
+        scopes.save(excluded);
+        conflict(()->api.save(owner,j,c));
+        conflict(()->save("preview",obj("steps",List.of(d.step()))));
+        assertNoAssignment(d);
+        var empty=d.step();empty.putArray("risks");
+        approveStep(empty);
+        var receipt=save("apply",obj("approval",v)).data().at("/receipts/s1");
+        assertThat(receipt.path("milestones")).hasSize(1);
+        assertThat(receipt.path("risks")).isEmpty();
+        assertThat(scopes.findById(excluded.getId()).orElseThrow().getStatus())
+                .isEqualTo(WorkspaceServiceFinding.WorkspaceServiceFindingStatus.EXCLUDED);
+        assertThat(risks.findById(d.selected()).orElseThrow().getWorkspace()).isNull();
+        assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();
+    }
+    @Test void wrongMilestoneReadbackRollsBackEverythingAndRetryCommitsOnce(){
+        var d=delivery();
+        var review=UUID.randomUUID();
+        when(observations.assessmentIdentity(owner,d.product().getId(),review,0)).thenReturn("retained-summary");
+        var assessment=obj("review",review,"basis","assessment","step",0,"index",0);
+        var finding=save("finding",assessment.deepCopy().put("text","File deletion may be interrupted"));
+        var step=d.step();
+        step.putArray("evidenceRefs").add("e"+finding.version());
+        approveStep(step);
+        var c=cmd("apply",obj("approval",v));
+        doAnswer(call->{
+            var response=call.callRealMethod();
+            em.flush();
+            assertThat(db.update("update milestones set description='Wrong proof' where workspace_id=?",d.workspace().getId())).isOne();
+            return response;
+        }).doCallRealMethod().when(workspaceApi).createMilestone(eq(owner),eq(d.workspace().getId()),any());
+        conflict(()->api.save(owner,j,c));
+        assertNoAssignment(d);
+        var committed=api.save(owner,j,c);v++;
+        assertThat(api.save(owner,j,c)).isEqualTo(committed);
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(d.workspace().getId())).hasSize(1);
+        assertThat(scopes.findByWorkspaceIdAndServiceModuleIdOrderByUpdatedAtDesc(d.workspace().getId(),d.service().getId())).hasSize(1);
+        assertThat(db.queryForObject("select count(*) from package_modules where package_instance_id=?",
+                Integer.class,d.workspace().getPackageInstance().getId())).isOne();
+        var manual=diy("retry");manual.set("observation",assessment);
+        conflict(()->save("preview",obj("steps",List.of(manual))));
+        verify(runtime,never()).execute(any(),any(),any());
+    }
+    @Test void workspaceAndProof(){
+        var d=delivery();
+        var product=d.product().getId();
+        var w=d.workspace();
         var review=UUID.randomUUID();
         when(observations.identity(owner,product,review,1,0)).thenReturn("signed");
-        var step=obj("ref","s1","kind","fix","title","Confirm recovery","proof","Rehearsal","route","workspace",
-                "dependsOn",List.of(),"evidenceRefs",List.of(),"assignee","Me","workspace",w.getId(),"service",service.getId(),
-                "observation",obj("review",review,"step",1,"index",0),"risks",List.of(selected));
+        var step=d.step();
+        step.set("observation",obj("review",review,"step",1,"index",0));
+        step.set("expectedMilestone",obj("title","Unapproved","proof","Unapproved"));
         var draft=obj("steps",List.of(step));
-        save("preview",draft);
+        var preview=save("preview",draft);
+        assertThat(preview.data().at("/steps/0/expectedMilestone"))
+                .isEqualTo(obj("title",step.get("title"),"proof",step.get("proof")));
         assertThatThrownBy(()->save("approve",obj("preview",v,"selected",List.of()))).isInstanceOf(ResponseStatusException.class);
-        save("approve",obj("preview",v,"selected",List.of("s1")));
+        var approval=save("approve",obj("preview",v,"selected",List.of("s1")));
+        assertNoAssignment(d);
         var c=cmd("apply",obj("approval",v));
         var receipt=api.save(owner,j,c);v++;
         assertThat(api.save(owner,j,c)).isEqualTo(receipt);
-        assertThat(risks.findById(excluded).orElseThrow().getWorkspace()).isNull();
-        assertThat(receipt.data().at("/receipts/s1/milestones")).hasSize(1);
-        assertThat(db.queryForObject("select count(*) from milestones where workspace_id=?",Integer.class,w.getId())).isOne();
+        conflict(()->api.save(owner,j,new Command(c.command(),c.version(),"apply",obj("approval",1))));
+        assertThat(hash(receipt.data().path("steps"))).isEqualTo(approval.data().path("digest").asText());
+        var assigned=receipt.data().at("/receipts/s1");
+        assertThat(assigned.path("risks")).isEqualTo(step.path("risks"));
+        assertThat(id(assigned,"workspace")).isEqualTo(w.getId());
+        assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();
+        assertThat(risks.findById(d.selected()).orElseThrow().getWorkspace().getId()).isEqualTo(w.getId());
+        var links=scopes.findByWorkspaceIdAndServiceModuleIdOrderByUpdatedAtDesc(w.getId(),d.service().getId());
+        assertThat(links).singleElement().satisfies(link->{
+            assertThat(link.getStatus()).isEqualTo(WorkspaceServiceFinding.WorkspaceServiceFindingStatus.INCLUDED);
+            assertThat(link.getRiskThread().getId()).isEqualTo(d.selected());
+        });
+        assertThat(assigned.path("milestones")).hasSize(1);
+        var milestone=UUID.fromString(assigned.at("/milestones/0").asText());
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(w.getId())).singleElement().satisfies(row->{
+            assertThat(row.getId()).isEqualTo(milestone);
+            assertThat(row.getTitle()).isEqualTo(step.path("title").asText());
+            assertThat(row.getDescription()).isEqualTo(step.path("proof").asText());
+        });
         int work=v;
         save("fact",fact().put("topic","recovery"));
         var proof=obj("work",work,"step","s1","target","other","status","fixed","accept",true,"fact",v,"coverage","Sample restore");
@@ -297,9 +486,23 @@ class JourneyTest {
         save("goal",goal().put("revision","two"));
         assertThat(api.home(owner,product).at("/safeSummary/outcome").asText()).isEqualTo("revisit");
         step.remove("observation");step.putArray("risks");
-        save("preview",obj("steps",List.of(step))); save("approve",obj("preview",v,"selected",List.of("s1")));
-        save("apply",obj("approval",v));
-        assertThat(risks.findById(excluded).orElseThrow().getWorkspace()).isNull();
+        step.put("title","Another task").put("proof","Another check");
+        var existing=save("preview",obj("steps",List.of(step)));
+        assertThat(existing.data().at("/steps/0/createMilestone").booleanValue()).isFalse();
+        assertThat(existing.data().at("/steps/0").has("expectedMilestone")).isFalse();
+        save("approve",obj("preview",v,"selected",List.of("s1")));
+        var reused=save("apply",obj("approval",v)).data().at("/receipts/s1");
+        assertThat(reused.get("module")).isEqualTo(assigned.get("module"));
+        assertThat(reused.path("milestones")).isEmpty();
+        assertThat(reused.path("risks")).isEmpty();
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(w.getId())).singleElement().satisfies(row->{
+            assertThat(row.getId()).isEqualTo(milestone);
+            assertThat(row.getTitle()).isEqualTo("Confirm recovery");
+            assertThat(row.getDescription()).isEqualTo("Rehearse interrupted deletion");
+        });
+        assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();
+        assertThat(api.save(owner,j,c)).isEqualTo(receipt);
+        verify(runtime,never()).execute(any(),any(),any());
     }
     UUID risk(ProductProfile profile,ServiceModule module){
         var risk=new ScannerRiskThread();risk.setProductProfile(profile);risk.setRecommendedModule(module);

@@ -1,0 +1,346 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  Divider,
+  FormControlLabel,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+
+import { title, type Context, type Entry, type Journey } from './journey';
+import { PlanEditor, type Step } from './PlanEditor';
+import { WorkEvidence } from './WorkEvidence';
+
+type Receipt = {
+  state: string;
+  workspace?: string;
+  module?: string;
+  milestones?: string[];
+  risks?: string[];
+};
+
+function workspacePath(product: string, workspace: string) {
+  return '/products/' + product + '?tab=workspaces&workspace=' + encodeURIComponent(workspace);
+}
+
+function ServicePreview({ j, step }: { j: Journey; step: Step }) {
+  const milestone = step.expectedMilestone;
+  return (
+    <>
+      <Typography>
+        {step.createMilestone ? 'One new milestone' : 'Existing service: no new milestone'} ·{' '}
+        {step.selected?.map(r => r.title).join(', ') || 'No findings selected'}
+      </Typography>
+      {step.createMilestone && (
+        <Typography variant="body2">
+          {milestone && (milestone.title !== step.title || milestone.proof !== step.proof)
+            ? 'Milestone: ' + milestone.title + '. Proof: ' + milestone.proof + '.'
+            : 'The new service adds one milestone with this task title and proof.'}{' '}
+          No due date will be set.
+        </Typography>
+      )}
+      {j.product && step.workspace && (
+        <Button
+          component={Link}
+          sx={{ alignSelf: 'flex-start' }}
+          href={workspacePath(j.product, step.workspace) + '&workspaceView=services'}
+        >
+          View workspace services
+        </Button>
+      )}
+    </>
+  );
+}
+
+function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step }) {
+  const receipts = entry.data.receipts as Record<string, Receipt> | undefined;
+  const receipt = receipts?.[step.ref];
+  const proof = j.entries.findLast(
+    e => e.kind === 'proof' && e.version > entry.version && e.data.work === entry.version && e.data.step === step.ref
+  );
+  const workspace = receipt?.workspace;
+  const path =
+    workspace && workspace === step.workspace && j.product
+      ? workspacePath(j.product, workspace)
+      : undefined;
+  const { milestones, risks } = receipt ?? {};
+  return (
+    <>
+      {receipt?.state === 'brief-ready' && !step.workspace ? (
+        <Typography fontWeight={600}>DIY brief ready</Typography>
+      ) : receipt?.state === 'assigned' && path && milestones && risks ? (
+        <>
+          <Typography fontWeight={600}>Assigned to {step.serviceName}</Typography>
+          <Typography>
+            {risks.length
+              ? 'Findings linked: ' +
+                risks
+                  .map(id => step.selected?.[step.risks?.indexOf(id) ?? -1]?.title ?? id)
+                  .join(', ')
+              : 'No findings added'}
+          </Typography>
+          <Typography>
+            {milestones.length
+              ? 'Milestone created: ' + (step.expectedMilestone?.title ?? step.title)
+              : 'Existing service: no new milestone'}
+          </Typography>
+          {!!milestones.length && (
+            <Typography variant="body2" color="text.secondary">
+              Milestone ID: {milestones.join(', ')}
+            </Typography>
+          )}
+          <Stack direction="row" flexWrap="wrap">
+            <Button component={Link} href={path}>
+              Open workspace
+            </Button>
+            <Button component={Link} href={path + '&workspaceView=services'}>
+              View services
+            </Button>
+            <Button component={Link} href={path + '&workspaceView=proof&workspaceProofView=steps'}>
+              View milestones
+            </Button>
+            {!!risks.length && (
+              <Button
+                component={Link}
+                href={path + '&workspaceView=proof&workspaceProofView=findings'}
+              >
+                View linked findings
+              </Button>
+            )}
+          </Stack>
+        </>
+      ) : (
+        <Alert severity="warning">Receipt unavailable. Check saved work before trying again.</Alert>
+      )}
+      <Typography variant="body2">
+        Verification:{' '}
+        {proof ? title(String(proof.data.status)) + '. ' + proof.data.coverage : 'Unverified'}
+      </Typography>
+      {proof?.data.fact != null && <WorkEvidence j={j} refs={['e' + proof.data.fact]} />}
+    </>
+  );
+}
+
+function ApprovalActions({
+  j,
+  busy,
+  save,
+  approval,
+}: Pick<Context, 'j' | 'busy' | 'save'> & { approval: Entry }) {
+  const expires = Number(approval.data.expires);
+  const [expired, setExpired] = useState(() => expires <= Date.now());
+  useEffect(() => {
+    if (!expires || expired) return;
+    const timer = setTimeout(() => setExpired(true), expires - Date.now());
+    return () => clearTimeout(timer);
+  }, [expires, expired]);
+
+  return (
+    <>
+      {expired ? (
+        <Alert severity="warning">Approval expired. Prepare a new preview to continue.</Alert>
+      ) : expires ? (
+        <Typography>Approval expires {new Date(expires).toLocaleString()}</Typography>
+      ) : null}
+      <Button
+        variant="contained"
+        disabled={busy || !j.flags.execution || expired}
+        onClick={() => {
+          if (expires <= Date.now()) setExpired(true);
+          else save('apply', { approval: approval.version }, 'apply');
+        }}
+      >
+        Apply approved changes
+      </Button>
+      <Button disabled={busy} onClick={() => save('cancel', {})}>
+        Withdraw approval
+      </Button>
+    </>
+  );
+}
+
+function SavedPlans({ j, go, version }: Pick<Context, 'j' | 'go'> & { version?: number }) {
+  const plans = j.entries.filter(e => e.kind === 'apply');
+  if (!plans.some(e => e.version !== version)) return null;
+  return (
+    <TextField
+      select
+      label="Saved work"
+      value={version ?? ''}
+      onChange={e => go('apply:' + e.target.value)}
+    >
+      {plans.reverse().map(e => (
+        <MenuItem key={e.version} value={e.version}>
+          {e.version}. {(e.data.steps as Step[])[0]?.title} ·{' '}
+          {new Date(e.time).toLocaleDateString()}
+        </MenuItem>
+      ))}
+    </TextField>
+  );
+}
+
+export function WorkReview(context: Context) {
+  const { j, go, save, busy, page, source } = context;
+  const [included, setIncluded] = useState<string[]>([]);
+  const [editing, setEditing] = useState(false);
+  const latest = j.entries.findLast(e =>
+    ['preview', 'approve', 'apply', 'cancel'].includes(e.kind)
+  );
+  const record = source?.kind === page ? source : latest;
+  // A reload can land on the previous URL after a successful write. Resume from
+  // the journal, never from a similarly named step in an earlier application.
+  if (!record || record.kind !== page) {
+    return (
+      <>
+        {record?.kind === 'apply' ? (
+          <Alert
+            severity="info"
+            action={<Button onClick={() => go('apply:' + record.version)}>View saved work</Button>}
+          >
+            Work was already saved. No changes were repeated.
+          </Alert>
+        ) : record?.kind === 'approve' || record?.kind === 'preview' ? (
+          <Button onClick={() => go(record.kind)}>
+            {record.kind === 'approve' ? 'Review approved work' : 'Review changes'}
+          </Button>
+        ) : (
+          <>
+            {record?.kind === 'cancel' && (
+              <Alert severity="info">Approval withdrawn. No work was applied.</Alert>
+            )}
+            <Button onClick={() => go('plan')}>Prepare work</Button>
+          </>
+        )}
+        {record?.kind !== 'apply' && <SavedPlans j={j} go={go} />}
+      </>
+    );
+  }
+
+  const steps = record.data.steps as Step[];
+  const current = record.version === j.version;
+  const previewing = page === 'preview' && current;
+  if (editing && previewing) {
+    return <PlanEditor {...context} steps={steps} onCancel={() => setEditing(false)} />;
+  }
+
+  // JourneyWork applies only the immediately preceding approval.
+  const approval =
+    page === 'approve'
+      ? record
+      : page === 'apply'
+        ? j.entries.find(e => e.version === record.version - 1 && e.kind === 'approve')
+        : undefined;
+  const preview =
+    page === 'preview'
+      ? record
+      : j.entries.find(e => e.version === approval?.data.preview && e.kind === 'preview');
+  const original = (preview?.data.steps as Step[] | undefined) ?? steps;
+  const selected = previewing ? steps.filter(s => included.includes(s.ref)) : steps;
+  const excluded = original.filter(s => !selected.some(item => item.ref === s.ref));
+  const missing = excluded.filter(s => selected.some(item => item.dependsOn.includes(s.ref)));
+  const revision = record.data.revision ?? preview?.data.revision;
+  return (
+    <>
+      {page === 'apply' && <SavedPlans j={j} go={go} version={record.version} />}
+      <Typography variant="body2" color="text.secondary">
+        {page === 'apply' ? 'Saved work' : page === 'approve' ? 'Approval' : 'Preview'}{' '}
+        {record.version}
+        {revision ? ' · Version: ' + revision : ''}
+      </Typography>
+      {steps.map((s, i) => (
+        <Stack key={s.ref} spacing={1}>
+          {i > 0 && <Divider />}
+          <Typography variant="subtitle2">
+            Priority {original.findIndex(item => item.ref === s.ref) + 1 || i + 1}
+            {s.kind && ' · ' + title(s.kind)}
+          </Typography>
+          <Typography variant="h4">{s.title}</Typography>
+          <Typography>
+            {s.assignee} ·{' '}
+            {s.serviceName ? s.workspaceName + ' / ' + s.serviceName : 'Do it yourself'}
+          </Typography>
+          <Typography>Proof: {s.proof}</Typography>
+          {s.observation && (
+            <Typography>Linked to one saved observation. Not a confirmed incident.</Typography>
+          )}
+          <WorkEvidence j={j} refs={s.evidenceRefs ?? []} />
+          {!!s.dependsOn.length && (
+            <Typography>
+              Requires:{' '}
+              {s.dependsOn
+                .map(ref => steps.find(item => item.ref === ref)?.title ?? ref)
+                .join(', ')}
+            </Typography>
+          )}
+          {page === 'apply' ? (
+            <AppliedStep j={j} entry={record} step={s} />
+          ) : s.serviceName ? (
+            <ServicePreview j={j} step={s} />
+          ) : null}
+          {previewing && (
+            <FormControlLabel
+              label={'Include ' + s.ref}
+              control={
+                <Checkbox
+                  disabled={busy}
+                  checked={included.includes(s.ref)}
+                  onChange={(_, v) =>
+                    setIncluded(v ? [...included, s.ref] : included.filter(k => k !== s.ref))
+                  }
+                />
+              }
+            />
+          )}
+        </Stack>
+      ))}
+      {!!excluded.length && (
+        <Typography>Excluded: {excluded.map(s => s.title).join('; ')}</Typography>
+      )}
+      {!!missing.length && (
+        <Alert severity="warning">
+          Include the required tasks or exclude their dependent tasks:{' '}
+          {missing.map(s => s.title).join('; ')}
+        </Alert>
+      )}
+      <Alert severity="info">No other findings, invitations, charges or release.</Alert>
+      {page !== 'apply' && !current && (
+        <>
+          <Alert severity="warning">
+            This plan is no longer current. Review the latest decision before continuing.
+          </Alert>
+          <Button onClick={() => go('home')}>Review latest decision</Button>
+        </>
+      )}
+      {current && page !== 'apply' && !j.flags.execution && (
+        <Alert severity="info">Approval and execution are paused.</Alert>
+      )}
+      {previewing && (
+        <>
+          <Button
+            variant="contained"
+            disabled={!selected.length || busy || !j.flags.execution || !!missing.length}
+            onClick={() =>
+              save(
+                'approve',
+                { preview: record.version, selected: selected.map(s => s.ref) },
+                'approve'
+              )
+            }
+          >
+            Approve selected work
+          </Button>
+          <Button disabled={busy} onClick={() => setEditing(true)}>
+            Edit plan
+          </Button>
+        </>
+      )}
+      {page === 'approve' && current && <ApprovalActions {...context} approval={record} />}
+      {page === 'apply' && <Button onClick={() => go('proof')}>Check the result</Button>}
+    </>
+  );
+}

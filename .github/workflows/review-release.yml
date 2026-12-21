@@ -1,7 +1,7 @@
 name: Verify and package owner review
 on:
   push:
-    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill, codex/produs-journey-01084, codex/produs-owner-methods-01084]
+    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill, codex/produs-journey-01084, codex/produs-owner-methods-01084, codex/produs-j3-01084]
 
 permissions:
   contents: read

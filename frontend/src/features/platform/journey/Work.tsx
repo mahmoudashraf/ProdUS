@@ -1,33 +1,13 @@
-import {
-  Alert,
-  Button,
-  Checkbox,
-  FormControlLabel,
-  Stack,
-  TextField,
-  MenuItem,
-  Typography,
-} from '@mui/material';
+import { Button, Checkbox, FormControlLabel, TextField, MenuItem, Typography } from '@mui/material';
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { Form, type Input } from './Controls';
+import { Form } from './Controls';
 import { last, savedFindings, type Context, type Fields } from './journey';
-type Step = {
-  ref: string;
-  title: string;
-  proof: string;
-  kind: string;
-  route: string;
-  assignee: string;
-  workspaceName?: string;
-  serviceName?: string;
-  selected?: { title: string }[];
-  createMilestone?: boolean;
-  dependsOn: string[];
-  evidenceRefs: string[];
-  observation?: Fields;
-};
+import { PlanEditor, type Step } from './PlanEditor';
+import { availableEvidence } from './WorkEvidence';
+import { WorkReview } from './WorkReview';
+
 function Choose({
   choices,
   value,
@@ -50,7 +30,8 @@ function Choose({
     </TextField>
   );
 }
-export function Work({ j, page, save, busy, go, review, source }: Context) {
+export function Work(context: Context) {
+  const { j, page, save, busy, go, review, source } = context;
   const [workspace, setWorkspace] = useState('');
   const [service, setService] = useState('');
   const [risk, setRisk] = useState('');
@@ -59,12 +40,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
   const [work, setWork] = useState('');
   const [proof, setProof] = useState('');
   const [agree, setAgree] = useState(false);
-  const preview = last(j, 'preview');
-  const approval = last(j, 'approve');
-  const applied = last(j, 'apply');
   const draftSteps = (source?.data.output as Fields | undefined)?.steps as Step[] | undefined;
-  const steps = (page === 'preview' ? preview : page === 'approve' ? approval : applied)?.data
-    .steps as Step[] | undefined;
   const options = j.choices;
   const observations = savedFindings(j, review).filter(
     o => !o.accepted || source?.data.task !== 'journey-plan'
@@ -119,36 +95,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
     );
   }
   if (page === 'plan' && draftSteps?.length)
-    return (
-      <Form
-        fields={draftSteps.flatMap(
-          (s, i) =>
-            [
-              ['title' + i, 'Task ' + (i + 1), undefined, s.title],
-              ['proof' + i, 'Proof for task ' + (i + 1), 'notes', s.proof],
-            ] as Input[]
-        )}
-        action="Preview suggested tasks as DIY work"
-        busy={busy}
-        submit={d =>
-          save(
-            'preview',
-            {
-              steps: draftSteps.map((s, i) => ({
-                ...s,
-                title: d['title' + i],
-                proof: d['proof' + i],
-                route: 'DIY',
-                assignee: 'Me',
-              })),
-            },
-            'preview'
-          )
-        }
-      >
-        <Button onClick={() => go('plan')}>Prepare my own work instead</Button>
-      </Form>
-    );
+    return <PlanEditor key={source?.version} {...context} steps={draftSteps} />;
   if (page === 'plan')
     return (
       <>
@@ -181,6 +128,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
               save('finding', {
                 ...d,
                 review: review?.ref,
+                ...(review?.archived && { basis: 'assessment' }),
                 step: Number(obs.split(':')[0]),
                 index: Number(obs.split(':')[1]),
               })
@@ -254,6 +202,7 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
                     ...(observation && {
                       observation: {
                         review: review?.ref,
+                        ...(review?.archived && { basis: 'assessment' }),
                         step: Number(obs.split(':')[0]),
                         index: Number(obs.split(':')[1]),
                       },
@@ -265,12 +214,8 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
             )
           }
         >
-          {j.entries
-            .filter(
-              e =>
-                ['fact', 'result', 'costs', 'proof'].includes(e.kind) ||
-                (!obs && e.kind === 'finding' && e.version > Number(last(j, 'goal')?.version))
-            )
+          {availableEvidence(j)
+            .filter(e => !obs || e.kind !== 'finding')
             .map(e => (
               <FormControlLabel
                 key={e.version}
@@ -297,92 +242,5 @@ export function Work({ j, page, save, busy, go, review, source }: Context) {
         </Form>
       </>
     );
-  if (!steps) return <Button onClick={() => go('plan')}>Prepare work</Button>;
-  return (
-    <>
-      {steps.map(s => {
-        const receipt = (
-          applied?.data.receipts as
-            | Record<string, { workspace?: string; milestones: string[] }>
-            | undefined
-        )?.[s.ref];
-        return (
-          <Stack key={s.ref} spacing={1}>
-            <Typography variant="h4">{s.title}</Typography>
-            <Typography>
-              {s.assignee} ·{' '}
-              {s.serviceName ? s.workspaceName + ' / ' + s.serviceName : 'Do it yourself'}
-            </Typography>
-            <Typography>Proof: {s.proof}</Typography>
-            {s.observation && (
-              <Typography>Linked to one saved observation. Not a confirmed incident.</Typography>
-            )}
-            {s.serviceName && (
-              <Typography>
-                {s.createMilestone ? 'One new milestone' : 'Existing service'} ·{' '}
-                {s.selected?.map(r => r.title).join(', ') || 'No findings selected'}
-              </Typography>
-            )}
-            {s.dependsOn.length > 0 && <Typography>Requires: {s.dependsOn.join(', ')}</Typography>}
-            {page === 'preview' && (
-              <FormControlLabel
-                label={'Include ' + s.ref}
-                control={
-                  <Checkbox
-                    checked={included.includes(s.ref)}
-                    onChange={(_, v) =>
-                      setIncluded(v ? [...included, s.ref] : included.filter(k => k !== s.ref))
-                    }
-                  />
-                }
-              />
-            )}
-            {page === 'apply' && receipt?.workspace && (
-              <Button
-                component={Link}
-                href={'/products/' + j.product + '?tab=workspaces&workspace=' + receipt.workspace}
-              >
-                Open workspace
-              </Button>
-            )}
-          </Stack>
-        );
-      })}
-      <Alert severity="info">No other findings, invitations, charges or release.</Alert>
-      {page === 'preview' && (
-        <Button
-          variant="contained"
-          disabled={
-            !included.length ||
-            busy ||
-            !j.flags.execution ||
-            j.version !== preview?.version ||
-            steps.some(
-              s => included.includes(s.ref) && s.dependsOn.some(d => !included.includes(d))
-            )
-          }
-          onClick={() =>
-            save('approve', { preview: preview?.version, selected: included }, 'approve')
-          }
-        >
-          Approve selected work
-        </Button>
-      )}
-      {page === 'approve' && (
-        <>
-          <Button
-            variant="contained"
-            disabled={busy || !j.flags.execution || approval?.version !== j.version}
-            onClick={() => save('apply', { approval: approval?.version }, 'apply')}
-          >
-            Apply approved changes
-          </Button>
-          <Button disabled={busy} onClick={() => save('cancel', {})}>
-            Withdraw approval
-          </Button>
-        </>
-      )}
-      {page === 'apply' && <Button onClick={() => go('proof')}>Check the result</Button>}
-    </>
-  );
+  return <WorkReview key={page + ':' + (source?.version ?? j.version)} {...context} />;
 }
