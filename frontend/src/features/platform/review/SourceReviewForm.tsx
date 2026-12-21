@@ -5,30 +5,80 @@ import { Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui
 import { useState } from 'react';
 
 import ReviewAreas from './ReviewAreas';
-import { defaultAreas, type ReviewArea, type ReviewSelection, type ReviewSource } from './reviewModel';
+import {
+  defaultAreas,
+  reviewCapacity,
+  type ReviewArea,
+  type ReviewOptions,
+  type ReviewSelection,
+  type ReviewSource,
+} from './reviewModel';
+
+type FormProps = {
+  starting: boolean;
+  refreshing: boolean;
+  onStart: (selection: ReviewSelection) => void;
+  showSource?: boolean;
+};
 
 export default function SourceReviewForm({
+  options,
+  ...props
+}: FormProps & { options: ReviewOptions }) {
+  const { source, sourceScanId: scanId = null, codexSnapshot: snapshot } = options;
+  if (!source || !snapshot) return null;
+  const { availableAreas, maxAreas } = reviewCapacity(options);
+  // A refreshed source or owner allowance needs a new approval and idempotency key.
+  return (
+    <SourceSelection
+      key={JSON.stringify([
+        source.repositoryId,
+        source.revision,
+        scanId,
+        snapshot,
+        maxAreas,
+        availableAreas,
+      ])}
+      source={source}
+      scanId={scanId}
+      snapshot={snapshot}
+      availableAreas={availableAreas}
+      maxAreas={maxAreas}
+      {...props}
+    />
+  );
+}
+
+function SourceSelection({
   source,
   scanId,
   snapshot,
-  pending,
+  starting,
+  refreshing,
   onStart,
   showSource = true,
-  maxAreas = 2,
-}: {
+  availableAreas,
+  maxAreas,
+}: FormProps & {
   source: ReviewSource;
   scanId: string | null;
   snapshot: string;
-  pending: boolean;
-  onStart: (selection: ReviewSelection) => void;
-  showSource?: boolean;
-  maxAreas?: number;
+  availableAreas: ReviewArea[];
+  maxAreas: number;
 }) {
-  const repositoryId = source.repositoryId;
+  const { repositoryId } = source;
+  const pending = starting || refreshing;
   const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
   const [approved, setApproved] = useState(false);
-  const [areas, setAreas] = useState<ReviewArea[]>(() => defaultAreas.slice(0, maxAreas));
-  const valid = !!selected.length && (!repositoryId || (areas.length > 0 && areas.length <= maxAreas));
+  const [areas, setAreas] = useState<ReviewArea[]>(() =>
+    defaultAreas.filter(area => availableAreas.includes(area)).slice(0, maxAreas)
+  );
+  const valid =
+    !!selected.length &&
+    (!repositoryId ||
+      (areas.length > 0 &&
+        areas.length <= maxAreas &&
+        areas.every(area => availableAreas.includes(area))));
   const [requestId, setRequestId] = useState('');
   const all = selected.length === source.files.length;
   const change = (ids: string[]) => {
@@ -62,25 +112,36 @@ export default function SourceReviewForm({
         <Box>
           <Typography variant="h5">{source.repository}</Typography>
           <Typography variant="body2" color="text.secondary">
-            Commit {source.revision}
+            Pinned commit {source.revision}
           </Typography>
         </Box>
       )}
       {repositoryId ? (
         <Stack spacing={1}>
-          <ReviewAreas areas={areas} max={maxAreas} disabled={pending} onChange={next => {
-            setAreas(next);
-            setApproved(false);
-            setRequestId('');
-          }} />
+          <ReviewAreas
+            areas={areas}
+            availableAreas={availableAreas}
+            max={maxAreas}
+            disabled={pending}
+            onChange={next => {
+              setAreas(next);
+              setApproved(false);
+              setRequestId('');
+            }}
+          />
+          <Typography color="text.secondary" variant="body2">
+            This review covers the pinned commit only. It is not a security assessment or a live
+            deployment check.
+          </Typography>
           <Typography color="text.secondary" variant="body2">
             ProdUS gives Codex an isolated local checkout of the complete approved repository
             revision. Codex can read and search files throughout the review with its native
-            read-only tools. It can run local inspection commands, but cannot write to the repository.
+            read-only tools. It can run local inspection commands, but cannot write to the
+            repository.
           </Typography>
           <Typography color="text.secondary" variant="body2">
-            The LoomAI manager sets the scope of each approved check and receives findings and file
-            references. Your review allowance and time limits still apply.
+            LoomAI receives findings and file references for the checks you approve. Your review
+            allowance and time limits still apply.
           </Typography>
         </Stack>
       ) : (
@@ -161,7 +222,7 @@ export default function SourceReviewForm({
         }
         label={
           repositoryId
-            ? 'I approve a read-only review of the entire repository at this commit with OpenAI and LoomAI.'
+            ? 'I approve a read-only review of the entire repository at this commit with OpenAI and LoomAI, limited to the overview and selected skills in the order shown.'
             : 'I approve this review of the selected files with OpenAI and LoomAI.'
         }
       />
@@ -172,7 +233,11 @@ export default function SourceReviewForm({
         disabled={!approved || !valid || pending}
         sx={{ alignSelf: { sm: 'flex-start' }, minHeight: 44 }}
       >
-        {pending ? 'Starting review…' : repositoryId ? 'Review repository' : 'Review selected code'}
+        {starting
+          ? 'Starting review…'
+          : repositoryId
+            ? 'Review repository'
+            : 'Review selected code'}
       </Button>
     </Stack>
   );

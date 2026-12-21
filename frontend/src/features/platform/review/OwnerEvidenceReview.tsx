@@ -13,10 +13,11 @@ import { Surface } from '../PlatformComponents';
 
 import RepositoryReview from './RepositoryReview';
 import {
+  checkLabels,
   dateLabel,
   repositoriesPath,
-  reviewAreaLabels,
   reviewPath,
+  reviewPlan,
   type ReviewReport,
   type ReviewRepositories,
   type ReviewSelection,
@@ -74,7 +75,7 @@ export default function OwnerEvidenceReview({
         We couldn&apos;t load your reviews.
       </Alert>
     );
-  const { choices, available, source, codexSnapshot, sourceScanId, admissionNote } = options.data;
+  const { choices, available, source, codexSnapshot, admissionNote } = options.data;
   const recent = options.data.recent.filter(item => item.archived || item.expiresAt > Date.now());
   const connections = repositories.data?.enabled
     ? repositories.data.repositories.filter(item => item.provider === 'GITHUB')
@@ -85,7 +86,7 @@ export default function OwnerEvidenceReview({
   const showCode = !!source && (!combined || mode === 'source');
   const documents = !!codexSnapshot && !source && !options.data.ownerEvidence;
   const ready = showCode
-    ? (options.data.sourceAvailable ?? available) && !!codexSnapshot
+    ? !options.isError && (options.data.sourceAvailable ?? available) && !!codexSnapshot
     : (options.data.evidenceAvailable ?? available) && mode !== 'source';
   const back = () => {
     start.reset();
@@ -164,7 +165,7 @@ export default function OwnerEvidenceReview({
                   CodeOutlined,
                   'Review code',
                   source?.repositoryId
-                    ? 'Explore this repository for performance and reliability issues.'
+                    ? 'Choose engineering skills for a read-only review of this commit.'
                     : 'Check performance and reliability in selected files.',
                 ],
                 [
@@ -210,7 +211,9 @@ export default function OwnerEvidenceReview({
             </Typography>
             <Typography color="text.secondary" mt={0.5}>
               {showCode
-                ? 'Check how your code handles real use, from busy periods to unexpected failures.'
+                ? source?.repositoryId
+                  ? 'Choose the scope and order of this read-only repository review.'
+                  : 'Check how your code handles real use, from busy periods to unexpected failures.'
                 : documents
                   ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
                   : 'Get a second opinion on saved findings without running a new scan.'}
@@ -239,7 +242,7 @@ export default function OwnerEvidenceReview({
                     '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
                   }}
                 >
-                  <Box>
+                  <Box minWidth={0}>
                     <Typography fontWeight={600}>
                       {item.selected}{' '}
                       {(item.mode ? item.mode === 'SOURCE' : source)
@@ -253,9 +256,11 @@ export default function OwnerEvidenceReview({
                           : 'findings'}{' '}
                       · {item.outcome ?? (item.started ? 'In progress' : 'Start not confirmed')}
                     </Typography>
-                    {item.reviewAreas?.length && (
+                    {(item.mode === 'SOURCE' || !!item.reviewAreas?.length) && (
                       <Typography variant="body2">
-                        {item.reviewAreas.map(area => reviewAreaLabels[area]).join(' / ')}
+                        {reviewPlan(item.reviewAreas)
+                          .map(topic => checkLabels[topic])
+                          .join(' / ')}
                       </Typography>
                     )}
                     <Typography variant="body2" color="text.secondary">
@@ -277,11 +282,10 @@ export default function OwnerEvidenceReview({
         )}
         {repository || choose ? null : ready && showCode && source && codexSnapshot ? (
           <SourceReviewForm
-            key={[source.repositoryId, source.revision, sourceScanId, codexSnapshot].join(':')}
-            source={source}
-            scanId={sourceScanId ?? null}
-            snapshot={codexSnapshot}
-            pending={start.isPending}
+            key={productId}
+            options={options.data}
+            starting={start.isPending}
+            refreshing={options.isFetching}
             onStart={selection => start.mutate(selection)}
           />
         ) : ready && !showCode ? (

@@ -7,7 +7,6 @@ import ManageSearchOutlined from '@mui/icons-material/ManageSearchOutlined';
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
 import {
   Alert,
-  Box,
   Button,
   Divider,
   LinearProgress,
@@ -21,8 +20,8 @@ import { useEffect, useState } from 'react';
 
 import { postJson } from '../api';
 
-import RepositoryDialog from './RepositoryDialog';
 import { consumeReturn } from './githubAuthorization';
+import RepositoryDialog from './RepositoryDialog';
 import {
   dateLabel,
   repositoriesPath,
@@ -105,8 +104,7 @@ export default function RepositoryReview({
     }
   };
   const busy = pending || scan.isPending;
-  const { source, sourceScanId, codexSnapshot, admissionNote, sourceAvailable, available } =
-    options.data ?? {};
+  const { source, codexSnapshot, admissionNote, sourceAvailable, available } = options.data ?? {};
   const ready =
     !options.isError &&
     (sourceAvailable ?? available) &&
@@ -181,8 +179,7 @@ export default function RepositoryReview({
       </Stack>
       {!repository && (
         <Typography variant="body2" color="text.secondary">
-          Run a maintainability scan or a read-only AI review for performance and reliability. No
-          security scan.
+          Run a maintainability scan or choose engineering skills for a read-only AI review.
         </Typography>
       )}
       {dialog && (
@@ -202,8 +199,8 @@ export default function RepositoryReview({
       {repository && (
         <>
           <Typography variant="body2" color="text.secondary" role="status">
-            {repository.privateRepositoryId ? 'Private · ' : ''}Commit {repository.revision} ·
-            Updated {dateLabel(repository.updatedAt)}
+            {repository.privateRepositoryId ? 'Private · ' : ''}Pinned commit {repository.revision}{' '}
+            · Updated {dateLabel(repository.updatedAt)}
           </Typography>
           <Stack direction={{ xs: 'column', sm: 'row' }} alignItems={{ sm: 'center' }} gap={1.5}>
             <Button
@@ -234,32 +231,18 @@ export default function RepositoryReview({
       <Divider />
       {repository && (
         <>
-          <Box>
-            <Typography variant="h3">Read-only AI review</Typography>
-            <Typography variant="body2" color="text.secondary">
-              Performance and reliability only. No security scan.
-            </Typography>
-          </Box>
+          <Typography variant="h3">Read-only AI review</Typography>
           {ready && admissionNote && <Alert severity="info">{admissionNote}</Alert>}
           {options.isLoading ? (
             <LinearProgress aria-label="Loading repository review" />
-          ) : ready && source && codexSnapshot ? (
+          ) : ready && source && options.data ? (
             <SourceReviewForm
-              key={[
-                repository.id,
-                source.repositoryId,
-                source.revision,
-                sourceScanId,
-                codexSnapshot,
-                options.data?.maxReviewAreas,
-              ].join(':')}
-              source={source}
-              scanId={sourceScanId ?? null}
-              snapshot={codexSnapshot}
-              pending={busy}
+              key={[productId, repository.id].join(':')}
+              options={options.data}
+              starting={pending}
+              refreshing={scan.isPending || options.isFetching}
               onStart={onStart}
               showSource={source.repository !== repository.name}
-              maxAreas={options.data?.maxReviewAreas ?? 2}
             />
           ) : (
             <Alert

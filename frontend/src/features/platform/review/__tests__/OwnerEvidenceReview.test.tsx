@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { deleteJson, getJson, postJson } from '../../api';
 import OwnerEvidenceReview from '../OwnerEvidenceReview';
-import { reviewProgress, type ReviewReport } from '../reviewModel';
+import { reviewProgress, type ReviewArea, type ReviewReport, type SourceUpdate } from '../reviewModel';
 
 jest.mock('../../api', () => ({ getJson: jest.fn(), postJson: jest.fn(), deleteJson: jest.fn() }));
 const get = jest.mocked(getJson);
@@ -192,6 +192,196 @@ test('a completed one-area review counts only the overview and requested area', 
   expect(screen.queryByText(/Performance|missed|incomplete/)).not.toBeInTheDocument();
 });
 
+const repository = {
+  repository: 'example/orders',
+  repositoryId: 'id0',
+  revision: 'd'.repeat(40),
+  files: [],
+};
+const allAreas: ReviewArea[] = [
+  'PERFORMANCE',
+  'RELIABILITY',
+  'MAINTAINABILITY',
+  'DEVOPS',
+  'ARCHITECTURE',
+  'CONTROLS',
+];
+const update = (topic: SourceUpdate['topic']): SourceUpdate =>
+  topic === 'CONTROLS'
+    ? { topic, effectiveness: 'unverified', focus: [], paths: [], findings: [] }
+    : { topic, focus: [], paths: [], findings: [] };
+
+async function openSource(result: Partial<ReviewReport>) {
+  const saved = { ...report, source: repository, outcome: 'completed', ...result };
+  get.mockImplementation(async url => {
+    if (url.includes('/repositories')) return { enabled: true, repositories: [] };
+    if (url === '/scanner/reviews/approved') return saved;
+    return {
+      ...options,
+      available: false,
+      availableAreas: allAreas,
+      maxAreas: 6,
+      recent: [{ ...saved, mode: 'SOURCE', selected: 1 }],
+    };
+  });
+  show();
+  const recent = await screen.findByRole('button', { name: /1 repository/ });
+  const history = recent.textContent;
+  fireEvent.click(recent);
+  await screen.findByText('Codex observations');
+  return history;
+}
+
+test('history and completed reports show the ordered plan, actual method pins and observations', async () => {
+  const methods = [
+    'performance-review:0.3.0',
+    'reliability-review:0.3.0',
+    'maintainability-review:0.1.0',
+    'devops-review:0.1.0',
+    'architecture-review:0.1.0',
+    'control-evidence:0.1.0',
+  ];
+  const controls: SourceUpdate = {
+    topic: 'CONTROLS',
+    effectiveness: 'unverified',
+    focus: [],
+    paths: ['README.md', 'orders.ts'],
+    findings: [
+      {
+        title: 'Release log',
+        path: 'README.md',
+        line: 21,
+        evidenceKind: 'DOCUMENTED',
+        effectiveness: 'unverified',
+        reason: 'The release notes describe build checks.',
+        impact: 'Documented claim. Effectiveness unverified.',
+      },
+      {
+        title: 'Order checks',
+        path: 'orders.ts',
+        line: 5,
+        evidenceKind: 'OBSERVED_CHECK',
+        effectiveness: 'unverified',
+        reason: 'The code checks order totals.',
+        impact: 'Check observed in source. Effectiveness unverified.',
+      },
+    ],
+  };
+  const history = await openSource({
+    reviewAreas: allAreas,
+    deliveredMethods: methods.map((method, i) => `${allAreas[i]}:${method}:digest`),
+    sourceUpdates: [update('OVERVIEW'), ...allAreas.slice(0, -1).map(update), controls],
+  });
+  expect(history).toContain(
+    'Overview / Performance / Reliability / Code readability / Release readiness / Architecture / Documented safeguards'
+  );
+  expect(screen.getByText('7 of 7 checks received')).toBeVisible();
+  expect(screen.getByText(/Pinned commit/)).toHaveTextContent(repository.revision);
+  for (const method of methods) expect(screen.getByText(method.replace(':', '@'))).toBeVisible();
+  expect(screen.getByText(/4\. Code readability/)).toBeVisible();
+  expect(screen.getByText(/5\. Release readiness/)).toBeVisible();
+  expect(screen.getByText(/7\. Documented safeguards/)).toBeVisible();
+  expect(screen.getByText('Documented claim')).toBeVisible();
+  expect(screen.getByText('Check observed in source')).toBeVisible();
+  expect(screen.getByText('The code checks order totals.')).toBeVisible();
+  expect(screen.getByText('orders.ts:5')).toBeVisible();
+  expect(screen.getByText(/Effectiveness unverified/)).toBeVisible();
+  expect(screen.queryByText(/Check the fix|Priority:/)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test.each([
+  ['CI_DEFINITION', 'Configured CI step'],
+  ['CI_ATTESTATION', 'Recorded CI attestation'],
+  ['TEST_DEFINITION', 'Test definition'],
+  ['TEST_RESULT', 'Recorded test result'],
+] as const)(
+  'archive retains the evidence kind %s without treating it as a verified result',
+  async (evidenceKind, label) => {
+    await openSource({
+      archived: true,
+      reviewAreas: ['CONTROLS'],
+      sourceUpdates: [
+        update('OVERVIEW'),
+        {
+          topic: 'CONTROLS',
+          focus: [],
+          effectiveness: 'unverified',
+          findings: [
+            {
+              title: 'Build record',
+              path: 'build.yml',
+              line: 8,
+              reason: 'A build step.',
+              evidenceKind,
+              effectiveness: 'unverified',
+              impact: label + '. Effectiveness unverified.',
+            },
+          ],
+        },
+      ],
+    });
+    expect(screen.getByText('2 of 2 checks retained')).toBeVisible();
+    expect(screen.getByText(label)).toBeVisible();
+    expect(screen.getByText(/Effectiveness unverified/)).toBeVisible();
+    expect(screen.queryByText(/Check the fix|Priority:|Suggested service/)).toBeNull();
+    expect(post).not.toHaveBeenCalled();
+  }
+);
+
+test('a null historical plan keeps the original pair, even with six available now', async () => {
+  const history = await openSource({
+    reviewAreas: null,
+    sourceUpdates: [update('OVERVIEW'), update('PERFORMANCE'), update('RELIABILITY')],
+  });
+  expect(history).toContain('Overview / Performance / Reliability');
+  expect(history).not.toContain('Architecture');
+  expect(screen.getByText('3 of 3 checks received')).toBeVisible();
+  expect(screen.queryByText(/Architecture|Review methods used/)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('an archive shows its approved order and only the methods and detail actually retained', async () => {
+  const history = await openSource({
+    archived: true,
+    expiresAt: Date.now() - 1000,
+    reviewAreas: ['DEVOPS', 'ARCHITECTURE'],
+    deliveredMethods: ['DEVOPS:devops-review:0.1.0:digest'],
+  });
+  expect(history).toContain('Overview / Release readiness / Architecture');
+  expect(
+    screen.getByText('Approved checks: Overview / Release readiness / Architecture')
+  ).toBeVisible();
+  expect(screen.getByText('devops-review@0.1.0')).toBeVisible();
+  expect(screen.getByText(/Detailed observations are unavailable/)).toBeVisible();
+  expect(
+    screen.queryByText(/architecture-review|Not received|checks were missed|incomplete/i)
+  ).toBeNull();
+  expect(screen.queryByRole('button', { name: /Recover|Cancel|Withdraw/ })).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('repeated updates do not count for a missing approved check', async () => {
+  await openSource({
+    reviewAreas: ['ARCHITECTURE', 'MAINTAINABILITY'],
+    sourceUpdates: [update('OVERVIEW'), update('ARCHITECTURE'), update('ARCHITECTURE')],
+  });
+  expect(screen.getByText('Some checks were missed')).toBeVisible();
+  expect(screen.getByText('2 of 3 checks received')).toBeVisible();
+  expect(screen.getByText(/Received 2 of 3 planned checks/)).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+});
+
+test('the partial assessment message counts all opted-in checks', async () => {
+  await openSource({
+    outcome: 'partial',
+    reviewAreas: allAreas,
+    sourceUpdates: [update('OVERVIEW'), ...allAreas.map(update)],
+  });
+  expect(screen.getByText(/Codex finished all 7 checks/)).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+});
+
 test('keeps the three checks visible when LoomAI stops and groups repeat citations', async () => {
   const finding = {
     title: 'Timeout treated as success',
@@ -228,7 +418,7 @@ test('keeps the three checks visible when LoomAI stops and groups repeat citatio
     });
   show();
   fireEvent.click(await screen.findByText(/1 finding/));
-  await screen.findByText(/Codex finished all three checks/);
+  await screen.findByText(/Codex finished all 3 checks/);
   expect(screen.getByText('Excessive retry delay')).toBeVisible();
   expect(screen.getByText('Also reported in check 1: Timeout treated as success')).toBeVisible();
   expect(screen.queryByText('Review complete')).not.toBeInTheDocument();

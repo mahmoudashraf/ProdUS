@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 import { getJson, postJson } from '../../api';
 import OwnerEvidenceReview from '../OwnerEvidenceReview';
 import type { ReviewOptions, ReviewRepository } from '../reviewModel';
+import SourceReviewForm from '../SourceReviewForm';
 
 jest.mock('../../api', () => ({ getJson: jest.fn(), postJson: jest.fn() }));
 const get = jest.mocked(getJson);
@@ -40,6 +41,22 @@ const base: ReviewOptions = {
   recent: [],
 };
 const snapshot = 'b'.repeat(64);
+const areas = [
+  'PERFORMANCE',
+  'RELIABILITY',
+  'MAINTAINABILITY',
+  'DEVOPS',
+  'ARCHITECTURE',
+  'CONTROLS',
+];
+const labels = [
+  'Performance',
+  'Reliability',
+  'Code readability',
+  'Release readiness',
+  'Architecture',
+  'Documented safeguards',
+];
 const scoped = (repo: ReviewRepository) => productOptions + '&repositoryId=' + repo.id;
 const sourceOptions = (repo: ReviewRepository): ReviewOptions => ({
   ...base,
@@ -80,6 +97,12 @@ async function select(repo: ReviewRepository) {
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
+const skill = (label: string) =>
+  screen.getByLabelText(new RegExp('^' + label), { selector: 'input' });
+const order = () =>
+  within(screen.getByLabelText('Review order'))
+    .getAllByRole('listitem')
+    .map(item => item.textContent);
 const authorize = () =>
   fireEvent.click(screen.getByRole('checkbox', { name: /permission to connect/ }));
 const approve = () =>
@@ -112,17 +135,24 @@ test('connecting GitHub selects the returned commit but requires separate review
   });
   expect(get).toHaveBeenCalledWith(scoped(second));
   expect(screen.getByText('Read-only AI review')).toBeVisible();
-  expect(screen.getByText(/Performance and reliability only. No security scan/)).toBeVisible();
-  const access = screen.getByText(/isolated local checkout of the complete approved repository revision/);
+  expect(screen.getByText(/not a security assessment or a live deployment check/)).toBeVisible();
+  expect(screen.getByText(/Pinned commit/)).toHaveTextContent(second.revision);
+  expect(screen.getByText(/2 of 2 selected/)).toBeVisible();
+  expect(screen.queryByText('Code readability')).toBeNull();
+  const access = screen.getByText(
+    /isolated local checkout of the complete approved repository revision/
+  );
   expect(access).toBeVisible();
   expect(access).toHaveTextContent(
     /read and search files throughout the review with its native read-only tools/
   );
   expect(access).toHaveTextContent(/cannot write to the repository/);
-  expect(screen.getByText(/LoomAI manager sets the scope of each approved check/)).toHaveTextContent(
+  expect(screen.getByText(/LoomAI receives findings and file references/)).toHaveTextContent(
     /review allowance and time limits still apply/
   );
-  const disclosure = screen.getByText(/File paths and contents Codex inspects may be sent to OpenAI/);
+  const disclosure = screen.getByText(
+    /File paths and contents Codex inspects may be sent to OpenAI/
+  );
   expect(disclosure).toBeVisible();
   expect(disclosure).toHaveTextContent(/Redaction is not guaranteed/);
   expect(screen.getByText(/Remove sensitive material before approval/)).toBeVisible();
@@ -169,18 +199,203 @@ test('the review selection binds the order and invalidates approval on changes',
   await select(github);
   const review = await screen.findByRole('button', { name: 'Review repository' });
   approve();
-  fireEvent.click(button('Switch order'));
-  expect(screen.getByText(/Overview then Reliability then Performance/)).toBeVisible();
+  fireEvent.click(button('Move Reliability up'));
+  expect(order()).toEqual(['Overview', 'Reliability', 'Performance']);
   expect(review).toBeDisabled();
   approve();
-  fireEvent.click(screen.getByRole('checkbox', {name: /Performance/}));
-  expect(screen.getByText(/2 checks: Overview then Reliability/)).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Performance/ }));
+  expect(order()).toEqual(['Overview', 'Reliability']);
   expect(review).toBeDisabled();
   approve();
   post.mockRejectedValueOnce(new Error('offline'));
   fireEvent.click(review);
   await screen.findByText(/Start not confirmed/);
-  expect(post).toHaveBeenCalledWith(path, expect.objectContaining({reviewAreas: ['RELIABILITY']}));
+  expect(post).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({ reviewAreas: ['RELIABILITY'] })
+  );
+});
+
+test('full review is opt-in, ordered by skill, and tied to the pinned approval', async () => {
+  show(
+    [github],
+    () => base,
+    repo => ({
+      ...sourceOptions(repo),
+      availableAreas: [...areas].reverse(),
+      maxAreas: 6,
+    })
+  );
+  await select(github);
+  const start = await screen.findByRole('button', { name: 'Review repository' });
+  expect(order()).toEqual(['Overview', 'Performance', 'Reliability']);
+  expect(screen.getByText(/2 of 6 selected/)).toHaveTextContent('Owner limit: 6');
+  for (const label of labels.slice(2)) expect(skill(label)).not.toBeChecked();
+  approve();
+  fireEvent.click(button('Select all available'));
+  expect(start).toBeDisabled();
+  expect(order()).toEqual(['Overview', ...labels]);
+  expect(screen.getByText('Review order · 7 checks')).toBeVisible();
+  expect(screen.getByLabelText('Move Performance up', { selector: 'button' })).toBeDisabled();
+  expect(
+    screen.getByLabelText('Move Documented safeguards down', { selector: 'button' })
+  ).toBeDisabled();
+  expect(screen.queryByLabelText(/Move Overview/)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+  approve();
+  post.mockRejectedValue(new Error('Unconfirmed'));
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({
+      approvedSourceRevision: github.revision,
+      approveNativeCheckout: true,
+      reviewAreas: areas,
+    })
+  );
+  const down = screen.getByLabelText('Move Code readability down', { selector: 'button' });
+  await waitFor(() => expect(down).toBeEnabled());
+  fireEvent.click(down);
+  expect(order()).toEqual([
+    'Overview',
+    'Performance',
+    'Reliability',
+    'Release readiness',
+    'Code readability',
+    'Architecture',
+    'Documented safeguards',
+  ]);
+  expect(start).toBeDisabled();
+  const consent = screen.getByLabelText(/selected skills in the order shown/);
+  expect(consent).not.toBeChecked();
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => 'reordered' });
+  fireEvent.click(consent);
+  fireEvent.click(start);
+  await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+  expect(post).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({
+      requestId: 'reordered',
+      reviewAreas: [
+        'PERFORMANCE',
+        'RELIABILITY',
+        'DEVOPS',
+        'MAINTAINABILITY',
+        'ARCHITECTURE',
+        'CONTROLS',
+      ],
+    })
+  );
+}, 12000);
+
+test('refreshing capacity blocks submission without claiming a start or keeping stale consent', () => {
+  const onStart = jest.fn();
+  const form = (maxAreas: number, refreshing: boolean) => (
+    <SourceReviewForm
+      options={{ ...sourceOptions(github), availableAreas: areas, maxAreas }}
+      starting={false}
+      refreshing={refreshing}
+      onStart={onStart}
+    />
+  );
+  const { rerender } = render(form(6, false));
+  approve();
+  const start = button('Review repository');
+  expect(start).toBeEnabled();
+  rerender(form(6, true));
+  expect(start).toHaveTextContent('Review repository');
+  expect(start).toBeDisabled();
+  fireEvent.click(start);
+  rerender(form(1, false));
+  expect(order()).toEqual(['Overview', 'Performance']);
+  expect(screen.getByLabelText(/I approve/)).not.toBeChecked();
+  expect(button('Review repository')).toBeDisabled();
+  expect(onStart).not.toHaveBeenCalled();
+});
+
+test('a partial allowance never truncates select-all or allows an extra skill', async () => {
+  show(
+    [github],
+    () => base,
+    repo => ({
+      ...sourceOptions(repo),
+      availableAreas: areas,
+      maxReviewAreas: 3,
+    })
+  );
+  await select(github);
+  const start = await screen.findByRole('button', { name: 'Review repository' });
+  expect(button('Select all available')).toBeDisabled();
+  expect(screen.getByText(/Owner limit: 3/)).toBeVisible();
+  approve();
+  fireEvent.click(skill('Architecture'));
+  expect(start).toBeDisabled();
+  expect(skill('Code readability')).toBeDisabled();
+  fireEvent.click(skill('Reliability'));
+  fireEvent.click(skill('Code readability'));
+  fireEvent.click(button('Move Code readability up'));
+  expect(order()).toEqual(['Overview', 'Performance', 'Code readability', 'Architecture']);
+  post.mockRejectedValueOnce(new Error('Unconfirmed'));
+  approve();
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({
+      reviewAreas: ['PERFORMANCE', 'MAINTAINABILITY', 'ARCHITECTURE'],
+    })
+  );
+});
+
+test('product-level source respects the owner list, a single slot and a refreshed scope', async () => {
+  post.mockRejectedValueOnce(new Error('Unconfirmed'));
+  show([], () => ({
+    ...sourceOptions(github),
+    ownerEvidence: false,
+    availableAreas: post.mock.calls.length
+      ? ['CONTROLS']
+      : ['DEVOPS', 'UNKNOWN', 'RELIABILITY', 'DEVOPS'],
+    maxAreas: 1,
+  }));
+  const start = await screen.findByRole('button', { name: 'Review repository' });
+  expect(order()).toEqual(['Overview', 'Reliability']);
+  expect(screen.getByText(/1 of 2 selected/)).toHaveTextContent('Owner limit: 1');
+  expect(skill('Release readiness')).toBeDisabled();
+  fireEvent.click(skill('Reliability'));
+  expect(screen.getByRole('checkbox', { name: /I approve/ })).toBeDisabled();
+  fireEvent.click(skill('Release readiness'));
+  approve();
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledWith(path, expect.objectContaining({ reviewAreas: ['DEVOPS'] }));
+  expect(await screen.findByText('Documented safeguards')).toBeVisible();
+  expect(skill('Documented safeguards')).not.toBeChecked();
+  expect(button('Review repository')).toBeDisabled();
+  fireEvent.click(button('Select all available'));
+  expect(order()).toEqual(['Overview', 'Documented safeguards']);
+  expect(button('Review repository')).toBeDisabled();
+  expect(post).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  { availableAreas: areas, maxAreas: 0 },
+  { availableAreas: [], maxAreas: 6 },
+  { availableAreas: ['UNKNOWN'], maxAreas: 1 },
+])('no capacity or no approved skills cannot start a repository review: %j', async capacity => {
+  show(
+    [github],
+    () => base,
+    repo => ({ ...sourceOptions(repo), ...capacity })
+  );
+  await select(github);
+  expect(await screen.findByText(/No engineering skills are available/)).toBeVisible();
+  expect(button('Select all available')).toBeDisabled();
+  expect(button('Review repository')).toBeDisabled();
+  expect(screen.getByRole('checkbox', { name: /I approve/ })).toBeDisabled();
+  expect(button('Review saved findings')).toBeEnabled();
+  expect(post).not.toHaveBeenCalled();
 });
 
 test('GitHub default branch is optional and a failed connection can be retried', async () => {

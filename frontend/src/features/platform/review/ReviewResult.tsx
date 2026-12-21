@@ -16,13 +16,12 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { deleteJson, getJson, postJson } from '../api';
+import JourneyEntry from '../journey/JourneyEntry';
 import { Surface } from '../PlatformComponents';
 
 import EvidencePriorities from './EvidencePriorities';
-import JourneyEntry from '../journey/JourneyEntry';
 import {
   dateLabel,
-  defaultAreas,
   reviewPath,
   reviewProgress,
   type EvidenceChoice,
@@ -156,17 +155,23 @@ function Assessment({
   submit: (request: Control) => void;
   pending: boolean;
 }) {
-  const { step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } = reviewProgress(review);
+  const { checks, step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } =
+    reviewProgress(review);
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
-  const total = 1 + (review.reviewAreas ?? defaultAreas).length;
-  const canControl = active && !review.stopping && !managerStopped &&
-    (!review.awaitingFinal || needsOwner) && !!review.revision;
+  const total = checks.plan.length;
+  const canControl =
+    active &&
+    !review.stopping &&
+    !managerStopped &&
+    (!review.awaitingFinal || needsOwner) &&
+    !!review.revision;
   const missingAssessment =
+    !!review.source &&
     review.jobState === 'completed' &&
-    review.sourceUpdates?.length === total &&
+    checks.received === total &&
     (review.outcome === 'partial' || review.outcome === 'failed');
   return (
     <>
@@ -204,12 +209,23 @@ function Assessment({
           </Typography>
         )}
       </Box>
-      {review.source?.repositoryId && !readOnly && (
-        <ReviewSequence review={review} active={busy && review.jobState === 'running'} />
+      {review.source?.repositoryId && (
+        <ReviewSequence
+          review={review}
+          checks={checks}
+          active={active && busy && review.jobState === 'running'}
+          readOnly={readOnly}
+        />
+      )}
+      {review.source && checks.plan.includes('CONTROLS') && (
+        <Typography variant="body2" color="text.secondary">
+          Documented safeguards are an inventory only. Documentation and test definitions do not
+          show that checks ran. Effectiveness unverified.
+        </Typography>
       )}
       {missingAssessment && (
         <Alert severity="warning">
-          Codex finished {total === 3 ? 'all three checks' : 'both checks'}. LoomAI did not finish its assessment. The observations
+          Codex finished all {total} checks. LoomAI did not finish its assessment. The observations
           below are saved, but any recommendations are provisional.
         </Alert>
       )}
@@ -236,14 +252,11 @@ function Assessment({
         review.stopping &&
         active && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
       )}
-      {review.status === 'PAUSED' &&
-        !review.inputRequestId &&
-        active &&
-        !review.stopping && (
-          <Alert severity="warning">
-            LoomAI paused without asking a question. No further review is confirmed.
-          </Alert>
-        )}
+      {review.status === 'PAUSED' && !review.inputRequestId && active && !review.stopping && (
+        <Alert severity="warning">
+          LoomAI paused without asking a question. No further review is confirmed.
+        </Alert>
+      )}
       {canControl && needsOwner && review.inputRequestId && (
         <ReviewAnswer
           key={review.inputRequestId}
@@ -296,17 +309,28 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
-      {review.outcome === 'completed' && (!readOnly || (review.archived && final?.status === 'completed')) && (
-        <JourneyEntry product={review.productId} review={review.ref} />
-      )}
+      {review.outcome === 'completed' &&
+        (!readOnly || (review.archived && final?.status === 'completed')) && (
+          <JourneyEntry product={review.productId} review={review.ref} />
+        )}
       {!!review.deliveredMethods?.length && (
-        <Typography variant="body2" color="text.secondary">
-          Review methods used: {review.deliveredMethods.map(pin => pin.split(':').slice(1, 3).join(' ')).join(', ')}
-        </Typography>
+        <Box>
+          <Typography variant="body2" fontWeight={600}>
+            Review methods used
+          </Typography>
+          <Box component="ul" sx={{ my: 0.5, pl: 3, typography: 'body2', color: 'text.secondary' }}>
+            {review.deliveredMethods.map(pin => {
+              const [, name, version] = pin.split(':');
+              return <li key={pin}>{name && version ? `${name}@${version}` : pin}</li>;
+            })}
+          </Box>
+        </Box>
       )}
-      {review.source && !readOnly ? (
+      {review.source ? (
         <SourceObservations
           total={total}
+          received={checks.received}
+          archived={readOnly}
           source={review.source}
           updates={review.sourceUpdates ?? []}
           selected={review.evidenceIds}

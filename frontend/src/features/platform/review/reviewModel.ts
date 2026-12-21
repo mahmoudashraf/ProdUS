@@ -39,25 +39,47 @@ export type ReviewSource = {
   files: { id: string; path: string }[];
 };
 
+export const evidenceKindLabels = {
+  DOCUMENTED: 'Documented claim',
+  OBSERVED_CHECK: 'Check observed in source',
+  CI_DEFINITION: 'Configured CI step',
+  CI_ATTESTATION: 'Recorded CI attestation',
+  TEST_DEFINITION: 'Test definition',
+  TEST_RESULT: 'Recorded test result',
+} as const;
+
+type Citation = {
+  title: string;
+  path: string;
+  line: number;
+  reason: string;
+  impact: string;
+};
+
+export type SourceFinding = Citation & {
+  priority: string;
+  confidence: string;
+  recommendation: string;
+  service: string;
+  verify: string;
+};
+
+type SafeguardEvidence = Citation & {
+  evidenceKind: keyof typeof evidenceKindLabels;
+  effectiveness: 'unverified';
+  recommendation?: never;
+  verify?: never;
+};
+
 export type SourceUpdate = {
   paths?: string[];
   eligibleFiles?: number;
   reviewedLines?: number;
-  topic: string;
   focus: number[];
-  findings: {
-    title: string;
-    priority: string;
-    confidence: string;
-    path: string;
-    line: number;
-    reason: string;
-    impact: string;
-    recommendation: string;
-    service: string;
-    verify: string;
-  }[];
-};
+} & (
+  | { topic: 'CONTROLS'; effectiveness: 'unverified'; findings: SafeguardEvidence[] }
+  | { topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>; findings: SourceFinding[] }
+);
 
 export type EvidenceChoice = {
   evidenceId: string;
@@ -68,11 +90,27 @@ export type EvidenceChoice = {
   confidence: string;
 };
 
-export const reviewAreaLabels = { PERFORMANCE: 'Performance', RELIABILITY: 'Reliability' } as const;
+export const reviewAreaLabels = {
+  PERFORMANCE: 'Performance',
+  RELIABILITY: 'Reliability',
+  MAINTAINABILITY: 'Code readability',
+  DEVOPS: 'Release readiness',
+  ARCHITECTURE: 'Architecture',
+  CONTROLS: 'Documented safeguards',
+} as const;
 export type ReviewArea = keyof typeof reviewAreaLabels;
+export const checkLabels = { OVERVIEW: 'Overview', ...reviewAreaLabels };
+const supportedAreas = Object.keys(reviewAreaLabels) as ReviewArea[];
+// Missing plans and older grants cover only the original pair, never the whole catalogue.
 export const defaultAreas: ReviewArea[] = ['PERFORMANCE', 'RELIABILITY'];
 
+export function reviewPlan(areas?: ReviewArea[] | null) {
+  return ['OVERVIEW' as const, ...(areas ?? defaultAreas)];
+}
+
 export type ReviewOptions = {
+  availableAreas?: string[] | null;
+  maxAreas?: number;
   maxReviewAreas?: number;
   admissionNote?: string;
   sourceAvailable?: boolean;
@@ -85,7 +123,7 @@ export type ReviewOptions = {
   codexSnapshot?: string | null;
   choices: EvidenceChoice[];
   recent: {
-    reviewAreas?: ReviewArea[];
+    reviewAreas?: ReviewArea[] | null;
     archived?: boolean;
     mode?: 'SOURCE' | 'EVIDENCE' | 'LEGACY';
     ref: string;
@@ -96,6 +134,14 @@ export type ReviewOptions = {
     started: boolean;
   }[];
 };
+
+export function reviewCapacity(options: ReviewOptions) {
+  const offered = options.availableAreas ?? defaultAreas;
+  const availableAreas = supportedAreas.filter(area => offered.includes(area));
+  const limit = options.maxAreas ?? options.maxReviewAreas ?? defaultAreas.length;
+  const maxAreas = Number.isInteger(limit) && limit > 0 ? limit : 0;
+  return { availableAreas, maxAreas };
+}
 
 export type ReviewSelection = {
   reviewAreas?: ReviewArea[];
@@ -127,7 +173,7 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
-  reviewAreas?: ReviewArea[];
+  reviewAreas?: ReviewArea[] | null;
   currentCheck?: ReviewArea | 'OVERVIEW';
   archived?: boolean;
   prioritizedCount?: number;
@@ -188,7 +234,15 @@ function stepUpdate(event?: ReviewEvent) {
   return { percent, description: message || summary || label };
 }
 
+export function reviewChecks(review: ReviewReport) {
+  const plan = reviewPlan(review.reviewAreas);
+  const topics = new Set(review.sourceUpdates?.map(update => update.topic));
+  const received = plan.filter(topic => topics.has(topic)).length;
+  return { plan, topics, received };
+}
+
 export function reviewProgress(review: ReviewReport) {
+  const checks = reviewChecks(review);
   const proposals = new Map<string, ReviewEvent>();
   let progress: ReviewEvent | undefined;
   let final: ReviewEvent | undefined;
@@ -199,7 +253,9 @@ export function reviewProgress(review: ReviewReport) {
   }
   const pastDeadline = !!review.deadline && Date.now() >= review.deadline;
   const paused = review.status === 'PAUSED' || review.status === 'WAITING_FOR_INPUT';
-  const managerStopped = ['FAILED', 'CANCELLED', 'EXPIRED', 'TIMED_OUT'].includes(review.status ?? '');
+  const managerStopped = ['FAILED', 'CANCELLED', 'EXPIRED', 'TIMED_OUT'].includes(
+    review.status ?? ''
+  );
   const workerFinished = ['completed', 'failed', 'expired', 'cancelled'].includes(review.jobState);
   const needsOwner =
     !!review.inputRequestId &&
@@ -210,17 +266,27 @@ export function reviewProgress(review: ReviewReport) {
     !managerStopped;
   // The manager can finish before its signed final event reaches ProdUS.
   const preparing =
-    review.started && !review.outcome && !review.archived && !review.stopping && !review.offline &&
-    !paused && !managerStopped && !review.inputRequestId && !pastDeadline &&
+    review.started &&
+    !review.outcome &&
+    !review.archived &&
+    !review.stopping &&
+    !review.offline &&
+    !paused &&
+    !managerStopped &&
+    !review.inputRequestId &&
+    !pastDeadline &&
     (review.jobState === 'completed' || !!review.awaitingFinal);
-  const needsRecovery = !preparing && !review.outcome && !review.stopping && (
-    !review.started ||
-    review.offline ||
-    managerStopped ||
-    review.delayed ||
-    review.awaitingFinal ||
-    pastDeadline ||
-    (!needsOwner && (workerFinished || !!review.inputRequestId)));
+  const needsRecovery =
+    !preparing &&
+    !review.outcome &&
+    !review.stopping &&
+    (!review.started ||
+      review.offline ||
+      managerStopped ||
+      review.delayed ||
+      review.awaitingFinal ||
+      pastDeadline ||
+      (!needsOwner && (workerFinished || !!review.inputRequestId)));
   const state = () => {
     if (review.outcome === 'completed') {
       if (
@@ -228,8 +294,7 @@ export function reviewProgress(review: ReviewReport) {
         (review.prioritizedCount != null && review.prioritizedCount < review.evidenceIds.length)
       )
         return 'Review incomplete';
-      return review.source && !review.archived &&
-        (review.sourceUpdates?.length ?? 0) < 1 + (review.reviewAreas ?? defaultAreas).length
+      return review.source && !review.archived && checks.received < checks.plan.length
         ? 'Some checks were missed'
         : 'Review complete';
     }
@@ -259,6 +324,7 @@ export function reviewProgress(review: ReviewReport) {
     return 'Starting review';
   };
   return {
+    checks,
     title: state(),
     proposals: [...proposals.values()],
     final,
@@ -267,12 +333,13 @@ export function reviewProgress(review: ReviewReport) {
     managerStopped,
     needsRecovery,
     needsOwner,
-    busy: preparing || (
-      !workerFinished &&
-      !review.outcome &&
-      !review.stopping &&
-      !paused &&
-      !review.inputRequestId &&
-      !needsRecovery),
+    busy:
+      preparing ||
+      (!workerFinished &&
+        !review.outcome &&
+        !review.stopping &&
+        !paused &&
+        !review.inputRequestId &&
+        !needsRecovery),
   };
 }
