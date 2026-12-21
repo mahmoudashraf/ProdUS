@@ -18,7 +18,7 @@ import { useContext, useState } from 'react';
 
 import { FormMemory } from './Controls';
 import { type Context, type Fields, type Journey } from './journey';
-import { availableEvidence, evidenceSummary, WorkEvidence } from './WorkEvidence';
+import { availableEvidence, conflictingReviewLinks, evidenceSummary, WorkEvidence } from './WorkEvidence';
 
 export type Step = {
   ref: string;
@@ -178,12 +178,13 @@ function Destination({
 
 export function PlanEditor({
   j,
+  review,
   save,
   busy,
   go,
   steps: initial,
   onCancel,
-}: Pick<Context, 'j' | 'save' | 'busy' | 'go'> & {
+}: Pick<Context, 'j' | 'review' | 'save' | 'busy' | 'go'> & {
   steps: Step[];
   onCancel?: () => void;
 }) {
@@ -203,11 +204,12 @@ export function PlanEditor({
     next.splice(index + by, 0, ...next.splice(index, 1));
     change(next);
   };
-  const evidence = availableEvidence(j);
+  const evidence = availableEvidence(j, review);
   const unavailable = (s: Draft) =>
     s.evidenceRefs.filter(ref => !evidence.some(e => ref === 'e' + e.version));
   const managed = steps.some(s => s.workspace);
-  const invalid = steps.some(
+  const conflict = conflictingReviewLinks(j, review, steps);
+  const invalid = conflict || steps.some(
     s =>
       !s.title.trim() ||
       !s.proof.trim() ||
@@ -240,6 +242,9 @@ export function PlanEditor({
       <Typography color="text.secondary">
         Highest priority first. Prerequisites stay ahead of the tasks that depend on them.
       </Typography>
+      {conflict && (
+        <Alert severity="warning">A review finding is unavailable or linked more than once. Check the evidence links before previewing.</Alert>
+      )}
       {steps.map((s, i) => {
         const update = (patch: Partial<Draft>) =>
           change(steps.map(item => (item === s ? { ...s, ...patch } : item)));

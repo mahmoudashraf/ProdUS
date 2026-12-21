@@ -20,6 +20,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 /** The review binding is independent of the end-user chat deployment and provider credentials. */
 @Component
 class ReviewRuntimeClient {
+    static final int START_ASSERTION_SECONDS = 900;
     private static final String RUNS = "/api/worker-runs/v1/runs";
     private static final int MAX_RESPONSE = 2 * 1024 * 1024;
     private static final String OBJECTIVE = "Review the approved scanner inventory. Request severity and confidence "
@@ -154,7 +155,7 @@ class ReviewRuntimeClient {
                 Map.entry("tenantId", config.getTenantId()), Map.entry("deploymentId", config.getDeploymentId()),
                 Map.entry("customerId", config.getCustomerId()), Map.entry("iss", config.getIssuer()),
                 Map.entry("aud", config.getAudience()), Map.entry("scopes", scopes),
-                Map.entry("exp", Instant.now().plusSeconds(operation.equals("start") ? 900 : 90).toString())));
+                Map.entry("exp", Instant.now().plusSeconds(operation.equals("start") ? START_ASSERTION_SECONDS : 90).toString())));
         String segment = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.getBytes(UTF_8));
         return "Bearer rpa1." + segment + "." + ReviewSignatures.hmac(config.getAssertionSigningKey(), segment);
     }

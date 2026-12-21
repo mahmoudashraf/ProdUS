@@ -74,8 +74,9 @@ class JourneyWalkthroughTest {
         api.save(owner,journal,command(5,"result",obj("baseline",5,"reached",8,"converted",2,"assisted",2,"date",date,
                 "notes","Two distinct studios paid for the same offer. Both needed manual setup.")));
         UUID review=UUID.randomUUID();
-        when(observations.identity(argThat(u->u!=null&&owner.getId().equals(u.getId())),eq(product),eq(review),eq(0),eq(0)))
-                .thenReturn("synthetic-export-observation");
+        when(observations.groups(argThat(u->u!=null&&owner.getId().equals(u.getId())),eq(product),eq(review)))
+                .thenReturn(Map.of(new ReviewObservation.Position(0,0,false),
+                        new ReviewObservation.Group("synthetic-export-observation")));
         api.save(owner,journal,command(6,"finding",obj("review",review,"step",0,"index",0,
                 "text","Retrying one export creates a second file. Keep exactly one file per operation and verify by repeating the same export.")));
         return product;

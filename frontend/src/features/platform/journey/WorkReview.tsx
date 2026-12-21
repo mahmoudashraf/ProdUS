@@ -12,9 +12,11 @@ import {
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
+import { citationLabel } from '../review/sourceFindings';
+
 import { title, type Context, type Entry, type Journey } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
-import { WorkEvidence } from './WorkEvidence';
+import { conflictingReviewLinks, WorkEvidence } from './WorkEvidence';
 import { baseline, type Task, Verification } from './WorkProof';
 
 function workspacePath(product: string, workspace: string) {
@@ -153,7 +155,8 @@ function ApprovalActions({
   busy,
   save,
   approval,
-}: Pick<Context, 'j' | 'busy' | 'save'> & { approval: Entry }) {
+  conflict,
+}: Pick<Context, 'j' | 'busy' | 'save'> & { approval: Entry; conflict: boolean }) {
   const expires = Number(approval.data.expires);
   const [expired, setExpired] = useState(() => expires <= Date.now());
   useEffect(() => {
@@ -171,7 +174,7 @@ function ApprovalActions({
       ) : null}
       <Button
         variant="contained"
-        disabled={busy || !j.flags.execution || expired}
+        disabled={busy || !j.flags.execution || expired || conflict}
         onClick={() => {
           if (expires <= Date.now()) setExpired(true);
           else save('apply', { approval: approval.version }, 'apply');
@@ -263,6 +266,7 @@ export function WorkReview(context: Context) {
       : j.entries.find(e => e.version === approval?.data.preview && e.kind === 'preview');
   const original = (preview?.data.steps as Step[] | undefined) ?? steps;
   const selected = previewing ? steps.filter(s => included.includes(s.ref)) : steps;
+  const conflict = current && page !== 'apply' && conflictingReviewLinks(j, context.review, selected);
   const excluded = original.filter(s => !selected.some(item => item.ref === s.ref));
   const missing = excluded.filter(s => selected.some(item => item.dependsOn.includes(s.ref)));
   const revision = record.data.revision ?? preview?.data.revision;
@@ -289,6 +293,9 @@ export function WorkReview(context: Context) {
           <Typography>Proof: {s.proof}</Typography>
           {s.observation && (
             <Typography>Linked to one saved observation. Not a confirmed incident.</Typography>
+          )}
+          {Array.isArray(s.observation?.citations) && (
+            <Typography variant="body2">{citationLabel(s.observation.citations)}</Typography>
           )}
           <WorkEvidence j={j} refs={s.evidenceRefs ?? []} />
           {!!s.dependsOn.length && (
@@ -330,6 +337,9 @@ export function WorkReview(context: Context) {
         </Alert>
       )}
       <Alert severity="info">No other findings, invitations, charges or release.</Alert>
+      {conflict && (
+        <Alert severity="warning">A selected finding is unavailable or linked more than once. Revise the plan before continuing.</Alert>
+      )}
       {page !== 'apply' && !current && (
         <>
           <Alert severity="warning">
@@ -345,7 +355,7 @@ export function WorkReview(context: Context) {
         <>
           <Button
             variant="contained"
-            disabled={!selected.length || busy || !j.flags.execution || !!missing.length}
+            disabled={!selected.length || busy || !j.flags.execution || !!missing.length || conflict}
             onClick={() =>
               save(
                 'approve',
@@ -361,7 +371,7 @@ export function WorkReview(context: Context) {
           </Button>
         </>
       )}
-      {page === 'approve' && current && <ApprovalActions {...context} approval={record} />}
+      {page === 'approve' && current && <ApprovalActions {...context} approval={record} conflict={conflict} />}
       {page === 'apply' && <Button onClick={() => go('proof')}>Check the result</Button>}
     </>
   );

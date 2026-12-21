@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.entity.User;
 import com.produs.repository.UserRepository;
 import com.produs.review.ReviewObservation;
+import com.produs.review.ReviewObservation.Group;
+import com.produs.review.ReviewObservation.Position;
 import com.produs.service.S3Service;
 import com.produs.catalog.*;
 import com.produs.experts.*;
@@ -169,11 +171,14 @@ class JourneyTest {
         assertThatThrownBy(()->api.assist(owner,j,c)).isInstanceOf(ResponseStatusException.class);
         verify(runtime,times(1)).execute(any(),any(),any());
     }
+    private void observation(UUID product, UUID review, String identity) {
+        when(observations.groups(owner,product,review)).thenReturn(Map.of(new Position(1,0,false),new Group(identity)));
+    }
     @Test void planOnlyUsesAcceptedFindingsAndRechecksBeforeExecution(){
         var product=id(save("product",obj("name","Existing product")).data(),"product");
         when(runtime.ready()).thenReturn(true);
         UUID review=UUID.randomUUID();
-        when(observations.identity(owner,product,review,1,0)).thenReturn("pinned");
+        observation(product,review,"pinned");
         save("fact",fact());
         var request=obj("task","journey-plan","refs",List.of("e3"),"confirm",true);
         assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",request))).isInstanceOf(ResponseStatusException.class);
@@ -191,7 +196,7 @@ class JourneyTest {
         assertThat(result.at("/output/steps/0/title").asText()).isEqualTo("Test interruption");
         save("preview",obj("steps",List.of(step.put("route","DIY").put("assignee","Me"))));
         save("approve",obj("preview",v,"selected",List.of("one")));
-        when(observations.identity(owner,product,review,1,0)).thenReturn("changed");
+        observation(product,review,"changed");
         assertThatThrownBy(()->save("apply",obj("approval",v))).isInstanceOf(ResponseStatusException.class);
         assertThat(api.home(owner,product).path("outstanding")).isEmpty();
     }
@@ -203,10 +208,87 @@ class JourneyTest {
         assertThatThrownBy(action::run).isInstanceOfSatisfying(ResponseStatusException.class,
                 ex->assertThat(ex.getStatusCode().value()).isEqualTo(409));
     }
+    private Group repeated(UUID product,UUID review){
+        var group=new Group("first",Set.of("first","second"),List.of(
+                new ReviewObservation.Citation(1,0,"RELIABILITY","src/orders.ts",12),
+                new ReviewObservation.Citation(3,1,"DEVOPS","src/orders.ts",12)));
+        when(observations.groups(owner,product,review)).thenReturn(Map.of(
+                new Position(1,0,false),group,new Position(3,1,false),group));
+        return group;
+    }
+    @Test void mixedReportRejectsInventoryAndPlansExactMatchesOnlyOnce(){
+        var product=id(save("product",obj("name","Pilot")).data(),"product");
+        var review=UUID.randomUUID();
+        var group=repeated(product,review);
+        var inventory=obj("review",review,"step",2,"index",0,"text","Policy");
+        assertThatThrownBy(()->save("finding",inventory)).isInstanceOf(ResponseStatusException.class);
+        var manual=diy("manual");
+        manual.set("observation",inventory);
+        assertThatThrownBy(()->save("preview",obj("steps",List.of(manual)))).isInstanceOf(ResponseStatusException.class);
+
+        var first=obj("review",review,"step",1,"index",0,"text","Check ordering");
+        var second=obj("review",review,"step",3,"index",1,"text","Check ordering",
+                "identity","client-value","citations",List.of("client-value"));
+        var finding=save("finding",second);
+        assertThat(finding.data().path("identity").asText()).isEqualTo("first");
+        assertThat(finding.data().path("step").asInt()).isEqualTo(3);
+        assertThat(finding.data().path("index").asInt()).isEqualTo(1);
+        assertThat(finding.data().get("citations")).isEqualTo(JSON.valueToTree(group.citations()));
+        assertThatThrownBy(()->save("finding",first)).isInstanceOf(ResponseStatusException.class);
+        assertThat(api.home(owner,product).at("/entries/2/data/planningEligible").asBoolean()).isTrue();
+        var accepted=diy("verify","e"+finding.version());
+        manual.set("observation",first);
+        assertThatThrownBy(()->save("preview",obj("steps",List.of(accepted,manual))))
+                .isInstanceOf(ResponseStatusException.class);
+        save("preview",obj("steps",List.of(accepted)));
+        save("approve",obj("preview",v,"selected",List.of("verify")));
+        save("apply",obj("approval",v));
+        for(var link:List.of(first,second)){
+            manual.set("observation",link);
+            conflict(()->save("preview",obj("steps",List.of(manual))));
+        }
+        assertThat(api.home(owner,product).at("/entries/2/data/planningEligible").asBoolean(true)).isFalse();
+        verify(runtime,never()).execute(any(),any(),any());
+    }
+    @Test void receiptFromBeforeGroupingBlocksBothOriginalIndices(){
+        var product=id(save("product",obj("name","Pilot")).data(),"product");
+        var review=UUID.randomUUID();
+        var second=obj("review",review,"step",3,"index",1);
+        when(observations.groups(owner,product,review)).thenReturn(Map.of(new Position(3,1,false),new Group("second")));
+        var manual=diy("manual");
+        manual.set("observation",second);
+        save("preview",obj("steps",List.of(manual)));
+        save("approve",obj("preview",v,"selected",List.of("manual")));
+        save("apply",obj("approval",v));
+        repeated(product,review);
+        for(var link:List.of(obj("review",review,"step",1,"index",0),second)){
+            manual.set("observation",link);
+            conflict(()->save("preview",obj("steps",List.of(manual))));
+        }
+    }
+    @Test void oldInventoryNotesStayReadableButCannotSupplyPlansOrApprovals(){
+        var product=id(save("product",obj("name","Pilot")).data(),"product");
+        var review=UUID.randomUUID();
+        observation(product,review,"old-inventory");
+        var note=save("finding",obj("review",review,"step",1,"index",0,"text","Existing policy"));
+        var ref="e"+note.version();
+        var draft=obj("steps",List.of(diy("verify",ref)));
+        save("preview",draft);
+        when(observations.groups(owner,product,review)).thenReturn(Map.of());
+        var data=api.home(owner,product).at("/entries/2/data");
+        assertThat(data.path("text").asText()).isEqualTo("Existing policy");
+        assertThat(data.path("planningEligible").asBoolean(true)).isFalse();
+        conflict(()->save("approve",obj("preview",v,"selected",List.of("verify"))));
+        conflict(()->save("preview",draft));
+        when(runtime.ready()).thenReturn(true);
+        var request=obj("task","journey-plan","refs",List.of(ref),"confirm",true);
+        conflict(()->api.assist(owner,j,cmd("assistance",request)));
+        verify(runtime,never()).execute(any(),any(),any());
+    }
     @Test void manuallyAssignedObservationCannotBeAssignedAgainThroughAnAcceptedRef(){
         var product=id(save("product",obj("name","Pilot")).data(),"product");
         var review=UUID.randomUUID();
-        when(observations.identity(owner,product,review,1,0)).thenReturn("deletion");
+        observation(product,review,"deletion");
         var observation=obj("review",review,"step",1,"index",0,"identity","client-value");
         var manual=diy("verify");
         manual.set("observation",observation);
@@ -228,8 +310,8 @@ class JourneyTest {
     @Test void oneApprovalCanShareAFindingButLaterManualAndReacceptedAliasesCannot(){
         var product=id(save("product",obj("name","Pilot")).data(),"product");
         var review=UUID.randomUUID();
-        when(observations.identity(owner,product,review,1,0)).thenReturn("deletion");
-        when(observations.identity(owner,product,review,1,1)).thenReturn("performance");
+        when(observations.groups(owner,product,review)).thenReturn(Map.of(
+                new Position(1,0,false),new Group("deletion"), new Position(1,1,false),new Group("performance")));
         var observation=obj("review",review,"step",1,"index",0);
         var finding=observation.deepCopy().put("text","Check interrupted deletion");
         String ref="e"+save("finding",finding).version();
@@ -456,7 +538,8 @@ class JourneyTest {
     @Test void wrongMilestoneReadbackRollsBackEverythingAndRetryCommitsOnce(){
         var d=delivery();
         var review=UUID.randomUUID();
-        when(observations.assessmentIdentity(owner,d.product().getId(),review,0)).thenReturn("retained-summary");
+        when(observations.groups(owner,d.product().getId(),review)).thenReturn(Map.of(
+                new Position(0,0,true),new Group("retained-summary")));
         var assessment=obj("review",review,"basis","assessment","step",0,"index",0);
         var finding=save("finding",assessment.deepCopy().put("text","File deletion may be interrupted"));
         var step=d.step();
@@ -486,7 +569,7 @@ class JourneyTest {
         var product=d.product().getId();
         var w=d.workspace();
         var review=UUID.randomUUID();
-        when(observations.identity(owner,product,review,1,0)).thenReturn("signed");
+        observation(product,review,"signed");
         var step=d.step();
         step.set("observation",obj("review",review,"step",1,"index",0));
         step.set("expectedMilestone",obj("title","Unapproved","proof","Unapproved"));

@@ -8,6 +8,7 @@ import ReviewAreas from './ReviewAreas';
 import {
   defaultAreas,
   reviewCapacity,
+  type ReviewAllowance,
   type ReviewArea,
   type ReviewOptions,
   type ReviewSelection,
@@ -20,6 +21,34 @@ type FormProps = {
   onStart: (selection: ReviewSelection) => void;
   showSource?: boolean;
 };
+
+function AllowanceImpact({ allowance, topics }: { allowance: ReviewAllowance; topics: number }) {
+  const { reservationStarts, reservationMicrosPerTurn, timeLimitSeconds } = allowance;
+  const starts = reservationStarts ?? 1;
+  const turns = 1 + topics;
+  const micros = reservationMicrosPerTurn != null && Number.isSafeInteger(reservationMicrosPerTurn)
+    ? reservationMicrosPerTurn * turns : null;
+  return (
+    <Box aria-live="polite">
+      <Typography variant="body2" fontWeight={600}>
+        Allowance: {starts} {starts === 1 ? 'start' : 'starts'} · {turns} turns (1 overview + {topics}{' '}
+        selected {topics === 1 ? 'topic' : 'topics'})
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        {micros != null && micros >= 0 && Number.isSafeInteger(micros)
+          ? 'Budget reservation: USD ' + (micros / 1_000_000).toLocaleString('en-US', {
+              minimumFractionDigits: 2, maximumFractionDigits: 6,
+            }) + '. This is a reservation, not a bill.'
+          : 'Budget reservation amount unavailable.'}
+      </Typography>
+      <Typography variant="body2" color="text.secondary">
+        {timeLimitSeconds != null && timeLimitSeconds > 0 && Number.isSafeInteger(timeLimitSeconds)
+          ? `Start authorization: up to ${timeLimitSeconds} seconds. This is not a review duration estimate.`
+          : 'Start authorization time limit unavailable.'}
+      </Typography>
+    </Box>
+  );
+}
 
 export default function SourceReviewForm({
   options,
@@ -38,7 +67,11 @@ export default function SourceReviewForm({
         snapshot,
         maxAreas,
         availableAreas,
+        options.reservationStarts,
+        options.reservationMicrosPerTurn,
+        options.timeLimitSeconds,
       ])}
+      allowance={options}
       source={source}
       scanId={scanId}
       snapshot={snapshot}
@@ -50,6 +83,7 @@ export default function SourceReviewForm({
 }
 
 function SourceSelection({
+  allowance,
   source,
   scanId,
   snapshot,
@@ -60,6 +94,7 @@ function SourceSelection({
   availableAreas,
   maxAreas,
 }: FormProps & {
+  allowance: ReviewAllowance;
   source: ReviewSource;
   scanId: string | null;
   snapshot: string;
@@ -140,9 +175,9 @@ function SourceSelection({
             repository.
           </Typography>
           <Typography color="text.secondary" variant="body2">
-            LoomAI receives findings and file references for the checks you approve. Your review
-            allowance and time limits still apply.
+            LoomAI receives findings and file references for the checks you approve.
           </Typography>
+          {valid && <AllowanceImpact allowance={allowance} topics={areas.length} />}
         </Stack>
       ) : (
         <Box>

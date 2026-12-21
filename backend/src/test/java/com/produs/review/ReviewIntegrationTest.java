@@ -1475,6 +1475,8 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner, options)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.availableAreas").value(org.hamcrest.Matchers.equalTo(areas)))
                 .andExpect(jsonPath("$.maxReviewAreas").value(max)).andExpect(jsonPath("$.maxAreas").value(max))
+                .andExpect(jsonPath("$.reservationMicrosPerTurn").value(config.isExtendedRepositoryReview() ? 300000 : 100000))
+                .andExpect(jsonPath("$.reservationStarts").value(1)).andExpect(jsonPath("$.timeLimitSeconds").value(900))
                 .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
     }
 

@@ -1,18 +1,51 @@
 import { Link, Stack, Typography } from '@mui/material';
 import NextLink from 'next/link';
 
-import { appliedFindings, last, pathFor, title, type Entry, type Journey } from './journey';
+import type { ReviewReport } from '../review/reviewModel';
+import { citationLabel } from '../review/sourceFindings';
 
-export function availableEvidence(j: Journey) {
+import { appliedFindings, last, pathFor, savedFindings, title, type Entry, type Fields, type Journey } from './journey';
+
+export function availableEvidence(j: Journey, review?: ReviewReport) {
   const goal = last(j, 'goal')?.version ?? 0;
   const used = new Set(appliedFindings(j));
   const identities = new Set([...used].map(s => s.identity).filter(Boolean));
-  return j.entries.filter(e =>
-    e.kind === 'finding'
-      ? e.version > goal && !used.has(e.data) && !identities.has(e.data.identity)
-      : e.version > goal &&
-        ['fact', 'result', 'costs', 'proof', 'trial', 'followup'].includes(e.kind)
-  );
+  const eligible = new Set(savedFindings(j, review).filter(item => !item.planned).map(item => item.note));
+  return j.entries.filter(e => {
+    if (e.version <= goal) return false;
+    if (e.kind !== 'finding') return ['fact', 'result', 'costs', 'proof', 'trial', 'followup'].includes(e.kind);
+    const { data } = e;
+    if (data.planningEligible === false || used.has(data) || identities.has(data.identity)) return false;
+    if (review && data.review === review.ref && !eligible.has(e)) return false;
+    if (data.identity) identities.add(data.identity);
+    return true;
+  });
+}
+
+// A note can support several tasks. It cannot be paired with another alias of the same work.
+export function conflictingReviewLinks(
+  j: Journey,
+  review: ReviewReport | undefined,
+  steps: { observation?: Fields; evidenceRefs?: string[] }[]
+) {
+  const refs = new Set(steps.flatMap(step => step.evidenceRefs ?? []));
+  const notes = j.entries.filter(e => e.kind === 'finding' && refs.has('e' + e.version));
+  const eligible = availableEvidence(j, review);
+  if (notes.some(note => !eligible.includes(note))) return true;
+  const findings = savedFindings(j, review);
+  const seen = new Set<unknown>();
+  for (const data of [...notes.map(note => note.data), ...steps.flatMap(s => s.observation ? [s.observation] : [])]) {
+    let key = data.identity;
+    if (review && data.review === review.ref) {
+      const item = findings.find(f => f.matches(data));
+      if (!item || item.planned) return true;
+      key = item;
+    }
+    if (!key) continue;
+    if (seen.has(key)) return true;
+    seen.add(key);
+  }
+  return false;
 }
 
 export function evidenceSummary({ kind, data: d }: Entry) {
@@ -22,7 +55,8 @@ export function evidenceSummary({ kind, data: d }: Entry) {
     case 'followup':
       return 'Pilot observation: ' + d.notes;
     case 'finding':
-      return 'Accepted finding: ' + d.text;
+      return 'Accepted finding: ' + d.text +
+        (Array.isArray(d.citations) && d.citations.length ? ' · ' + citationLabel(d.citations) : '');
     case 'fact':
       return 'Observation: ' + d.text;
     case 'result':

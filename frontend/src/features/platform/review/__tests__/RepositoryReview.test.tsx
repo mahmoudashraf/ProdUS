@@ -147,9 +147,10 @@ test('connecting GitHub selects the returned commit but requires separate review
     /read and search files throughout the review with its native read-only tools/
   );
   expect(access).toHaveTextContent(/cannot write to the repository/);
-  expect(screen.getByText(/LoomAI receives findings and file references/)).toHaveTextContent(
-    /review allowance and time limits still apply/
-  );
+  expect(screen.getByText(/LoomAI receives findings and file references/)).toBeVisible();
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('3 turns (1 overview + 2 selected topics)');
+  expect(screen.getByText('Budget reservation amount unavailable.')).toBeVisible();
+  expect(screen.getByText('Start authorization time limit unavailable.')).toBeVisible();
   const disclosure = screen.getByText(
     /File paths and contents Codex inspects may be sent to OpenAI/
   );
@@ -289,6 +290,42 @@ test('full review is opt-in, ordered by skill, and tied to the pinned approval',
     })
   );
 }, 12000);
+
+test('the owner sees the selection reservation and start ceiling before consent, never a bill', () => {
+  const onStart = jest.fn();
+  const form = (reservationMicrosPerTurn: number, timeLimitSeconds = 900) => (
+    <SourceReviewForm
+      options={{
+        ...sourceOptions(github), availableAreas: areas, maxAreas: 6,
+        reservationStarts: 1, reservationMicrosPerTurn, timeLimitSeconds,
+      }}
+      starting={false}
+      refreshing={false}
+      onStart={onStart}
+    />
+  );
+  const { rerender } = render(form(125000));
+  const reservation = screen.getByText(/Budget reservation: USD 0.375/);
+  expect(reservation).toHaveTextContent('not a bill');
+  expect(reservation.compareDocumentPosition(screen.getByLabelText(/I approve/)) &
+    Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(screen.getByText(/up to 900 seconds/)).toHaveTextContent('not a review duration estimate');
+  fireEvent.click(skill('Reliability'));
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('2 turns (1 overview + 1 selected topic)');
+  expect(reservation).toHaveTextContent('USD 0.25');
+  fireEvent.click(button('Select all available'));
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('7 turns (1 overview + 6 selected topics)');
+  expect(reservation).toHaveTextContent('USD 0.875');
+  approve();
+  rerender(form(1));
+  expect(screen.getByText(/Budget reservation: USD 0.000003/)).toBeVisible();
+  expect(screen.getByLabelText(/I approve/)).not.toBeChecked();
+  approve();
+  rerender(form(1, 600));
+  expect(screen.getByText(/up to 600 seconds/)).toBeVisible();
+  expect(screen.getByLabelText(/I approve/)).not.toBeChecked();
+  expect(onStart).not.toHaveBeenCalled();
+});
 
 test('refreshing capacity blocks submission without claiming a start or keeping stale consent', () => {
   const onStart = jest.fn();

@@ -7,6 +7,7 @@ import {
   type SourceFinding,
   type SourceUpdate,
 } from './reviewModel';
+import { groupSourceFindings } from './sourceFindings';
 
 export default function SourceObservations({
   source,
@@ -26,6 +27,12 @@ export default function SourceObservations({
   archived: boolean;
 }) {
   const files = source.files.filter(file => selected.includes(file.id));
+  const repeats = new Map<string, number>();
+  for (const { citations } of groupSourceFindings(updates)) {
+    const [first, ...others] = citations;
+    if (!first) continue;
+    for (const { step, index } of others) repeats.set(step + ':' + index, first.step);
+  }
   return (
     <Stack spacing={1.5} aria-live="polite">
       <Box>
@@ -83,7 +90,7 @@ export default function SourceObservations({
                   : 'No new issue reported for this check.'}
               </Typography>
             )}
-            <Observations update={update} previous={updates.slice(0, i)} />
+            <Observations update={update} step={i} repeats={repeats} />
           </Stack>
         );
       })}
@@ -97,40 +104,33 @@ export default function SourceObservations({
   );
 }
 
-function Observations({ update, previous }: { update: SourceUpdate; previous: SourceUpdate[] }) {
-  if (update.topic === 'CONTROLS') {
-    return update.findings.map(item => (
-      <Stack key={[item.path, item.line, item.evidenceKind, item.title].join(':')} spacing={0.75}>
+function Observations({ update, step, repeats }: {
+  update: SourceUpdate;
+  step: number;
+  repeats: Map<string, number>;
+}) {
+  return update.findings.map((finding, index) => {
+    const id = step + ':' + index;
+    if ('evidenceKind' in finding) {
+      return (
+      <Stack key={id} spacing={0.75}>
         <Typography variant="body2" color="text.secondary" fontWeight={600}>
-          {evidenceKindLabels[item.evidenceKind] ?? 'Evidence'}
+          {evidenceKindLabels[finding.evidenceKind] ?? 'Evidence'}
         </Typography>
         <Typography variant="h5" fontSize={17} fontWeight={600}>
-          {item.title}
+          {finding.title}
         </Typography>
         <Typography component="code" variant="body2" color="text.secondary">
-          {item.path}:{item.line}
+          {finding.path}:{finding.line}
         </Typography>
-        <Typography>{item.reason}</Typography>
+        <Typography>{finding.reason}</Typography>
       </Stack>
-    ));
-  }
-  return update.findings.map(finding => {
-    const earlier = previous.findIndex(
-      check =>
-        check.topic !== 'CONTROLS' &&
-        check.findings.some(
-          item =>
-            item.path === finding.path &&
-            item.line === finding.line &&
-            item.title.trim().toLowerCase() === finding.title.trim().toLowerCase()
-        )
-    );
+      );
+    }
+    const earlier = repeats.get(id);
     return (
-      <Box
-        key={[finding.path, finding.line, finding.title].join(':')}
-        sx={{ overflowWrap: 'anywhere' }}
-      >
-        {earlier >= 0 ? (
+      <Box key={id} sx={{ overflowWrap: 'anywhere' }}>
+        {earlier != null ? (
           <Box component="details">
             <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
               Also reported in check {earlier + 1}: {finding.title}

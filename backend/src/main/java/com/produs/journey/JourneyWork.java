@@ -66,27 +66,8 @@ class JourneyWork {
         return obj("workspaces",ws,"services",services,"risks",findings);
     }
 
-    ObjectNode observation(User u,Journal j,JsonNode d){
-        check(j.product()!=null);
-        var review=id(d,"review");int step=num(d,"step",0,32),index=num(d,"index",0,32);
-        if (d.has("basis")) {
-            check(step==0 && "assessment".equals(d.path("basis").textValue()));
-            var identity=observations.assessmentIdentity(u,j.product(),review,index);
-            return obj("review",review,"step",step,"index",index,"basis","assessment","identity",identity);
-        }
-        var key=observations.identity(u,j.product(),review,step,index);
-        return obj("review",review,"step",step,"index",index,"identity",key);
-    }
-
-    ObjectNode accepted(User u, Journal j, JsonNode d){
-        var accepted=observation(u,j,d);
-        check(j.entries().stream().noneMatch(e->e.kind().equals("finding")&&e.version()>j.latest("goal").version()
-                &&e.data().get("identity").equals(accepted.get("identity"))));
-        return accepted.put("text",text(d,"text",500));
-    }
-
-    void validateFinding(User u, Journal j,Entry e){
-        current(!j.changedSince(e.version(),"goal")&&e.data().get("identity").equals(observation(u,j,e.data()).get("identity")));
+    JourneyFindings findings(User u, Journal j){
+        return new JourneyFindings(observations,u,j,appliedIdentities(j));
     }
 
     private Entry evidence(Journal j,String ref){
@@ -100,7 +81,7 @@ class JourneyWork {
 
     // Only committed work claims an observation. Resolve historical refs from the
     // locked journal, without reopening old reports or treating a new ref as new work.
-    Set<String> appliedIdentities(Journal j){
+    private Set<String> appliedIdentities(Journal j){
         var identities=new HashSet<String>();
         for(var entry:j.entries()){
             if(!entry.kind().equals("apply"))continue;
@@ -120,29 +101,19 @@ class JourneyWork {
         var steps=d.path("steps");check(steps.isArray()&&!steps.isEmpty()&&steps.size()<=12);
         var seen=new LinkedHashSet<String>();var selected=new ArrayList<ObjectNode>();
         var unique=new HashSet<String>();
-        var applied=appliedIdentities(j);
-        var validatedFindings=new HashSet<String>();
+        var findings=findings(u,j);
         for(var s:steps){
             var ref=text(s,"ref",40);check(ref.matches("[a-zA-Z0-9-]+")&&!seen.contains(ref));
             var deps=strings(s,"dependsOn",12,40);check(seen.containsAll(deps));seen.add(ref);
             String kind=one(s,"kind","test","operations","fix");
             var item=obj("ref",ref,"dependsOn",deps,"kind",kind,"title",text(s,"title",250),
                     "proof",text(s,"proof",500),"assignee",text(s,"assignee",120),"route",one(s,"route","DIY","workspace"));
-            if(s.hasNonNull("observation")){
-                var evidence=observation(u,j,s.path("observation"));
-                var identity=evidence.path("identity").asText();
-                current(!applied.contains(identity));
-                check(unique.add(identity));
-                item.set("observation",evidence);
-            }
+            if(s.hasNonNull("observation"))item.set("observation",findings.direct(s.path("observation")));
             var refs=strings(s,"evidenceRefs",24,20);
             for(String k:refs){
                 var source=evidence(j,k);
                 current(source.version()>goal.version());
-                if(source.kind().equals("finding")&&validatedFindings.add(k)){
-                    validateFinding(u,j,source);
-                    current(!applied.contains(source.data().get("identity").asText()));
-                }
+                if(source.kind().equals("finding"))findings.reference(source);
             }
             item.set("evidenceRefs",JSON.valueToTree(refs));
             if("workspace".equals(item.path("route").asText())){
@@ -190,12 +161,19 @@ class JourneyWork {
                 "excluded","No other findings, team changes, invitations, payment or release.");
     }
 
-    ObjectNode approve(Journal j,ObjectNode d){
+    ObjectNode approve(User u,Journal j,ObjectNode d){
         var draft=j.latest("preview");
         current(j.version()==draft.version()&&num(d,"preview",1,j.version())==j.version());
         var selected=strings(d,"selected",12,40);check(!selected.isEmpty());
         var steps=JSON.createArrayNode();
+        var findings=findings(u,j);
         for(var s:draft.data().path("steps"))if(selected.contains(s.path("ref").asText())){
+            // A saved preview can predate grouping or withdrawal of the underlying report.
+            if(s.has("observation"))current(findings.direct(s.path("observation")).equals(s.path("observation")));
+            for(String ref:strings(s,"evidenceRefs",24,20)){
+                var source=evidence(j,ref);
+                if(source.kind().equals("finding"))findings.reference(source);
+            }
             check(selected.containsAll(strings(s,"dependsOn",12,40)));steps.add(s);
         }
         check(steps.size()==selected.size());

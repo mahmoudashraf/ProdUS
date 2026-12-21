@@ -158,6 +158,31 @@ outcomes and costs, not matching phrases. File validation does not certify
 model behaviour. Keep real prompts, customer evidence and credentials out
 of this public folder.
 
+## Owner review and planning
+
+1. Connect a repository and inspect the pinned commit. Performance and
+   Reliability start selected. An owner can select any nonempty subset of
+   the available topics and change their order within the displayed limit.
+   Changing the revision, selection, order or allowance requires new consent.
+2. Confirm the start, turn count, reservation and authorization window.
+   The reservation is not a usage bill. A complete six-topic run has seven
+   turns: one overview without a method and one turn per approved topic.
+   The manager sends requests to the same read-only Codex checkout and thread.
+   The worker loads the reviewed methods from its release, never the checkout.
+3. Follow each topic's progress. A delivery receipt is not completion:
+   require a completed worker job, the expected topic and method receipts,
+   and a saved final assessment with its recommendation. A partial run
+   retains delivered observations, but does not authorize a replay or a plan.
+4. Open the completed review from history. Only actual engineering findings
+   are planning candidates. Documented safeguards describe evidence, not
+   defects or proven protection. Exact repeated findings share a planning
+   identity and retain all topic references. Similar text is not a match.
+   A retained summary that cannot separate safeguards from actionable findings
+   stays readable but cannot create new work. Existing work is not undone.
+
+Choosing an engineering review does not run a deployment, change repository
+files, or start a separate saved-findings review.
+
 For a new version, update the method metadata, catalogue version and SHA-256
 of the exact LF-encoded SKILL.md bytes, and add a regression case. For a
 source method, coordinate the new release pin in the checker, shared journey

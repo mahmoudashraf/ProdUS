@@ -11,6 +11,8 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 
+import { hasInventory } from '../review/sourceFindings';
+
 import { last, savedFindings, type Context } from './journey';
 import { availableEvidence } from './WorkEvidence';
 
@@ -23,15 +25,10 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
   const goal = last(j, 'goal');
   const items = savedFindings(j, review);
   const editingNote = items.some(item => item.id === editing && !item.accepted && !item.planned);
-  const eligible = new Set(availableEvidence(j).map(e => 'e' + e.version));
+  const available = availableEvidence(j, review);
+  const accepted = items.flatMap(item => item.note && available.includes(item.note) ? [item.note] : []);
+  const eligible = new Set(accepted.map(e => 'e' + e.version));
   const selected = refs.filter(ref => eligible.has(ref));
-  const accepted = j.entries.filter(
-    e =>
-      e.kind === 'finding' &&
-      e.version > (goal?.version || 0) &&
-      e.data.review === review.ref &&
-      (e.data.basis === 'assessment') === !!review.archived
-  );
   const ai = j.flags.assistance && !j.optedOut;
   const lastDraft = j.entries.at(-1);
   const proposal =
@@ -47,7 +44,12 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
           {review.source.repository} · {review.source.revision}
         </Typography>
       )}
-      {review.archived && (
+      {hasInventory(review) ? (
+        <Alert severity="info">
+          Documented safeguards are inventory only. Effectiveness is unverified.
+          {review.archived && ' Archived summaries do not separate these observations from findings, so they cannot be used for planning.'}
+        </Alert>
+      ) : review.archived && (
         <Alert severity="info">
           This review is archived. Only the saved assessment is available. Your planning notes stay
           separate from the original report.
@@ -56,14 +58,17 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
       {!items.length && <Alert severity="info">No findings are available for this review.</Alert>}
       {items.map(item => {
         const [step, index] = item.id.split(':').map(Number);
-        const entry = accepted.find(e => e.data.step === step && e.data.index === index);
+        const entry = item.note;
         const ref = entry && 'e' + entry.version;
         return (
           <Stack key={item.id} spacing={1} sx={{ pb: 2, borderBottom: 1, borderColor: 'divider' }}>
             <Typography fontWeight={600}>{item.name}</Typography>
+            {item.detail && <Typography variant="body2" color="text.secondary">{item.detail}</Typography>}
             {review.archived && <Typography>{item.summary}</Typography>}
-            {item.planned || (ref && !eligible.has(ref)) ? (
+            {item.planned ? (
               <Typography>Already planned: {String(entry?.data.text ?? item.summary)}</Typography>
+            ) : ref && !eligible.has(ref) ? (
+              <Typography>This note is no longer available for planning.</Typography>
             ) : entry && ref ? (
               !ai ? (
                 <Typography>Accepted: {String(entry.data.text)}</Typography>
@@ -131,7 +136,7 @@ export function ReviewPlanning({ j, review, go, save, busy }: Context) {
           </Stack>
         );
       })}
-      {ai && accepted.some(e => eligible.has('e' + e.version)) && (
+      {ai && accepted.length > 0 && (
         <>
           {proposal && <Button onClick={() => go('suggestion')}>Reopen saved suggestion</Button>}
           <Typography variant="body2">

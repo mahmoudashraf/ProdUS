@@ -33,7 +33,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
   const result = last(j, 'result');
   const goal = last(j, 'goal');
   const draft = last(j, 'assistance');
-  const findings = availableEvidence(j).filter(e => e.kind === 'finding');
+  const findings = availableEvidence(j, review).filter(e => e.kind === 'finding');
   const canInterpret =
     j.flags.reassessment &&
     result &&
@@ -161,7 +161,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
     );
   }
   const need =
-    (task === 'journey-plan' && !refs.length) ||
+    (task === 'journey-plan' && (!refs.length || refs.some(ref => !findings.some(e => 'e' + e.version === ref)))) ||
     (task === 'journey-interpret' && !refs.includes('e' + result?.version));
   return (
     <>

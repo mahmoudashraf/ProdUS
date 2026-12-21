@@ -47,8 +47,10 @@ public class JourneyController {
         response.put("optedOut",JourneyTasks.optedOut(j));
         response.put("version",j.version()).put("next",ValidationRules.next(j));
         var history=JSON.createArrayNode();
+        var findings=work.findings(u,j);
         for(var e:j.entries()){
             var row=(ObjectNode)JSON.valueToTree(e);
+            if(e.kind().equals("finding"))((ObjectNode)row.get("data")).put("planningEligible",findings.eligible(e));
             if(e.kind().equals("assistance")&&(!response.at("/flags/assistance").asBoolean()||
                     j.changedSince(e.version(),"preference")||JourneyTasks.optedOut(j)||
                     !Objects.equals(store.flags.getRelease(),e.data().path("release").textValue())||
@@ -86,7 +88,7 @@ public class JourneyController {
         var d=c.data();
         allow(store.flags.isDrafts()||"cancel".equals(c.kind()));
         var result=switch(c.kind()){
-            case "finding" -> work.accepted(u,j,d);
+            case "finding" -> work.findings(u,j).accepted(d);
             case "preference" -> {
                 check(d.path("optedOut").isBoolean());yield obj("optedOut",d.get("optedOut"));
             }
@@ -120,7 +122,7 @@ public class JourneyController {
             }
             case "proof" -> ValidationRules.proof(j,d);
             case "preview" -> work.preview(u,j,d);
-            case "approve" -> {allow(store.flags.isExecution());yield work.approve(j,d);}
+            case "approve" -> {allow(store.flags.isExecution());yield work.approve(u,j,d);}
             case "cancel" -> {
                 current(j.latest("approve").version()==j.version()); yield obj("approval",j.version());
             }

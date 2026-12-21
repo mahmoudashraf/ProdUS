@@ -67,8 +67,6 @@ export type SourceFinding = Citation & {
 type SafeguardEvidence = Citation & {
   evidenceKind: keyof typeof evidenceKindLabels;
   effectiveness: 'unverified';
-  recommendation?: never;
-  verify?: never;
 };
 
 export type SourceUpdate = {
@@ -78,7 +76,7 @@ export type SourceUpdate = {
   focus: number[];
 } & (
   | { topic: 'CONTROLS'; effectiveness: 'unverified'; findings: SafeguardEvidence[] }
-  | { topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>; findings: SourceFinding[] }
+  | { topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>; findings: (SourceFinding | SafeguardEvidence)[] }
 );
 
 export type EvidenceChoice = {
@@ -108,7 +106,13 @@ export function reviewPlan(areas?: ReviewArea[] | null) {
   return ['OVERVIEW' as const, ...(areas ?? defaultAreas)];
 }
 
-export type ReviewOptions = {
+export type ReviewAllowance = {
+  reservationStarts?: number | null;
+  reservationMicrosPerTurn?: number | null;
+  timeLimitSeconds?: number | null;
+};
+
+export type ReviewOptions = ReviewAllowance & {
   availableAreas?: string[] | null;
   maxAreas?: number;
   maxReviewAreas?: number;

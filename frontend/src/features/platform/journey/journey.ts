@@ -1,4 +1,10 @@
 import type { ReviewReport } from '../review/reviewModel';
+import {
+  citationLabel,
+  groupSourceFindings,
+  inventoryOnlyForPlanning,
+  type SourceCitation,
+} from '../review/sourceFindings';
 export type Flags = {
   enabled: boolean;
   help: boolean;
@@ -109,25 +115,17 @@ export function appliedFindings(j: Journey) {
   return sources;
 }
 
-export function savedFindings(j: Journey, review?: ReviewReport) {
-  if (!review) return [];
-  const planned = new Set(
-    appliedFindings(j)
-      .filter(s => s.review === review.ref && (s.basis === 'assessment') === !!review.archived)
-      .map(s => s.step + ':' + s.index)
-  );
-  const goal = last(j, 'goal')?.version ?? 0;
-  const used = new Set(
-    j.entries
-      .filter(
-        e =>
-          e.kind === 'finding' &&
-          e.version > goal &&
-          e.data.review === review.ref &&
-          (e.data.basis === 'assessment') === !!review.archived
-      )
-      .map(e => e.data.step + ':' + e.data.index)
-  );
+type PlanningItem = {
+  id: string;
+  name: string;
+  summary: string;
+  proof: string;
+  citations?: SourceCitation[];
+  detail?: string;
+};
+
+function planningItems(review: ReviewReport): PlanningItem[] {
+  if (review.archived && inventoryOnlyForPlanning(review)) return [];
   // Keep the report's original positions: the API checks these against the saved review.
   if (review.archived) {
     return review.timeline.flatMap((event, i) => {
@@ -147,28 +145,44 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
           name: final ? 'Final assessment' : 'Recommendation ' + (i + 1),
           summary: event.summary,
           proof: '',
-          accepted: used.has(id),
-          planned: planned.has(id),
         },
       ];
     });
   }
-  const observations = review.sourceUpdates
-    ? review.sourceUpdates.flatMap((s, i) =>
-        s.findings.map((f, k) => ({
-          id: i + ':' + k,
-          name: f.title,
-          summary: [f.title, f.impact, f.recommendation, f.verify].filter(Boolean).join(' '),
-          proof: f.verify,
-        }))
-      )
-    : (review.evidenceUpdates || []).map((s, i) => ({
-        id: i + ':0',
-        name: i + 1 + '. ' + (s.check || s.reason),
-        summary: s.check || s.reason,
-        proof: s.check,
-      }));
-  return observations.map(o => ({ ...o, accepted: used.has(o.id), planned: planned.has(o.id) }));
+  if (review.sourceUpdates) {
+    return groupSourceFindings(review.sourceUpdates).map(({ id, finding, citations }) => ({
+      id,
+      name: finding.title,
+      summary: [finding.title, finding.impact, finding.recommendation, finding.verify].filter(Boolean).join(' '),
+      proof: finding.verify,
+      citations,
+      detail: citationLabel(citations),
+    }));
+  }
+  return (review.evidenceUpdates || []).map((s, i) => ({
+    id: i + ':0',
+    name: i + 1 + '. ' + (s.check || s.reason),
+    summary: s.check || s.reason,
+    proof: s.check,
+  }));
+}
+
+export function savedFindings(j: Journey, review?: ReviewReport) {
+  if (!review) return [];
+  const goal = last(j, 'goal')?.version ?? 0;
+  const applied = appliedFindings(j);
+  const notes = j.entries.filter(e => e.kind === 'finding' && e.version > goal);
+  return planningItems(review).map(item => {
+    // Pre-grouping notes and direct work may reference any original step, not just the first.
+    const ids = new Set([item.id, ...(item.citations ?? []).map(c => c.step + ':' + c.index)]);
+    const matches = (s: Fields) =>
+      s.review === review.ref &&
+      (s.basis === 'assessment') === !!review.archived &&
+      ids.has(s.step + ':' + s.index);
+    const accepted = notes.filter(e => matches(e.data));
+    const note = accepted.find(e => e.data.planningEligible !== false) ?? accepted[0];
+    return { ...item, matches, note, accepted: !!note, planned: applied.some(matches) };
+  });
 }
 export const money = (cents: unknown, currency = 'USD') =>
   typeof cents === 'number'

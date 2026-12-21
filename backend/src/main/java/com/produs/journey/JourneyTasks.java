@@ -34,14 +34,13 @@ class JourneyTasks {
             var result=j.latest("result");
             current(refs.contains("e"+result.version())&&!j.changedSince(result.version(),"goal","start"));
         }
-        var assigned=plan ? work.appliedIdentities(j) : Set.<String>of();
+        var findings=plan ? work.findings(u,j) : null;
         var facts=new ArrayList<ObjectNode>();
         for(var ref:refs){
             check(ref.matches("e[1-9][0-9]{0,7}"));int version=Integer.parseInt(ref.substring(1));check(version<=j.version());
             var e=j.entries().get(version-1);
             if(plan){
-                check(e.kind().equals("finding"));work.validateFinding(u,j,e);
-                current(!assigned.contains(e.data().path("identity").asText()));
+                check(e.kind().equals("finding"));findings.reference(e);
                 facts.add(obj("ref",ref,"kind","accepted-finding","text",e.data().get("text")));
                 continue;
             }

@@ -28,6 +28,7 @@ import {
   type ReviewReport,
 } from './reviewModel';
 import ReviewSequence from './ReviewSequence';
+import { hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
 import SourceObservations from './SourceObservations';
 
 type Control = {
@@ -217,7 +218,7 @@ function Assessment({
           readOnly={readOnly}
         />
       )}
-      {review.source && checks.plan.includes('CONTROLS') && (
+      {review.source && hasInventory(review) && (
         <Typography variant="body2" color="text.secondary">
           Documented safeguards are an inventory only. Documentation and test definitions do not
           show that checks ran. Effectiveness unverified.
@@ -310,6 +311,7 @@ function Assessment({
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
       {review.outcome === 'completed' &&
+        !inventoryOnlyForPlanning(review) &&
         (!readOnly || (review.archived && final?.status === 'completed')) && (
           <JourneyEntry product={review.productId} review={review.ref} />
         )}

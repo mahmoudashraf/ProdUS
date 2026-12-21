@@ -183,6 +183,7 @@ export function Work(context: Context) {
     o => !o.planned && (!o.accepted || source?.data.task !== 'journey-plan')
   );
   const observation = observations.find(o => o.id === obs);
+  const evidence = availableEvidence(j, review).filter(e => !obs || e.kind !== 'finding');
   const riskRows =
     options?.risks?.filter(r => !r.workspace && (!r.service || r.service === service)) || [];
   if (page === 'plan' && draftSteps?.length)
@@ -194,16 +195,17 @@ export function Work(context: Context) {
           <Choose
             choices={observations}
             label="Saved observation to investigate"
-            value={obs}
+            value={observation?.id ?? ''}
             set={value => {
               setObs(value);
               setIncluded([]);
             }}
           />
         )}
+        {observation?.detail && <Typography variant="body2">{observation.detail}</Typography>}
         {observation && !observation.accepted && (
           <Form
-            key={obs}
+            key={'finding:' + obs}
             memoryKey={'finding:' + review?.ref + ':' + obs}
             fields={[
               [
@@ -266,7 +268,7 @@ export function Work(context: Context) {
           />
         )}
         <Form
-          key={obs + workspace}
+          key={'work:' + obs + ':' + workspace}
           memoryKey={'work:' + review?.ref + ':' + obs + ':' + workspace}
           fields={[
             ['title', 'What needs doing?', undefined, observation?.name],
@@ -274,7 +276,8 @@ export function Work(context: Context) {
             ['kind', 'Work type', workspace ? ['fix'] : ['test', 'operations', 'fix']],
             ['assignee', 'Responsible person (note only)', undefined, 'Me'],
           ]}
-          busy={busy || (!!workspace && !service)}
+          busy={busy || (!!workspace && !service) || (!!obs && !observation) ||
+            included.some(ref => !evidence.some(e => 'e' + e.version === ref))}
           action="Preview changes"
           submit={d =>
             save(
@@ -305,8 +308,7 @@ export function Work(context: Context) {
             )
           }
         >
-          {availableEvidence(j)
-            .filter(e => !obs || e.kind !== 'finding')
+          {evidence
             .map(e => (
               <FormControlLabel
                 key={e.version}

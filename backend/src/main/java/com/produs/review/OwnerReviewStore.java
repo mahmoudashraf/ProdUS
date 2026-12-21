@@ -35,7 +35,8 @@ class OwnerReviewStore {
     record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
                    String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
                    boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas,
-                   List<String> availableAreas) {
+                   List<String> availableAreas, Integer reservationMicrosPerTurn, Integer reservationStarts,
+                   Integer timeLimitSeconds) {
         @com.fasterxml.jackson.annotation.JsonProperty("maxAreas")
         int maxAreas() { return maxReviewAreas; }
     }
@@ -128,7 +129,8 @@ class OwnerReviewStore {
         return new Options(canReadCode || canReadEvidence, choices, recent, config.synthetic(),
                 source != null || config.synthetic() ? digest : null, source,
                 source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode,
-                canReadEvidence, note, maxAreas, areas);
+                canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : config.repositoryBudget().micros,
+                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS);
     }
 
     @Transactional
@@ -221,6 +223,17 @@ class OwnerReviewStore {
     }
 
     record Read(Grant poll, Map<String, Object> local) {}
+
+    // A withdrawn report makes its Journey links unavailable, not the entire owner's journal.
+    // Keep the authorization check inside this transaction. Never poll or renew a grant here.
+    @Transactional
+    public Map<String,Object> planningReport(User owner, UUID review) {
+        try {
+            return read(owner, review.toString()).local();
+        } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+            return null;
+        }
+    }
 
     // Only a verified, unexpired grant may leave this transaction for a status request.
     @Transactional
