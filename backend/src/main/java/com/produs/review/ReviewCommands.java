@@ -164,35 +164,41 @@ public class ReviewCommands {
     }
 
     private String sourcePhase(Grant grant, String instruction) {
-        boolean overview = config.repositoryReview() && grant.revision() == 1;
-        if (!overview && (grant.revision() != 2 || grant.watermark() != 2)) return SourceReadiness.phase(instruction);
+        boolean repository = config.repositoryReview();
+        if (!repository && (grant.revision() != 2 || grant.watermark() != 2)) return SourceReadiness.phase(instruction);
+        var plan = grant.plan();
+        if (grant.revision() >= plan.turns()) throw conflict();
+        var turn = grants.managerTurn(grant, grant.revision()).orElseThrow(ReviewJson::conflict);
         // A steer can only consume the decision belonging to the latest completed call.
         var rows = db.query("""
-                select p.cli_phase,c.command_id,e.payload from review_commands c
+                select p.cli_phase,e.payload from review_commands c
                 join review_pilot_calls p on p.job_id=? and p.step=c.revision
                 join review_events e on e.grant_ref=c.grant_ref and e.seq=p.step
-                where c.grant_ref=? and c.revision=? and c.pending_refs is null
+                where c.grant_ref=? and c.revision=? and c.command_id=? and c.pending_refs is null
                   and ((p.step=1 and p.cli_phase='OVERVIEW' and c.cli_phase is null)
-                       or (p.step=2 and p.cli_phase=c.cli_phase))
+                       or (p.step>1 and p.cli_phase=c.cli_phase))
                   and p.state='received' and p.finding is not null
                 """, (rs,i) -> {
-            var event = object(rs.getString(3));
-            if (!grant.jobId().equals(event.get("jobId")) || !Integer.valueOf(grant.revision()).equals(event.get("sequence"))
+            var event = object(rs.getString(2));
+            if (!plan.permits(grant.revision(), rs.getString(1))
+                    || !grant.jobId().equals(event.get("jobId")) || !Integer.valueOf(grant.revision()).equals(event.get("sequence"))
+                    || !grant.runId().equals(event.get("runId")) || !grant.snapshotRef().equals(event.get("snapshotRef"))
+                    || !grant.delegationId().equals(event.get("delegationId"))
                     || !"observation".equals(event.get("type"))
                     || !(event.get("data") instanceof Map<?,?> data) || !Boolean.TRUE.equals(data.get("decisionRequired"))
-                    || !rs.getString(2).equals(data.get("respondingToCommandId"))) return null;
+                    || !turn.commandId().equals(data.get("respondingToCommandId"))) return null;
             return rs.getString(1);
-        }, grant.jobId(), grant.grantRef(), grant.revision()).stream().filter(Objects::nonNull).toList();
+        }, grant.jobId(), grant.grantRef(), grant.revision(), turn.commandId()).stream().filter(Objects::nonNull).toList();
         if (rows.size() != 1) throw conflict();
-        if (grant.plan().ordered()) {
-            if (grant.revision() >= grant.plan().turns()) throw conflict();
-            String next = grant.plan().areas().get(grant.revision() - 1);
-            String area = instruction.strip().toUpperCase(Locale.ROOT);
+        String area = instruction.strip().toUpperCase(Locale.ROOT);
+        if (ReviewPlan.SUPPORTED.contains(area) && !plan.areas().contains(area)) throw conflict();
+        if (plan.ordered()) {
+            String next = plan.areas().get(grant.revision() - 1);
             if (ReviewPlan.SUPPORTED.contains(area) && !area.equals(next)) throw conflict();
             return next;
         }
         // Only an exact legacy topic can change the order. Prose guides the turn, not its permissions.
-        if (overview) return "RELIABILITY".equalsIgnoreCase(instruction.strip()) ? "RELIABILITY" : "PERFORMANCE";
+        if (grant.revision() == 1) return "RELIABILITY".equals(area) ? "RELIABILITY" : "PERFORMANCE";
         return SourceReadiness.finalPhase(instruction, rows.getFirst());
     }
 
@@ -221,6 +227,7 @@ public class ReviewCommands {
             return result;
         }
         String state = grant.active() && grant.deadline() <= System.currentTimeMillis() ? "expired" : grant.jobState();
+        if ("completed".equals(state) && grant.source() && !grants.sourceComplete(grant)) state = "failed";
         result.put("jobId", grant.jobId());
         result.put("jobRevision", grant.revision());
         result.put("status", state);

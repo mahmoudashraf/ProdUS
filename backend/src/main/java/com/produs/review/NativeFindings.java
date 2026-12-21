@@ -13,7 +13,8 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Verify final citations against the pinned checkout, without claiming which files Codex read. */
 final class NativeFindings {
-    private static final int MAX_OBSERVATION = 4096 - 160;
+    // Keep space for all six remaining topics and the signed command receipt.
+    private static final int MAX_OBSERVATION = 4096 - 224;
     private static final Set<String> METADATA = Set.of(".git", ".hg", ".svn", ".codex", ".agents", ".env");
 
     private NativeFindings() {}
@@ -26,6 +27,27 @@ final class NativeFindings {
                 "priority", level, "confidence", level,
                 "title", prose(100), "impact", sentence(200), "reason", sentence(200),
                 "recommendation", sentence(200), "verify", sentence(160), "service", prose(80));
+        return schema(fields);
+    }
+
+    enum EvidenceKind {
+        DOCUMENTED("Documented claim"), OBSERVED_CHECK("Check observed in source"),
+        CI_DEFINITION("Configured CI step"), CI_ATTESTATION("Recorded CI attestation"),
+        TEST_DEFINITION("Test definition"), TEST_RESULT("Recorded test result");
+
+        final String label;
+        EvidenceKind(String label) { this.label = label; }
+    }
+
+    static Map<String,Object> inventorySchema() {
+        return schema(Map.of(
+                "path", Map.of("type", "string", "minLength", 1, "description", "Exact repository-relative path"),
+                "line", Map.of("type", "integer", "minimum", 1),
+                "evidenceKind", Map.of("type", "string", "enum", EvidenceKind.values()),
+                "title", prose(100), "reason", prose(200)));
+    }
+
+    private static Map<String,Object> schema(Map<String,?> fields) {
         var item = Map.of("type", "object", "additionalProperties", false,
                 "properties", fields, "required", List.copyOf(fields.keySet()));
         return Map.of("type", "object", "additionalProperties", false, "required", List.of("findings"),

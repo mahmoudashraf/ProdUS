@@ -43,6 +43,26 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void sevenTurnsFitWithinHostDeadlineWithoutExtendingThePerTurnReservation() {
+        var plan = new ReviewPlan(ReviewPlan.SUPPORTED, true);
+        var extended = ReviewProperties.RepositoryBudget.EXTENDED;
+        long remaining = 900_000;
+        for (int completed = 0; completed < plan.turns(); completed++) {
+            var turn = ReviewEvents.turnBudget(plan, completed, remaining, extended);
+            assertThat(turn.micros).isEqualTo(extended.micros);
+            assertThat(turn.seconds).isBetween(60, extended.seconds);
+            remaining -= turn.windowMillis();
+            long delay = ReviewEvents.sourceDelay(plan, completed + 1, remaining, extended);
+            if (completed < 6) assertThat(delay).isBetween(30_000L, 180_000L);
+            else assertThat(delay).isZero();
+            remaining -= delay;
+        }
+        assertThat(remaining).isGreaterThanOrEqualTo(30_000);
+        assertThat(ReviewEvents.turnBudget(plan, 0, 120_000, extended)).isNull();
+        assertThat(ReviewEvents.turnBudget(plan, 7, 900_000, extended)).isNull();
+    }
+
+    @Test
     void extendedTurnAccountsForNativeHistoryAcrossRequestsAndStopsAtItsReservation() throws Exception {
         turn = new RepositoryTurn(provider, ()->active, System.nanoTime() + TimeUnit.MINUTES.toNanos(2),
                 ReviewProperties.RepositoryBudget.EXTENDED, false);

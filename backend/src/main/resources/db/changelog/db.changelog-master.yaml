@@ -95,3 +95,5 @@ databaseChangeLog:
       file: db/changelog/V047__review_method.sql
   - include:
       file: db/changelog/V048__owner_journey.sql
+  - include:
+      file: db/changelog/V049__engineering_review_areas.sql

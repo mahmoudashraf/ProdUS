@@ -33,7 +33,7 @@ class ReviewGrants {
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
                  String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros,
-                 String reviewAreas, String methodDigest) {
+                 String reviewAreas, String methodDigest, Integer sourceBudgetMicros) {
         ReviewPlan plan() {
             return ReviewPlan.stored(reviewAreas);
         }
@@ -90,19 +90,22 @@ class ReviewGrants {
 
     boolean available(Mode mode, ReviewPlan plan) {
         if (!config.supports(mode)) return false;
-        if (config.pilot()) {
-            boolean source = mode == Mode.SOURCE;
-            String heartbeat = source ? "source_scope_hash=? and source_last_seen>?" : "scope_hash=? and last_seen>?";
-            return config.pilotConfigured() && config.isStartsEnabled() && config.isDeliveryEnabled()
-                    && db.queryForObject("""
-                    select count(*) from review_pilot_budget where singleton=1 and pilot_id=? and binding_id=?
-                    and reserved_micros+?<=ceiling_micros and
-                    """ + heartbeat, Integer.class, config.getPilotId(), config.getBindingId(),
-                    config.admissionReservation(mode, plan), config.admissionScope(mode), System.currentTimeMillis() - 30_000) == 1;
-        }
+        if (plan.ordered() && (mode != Mode.SOURCE || !config.availableAreas().containsAll(plan.areas()))) return false;
+        if (config.pilot()) return availableMicros(mode) >= config.admissionReservation(mode, plan);
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
                 """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) == 1;
+    }
+
+    int availableMicros(Mode mode) {
+        if (!config.supports(mode) || !config.pilotConfigured() || !config.isStartsEnabled()
+                || !config.isDeliveryEnabled()) return 0;
+        String heartbeat = mode == Mode.SOURCE ? "source_scope_hash=? and source_last_seen>?" : "scope_hash=? and last_seen>?";
+        return db.queryForObject("""
+                select coalesce(max(ceiling_micros-reserved_micros),0) from review_pilot_budget
+                where singleton=1 and pilot_id=? and binding_id=? and
+                """ + heartbeat, Integer.class, config.getPilotId(), config.getBindingId(),
+                config.admissionScope(mode), System.currentTimeMillis() - 30_000);
     }
 
     @Transactional
@@ -119,7 +122,7 @@ class ReviewGrants {
     Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
                               boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
-        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview())) throw denied();
+        if (plan.ordered() && (mode != Mode.SOURCE || !config.availableAreas().containsAll(plan.areas()))) throw denied();
         if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
         requireAdmission(mode, plan);
@@ -136,9 +139,11 @@ class ReviewGrants {
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest) values(?,?,?,?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros)
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
-                approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded(), method);
+                approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded(), method,
+                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null);
         return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
                 "expiresAt", expires, "bindingId", config.getBindingId());
     }
@@ -210,13 +215,26 @@ class ReviewGrants {
     }
 
     boolean sourceComplete(Grant grant) {
+        int turns = grant.plan().turns();
+        // File exports append a separate completion event. Repository jobs do not.
+        return (grant.watermark() == turns || !config.repositoryReview() && grant.watermark() == turns + 1)
+                && sourceCallsComplete(grant);
+    }
+
+    // The last repository result is the terminal event itself. Check every paid turn
+    // and its method receipt before appending it, then check the watermark on readback.
+    boolean sourceCallsComplete(Grant grant) {
         var plan = grant.plan();
-        if (grant.revision() != plan.turns()) return false;
+        if (grant.jobId() == null || grant.revision() != plan.turns()) return false;
         var phases = db.query("""
-                select step,cli_phase from review_pilot_calls where job_id=? and state='received'
-                and finding is not null order by step
-                """, (rs, i) -> rs.getInt(1) == i + 1 && plan.permits(i + 1, rs.getString(2))
-                        ? rs.getString(2) : null, grant.jobId());
+                select step,cli_phase,state,finding,delivered_method from review_pilot_calls where job_id=? order by step
+                """, (rs, i) -> {
+            String phase = rs.getString(2);
+            if (rs.getInt(1) != i + 1 || !plan.permits(i + 1, phase) || !"received".equals(rs.getString(3))
+                    || rs.getString(4) == null || !phase.equals(object(rs.getString(4)).get("topic"))) return null;
+            var method = PhaseMethod.select(grant.methodDigest(), phase);
+            return java.util.Objects.equals(method == null ? null : method.pin(), rs.getString(5)) ? phase : null;
+        }, grant.jobId());
         return phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
     }
 
@@ -231,6 +249,12 @@ class ReviewGrants {
 
     void requireCurrentMethod(Grant grant) {
         if (!java.util.Objects.equals(grant.methodDigest(), config.methodDigest(grant.mode()))) throw denied();
+        // Execution must use the methods and per-plan cost the owner actually approved.
+        if (!grant.source()) return;
+        var plan = grant.plan();
+        if (!PhaseMethod.areas(grant.methodDigest()).containsAll(plan.areas())
+                || grant.sourceBudgetMicros() != null
+                && grant.sourceBudgetMicros() != config.admissionReservation(grant.mode(), plan)) throw denied();
     }
 
     Snapshot verify(Grant grant) {

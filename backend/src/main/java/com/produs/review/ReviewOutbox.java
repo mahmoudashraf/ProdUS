@@ -54,6 +54,7 @@ class ReviewOutbox {
         var grant = grants.lock(ref);
         try {
             if (grant.deadline() <= now) throw ReviewJson.denied();
+            grants.requireCurrentMethod(grant);
             grants.verify(grant);
         } catch (ResponseStatusException blocked) {
             db.update("update review_events set delivery='blocked',due_at=null where grant_ref=? and due_at is not null", ref);

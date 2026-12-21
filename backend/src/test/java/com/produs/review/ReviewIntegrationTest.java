@@ -107,10 +107,16 @@ class ReviewIntegrationTest {
     private String deadline;
     private static final String REVIEWS = "/api/scanner/reviews";
 
+    @org.junit.jupiter.api.BeforeAll
+    static void migrate(@Autowired JdbcTemplate db) {
+        ReviewSchema.engineeringAreas(db);
+    }
+
     @BeforeEach
     void createSnapshot() throws Exception {
         config.setOwnerEvidenceEnabled(false);
         config.setRepositoryMethodDigest(null);
+        config.setExtendedRepositoryReview(false);
         config.setConnectedRepositories(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
@@ -1401,7 +1407,7 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
     void connectedOwnerSeesOnlyDeliveredMethods(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         boolean enabled = !"unbound".equals(selection);
-        var areas = enabled ? List.of(selection.split(",")) : ReviewPlan.SUPPORTED;
+        var areas = enabled ? List.of(selection.split(",")) : ReviewPlan.ORIGINAL;
         config.setConnectedRepositories(true);
         if (enabled) config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
         var homes = Files.createDirectory(root.resolve("homes"));
@@ -1432,6 +1438,192 @@ class ReviewIntegrationTest {
                     monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
                 values(?,?,?,?,1,1,300000,300000,'method-fixture')
                 """,ownerId,now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+    }
+
+    private ReviewRepository engineeringSource(int allowance, int pool) throws Exception {
+        config.setPilotId("repo");
+        config.setConnectedRepositories(true);
+        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.FULL_MAP);
+        var target = connectFixture((UUID) approval.get("productId"), "team/orders", "a".repeat(40),
+                as(owner, post(REVIEWS + "/repositories")));
+        db.update("update review_allowances set monthly_worker_micros=?,daily_worker_micros=? where owner_id=?",
+                allowance, allowance, owner.getId());
+        db.update("""
+                insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                values(1,'repo','pilot',?,?,?)
+                """, pool, config.admissionScope(ReviewProperties.Mode.SOURCE), System.currentTimeMillis());
+        var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1);
+        when(runtime.start(any())).thenReturn(summary);
+        when(runtime.status("run")).thenReturn(summary);
+        return target;
+    }
+
+    private Map<String,Object> engineeringRequest(ReviewRepository target, List<String> areas) {
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds", List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot", target.digest());
+        request.put("approvedSourceRevision", target.revision());
+        request.put("approveNativeCheckout", true);
+        if (areas != null) request.put("reviewAreas", areas);
+        return request;
+    }
+
+    private void capacity(ReviewRepository target, List<String> areas, int max) throws Exception {
+        var options = get(REVIEWS).param("productId", approval.get("productId").toString())
+                .param("repositoryId", target.sourceId().toString());
+        mvc.perform(as(owner, options)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableAreas").value(org.hamcrest.Matchers.equalTo(areas)))
+                .andExpect(jsonPath("$.maxReviewAreas").value(max)).andExpect(jsonPath("$.maxAreas").value(max))
+                .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
+    }
+
+    private void approvedSource(Map<String,Object> request) throws Exception {
+        ref = id(startReview(request), "ref");
+        var saved = grants.lock(ref);
+        grant = Map.of("snapshotRef", saved.snapshotRef());
+        evidence = grants.verify(saved).ids().keySet().iterator().next();
+    }
+
+    @Test
+    void areaCapacityHonorsBothBudgetsAndMethodScopeWithoutExpandingNullSelections() throws Exception {
+        var target = engineeringSource(500_000, 700_000);
+        capacity(target, ReviewPlan.SUPPORTED, 4);
+        db.update("update review_pilot_budget set reserved_micros=300001");
+        capacity(target, ReviewPlan.SUPPORTED, 2);
+        var three = engineeringRequest(target, List.of("DEVOPS", "CONTROLS", "MAINTAINABILITY"));
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
+                .andExpect(status().isServiceUnavailable());
+        db.update("update review_pilot_budget set reserved_micros=0");
+        db.update("update review_allowances set daily_worker_micros=399999 where owner_id=?", owner.getId());
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
+                .andExpect(status().isTooManyRequests());
+        for (String digest : Arrays.asList(ReviewRepositorySessionTest.MAP, null)) {
+            config.setRepositoryMethodDigest(digest);
+            capacity(target, ReviewPlan.ORIGINAL, 0);
+            db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+            capacity(target, ReviewPlan.ORIGINAL, 2);
+            mvc.perform(as(owner, post(REVIEWS)).contentType("application/json")
+                    .content(json(engineeringRequest(target, List.of("CONTROLS"))))).andExpect(status().isForbidden());
+        }
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?", Integer.class,
+                owner.getId())).isZero();
+        verify(runtime, never()).start(any());
+        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.FULL_MAP);
+        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+        approvedSource(engineeringRequest(target, null));
+        var saved = grants.lock(ref);
+        assertThat(saved.reviewAreas()).isNull();
+        assertThat(saved.plan().areas()).containsExactly("PERFORMANCE", "RELIABILITY");
+        assertThat(saved.sourceBudgetMicros()).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
+        config.setExtendedRepositoryReview(false);
+        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
+        mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isForbidden());
+        verify(runtime, never()).status(any());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "PERFORMANCE,RELIABILITY,MAINTAINABILITY,DEVOPS,ARCHITECTURE,CONTROLS",
+            "CONTROLS,ARCHITECTURE,DEVOPS,MAINTAINABILITY", "DEVOPS"})
+    void eachApprovedTurnNeedsItsOwnCommandObservationAndMethodBeforeCompletion(String selection) throws Exception {
+        var areas = List.of(selection.split(","));
+        int turns = areas.size() + 1;
+        config.setExtendedRepositoryReview(true);
+        var target = engineeringSource(2_100_000, 2_100_000);
+        capacity(target, ReviewPlan.SUPPORTED, 6);
+        var request = engineeringRequest(target, areas);
+        approvedSource(request);
+        assertThat(db.queryForObject("select worker_micros from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).isEqualTo(300_000 * turns);
+        var terminal = output("final", "done");
+        terminal.putAll(Map.of("status", "completed", "coverage", List.of(evidence), "gaps", List.of()));
+        var thread = UUID.randomUUID();
+        var executed = new ArrayList<String>();
+        var session = mock(CodexSession.class);
+        when(session.ready()).thenReturn(true);
+        when(provider.ready()).thenReturn(true);
+        // Exercise the real claim, receipts, budget, events, database and API. Never dispatch to a CLI or provider.
+        try (var reviewers = mockConstruction(CodexReadiness.class, (reviewer, context) -> {
+            when(reviewer.ready()).thenReturn(true);
+            when(reviewer.review(any(), any())).thenAnswer(invocation -> {
+                CodexReadiness.Task task = invocation.getArgument(0);
+                assertThat(task.thread()).isEqualTo(executed.isEmpty() ? null : thread);
+                assertThat(task.previous().stream().map(CodexReadiness.Turn::phase)).containsExactlyElementsOf(executed);
+                assertThat(task.methodDigest()).isEqualTo(ReviewRepositorySessionTest.FULL_MAP);
+                assertThat(task.phase()).isEqualTo(executed.isEmpty() ? "OVERVIEW" : areas.get(executed.size() - 1));
+                executed.add(task.phase());
+                var result = json(Map.of("revision", target.revision(), "topic", task.phase(), "findings", List.of()));
+                return Optional.of(new CodexReadiness.Result(thread, result, 500, 50));
+            });
+        })) {
+            var receipt = commands.execute(ReviewTool.START, start());
+            for (int i = 0; i < turns; i++) {
+                if (i > 0) {
+                    var next = steer(receipt);
+                    next.put("commandId", "step-" + i);
+                    next.put("expectedJobRevision", i);
+                    next.put("instruction", "private direction " + i);
+                    var wrong = new HashMap<>(next);
+                    wrong.put("instruction", areas.get(i - 1).equals("DEVOPS") ? "ARCHITECTURE" : "DEVOPS");
+                    assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, wrong)).hasMessageContaining("409");
+                    receipt = commands.execute(ReviewTool.STEER, next);
+                    assertThat(commands.execute(ReviewTool.STEER, next)).isEqualTo(receipt);
+                    next.put("commandId", "late-" + i);
+                    assertThat(commands.execute(ReviewTool.STEER, next)).containsEntry("status", "stale");
+                }
+                assertThat(receipt).containsEntry("jobRevision", i+1).containsEntry("status", i == 0 ? "accepted" : "applied");
+                var instance = privateWorker();
+                ReflectionTestUtils.setField(instance, "connectedSession", session);
+                instance.poll();
+                var status = commands.execute(ReviewTool.STATUS, args("read"));
+                boolean last = i+1 == turns;
+                assertThat(status).containsEntry("eventWatermark", i+1).containsEntry("jobRevision", i+1)
+                        .containsEntry("jobState", last ? "completed" : "running")
+                        .containsEntry("coverage", last ? List.of(evidence) : List.of());
+                var events = (List<?>)status.get("events");
+                var event = object(json(events.getLast()));
+                assertThat(event).containsEntry("type", last ? "completed" : "observation");
+                var data = (Map<?,?>)event.get("data");
+                assertThat(object((String)data.get("text"))).containsEntry("remainingTopics", areas.subList(i, areas.size()));
+                assertThat(json(status)).doesNotContain("private direction");
+                if (!last) mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isConflict());
+            }
+            assertThat(reviewers.constructed()).hasSize(turns);
+        }
+        assertThat(executed).containsExactlyElementsOf(java.util.stream.Stream.concat(
+                java.util.stream.Stream.of("OVERVIEW"), areas.stream()).toList());
+        var pins = areas.stream().map(a -> PhaseMethod.select(ReviewRepositorySessionTest.FULL_MAP, a).pin()).toList();
+        db.update("update review_pilot_calls set delivered_method=null where step=2");
+        assertThat(commands.execute(ReviewTool.STATUS, args("read"))).containsEntry("coverage", List.of())
+                .containsEntry("jobState", "failed");
+        mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isConflict());
+        db.update("update review_pilot_calls set delivered_method=? where step=2", pins.getFirst());
+        mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isAccepted());
+        assertThat(startReview(request)).containsEntry("outcome", "completed").containsEntry("deliveredMethods", pins)
+                .containsEntry("reviewAreas", areas);
+        verify(runtime).start(any());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isEqualTo(turns * 300_000);
+        assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls", Integer.class)).isEqualTo(turns * 300_000);
+        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+        mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("completed"))
+                .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
+        outbox.deliverNext();
+        verifyNoInteractions(delivery);
+        db.update("update review_grants set expires_at=0 where grant_ref=?", ref);
+        outbox.purge();
+        var archived = mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(true))
+                .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)))
+                .andExpect(jsonPath("$.reviewAreas").value(org.hamcrest.Matchers.equalTo(areas)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(archived).doesNotContain("private direction", "cli_thread", "manager_instruction");
+        verify(provider, never()).nativeResponse(any(), anyInt());
     }
 
     private static String previousRepositoryDigest(ReviewRepository target) {
@@ -1693,7 +1885,7 @@ class ReviewIntegrationTest {
             var request = selection();
             request.remove("scanId");
             request.put("evidenceIds", List.of(target.source().repositoryId()));
-            request.put("reviewAreas", ReviewPlan.SUPPORTED);
+            request.put("reviewAreas", ReviewPlan.ORIGINAL);
             request.put("approvedSourceRevision", revision);
             request.put("approvedCodexSnapshot", target.digest());
             mvc.perform(reviewPost(bearer, request)).andExpect(status().isForbidden());
@@ -1721,8 +1913,9 @@ class ReviewIntegrationTest {
                     .andExpect(jsonPath("$.disposition").value("stored"));
             var report = stagingReport(bearer, ref);
             assertThat(report).containsEntry("outcome", "completed").containsEntry("sourceUpdates", updates)
-                    .containsEntry("reviewAreas", ReviewPlan.SUPPORTED).containsEntry("codexSnapshot", target.digest())
-                    .containsEntry("deliveredMethods", PhaseMethod.ALL.stream().map(PhaseMethod::pin).toList())
+                    .containsEntry("reviewAreas", ReviewPlan.ORIGINAL).containsEntry("codexSnapshot", target.digest())
+                    .containsEntry("deliveredMethods", ReviewPlan.ORIGINAL.stream()
+                            .map(area -> PhaseMethod.select(ReviewRepositorySessionTest.MAP, area).pin()).toList())
                     .containsEntry("timeline", List.of(Map.of("cursor", "done", "type", "final", "status", "completed",
                             "coverage", scope, "gaps", List.of(), "summary", summary)));
 
@@ -1800,7 +1993,7 @@ class ReviewIntegrationTest {
                 var job = UUID.fromString(id(receipt, "jobId"));
                 var files = List.of(target.source().repositoryId());
                 var expected = new CodexReadiness.Task(job, thread, phase, List.copyOf(history), files, files,
-                        instruction, new ReviewPlan(ReviewPlan.SUPPORTED, true), ReviewRepositorySessionTest.MAP);
+                        instruction, new ReviewPlan(ReviewPlan.ORIGINAL, true), ReviewRepositorySessionTest.MAP);
                 var result = stagingPoll(session, pilot, target, expected);
                 if (thread != null) assertThat(result.thread()).isEqualTo(thread);
                 thread = result.thread();

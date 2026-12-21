@@ -104,6 +104,11 @@ class ReviewRuntimeClient {
         if (grant.source() && grant.plan().ordered()) {
             brief += " Approved sequence: OVERVIEW, " + String.join(", ", grant.plan().areas())
                     + ". Only these checks, in this order, on one job. Reconcile after the last selected check.";
+            if (grant.plan().areas().contains("CONTROLS")) brief += " CONTROLS is an inventory only: separate documented"
+                    + " claims from observed checks, CI attestations and tests. Effectiveness unverified."
+                    + " No security assessment, gap seeking or live verification.";
+        } else if (grant.source()) {
+            brief += " Approved scope: OVERVIEW, then PERFORMANCE and RELIABILITY only, in either order.";
         }
         return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
                 "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),

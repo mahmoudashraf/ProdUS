@@ -34,7 +34,11 @@ class OwnerReviewStore {
                   boolean archived, List<String> reviewAreas) {}
     record Options(boolean available, List<Choice> choices, List<Recent> recent, boolean syntheticReview,
                    String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
-                   boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas) {}
+                   boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas,
+                   List<String> availableAreas) {
+        @com.fasterxml.jackson.annotation.JsonProperty("maxAreas")
+        int maxAreas() { return maxReviewAreas; }
+    }
 
     private void check(User owner) {
         if (!config.ownerReady() || owner == null || owner.getId() == null) throw denied();
@@ -90,21 +94,25 @@ class OwnerReviewStore {
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = archive.recent(owner.getId(), product, runtime.target(), runtime.previousArchiveTarget(), choices, source);
-        boolean canReadCode = source != null && grants.available(Mode.SOURCE);
-        int maxAreas = canReadCode && source.repositoryId() != null ? 2 : 0;
+        var areas = source == null || source.repositoryId() == null ? List.<String>of() : config.availableAreas();
+        int workerMicros = source == null ? 0 : grants.availableMicros(Mode.SOURCE);
+        String codeNote = null;
+        if (config.isConnectedRepositories() && source != null) {
+            var allowance = ReviewAllowance.capacity(db, owner.getId(), 2 * config.reservation(Mode.SOURCE));
+            workerMicros = Math.min(workerMicros, allowance.micros());
+            codeNote = allowance.reason();
+        }
+        // All choices have the same cost. Reserve one turn for the overview, not an area.
+        int maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, areas.size());
+        boolean canReadCode = source != null && (source.repositoryId() == null
+                ? workerMicros >= config.admissionReservation(Mode.SOURCE) : maxAreas > 0);
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
         String note = null;
         if (config.isConnectedRepositories()) {
-            String codeNote = source == null ? null : ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.SOURCE));
             String evidenceNote = ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.EVIDENCE));
-            canReadCode &= codeNote == null;
-            if (source != null && !canReadCode) {
-                var single = new ReviewPlan(List.of("PERFORMANCE"), true);
-                canReadCode = grants.available(Mode.SOURCE, single)
-                        && ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.SOURCE, single)) == null;
-                maxAreas = canReadCode ? 1 : 0;
-                if (canReadCode) codeNote = "Your remaining allowance covers one review area.";
-            }
+            if (maxAreas > 0 && maxAreas < areas.size()) codeNote = maxAreas == 1
+                    ? "The remaining budget covers one review area."
+                    : "The remaining budget covers up to " + maxAreas + " review areas.";
             canReadEvidence &= evidenceNote == null;
             if (!config.isStartsEnabled()) note = "New reviews are paused. You can still open saved reports.";
             else if (codeNote != null) note = codeNote;
@@ -119,7 +127,8 @@ class OwnerReviewStore {
         }
         return new Options(canReadCode || canReadEvidence, choices, recent, config.synthetic(),
                 source != null || config.synthetic() ? digest : null, source,
-                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode, canReadEvidence, note, maxAreas);
+                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode,
+                canReadEvidence, note, maxAreas, areas);
     }
 
     @Transactional
@@ -169,6 +178,7 @@ class OwnerReviewStore {
     @Transactional
     public Grant owned(User owner, String ref) {
         var grant = ownerGrant(owner, ref);
+        grants.requireCurrentMethod(grant);
         grants.verify(grant);
         return grant;
     }
@@ -221,6 +231,7 @@ class OwnerReviewStore {
         if (archived) return new Read(null, archive.report(grant));
         if (grant.runId() == null || grant.outcome() != null && !"cancelled".equals(grant.outcome()))
             return new Read(null, report(grant));
+        grants.requireCurrentMethod(grant);
         grants.verify(grant);
         return new Read(grant, null);
     }
@@ -265,7 +276,7 @@ class OwnerReviewStore {
                     grants.managerTurn(grant, grant.revision()).ifPresent(turn ->
                             view.put("currentCheck", grant.revision() == 1 ? "OVERVIEW" : turn.phase()));
                 }
-                if (updates.size() < plan.turns() && "completed".equals(grant.outcome())) view.put("outcome", "partial");
+                if ("completed".equals(grant.outcome()) && !grants.sourceComplete(grant)) view.put("outcome", "partial");
             } else if (grant.mode() == Mode.EVIDENCE) {
                 var progress = grants.evidenceProgress(grant);
                 view.put("prioritizedCount", progress.prioritized());

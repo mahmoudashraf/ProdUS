@@ -4,11 +4,14 @@ import java.util.List;
 
 /** Overview always comes first. Only older approvals leave the order to the manager. */
 record ReviewPlan(List<String> areas, boolean ordered) {
-    static final List<String> SUPPORTED = List.of("PERFORMANCE", "RELIABILITY");
-    static final ReviewPlan LEGACY = new ReviewPlan(SUPPORTED, false);
+    static final List<String> SUPPORTED = List.of("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
+            "DEVOPS", "ARCHITECTURE", "CONTROLS");
+    // A missing selection (including a historical SQL NULL) never opts into a new capability.
+    static final List<String> ORIGINAL = List.of("PERFORMANCE", "RELIABILITY");
+    static final ReviewPlan LEGACY = new ReviewPlan(ORIGINAL, false);
 
     ReviewPlan {
-        if (areas == null || areas.isEmpty() || areas.size() > SUPPORTED.size() || !ordered && !areas.equals(SUPPORTED)
+        if (areas == null || areas.isEmpty() || areas.size() > SUPPORTED.size() || !ordered && !areas.equals(ORIGINAL)
                 || areas.stream().anyMatch(area -> area == null || !SUPPORTED.contains(area))
                 || areas.stream().distinct().count() != areas.size()) throw ReviewJson.invalid();
         areas = List.copyOf(areas);

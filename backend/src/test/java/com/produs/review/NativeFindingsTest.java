@@ -58,6 +58,31 @@ class NativeFindingsTest {
     }
 
     @Test
+    void safeguardsRecordEvidenceWithoutRatingsOrClaimsOfEffectiveness() throws IOException {
+        Files.writeString(workspace.resolve("policy.md"), "A documented policy example.\n");
+        Files.writeString(workspace.resolve("orders.ts"), "checkOrder();\n");
+        var documented = Map.of("path", "policy.md", "line", 1, "evidenceKind", "DOCUMENTED",
+                "title", "Order policy", "reason", "Describes the intended check.");
+        var observed = Map.of("path", "orders.ts", "line", 1, "evidenceKind", "OBSERVED_CHECK",
+                "title", "Order check", "reason", "The order handler calls a check.");
+        var inventory = object(NativeFindings.validate(workspace, target, "CONTROLS", answer(documented, observed)));
+        assertThat(inventory).containsEntry("effectiveness", "unverified")
+                .containsEntry("paths", List.of("policy.md", "orders.ts"));
+        assertThat(json(inventory)).contains("Documented claim", "Check observed in source")
+                .doesNotContain("priority", "recommendation", "verify", "A documented policy example.");
+        assertThat(json(NativeFindings.inventorySchema())).contains("CI_ATTESTATION", "TEST_DEFINITION", "TEST_RESULT")
+                .doesNotContain("priority", "confidence", "recommendation");
+        assertThat(object(NativeFindings.validate(workspace, target, "CONTROLS", answer())))
+                .containsEntry("findings", List.of()).containsEntry("effectiveness", "unverified");
+        assertThatThrownBy(() -> NativeFindings.validate(workspace, target, "CONTROLS", answer(issue("orders.ts", 1))))
+                .isInstanceOf(ResponseStatusException.class);
+        var copied = new HashMap<>(documented);
+        copied.put("reason", "A documented policy example.");
+        assertThatThrownBy(() -> NativeFindings.validate(workspace, target, "CONTROLS", answer(copied)))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
+    @Test
     void emptyReviewHasNoImpliedCoverage() throws IOException {
         var result = NativeFindings.validate(workspace, target, "OVERVIEW", answer());
         assertThat(object(result)).isEqualTo(Map.of("topic", "OVERVIEW", "revision", target.revision(),

@@ -45,7 +45,8 @@ class PilotReviewWorker {
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
                         List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository,
-                        SecurityDetail.Category securityCategory, String instruction, UUID ownerId, UUID productId) {}
+                        SecurityDetail.Category securityCategory, String instruction, UUID ownerId, UUID productId,
+                        ReviewProperties.RepositoryBudget budget) {}
 
     @PostConstruct
     void validateRole() {
@@ -101,7 +102,7 @@ class PilotReviewWorker {
             CodexReadiness reviewer;
             try {
                 reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession,
-                        provider, call.repository().access(config, call.ownerId(), call.productId()), config.repositoryBudget());
+                        provider, call.repository().access(config, call.ownerId(), call.productId()), call.budget());
             } catch (ResponseStatusException unavailable) {
                 tx.executeWithoutResult(status -> finish(call, null, null));
                 return;
@@ -201,9 +202,12 @@ class PilotReviewWorker {
         }
         SecurityDetail.Category category = grant.securityGuidance() && step == 2
                 ? snapshot.facts().get(keys.getFirst()).securityCategory() : null;
-        int requiredMillis = config.sourceReview() ? config.repositoryBudget().windowMillis() :
+        var budget = grant.source() ? ReviewEvents.turnBudget(grant.plan(), grant.watermark(),
+                grant.deadline() - now, config.repositoryBudget()) : null;
+        int requiredMillis = budget != null ? budget.windowMillis() :
                 codex == null && category == null ? 16_000 : 24_000;
-        if (grant.deadline() - now < requiredMillis || !grant.scope().containsAll(keys) || keys.isEmpty()) {
+        if (grant.source() && budget == null || grant.deadline() - now < requiredMillis
+                || !grant.scope().containsAll(keys) || keys.isEmpty()) {
             fail(grant, "Insufficient time or evidence for a review.");
             return null;
         }
@@ -244,7 +248,7 @@ class PilotReviewWorker {
                 return null;
             }
             if (grant.source()) {
-                if (!grant.plan().permits(step, phase)) {
+                if (step != grant.revision() || !grant.plan().permits(step, phase)) {
                     fail(grant, "The requested check is outside this review.");
                     return null;
                 }
@@ -277,7 +281,7 @@ class PilotReviewWorker {
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
         return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
                 connectedSession == null ? null : grants.connectedSource(grant), category, instruction,
-                grant.ownerId(), grant.productId());
+                grant.ownerId(), grant.productId(), budget);
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {
@@ -322,7 +326,7 @@ class PilotReviewWorker {
             if (decision.advice() != null) saved.put("advice",decision.advice());
             finding = ReviewJson.json(saved);
         }
-        var method = result == null || grant == null || failed ? null : call.task().method();
+        var method = result == null || grant == null || !grant.source() ? null : call.task().method();
         int updated = db.update("""
                 update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?,delivered_method=?
                 where job_id=? and step=? and state='reserved'
@@ -401,7 +405,7 @@ class PilotReviewWorker {
         // One wake for the last check: a separate terminal event could overtake
         // the manager's final decision and leave it without reconciled coverage.
         if (remaining.isEmpty() && config.repositoryReview()) {
-            if (!grants.sourceComplete(grant)) {
+            if (!grants.sourceCallsComplete(grant)) {
                 fail(grant, "The final check could not be confirmed.");
                 return false;
             }

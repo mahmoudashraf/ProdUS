@@ -44,6 +44,7 @@ class OwnerReviewController {
 
     private Map<String, Object> startOrResume(User owner, Grant grant) {
         if (grant.runId() != null) return read(owner, grant.grantRef());
+        grants.requireCurrentMethod(grant);
         grants.requireAdmission(grant.mode(), grant.plan());
         var summary = runtime.start(grant);
         String run = id(summary, "runId");

@@ -15,7 +15,29 @@ import static org.assertj.core.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class ReviewRepositorySessionTest {
+    static final String FULL_MAP="eb305c078bb85363adf23fac868dad8f8e88c7dd18420f77806f3d79cffbb3af";
     static final String MAP="76a7b5a19e2b88a01f7af07f8bb0940d543fc94bb849fcc09fefbb3629b3deaa";
+
+    @Test
+    void everyNonEmptySubsetRetainsItsExplicitOrderAndOnlyThoseTurns() {
+        assertThat(ReviewPlan.stored(null)).isEqualTo(ReviewPlan.approved(null, true));
+        assertThat(ReviewPlan.stored(null).areas()).containsExactly("PERFORMANCE", "RELIABILITY");
+        assertThat(ReviewPlan.SUPPORTED).containsExactly("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
+                "DEVOPS", "ARCHITECTURE", "CONTROLS");
+        for (int mask = 1; mask < 64; mask++) {
+            var areas = new ArrayList<String>();
+            for (int i = 5; i >= 0; i--) if ((mask & (1 << i)) != 0) areas.add(ReviewPlan.SUPPORTED.get(i));
+            var plan = ReviewPlan.approved(areas, true);
+            assertThat(ReviewPlan.stored(plan.encoded())).isEqualTo(plan);
+            assertThat(plan.turns()).isEqualTo(areas.size() + 1);
+            assertThat(plan.permits(1, "OVERVIEW")).isTrue();
+            for (int i = 0; i < areas.size(); i++) {
+                for (String area : ReviewPlan.SUPPORTED)
+                    assertThat(plan.permits(i + 2, area)).isEqualTo(area.equals(areas.get(i)));
+            }
+            assertThat(plan.permits(plan.turns() + 1, areas.getFirst())).isFalse();
+        }
+    }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"b.ts, 2, 2", "b.ts, 9999, 2", "../b.ts, 2, 1", "b.ts, 1, 1"})
     @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
@@ -53,6 +75,13 @@ class ReviewRepositorySessionTest {
     }
 
     @Test void verifiesReleaseAndInstalledMethod(@TempDir Path home) throws Exception {
+        assertThat(hash(PhaseMethod.canonical())).isEqualTo(FULL_MAP);
+        assertThat(PhaseMethod.check(FULL_MAP)).isEqualTo(FULL_MAP);
+        assertThat(PhaseMethod.areas(FULL_MAP)).containsExactlyElementsOf(ReviewPlan.SUPPORTED);
+        assertThat(PhaseMethod.areas(MAP)).containsExactly("PERFORMANCE", "RELIABILITY");
+        assertThat(PhaseMethod.select(FULL_MAP, "OVERVIEW")).isNull();
+        assertThatThrownBy(() -> PhaseMethod.select(MAP, "DEVOPS")).hasMessageContaining("403");
+        assertThatThrownBy(() -> PhaseMethod.select(null, "CONTROLS")).hasMessageContaining("403");
         assertThat(PhaseMethod.check(MAP)).isEqualTo(MAP);
         assertThat(PhaseMethod.check(null)).isNull();
         assertThat(PhaseMethod.select("", "RELIABILITY")).isNull();

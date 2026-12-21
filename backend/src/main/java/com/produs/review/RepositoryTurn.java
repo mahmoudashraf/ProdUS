@@ -115,7 +115,7 @@ final class RepositoryTurn {
         } else if (responses == 0) {
             addGuidance(request, (overview
                     ? "This is brief orientation only. Leave in-depth investigation to the subsequent approved turns. "
-                    : "Prioritize the strongest supported finding for this objective. ")
+                    : "Prioritize the most relevant evidence for this objective. ")
                     + "Use focused command output, group related reads, and finish as soon as evidence suffices.");
         }
         int estimate = json(request).getBytes(UTF_8).length + 1024;

@@ -88,6 +88,7 @@ class ReviewArchiveTest {
             scripts.addScript(new ClassPathResource("db/changelog/" + name + ".sql"));
         }
         scripts.execute(dataSource);
+        ReviewSchema.engineeringAreas(db);
         db.update("insert into users values(?)", owner.getId());
         db.update("insert into product_profiles values(?,?)", product, owner.getId());
         db.update("insert into scan_sources(id,owner_id,product_profile_id,authorization_status) values(?,?,?,'AUTHORIZED')",
@@ -223,7 +224,7 @@ class ReviewArchiveTest {
         var pin = savedSource(true);
         outbox.purge();
         assertThat(store.options(owner, product).recent()).containsExactly(
-                new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.SUPPORTED));
+                new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.ORIGINAL));
         assertThat(controller.read(owner, "ref")).containsEntry("source", pin.source()).containsEntry("archived", true);
         db.update("update scan_sources set authorization_status='REVOKED'");
         assertUnavailable();
@@ -262,7 +263,7 @@ class ReviewArchiveTest {
             if (pass == 1) outbox.purge();
             var before = db.queryForMap("select * from review_grants");
             assertThat(reader.options(owner, product, null).recent()).containsExactly(
-                    new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.SUPPORTED));
+                    new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.ORIGINAL));
             assertThat(reader.read(owner, "ref")).containsEntry("archived", true).containsEntry("source", pin.source())
                     .doesNotContainKeys("runId", "snapshotRef", "revision");
             assertThatThrownBy(() -> reader.read(other, "ref")).hasMessageContaining("403");

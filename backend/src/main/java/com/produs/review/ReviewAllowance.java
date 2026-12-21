@@ -17,11 +17,16 @@ import static java.time.temporal.ChronoUnit.MILLIS;
 final class ReviewAllowance {
     private ReviewAllowance() {}
 
-    private record Denial(HttpStatus status, String reason) {}
+    record Capacity(int micros, HttpStatus status, String reason) {
+        Capacity(HttpStatus status, String reason) { this(0, status, reason); }
+    }
+
+    static Capacity capacity(JdbcTemplate db, UUID owner, int minimumCost) {
+        return check(db, owner, minimumCost, LocalDateTime.now(UTC).truncatedTo(MILLIS));
+    }
 
     static String note(JdbcTemplate db, UUID owner, int workerCostMicros) {
-        var denial = check(db, owner, workerCostMicros, LocalDateTime.now(UTC).truncatedTo(MILLIS));
-        return denial == null ? null : denial.reason();
+        return capacity(db, owner, workerCostMicros).reason();
     }
 
     static void admit(JdbcTemplate db, UUID owner, String requestId, int workerCostMicros) {
@@ -44,8 +49,8 @@ final class ReviewAllowance {
         if (db.queryForList("select id from users where id=? for update", UUID.class, owner).isEmpty())
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Review account unavailable.");
         var now = LocalDateTime.ofInstant(clock.instant(), UTC).truncatedTo(MILLIS);
-        var denial = check(db, owner, workerCostMicros, now);
-        if (denial != null) throw new ResponseStatusException(denial.status(), denial.reason());
+        var capacity = check(db, owner, workerCostMicros, now);
+        if (capacity.status() != null) throw new ResponseStatusException(capacity.status(), capacity.reason());
 
         try {
             db.update("""
@@ -58,11 +63,11 @@ final class ReviewAllowance {
         }
     }
 
-    private static Denial check(JdbcTemplate db, UUID owner, int cost, LocalDateTime now) {
-        if (cost <= 0) return new Denial(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
+    private static Capacity check(JdbcTemplate db, UUID owner, int cost, LocalDateTime now) {
+        if (cost <= 0) return new Capacity(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
         var day = now.toLocalDate();
         var month = day.withDayOfMonth(1);
-        Denial limit = db.query("""
+        Capacity limit = db.query("""
                 select a.valid_from_utc, a.expires_at_utc,
                        a.monthly_starts - count(s.request_id) as month_starts,
                        a.monthly_worker_micros - coalesce(sum(s.worker_micros), 0) as month_micros,
@@ -75,23 +80,23 @@ final class ReviewAllowance {
                 where a.owner_id=? and a.month_start=?
                 group by a.owner_id, a.month_start
                 """, rs -> {
-            if (!rs.next()) return new Denial(HttpStatus.FORBIDDEN,
+            if (!rs.next()) return new Capacity(HttpStatus.FORBIDDEN,
                     "No review allowance is set for this month. Contact support.");
             if (now.isBefore(rs.getObject("valid_from_utc", LocalDateTime.class)))
-                return new Denial(HttpStatus.FORBIDDEN, "Your review allowance has not started yet.");
+                return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has not started yet.");
             if (!now.isBefore(rs.getObject("expires_at_utc", LocalDateTime.class)))
-                return new Denial(HttpStatus.FORBIDDEN, "Your review allowance has expired. Contact support.");
+                return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has expired. Contact support.");
             if (rs.getLong("month_starts") <= 0)
-                return new Denial(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for this month.");
+                return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for this month.");
             if (rs.getLong("month_micros") < cost)
-                return new Denial(HttpStatus.TOO_MANY_REQUESTS, "Not enough monthly allowance for this review.");
+                return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough monthly allowance for this review.");
             if (rs.getLong("day_starts") <= 0)
-                return new Denial(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for today (UTC).");
+                return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for today (UTC).");
             if (rs.getLong("day_micros") < cost)
-                return new Denial(HttpStatus.TOO_MANY_REQUESTS, "Not enough daily allowance for this review today (UTC).");
-            return null;
+                return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough daily allowance for this review today (UTC).");
+            return new Capacity(Math.min(rs.getInt("month_micros"), rs.getInt("day_micros")), null, null);
         }, day, day.plusDays(1), day, day.plusDays(1), month, month.plusMonths(1), owner, month);
-        if (limit != null) return limit;
+        if (limit.status() != null) return limit;
 
         // Pending starts also occupy the slot. An unlinked allocation holds it for one grant lifetime.
         long millis = now.toInstant(UTC).toEpochMilli();
@@ -105,7 +110,7 @@ final class ReviewAllowance {
                         where g.owner_id=s.owner_id and g.owner_request_id=s.request_id)
                 )
                 """, Boolean.class, owner, millis, millis, owner, now.minusHours(1));
-        return busy ? new Denial(HttpStatus.CONFLICT,
-                "A review is already in progress. Wait for it to finish or expire (up to one hour).") : null;
+        return busy ? new Capacity(HttpStatus.CONFLICT,
+                "A review is already in progress. Wait for it to finish or expire (up to one hour).") : limit;
     }
 }

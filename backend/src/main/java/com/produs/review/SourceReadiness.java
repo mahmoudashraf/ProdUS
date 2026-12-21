@@ -100,6 +100,7 @@ final class SourceReadiness {
 
     private static final Map<String,Integer> FIELDS = Map.of("title",100, "impact",200, "reason",200,
             "recommendation",200, "verify",160, "service",80);
+    private static final Map<String,Integer> INVENTORY_FIELDS = Map.of("title",100, "reason",200);
     private static final List<String> LEVELS = List.of("high","medium","low");
 
     static Map<String,Object> format(List<Integer> focus) {
@@ -140,16 +141,27 @@ final class SourceReadiness {
         var data = object(answer.finding());
         if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
         List<Map<String,Object>> findings = new ArrayList<>();
+        boolean inventory = "CONTROLS".equals(phase);
+        var prose = inventory ? INVENTORY_FIELDS : FIELDS;
         boolean unusableCitation = false;
         for (var row : rows) {
             var fields = object(json(row));
             int number = positive(fields,"file");
             int line = positive(fields,"line");
-            if (fields.size() != FIELDS.size()+4 || !focus.contains(number) || number > files.size()
-                    || !LEVELS.contains(id(fields,"priority")) || !LEVELS.contains(id(fields,"confidence"))) throw invalid();
+            if (!focus.contains(number) || number > files.size()) throw invalid();
+            if (inventory) {
+                // Inventory is a distinct output contract, not a severity or a remediation claim.
+                if (fields.size() != prose.size()+3) throw invalid();
+                NativeFindings.EvidenceKind kind;
+                try { kind = NativeFindings.EvidenceKind.valueOf(id(fields,"evidenceKind")); }
+                catch (IllegalArgumentException unknown) { throw invalid(); }
+                fields.put("impact", kind.label + ". Effectiveness unverified.");
+                fields.put("effectiveness", "unverified");
+            } else if (fields.size() != prose.size()+4 || !LEVELS.contains(id(fields,"priority"))
+                    || !LEVELS.contains(id(fields,"confidence"))) throw invalid();
             var file = files.get(number-1);
             if (line > file.lines().size() || file.lines().get(line-1).isBlank()) unusableCitation = true;
-            FIELDS.forEach((key,limit) -> {
+            prose.forEach((key,limit) -> {
                 String value = text(fields,key,limit);
                 if (value.chars().anyMatch(Character::isISOControl) || value.contains("PRIVATE KEY-----")
                         || value.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
@@ -162,6 +174,7 @@ final class SourceReadiness {
         var update = new TreeMap<String,Object>();
         update.put("revision", revision);
         update.put("topic", phase);
+        if (inventory) update.put("effectiveness", "unverified");
         update.put("focus", focus);
         if (phase.equals("OVERVIEW")) update.put("paths", files.stream().map(File::path).toList());
         update.put("findings", findings);

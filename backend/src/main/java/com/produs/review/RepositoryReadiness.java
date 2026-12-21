@@ -38,7 +38,8 @@ final class RepositoryReadiness {
     Optional<Result> review(Task task, BooleanSupplier active) throws IOException {
         var scope = List.of(target.source().repositoryId());
         boolean first = task.previous().isEmpty();
-        if (!scope.equals(task.files()) || !scope.equals(task.focus()) || first != (task.thread() == null)
+        if (!PhaseMethod.areas(PhaseMethod.check(task.methodDigest())).containsAll(task.plan().areas())
+                || !scope.equals(task.files()) || !scope.equals(task.focus()) || first != (task.thread() == null)
                 || !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();
         var topics = new HashSet<>(task.plan().areas());
         topics.add("OVERVIEW");

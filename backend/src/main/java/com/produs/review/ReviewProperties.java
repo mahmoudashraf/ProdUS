@@ -38,18 +38,27 @@ public class ReviewProperties {
     private String repositoryMethodDigest;
     private boolean extendedRepositoryReview;
 
-    enum RepositoryBudget {
-        STANDARD(SourceReadiness.RESERVATION, 62), EXTENDED(300_000, 140);
+    static final class RepositoryBudget {
+        static final RepositoryBudget STANDARD = new RepositoryBudget(SourceReadiness.RESERVATION, 62);
+        static final RepositoryBudget EXTENDED = new RepositoryBudget(300_000, 140);
+        private static final int OVERHEAD_SECONDS = 8;
 
         final int micros;
         final int seconds;
 
-        RepositoryBudget(int micros, int seconds) {
+        private RepositoryBudget(int micros, int seconds) {
             this.micros = micros;
             this.seconds = seconds;
         }
 
-        int windowMillis() { return (seconds + 8) * 1000; }
+        int windowMillis() { return (seconds + OVERHEAD_SECONDS) * 1000; }
+
+        RepositoryBudget within(long windowMillis) {
+            int available = (int) (windowMillis / 1000) - OVERHEAD_SECONDS;
+            // RepositoryTurn needs at least two whole seconds left after setup.
+            if (available < 3) return null;
+            return available >= seconds ? this : new RepositoryBudget(micros, available);
+        }
     }
 
     RepositoryBudget repositoryBudget() {
@@ -58,6 +67,10 @@ public class ReviewProperties {
 
     String methodDigest(Mode mode) {
         return mode == Mode.SOURCE && connectedRepositories ? PhaseMethod.check(repositoryMethodDigest) : null;
+    }
+
+    List<String> availableAreas() {
+        return repositoryReview() ? PhaseMethod.areas(methodDigest(Mode.SOURCE)) : List.of();
     }
 
     String admissionScope(Mode mode) {

@@ -23,6 +23,8 @@ import static java.util.Map.entry;
 public class ReviewEvents {
     private static final long STEER_WINDOW_MS = 60_000;
     private static final long SOURCE_STEER_WINDOW_MS = 180_000;
+    private static final long RECONCILE_MS = 30_000;
+    private static final long STEER_RESERVE_MS = 30_000;
     private final ReviewGrants grants;
     private final ReviewProperties config;
     private final JdbcTemplate db;
@@ -93,8 +95,21 @@ public class ReviewEvents {
     static long sourceDelay(ReviewPlan plan, int completed, long remaining, ReviewProperties.RepositoryBudget budget) {
         int pending = plan.turns() - completed;
         if (pending <= 0) return 0;
-        long slack = remaining - (long) budget.windowMillis() * pending - 30_000L;
+        long slack = remaining - (long) budget.windowMillis() * pending - RECONCILE_MS;
+        // A full extended run can exceed the host window. Give the manager a real
+        // decision window and shorten future turns, never race the next steer at zero.
+        if (plan.turns() > ReviewPlan.LEGACY.turns() && remaining > RECONCILE_MS + pending * STEER_RESERVE_MS)
+            slack = Math.max(slack, pending * STEER_RESERVE_MS);
         return Math.max(0, Math.min(SOURCE_STEER_WINDOW_MS, slack / pending));
+    }
+
+    static ReviewProperties.RepositoryBudget turnBudget(ReviewPlan plan, int completed, long remaining,
+                                                         ReviewProperties.RepositoryBudget budget) {
+        if (plan.turns() <= ReviewPlan.LEGACY.turns()) return budget;
+        int pending = plan.turns() - completed;
+        if (pending <= 0) return null;
+        long usable = remaining - RECONCILE_MS - (pending - 1) * STEER_RESERVE_MS;
+        return budget.within(usable / pending);
     }
 
     void scheduleNext(Grant grant, long now) {
