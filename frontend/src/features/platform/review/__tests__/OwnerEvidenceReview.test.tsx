@@ -130,7 +130,7 @@ test('repository review requires its own permission and reports partial coverage
     files: [],
   };
   const codexSnapshot = 'c'.repeat(64);
-  get.mockResolvedValue({ ...options, choices: [], source, codexSnapshot });
+  get.mockResolvedValue({ ...options, choices: [], source, codexSnapshot, reservationMicrosPerTurn: 100_000 });
   post.mockResolvedValue({
     ...report,
     source,
@@ -159,6 +159,7 @@ test('repository review requires its own permission and reports partial coverage
     '/scanner/reviews',
     expect.objectContaining({
       approveNativeCheckout: true,
+      approvedReservationMicros: 300_000,
       evidenceIds: ['repo-pin'],
       approvedSourceRevision: source.revision,
       approvedCodexSnapshot: codexSnapshot,
@@ -232,6 +233,37 @@ async function openSource(result: Partial<ReviewReport>) {
   return history;
 }
 
+test('mixed reviews use the grant expiry for planning, not the worker deadline', async () => {
+  const until = Date.now() + 1_200_000;
+  const history = await openSource({
+    reviewAreas: ['PERFORMANCE', 'CONTROLS'],
+    expiresAt: until,
+    deadline: until - 600_000,
+    sourceUpdates: [
+      update('OVERVIEW'),
+      { topic: 'PERFORMANCE', focus: [], findings: [{
+        title: 'Slow reports', path: 'report.ts', line: 8, reason: 'Repeated reads',
+        impact: 'Delayed reports', recommendation: 'Read once', verify: 'Compare timings',
+        service: 'Reports', confidence: 'high', priority: 'high',
+      }] },
+      update('CONTROLS'),
+    ],
+  });
+  const expected = 'Plan by ' + new Date(until).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'long'});
+  expect(history).toContain(expected);
+  expect(screen.getByText(/Plan by/).textContent).toContain(expected);
+  expect(screen.getByText(/before the deadline/)).toBeVisible();
+});
+
+test('a mixed archive explains the end of planning without suggesting a new deadline', async () => {
+  const history = await openSource({
+    archived: true, expiresAt: Date.now() - 1000, reviewAreas: allAreas,
+  });
+  expect(history).not.toContain('Plan by');
+  expect(screen.queryByText(/Plan by/)).toBeNull();
+  expect(screen.getByText(/This archived summary cannot be used for new work/)).toBeVisible();
+});
+
 test('history and completed reports show the ordered plan, actual method pins and observations', async () => {
   const methods = [
     'performance-review:0.3.0',
@@ -287,6 +319,7 @@ test('history and completed reports show the ordered plan, actual method pins an
   expect(screen.getByText('orders.ts:5')).toBeVisible();
   expect(screen.getByText(/Effectiveness unverified/)).toBeVisible();
   expect(screen.queryByText(/Check the fix|Priority:/)).toBeNull();
+  expect(screen.queryByText(/Plan by/)).toBeNull();
   expect(post).not.toHaveBeenCalled();
 });
 
@@ -367,6 +400,7 @@ test('repeated updates do not count for a missing approved check', async () => {
     sourceUpdates: [update('OVERVIEW'), update('ARCHITECTURE'), update('ARCHITECTURE')],
   });
   expect(screen.getByText('Some checks were missed')).toBeVisible();
+  expect(screen.queryByText(/Plan by/)).toBeNull();
   expect(screen.getByText('2 of 3 checks received')).toBeVisible();
   expect(screen.getByText(/Received 2 of 3 planned checks/)).toBeVisible();
   expect(post).not.toHaveBeenCalled();

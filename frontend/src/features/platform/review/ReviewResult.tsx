@@ -22,6 +22,8 @@ import { Surface } from '../PlatformComponents';
 import EvidencePriorities from './EvidencePriorities';
 import {
   dateLabel,
+  hasPlanningWindow,
+  planningDeadline,
   reviewPath,
   reviewProgress,
   type EvidenceChoice,
@@ -162,6 +164,7 @@ function Assessment({
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
+  const planBy = !readOnly && hasPlanningWindow(review) && (active || !inventoryOnlyForPlanning(review));
   const total = checks.plan.length;
   const canControl =
     active &&
@@ -192,7 +195,9 @@ function Assessment({
           selected ·{' '}
           {readOnly
             ? 'Archived report (read-only)'
-            : 'Available until ' + dateLabel(review.expiresAt)}
+            : planBy
+              ? 'Plan by ' + planningDeadline(review.expiresAt)
+              : 'Available until ' + dateLabel(review.expiresAt)}
         </Typography>
         {active && busy && (
           <LinearProgress
@@ -222,6 +227,8 @@ function Assessment({
         <Typography variant="body2" color="text.secondary">
           Documented safeguards are an inventory only. Documentation and test definitions do not
           show that checks ran. Effectiveness unverified.
+          {planBy && ' Create work from eligible findings before the deadline. The archived summary cannot be used for new work.'}
+          {readOnly && ' This archived summary cannot be used for new work. Existing work is unchanged.'}
         </Typography>
       )}
       {missingAssessment && (

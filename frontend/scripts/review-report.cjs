@@ -130,7 +130,7 @@ async function run() {
                   ]
                 : [],
               ...(url.searchParams.has('repositoryId')
-                ? { source, sourceAvailable: true, codexSnapshot }
+                ? { source, sourceAvailable: true, codexSnapshot, reservationMicrosPerTurn: 100_000 }
                 : {}),
             },
           });
@@ -181,6 +181,7 @@ async function run() {
         evidenceIds: [source.repositoryId],
         approveReadOnlyReview: true,
         approveNativeCheckout: true,
+        approvedReservationMicros: 100_000 * (1 + reviewAreas.length),
         approvedSourceRevision: source.revision,
         approvedCodexSnapshot: codexSnapshot,
         reviewAreas,

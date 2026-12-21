@@ -1,7 +1,7 @@
 'use client';
 
 import CodeOutlined from '@mui/icons-material/CodeOutlined';
-import { Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, Checkbox, FormControlLabel, Stack, Typography } from '@mui/material';
 import { useState } from 'react';
 
 import ReviewAreas from './ReviewAreas';
@@ -22,12 +22,20 @@ type FormProps = {
   showSource?: boolean;
 };
 
-function AllowanceImpact({ allowance, topics }: { allowance: ReviewAllowance; topics: number }) {
-  const { reservationStarts, reservationMicrosPerTurn, timeLimitSeconds } = allowance;
+function reservationTotal(rate: ReviewAllowance['reservationMicrosPerTurn'], topics: number) {
+  if (rate == null || !Number.isSafeInteger(rate) || rate <= 0) return null;
+  const total = rate * (1 + topics);
+  return Number.isSafeInteger(total) ? total : null;
+}
+
+function AllowanceImpact({ allowance, topics, micros }: {
+  allowance: ReviewAllowance;
+  topics: number;
+  micros: number | null;
+}) {
+  const { reservationStarts, timeLimitSeconds } = allowance;
   const starts = reservationStarts ?? 1;
   const turns = 1 + topics;
-  const micros = reservationMicrosPerTurn != null && Number.isSafeInteger(reservationMicrosPerTurn)
-    ? reservationMicrosPerTurn * turns : null;
   return (
     <Box aria-live="polite">
       <Typography variant="body2" fontWeight={600}>
@@ -35,11 +43,11 @@ function AllowanceImpact({ allowance, topics }: { allowance: ReviewAllowance; to
         selected {topics === 1 ? 'topic' : 'topics'})
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {micros != null && micros >= 0 && Number.isSafeInteger(micros)
+        {micros != null
           ? 'Budget reservation: USD ' + (micros / 1_000_000).toLocaleString('en-US', {
               minimumFractionDigits: 2, maximumFractionDigits: 6,
             }) + '. This is a reservation, not a bill.'
-          : 'Budget reservation amount unavailable.'}
+          : 'Budget reservation unavailable. Refresh to check the amount before approving.'}
       </Typography>
       <Typography variant="body2" color="text.secondary">
         {timeLimitSeconds != null && timeLimitSeconds > 0 && Number.isSafeInteger(timeLimitSeconds)
@@ -108,6 +116,7 @@ function SourceSelection({
   const [areas, setAreas] = useState<ReviewArea[]>(() =>
     defaultAreas.filter(area => availableAreas.includes(area)).slice(0, maxAreas)
   );
+  const reservation = reservationTotal(allowance.reservationMicrosPerTurn, areas.length);
   const valid =
     !!selected.length &&
     (!repositoryId ||
@@ -115,6 +124,7 @@ function SourceSelection({
         areas.length <= maxAreas &&
         areas.every(area => availableAreas.includes(area))));
   const [requestId, setRequestId] = useState('');
+  const canApprove = valid && (!repositoryId || reservation !== null);
   const all = selected.length === source.files.length;
   const change = (ids: string[]) => {
     setSelected(ids);
@@ -129,7 +139,7 @@ function SourceSelection({
       component="form"
       onSubmit={event => {
         event.preventDefault();
-        if (!approved || !valid || pending) return;
+        if (!approved || !canApprove || pending) return;
         const key = requestId || crypto.randomUUID();
         setRequestId(key);
         onStart({
@@ -139,7 +149,11 @@ function SourceSelection({
           approveReadOnlyReview: true,
           approvedCodexSnapshot: snapshot,
           approvedSourceRevision: source.revision,
-          ...(repositoryId ? { approveNativeCheckout: true as const, reviewAreas: areas } : {}),
+          ...(repositoryId && reservation !== null ? {
+            approveNativeCheckout: true as const,
+            reviewAreas: areas,
+            approvedReservationMicros: reservation,
+          } : {}),
         });
       }}
     >
@@ -177,7 +191,14 @@ function SourceSelection({
           <Typography color="text.secondary" variant="body2">
             LoomAI receives findings and file references for the checks you approve.
           </Typography>
-          {valid && <AllowanceImpact allowance={allowance} topics={areas.length} />}
+          {valid && <AllowanceImpact allowance={allowance} topics={areas.length} micros={reservation} />}
+          {areas.includes('CONTROLS') && (
+            <Alert severity="info">
+              {areas.length === 1
+                ? 'Documented safeguards are for reference only. They cannot become tasks.'
+                : 'With Documented safeguards selected, you have one hour from approval to create work from other findings. The review runs within that hour. After that, the saved report is read-only. Existing work stays available.'}
+            </Alert>
+          )}
         </Stack>
       ) : (
         <Box>
@@ -251,7 +272,7 @@ function SourceSelection({
         control={
           <Checkbox
             checked={approved}
-            disabled={pending || !valid}
+            disabled={pending || !canApprove}
             onChange={event => setApproved(event.target.checked)}
           />
         }
@@ -265,7 +286,7 @@ function SourceSelection({
         type="submit"
         variant="contained"
         startIcon={<CodeOutlined />}
-        disabled={!approved || !valid || pending}
+        disabled={!approved || !canApprove || pending}
         sx={{ alignSelf: { sm: 'flex-start' }, minHeight: 44 }}
       >
         {starting

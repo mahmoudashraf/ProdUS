@@ -10,7 +10,8 @@ import useAuth from '@/hooks/useAuth';
 import apiClient from '@/lib/api-client';
 
 import { getJson } from '../api';
-import { reviewPath, type ReviewReport } from '../review/reviewModel';
+import { hasPlanningWindow, planningDeadline, reviewPath, type ReviewReport } from '../review/reviewModel';
+import { inventoryOnlyForPlanning } from '../review/sourceFindings';
 
 import Assist from './Assist';
 import { FormMemory } from './Controls';
@@ -65,6 +66,15 @@ function View({ owner, product }: { owner: string; product: string }) {
     refetchOnWindowFocus: false,
   });
   const j = query.data;
+  const expiresAt = report.data?.archived ? undefined : report.data?.expiresAt;
+  useEffect(() => {
+    if (!expiresAt || expiresAt <= Date.now() || !report.data?.reviewAreas?.includes('CONTROLS')) return;
+    const timer = window.setTimeout(() => {
+      void client.invalidateQueries({ queryKey: ['journey-review', owner, product, ref] });
+      void client.invalidateQueries({ queryKey: ['journey', owner, product] });
+    }, expiresAt - Date.now());
+    return () => window.clearTimeout(timer);
+  }, [client, expiresAt, owner, product, ref, report.data?.reviewAreas]);
   const active = useRef(true);
   useEffect(() => {
     active.current = true;
@@ -235,6 +245,13 @@ function View({ owner, product }: { owner: string; product: string }) {
             {!j.flags.drafts && (
               <Alert severity="info">Saving is paused. You can still read past decisions.</Alert>
             )}
+            {review && ['goal', 'findings', 'assist', 'suggestion', 'plan', 'preview', 'approve'].includes(page) &&
+              hasPlanningWindow(review) && !inventoryOnlyForPlanning(review) && (
+                <Alert severity="info">
+                  Plan by {planningDeadline(review.expiresAt)}. Apply any work linked to this review
+                  before it becomes read-only. Existing work will stay available.
+                </Alert>
+              )}
             {showHint && !['home', 'goal'].includes(page) && (
               <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>
             )}

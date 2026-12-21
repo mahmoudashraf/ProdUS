@@ -149,6 +149,7 @@ export function reviewCapacity(options: ReviewOptions) {
 
 export type ReviewSelection = {
   reviewAreas?: ReviewArea[];
+  approvedReservationMicros?: number;
   requestId: string;
   scanId: string | null;
   evidenceIds: string[];
@@ -220,6 +221,15 @@ export type ReviewReport = {
 
 export const dateLabel = (date: string | number) =>
   new Date(date).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+export const planningDeadline = (expiresAt: number) =>
+  new Date(expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' });
+
+export function hasPlanningWindow(review: Pick<ReviewReport, 'reviewAreas' | 'expiresAt' | 'outcome' | 'archived'>) {
+  return !review.archived && review.expiresAt > Date.now() &&
+    (!review.outcome || review.outcome === 'completed') &&
+    review.reviewAreas?.includes('CONTROLS') && review.reviewAreas.length > 1;
+}
 
 function stepUpdate(event?: ReviewEvent) {
   const { progress, total, status, message, summary } = event ?? {};

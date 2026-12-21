@@ -15,6 +15,8 @@ import RepositoryReview from './RepositoryReview';
 import {
   checkLabels,
   dateLabel,
+  hasPlanningWindow,
+  planningDeadline,
   repositoriesPath,
   reviewPath,
   reviewPlan,
@@ -77,6 +79,7 @@ export default function OwnerEvidenceReview({
     );
   const { choices, available, source, codexSnapshot, admissionNote } = options.data;
   const recent = options.data.recent.filter(item => item.archived || item.expiresAt > Date.now());
+  const reservationChanged = (start.error as { response?: { status?: number } } | null)?.response?.status === 412;
   const connections = repositories.data?.enabled
     ? repositories.data.repositories.filter(item => item.provider === 'GITHUB')
     : [];
@@ -266,7 +269,9 @@ export default function OwnerEvidenceReview({
                     <Typography variant="body2" color="text.secondary">
                       {item.archived
                         ? 'Archived report (read-only)'
-                        : 'Available until ' + dateLabel(item.expiresAt)}
+                        : hasPlanningWindow(item)
+                          ? 'Plan by ' + planningDeadline(item.expiresAt)
+                          : 'Available until ' + dateLabel(item.expiresAt)}
                     </Typography>
                   </Box>
                   <ChevronRight color="primary" />
@@ -277,7 +282,9 @@ export default function OwnerEvidenceReview({
         )}
         {start.isError && (
           <Alert severity="warning">
-            Start not confirmed. Check recent reviews or retry the same selection.
+            {reservationChanged
+              ? 'No review started. Check the updated reservation and approve it again.'
+              : 'Start not confirmed. Check recent reviews or retry the same selection.'}
           </Alert>
         )}
         {repository || choose ? null : ready && showCode && source && codexSnapshot ? (

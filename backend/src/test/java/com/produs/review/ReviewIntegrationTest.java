@@ -1466,6 +1466,8 @@ class ReviewIntegrationTest {
         request.put("approvedSourceRevision", target.revision());
         request.put("approveNativeCheckout", true);
         if (areas != null) request.put("reviewAreas", areas);
+        request.put("approvedReservationMicros", config.admissionReservation(ReviewProperties.Mode.SOURCE,
+                ReviewPlan.approved(areas, true)));
         return request;
     }
 
@@ -1485,6 +1487,39 @@ class ReviewIntegrationTest {
         var saved = grants.lock(ref);
         grant = Map.of("snapshotRef", saved.snapshotRef());
         evidence = grants.verify(saved).ids().keySet().iterator().next();
+    }
+
+    @Test
+    void connectedReviewRequiresTheExactDisplayedReservationBeforeAdmission() throws Exception {
+        var target = engineeringSource(2_100_000, 2_100_000);
+        var request = engineeringRequest(target, List.of("CONTROLS", "DEVOPS"));
+        assertThat(request.remove("approvedReservationMicros")).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+        for (Object amount : Arrays.asList(null, 300_000, 900_001, 900_000.5, "900000")) {
+            if (amount != null) request.put("approvedReservationMicros", amount);
+            mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                    .andExpect(status().isPreconditionFailed());
+        }
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).isZero();
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_request_id=?",
+                Integer.class, request.get("requestId"))).isZero();
+        verify(runtime, never()).start(any());
+
+        request.put("approvedReservationMicros", 900_000);
+        var key = startReview(request).get("ref");
+        assertThat(startReview(request)).containsEntry("ref", key);
+        request.put("approvedReservationMicros", 300_000);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        // A pre-consent client can still recover its existing grant, never obtain a new one.
+        request.remove("approvedReservationMicros");
+        db.update("update review_grants set source_budget_micros=null where grant_ref=?", key);
+        assertThat(startReview(request)).containsEntry("ref", key);
+        assertThat(db.queryForList("select worker_micros from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).containsExactly(900_000);
+        verify(runtime).start(any());
     }
 
     @Test
@@ -1700,6 +1735,7 @@ class ReviewIntegrationTest {
         obsolete.put("approveRepositoryReview",true);
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(obsolete))).andExpect(status().is4xxClientError());
         request.put("approveNativeCheckout",true);
+        if (connected) request.put("approvedReservationMicros", turns * SourceReadiness.RESERVATION);
         var old = new HashMap<>(request);
         old.put("approvedCodexSnapshot",previousRepositoryDigest(target));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
@@ -1892,6 +1928,7 @@ class ReviewIntegrationTest {
             request.put("approvedCodexSnapshot", target.digest());
             mvc.perform(reviewPost(bearer, request)).andExpect(status().isForbidden());
             request.put("approveNativeCheckout", true);
+            request.put("approvedReservationMicros", 300_000);
             mvc.perform(reviewPost(outsider, request)).andExpect(status().isForbidden());
             verify(runtime, never()).start(any());
 
@@ -2112,6 +2149,7 @@ class ReviewIntegrationTest {
                     .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(400, 403));
             request.remove("approveRepositoryReview");
             request.put("approveNativeCheckout", true);
+            request.put("approvedReservationMicros", 300_000);
             request.put("approvedCodexSnapshot", previousRepositoryDigest(target));
             mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
             request.put("approvedCodexSnapshot", snapshot);
@@ -2218,6 +2256,7 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.maxReviewAreas").value(1));
         request.put("reviewAreas",List.of("RELIABILITY"));
+        request.put("approvedReservationMicros",200_000);
         when(runtime.start(any())).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         var report = startReview(request);

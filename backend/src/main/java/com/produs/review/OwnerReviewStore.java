@@ -1,13 +1,16 @@
 package com.produs.review;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.produs.entity.User;
 import com.produs.review.ReviewGrants.Grant;
 import com.produs.review.ReviewProperties.Mode;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.*;
 
@@ -28,7 +31,13 @@ class OwnerReviewStore {
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
                      boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
-                     List<String> reviewAreas) {}
+                     List<String> reviewAreas, JsonNode approvedReservationMicros) {
+        // Do not let JSON number coercion truncate a fractional approval or accept a string.
+        boolean approves(Integer reservation) {
+            return reservation != null && approvedReservationMicros != null
+                    && approvedReservationMicros.isInt() && approvedReservationMicros.intValue() == reservation;
+        }
+    }
     record Choice(UUID evidenceId, UUID scanId, String scanDate, String title, String severity, String confidence) {}
     record Recent(String ref, UUID scanId, long expiresAt, String outcome, int selected, boolean started, String mode,
                   boolean archived, List<String> reviewAreas) {}
@@ -164,10 +173,18 @@ class OwnerReviewStore {
             if (grant.mode() != mode || !plan.equals(grant.plan()) || grant.securityGuidance() != selection.approveSecurityGuidance()
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
+            // Older requests had no quote. A retry cannot create another allowance entry.
+            if (connected && selection.approvedReservationMicros() != null && !selection.approvedReservationMicros().isNull()
+                    && !selection.approves(grant.sourceBudgetMicros())) throw conflict();
             return grant;
         }
-        if (config.isConnectedRepositories())
-            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), config.admissionReservation(mode, plan));
+        if (config.isConnectedRepositories()) {
+            int reservation = config.admissionReservation(mode, plan);
+            if (connected && !selection.approves(reservation))
+                throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
+                        "Review the current budget reservation and approve it again. No new review started.");
+            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), reservation);
+        }
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
                 selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence(),
                 selection.approveSecurityGuidance(), plan);
