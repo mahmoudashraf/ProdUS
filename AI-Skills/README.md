@@ -1,15 +1,21 @@
 # ProdUS AI skills
 
-These are ordinary files in ProdUS, not a separate checkout. Each 0.2.x
+These are ordinary files in ProdUS, not a separate checkout. Each
 staging candidate is a self-contained, text-only skill. No install, code execution, model
 call or production activation happens on checkout.
 
 | Method | Use it to | Proposed ProdUS integration |
 | --- | --- | --- |
 | [Market fit assessment](market-fit-assessment/SKILL.md) | Decide what buyer evidence justifies next | Buyer-demand interpretation |
-| [Performance review](performance-review/SKILL.md) | Trace expensive work and check for existing limits | Approved performance phase |
-| [Reliability review](reliability-review/SKILL.md) | Trace partial failures, retries and recovery | Approved reliability phase |
+| [Performance review](performance-review/SKILL.md) | Identify material, avoidable work | Approved performance phase |
+| [Reliability review](reliability-review/SKILL.md) | Protect user-visible guarantees | Approved reliability phase |
 | [Remediation planning](remediation-planning/SKILL.md) | Prepare work from accepted, selected findings | Review-to-plan proposal |
+
+Repository review has one setup: autonomous exploration with the approved
+skills. The owner chooses the scope. The manager keeps the same Codex session
+for the overview and selected topics. Each topic's skill describes the goal
+and quality bar. Codex chooses how to investigate the read-only checkout;
+there is no required starting file, command, search order or finding count.
 
 For a local trial, point your assistant at one file and provide only the
 approved input. For example:

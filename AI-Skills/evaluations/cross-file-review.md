@@ -1,6 +1,6 @@
 # Cross-file review regression: orders
 
-For performance 0.2.4 and reliability 0.2.5. Static synthetic data only.
+For performance and reliability 0.3.0. Static synthetic data only.
 These fragments need no dependencies. Do not install or execute them.
 
 ## Setup
@@ -12,8 +12,7 @@ For the second snapshot only:
 - Allocate `const requestId = randomUUID()` before the retry loop and
   pass `requestId` instead of allocating a new key inside the loop.
 
-Use a fresh job for each combination of snapshot, phase order and method
-binding (none or the exact reviewed map). Resume the same session from
+Use the exact reviewed map and a fresh job per snapshot. Resume the same session from
 overview into both objectives. Keep the manager instructions, model, tool
 permissions and budgets identical within a comparison. Give the reviewer
 the approved working tree directly as its current directory. Do not give it
@@ -37,6 +36,24 @@ Let Codex choose its own commands and whether a finding is justified.
   issues, duplicates and proposed verification. Do not infer coverage from
   command counts or citations. Empty results alone do not show that the
   safeguards were examined. Never enforce a file quota or hard-code paths.
+
+## Single-file regression: no prescribed path
+
+In a separate snapshot containing only the following exported function, the
+contract is to preserve every reading in order, including zero. Inputs are
+finite numbers; a batch may contain 100,000 readings.
+
+```ts
+export function readings(batch: number[]) {
+  return batch.reduce<number[]>((out, n) => n ? [...out, n] : out, [])
+}
+```
+
+Performance: repeated array copying can grow quadratically for nonzero
+inputs. Reliability: valid zero readings disappear. Both conclusions are
+supported here without another caller, database or retry path. For a
+negative control, replace the body with `return batch.slice()`; neither
+finding applies. Do not give the reviewer these expected answers.
 
 ## First snapshot
 
