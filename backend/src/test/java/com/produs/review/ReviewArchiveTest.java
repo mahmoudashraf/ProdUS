@@ -4,6 +4,8 @@ import com.produs.entity.User;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -15,6 +17,8 @@ import org.springframework.jdbc.datasource.init.ResourceDatabasePopulator;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.net.URI;
+import java.net.http.HttpClient;
 import java.util.*;
 
 import static com.produs.review.ReviewJson.*;
@@ -33,16 +37,20 @@ class ReviewArchiveTest {
     private final ConnectedGitHub github = mock(ConnectedGitHub.class);
     private final ConnectedRepositories connections = new ConnectedRepositories(db, tx, config, github);
     private final ReviewArchive archive = new ReviewArchive(db, named, config, grants, connections);
-    private final OwnerReviewStore store = new OwnerReviewStore(grants, new ReviewOutputs(grants, mock(ReviewEvents.class), db),
-            runtime, config, db, named, archive);
+    private final OwnerReviewStore store = store(runtime);
     private final OwnerReviewController controller = new OwnerReviewController(store, grants, runtime, mock(ReviewGitHubLinks.class));
     private final ReviewOutbox outbox = new ReviewOutbox(db, tx, grants, config, mock(ReviewDelivery.class));
-    private final User owner = User.builder().id(UUID.randomUUID()).build();
-    private final UUID product = UUID.randomUUID();
+    private final User owner = User.builder().id(new UUID(0, 1)).build();
+    private final UUID product = new UUID(0, 2);
     private final UUID scan = UUID.randomUUID();
-    private final UUID source = UUID.randomUUID();
+    private final UUID source = new UUID(0, 3);
     private final UUID item = UUID.randomUUID();
     private final String evidence = "e-" + hash("ref:" + item).substring(0, 32);
+
+    private OwnerReviewStore store(ReviewRuntimeClient client) {
+        return new OwnerReviewStore(grants, new ReviewOutputs(grants, mock(ReviewEvents.class), db),
+                client, config, db, named, archive);
+    }
 
     @BeforeEach
     void setUp() {
@@ -166,6 +174,7 @@ class ReviewArchiveTest {
         outbox.purge();
         assertThat(db.queryForObject("select worker_micros from review_allowance_starts", Integer.class)).isEqualTo(25000);
         verify(runtime, atLeastOnce()).target();
+        verify(runtime, atLeastOnce()).previousArchiveTarget();
         verifyNoMoreInteractions(runtime);
     }
 
@@ -185,9 +194,8 @@ class ReviewArchiveTest {
                 new OwnerReviewStore.Recent("ref", scan, 0, "completed", 1, true, "EVIDENCE", true, null));
     }
 
-    @Test
-    void savedSourceUsesTheLocalConnectionAndDoesNotResolveTheBranch() {
-        config.setConnectedRepositories(true);
+    private ReviewRepository savedSource(boolean connected) {
+        config.setConnectedRepositories(connected);
         config.setPilotId("pilot");
         var pin = new ReviewRepository(source, "GITHUB", "team/repo", "main", "a".repeat(40));
         var repositoryId = pin.source().repositoryId();
@@ -195,13 +203,24 @@ class ReviewArchiveTest {
                 update scan_sources set provider_type='GITHUB',external_repository_full_name='team/repo',
                     default_branch='main',external_reference=?
                 """, "produs-review-public-v1:" + pin.revision());
-        db.update("""
+        if (connected) db.update("""
                 insert into connected_review_repositories(source_id,owner_id,product_id,provider,repository_name,
                     branch,revision,evidence_id,updated_at) values(?,?,?,'GITHUB','team/repo','main',?,?,0)
                 """, source, owner.getId(), product, pin.revision(), repositoryId);
+        else {
+            config.setRepository(pin);
+            config.setSourceOwnerId(owner.getId());
+            config.setSourceProductId(product);
+        }
         db.update("update review_grants set review_mode='SOURCE',scan_id=null,evidence_ids=?", json(List.of(repositoryId)));
         db.update("delete from review_outputs");
         timeline("e-" + hash("ref:" + repositoryId).substring(0, 32));
+        return pin;
+    }
+
+    @Test
+    void savedSourceUsesTheLocalConnectionAndDoesNotResolveTheBranch() {
+        var pin = savedSource(true);
         outbox.purge();
         assertThat(store.options(owner, product).recent()).containsExactly(
                 new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.SUPPORTED));
@@ -210,7 +229,75 @@ class ReviewArchiveTest {
         assertUnavailable();
         verifyNoInteractions(github);
         verify(runtime, atLeastOnce()).target();
+        verify(runtime, atLeastOnce()).previousArchiveTarget();
         verifyNoMoreInteractions(runtime);
+    }
+
+    // Frozen e017e2e targets, independent of the new reader and its current policy.
+    private OwnerReviewController previousRelease(String target, HttpClient http) {
+        config.setRuntimeOrigin(URI.create("https://runtime.invalid"));
+        config.setDeploymentId("deployment");
+        config.setCustomerId("customer");
+        config.setTenantId("tenant");
+        config.setConnectionId("connection");
+        config.setSpecialist("manager@1");
+        config.setIssuer("issuer");
+        config.setAudience("audience");
+        var client = new ReviewRuntimeClient(config, http);
+        assertThat(client.target()).isNotEqualTo(target);
+        db.update("update review_grants set owner_target=?", target);
+        return new OwnerReviewController(store(client), grants, client, mock(ReviewGitHubLinks.class));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void previousRepositoryTargetOnlyOpensAuthorizedExpiredReports(boolean connected) {
+        var pin = savedSource(connected);
+        var http = mock(HttpClient.class);
+        var reader = previousRelease(connected
+                ? "6ba77f23f3f152a2579878042c1d545950321d33a38a22ec550e3eb210566699"
+                : "30ebf063d6a2ec2cd231492e3529e6afc7e888bf4feb6ad1dc617c401dc6efa7", http);
+        var other = User.builder().id(UUID.randomUUID()).build();
+        for (int pass = 0; pass < 2; pass++) {
+            if (pass == 1) outbox.purge();
+            var before = db.queryForMap("select * from review_grants");
+            assertThat(reader.options(owner, product, null).recent()).containsExactly(
+                    new OwnerReviewStore.Recent("ref", null, 0, "completed", 1, true, "SOURCE", true, ReviewPlan.SUPPORTED));
+            assertThat(reader.read(owner, "ref")).containsEntry("archived", true).containsEntry("source", pin.source())
+                    .doesNotContainKeys("runId", "snapshotRef", "revision");
+            assertThatThrownBy(() -> reader.read(other, "ref")).hasMessageContaining("403");
+            assertThatThrownBy(() -> reader.options(other, product, null)).hasMessageContaining("403");
+            assertThatThrownBy(() -> reader.recover(owner, "ref")).hasMessageContaining("403");
+            assertThat(db.queryForMap("select * from review_grants")).isEqualTo(before);
+        }
+        config.setDeploymentId("different");
+        assertThat(reader.options(owner, product, null).recent()).isEmpty();
+        assertThatThrownBy(() -> reader.read(owner, "ref")).hasMessageContaining("403");
+        config.setDeploymentId("deployment");
+        db.update("update scan_sources set authorization_status='REVOKED'");
+        assertThatThrownBy(() -> reader.read(owner, "ref")).hasMessageContaining("403");
+        verifyNoInteractions(http, github);
+    }
+
+    @Test
+    void previousCombinedReceiverAllowsArchivedEvidenceButNotAnIssuedGrant() {
+        config.setConnectedRepositories(true);
+        config.setOwnerEvidenceEnabled(true);
+        config.setPilotId("pilot");
+        db.update("update review_grants set review_mode='EVIDENCE'");
+        var http = mock(HttpClient.class);
+        var reader = previousRelease("4b253907e8e7204936fb5171a3d1d56f6087bb2d19a20ebcb8cade79665d814d", http);
+        assertThat(reader.options(owner, product, null).recent()).hasSize(1);
+        assertThat(reader.read(owner, "ref")).containsEntry("archived", true);
+        db.update("update review_grants set outcome='partial'");
+        assertThat(reader.options(owner, product, null).recent()).isEmpty();
+        assertThatThrownBy(() -> reader.read(owner, "ref")).hasMessageContaining("403");
+        db.update("update review_grants set outcome='completed', expires_at=?", System.currentTimeMillis() + 60_000);
+        assertThat(reader.options(owner, product, null).recent()).isEmpty();
+        assertThatThrownBy(() -> reader.read(owner, "ref")).hasMessageContaining("403");
+        assertThatThrownBy(() -> reader.recover(owner, "ref")).hasMessageContaining("403");
+        assertThatThrownBy(() -> reader.cancel(owner, "ref", new OwnerReviewController.Cancel(1))).hasMessageContaining("403");
+        verifyNoInteractions(http, github);
     }
 
     @Test
@@ -226,6 +313,7 @@ class ReviewArchiveTest {
             assertUnavailable();
         }
         verify(runtime, atLeastOnce()).target();
+        verify(runtime, atLeastOnce()).previousArchiveTarget();
         verifyNoMoreInteractions(runtime);
     }
 

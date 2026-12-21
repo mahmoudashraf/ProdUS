@@ -1932,10 +1932,19 @@ class ReviewIntegrationTest {
             verify(runtime, never()).status(any());
             mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isAccepted())
                     .andExpect(jsonPath("$.ref").value(key)).andExpect(jsonPath("$.started").value(true));
+
+            // A valid, unexpired snapshot still cannot use an archive-only target for grant replay or control.
+            when(runtime.previousArchiveTarget()).thenReturn("test-target");
+            when(runtime.target()).thenReturn("new-target");
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            mvc.perform(get(REVIEWS + "/" + key).header("Authorization", ownerToken)).andExpect(status().isForbidden());
+            mvc.perform(post(REVIEWS + "/" + key + "/recover").header("Authorization", ownerToken))
+                    .andExpect(status().isForbidden());
             verify(runtime).start(argThat(g -> g.ownerId().equals(owner.getId()) && g.productId().equals(product)
                     && g.grantRef().equals(key) && g.source()));
             verify(runtime).status("run");
             verify(runtime, atLeastOnce()).target();
+            verify(runtime).previousArchiveTarget();
             verifyNoMoreInteractions(runtime);
             record Debit(UUID ownerId, UUID requestId, int micros) {}
             assertThat(db.query("""

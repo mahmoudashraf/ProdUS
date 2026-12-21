@@ -27,7 +27,8 @@ class ReviewArchive {
     private final ReviewGrants grants;
     private final ConnectedRepositories connections;
 
-    List<Recent> recent(UUID owner, UUID product, String target, List<Choice> choices, ReviewSource source) {
+    List<Recent> recent(UUID owner, UUID product, String target, String previousArchiveTarget,
+                        List<Choice> choices, ReviewSource source) {
         long now = System.currentTimeMillis();
         Map<UUID, UUID> scans = new HashMap<>();
         for (var choice : choices) scans.put(choice.evidenceId(), choice.scanId());
@@ -48,7 +49,8 @@ class ReviewArchive {
                             and step=2 and state='received' and finding is not null)
                     then 'partial' else outcome end,
                     evidence_ids,run_id,review_mode,review_areas from review_grants g
-                where owner_id=? and product_id=? and owner_target=? and not revoked
+                where owner_id=? and product_id=? and not revoked
+                    and (owner_target=? or (expires_at<=? and owner_target=?))
                     and binding_id=? and application_subject=?
                     and (expires_at>? or (outcome='completed' and job_state='completed'
                         and exists (select 1 from review_outputs o where o.grant_ref=g.grant_ref
@@ -71,7 +73,7 @@ class ReviewArchive {
             return new Recent(rs.getString(1), scan, expires, rs.getString(4), ids.size(),
                     archived || rs.getString(6) != null, mode.name(), archived,
                     mode == Mode.SOURCE ? ReviewPlan.stored(rs.getString(8)).areas() : null);
-        }, now, owner, product, target, config.getBindingId(), config.getApplicationSubject(), now)
+        }, now, owner, product, target, now, previousArchiveTarget, config.getBindingId(), config.getApplicationSubject(), now)
                 .stream().filter(Objects::nonNull).toList();
     }
 

@@ -89,7 +89,7 @@ class OwnerReviewStore {
                 """, params, (rs, i) ->
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
-        var recent = archive.recent(owner.getId(), product, runtime.target(), choices, source);
+        var recent = archive.recent(owner.getId(), product, runtime.target(), runtime.previousArchiveTarget(), choices, source);
         boolean canReadCode = source != null && grants.available(Mode.SOURCE);
         int maxAreas = canReadCode && source.repositoryId() != null ? 2 : 0;
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
@@ -174,11 +174,21 @@ class OwnerReviewStore {
     }
 
     private Grant ownerGrant(User owner, String ref) {
+        var grant = lockOwner(owner, ref);
+        requireTarget(ref, null);
+        return grant;
+    }
+
+    private Grant lockOwner(User owner, String ref) {
         check(owner);
         Grant grant = grants.lock(ref);
-        if (!grant.ownerId().equals(owner.getId()) || !runtime.target().equals(db.queryForObject(
-                "select owner_target from review_grants where grant_ref=?", String.class, ref))) throw denied();
+        if (!grant.ownerId().equals(owner.getId())) throw denied();
         return grant;
+    }
+
+    private void requireTarget(String ref, String previousArchiveTarget) {
+        String stored = db.queryForObject("select owner_target from review_grants where grant_ref=?", String.class, ref);
+        if (stored == null || !stored.equals(runtime.target()) && !stored.equals(previousArchiveTarget)) throw denied();
     }
 
     @Transactional
@@ -205,8 +215,10 @@ class OwnerReviewStore {
     // Only a verified, unexpired grant may leave this transaction for a status request.
     @Transactional
     public Read read(User owner, String ref) {
-        Grant grant = ownerGrant(owner, ref);
-        if (grant.expiresAt() <= System.currentTimeMillis()) return new Read(null, archive.report(grant));
+        Grant grant = lockOwner(owner, ref);
+        boolean archived = grant.expiresAt() <= System.currentTimeMillis();
+        requireTarget(ref, archived ? runtime.previousArchiveTarget() : null);
+        if (archived) return new Read(null, archive.report(grant));
         if (grant.runId() == null || grant.outcome() != null && !"cancelled".equals(grant.outcome()))
             return new Read(null, report(grant));
         grants.verify(grant);

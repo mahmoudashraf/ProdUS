@@ -13,6 +13,8 @@ public record ReviewRepository(UUID sourceId, String provider, String name, Stri
         this(sourceId, provider, name, branch, revision, null);
     }
     static final String POLICY = "repository-native-checkout-v2";
+    static final String RANGED_POLICY = "repository-reliability-performance-v1";
+    static final List<Integer> RANGED_LIMITS = List.of(4, 60, 12000, 10000);
 
     @org.springframework.boot.context.properties.bind.ConstructorBinding
     public ReviewRepository {
@@ -38,14 +40,18 @@ public record ReviewRepository(UUID sourceId, String provider, String name, Stri
         return hash(json(List.of(POLICY, source().repositoryId(), provider, name, branch, revision)));
     }
 
-    // Connection IDs predate repository-wide consent. Keep their original encoding so
-    // saved sources still resolve; digest() and the signed grant bind the NEW policy.
-    ReviewSource source() {
+    // Only for stable connection IDs and historical report targets, never for consent.
+    String rangedDigest() {
         var identity = new java.util.ArrayList<Object>();
-        identity.add("repository-reliability-performance-v1");
+        identity.add(RANGED_POLICY);
         if (privateRepositoryId != null) identity.addAll(List.of("private", privateRepositoryId));
-        identity.addAll(List.of(sourceId, provider, name, branch, revision, 4, 60, 12000, 10000));
-        var repositoryId = UUID.nameUUIDFromBytes(hash(json(identity)).getBytes(UTF_8));
+        identity.addAll(List.of(sourceId, provider, name, branch, revision));
+        identity.addAll(RANGED_LIMITS);
+        return hash(json(identity));
+    }
+
+    ReviewSource source() {
+        var repositoryId = UUID.nameUUIDFromBytes(rangedDigest().getBytes(UTF_8));
         return new ReviewSource(provider, name, revision, List.of(), repositoryId);
     }
 }

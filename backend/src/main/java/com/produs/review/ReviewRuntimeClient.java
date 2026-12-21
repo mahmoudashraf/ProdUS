@@ -73,11 +73,30 @@ class ReviewRuntimeClient {
     }
 
     String target() {
+        return target(config.sourceReview() ? config.pilotScope(ReviewProperties.Mode.SOURCE) : null);
+    }
+
+    // e017e2e bound every report on a repository receiver (including saved findings)
+    // to the ranged-read source scope. Keep all other deployment and binding inputs exact.
+    String previousArchiveTarget() {
+        if (!config.repositoryReview() || !config.pilotConfigured()) return null;
+        var scope = new ArrayList<Object>(List.of(config.getPilotId(), config.getBindingId(), config.getApplicationSubject()));
+        if (config.isConnectedRepositories()) {
+            scope.addAll(List.of("owner-public-github-v1", ReviewRepository.RANGED_POLICY, CodexReadiness.MODEL));
+            scope.addAll(ReviewRepository.RANGED_LIMITS);
+        } else {
+            scope.addAll(List.of(config.getSourceOwnerId(), config.getSourceProductId(), ReviewRepository.RANGED_POLICY,
+                    CodexReadiness.MODEL, config.getRepository().rangedDigest()));
+        }
+        return target(hash(json(scope)));
+    }
+
+    private String target(String sourceScope) {
         return hash(json(List.of(config.getRuntimeOrigin().toString(), config.getDeploymentId(), config.getCustomerId(),
                 config.getTenantId(), config.getBindingId(), config.getApplicationSubject(), config.getConnectionId(),
                 config.getSpecialist(), config.getIssuer(), config.getAudience(), targetObjective(false)))
                 + (config.isOwnerEvidenceEnabled() ? config.pilotScope(ReviewProperties.Mode.EVIDENCE) : "")
-                + (config.sourceReview() ? targetObjective(true) + config.pilotScope(ReviewProperties.Mode.SOURCE) : ""));
+                + (sourceScope == null ? "" : targetObjective(true) + sourceScope));
     }
 
     Map<String, Object> start(ReviewGrants.Grant grant) {
