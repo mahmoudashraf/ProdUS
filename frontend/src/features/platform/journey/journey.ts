@@ -1,4 +1,4 @@
-import type { ReviewReport } from '../review/reviewModel';
+import { reviewAreaLabels, type ReviewReport, type ReviewRepositories } from '../review/reviewModel';
 import {
   citationLabel,
   groupSourceFindings,
@@ -124,7 +124,31 @@ type PlanningItem = {
   detail?: string;
 };
 
+export const ownerNotesLabel = 'Plan from my own notes';
+
+export function ownerNoteAreas(review: ReviewReport, connections?: ReviewRepositories) {
+  const { source, timeline } = review;
+  const final = timeline.at(-1);
+  // The report's repositoryId identifies evidence, not the connection's source id.
+  if (
+    !review.productId || !review.ref || review.scanId !== null ||
+    review.outcome !== 'completed' || review.jobState !== 'completed' ||
+    review.awaitingFinal || review.verification || review.verificationReview ||
+    final?.type !== 'final' || final.status !== 'completed' ||
+    !source?.repositoryId || source.provider !== 'GITHUB' ||
+    !/^[a-f0-9]{40}$/.test(source.revision) ||
+    !connections?.enabled || !connections.repositories.some(pin =>
+      pin.provider === source.provider && pin.name === source.repository &&
+      pin.revision === source.revision && pin.privateRepositoryId == null
+    )
+  ) return [];
+  return (review.reviewAreas ?? []).filter(
+    area => area !== 'CONTROLS' && Object.hasOwn(reviewAreaLabels, area)
+  );
+}
+
 function planningItems(review: ReviewReport): PlanningItem[] {
+  if (review.verification || review.verificationReview) return [];
   if (review.archived && inventoryOnlyForPlanning(review)) return [];
   // Keep the report's original positions: the API checks these against the saved review.
   if (review.archived) {
@@ -171,7 +195,9 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
   if (!review) return [];
   const goal = last(j, 'goal')?.version ?? 0;
   const applied = appliedFindings(j);
-  const notes = j.entries.filter(e => e.kind === 'finding' && e.version > goal);
+  const notes = j.entries.filter(
+    e => e.kind === 'finding' && e.version > goal && e.data.basis !== 'owner'
+  );
   return planningItems(review).map(item => {
     // Pre-grouping notes and direct work may reference any original step, not just the first.
     const ids = new Set([item.id, ...(item.citations ?? []).map(c => c.step + ':' + c.index)]);

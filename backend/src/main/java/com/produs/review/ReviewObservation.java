@@ -1,22 +1,83 @@
 package com.produs.review;
 
 import com.produs.entity.User;
-import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 import java.util.*;
 import static com.produs.review.ReviewJson.*;
 
 /** Local read only. Keep citation coordinates, never worker prose or instructions, in plans. */
-@Service @RequiredArgsConstructor
+@Service
 public class ReviewObservation {
     private final OwnerReviewStore store;
+    private final ReviewGrants grants;
     private static final List<String> EXACT = List.of("path","line","title","reason","impact","recommendation",
             "verify","service","priority","confidence");
 
+    public ReviewObservation(OwnerReviewStore store) {
+        this(store, null);
+    }
+
+    @Autowired
+    ReviewObservation(OwnerReviewStore store, ReviewGrants grants) {
+        this.store = store;
+        this.grants = grants;
+    }
+
     public record Position(int step, int index, boolean assessment) {}
     public record Citation(int step, int index, String topic, String path, int line) {}
-    public record Group(String identity, Set<String> aliases, List<Citation> citations) {
+    public record Group(String identity, Set<String> aliases, List<Citation> citations, String repository, String revision) {
+        public Group(String identity, Set<String> aliases, List<Citation> citations) {
+            this(identity, aliases, citations, null, null);
+        }
         public Group(String identity) { this(identity, Set.of(identity), List.of()); }
+    }
+    public record OwnerSource(UUID repositoryId, String repository, String revision, List<String> topics) {}
+
+    private static boolean completed(Map<String,Object> local, UUID product) {
+        return local != null && product != null && product.equals(local.get("productId"))
+                && "completed".equals(local.get("outcome")) && "completed".equals(local.get("jobState"));
+    }
+
+    public Map<String,Object> completedRecheck(User owner, UUID product, UUID review) {
+        if (review == null) throw denied();
+        var local = store.planningReport(owner, review);
+        if (!completed(local, product) || !Boolean.FALSE.equals(local.get("archived"))
+                || local.get("verification") == null) throw denied();
+        return local;
+    }
+
+    private boolean canPlan(Map<String,Object> local, UUID review) {
+        if (local.get("verification") != null || Boolean.TRUE.equals(local.get("verificationReview"))) return false;
+        if (!Boolean.TRUE.equals(local.get("archived")) || !local.containsKey("source")) return true;
+        // An expired source report omits the brief. Check the same owned grant, not its timeline.
+        if (grants == null) return false;
+        try {
+            return grants.lock(review.toString()).verificationContext() == null;
+        } catch (ResponseStatusException withdrawn) {
+            return false;
+        }
+    }
+
+    // The report authorizes a pin and topics, never an attributed finding or a new checkout.
+    public Optional<OwnerSource> ownerSource(User owner, UUID product, UUID review) {
+        var local = store.planningReport(owner, review);
+        if (!completed(local, product) || local.get("scanId") != null
+                || !(local.get("source") instanceof ReviewSource source) || source.repositoryId() == null
+                || !"GITHUB".equals(source.provider()) || !(local.get("reviewAreas") instanceof List<?> areas)
+                || grants == null || !canPlan(local, review)) return Optional.empty();
+        var topics = ReviewPlan.SUPPORTED.stream().filter(area -> !"CONTROLS".equals(area))
+                .filter(areas::contains).toList();
+        if (topics.isEmpty()) return Optional.empty();
+        // ReviewSource omits visibility. Resolve only this evidence ID against the current owner/product binding.
+        try {
+            var pin = grants.connectedSource(owner.getId(), product, null, List.of(source.repositoryId()));
+            if (pin.privateRepositoryId() != null || !pin.source().equals(source)) return Optional.empty();
+        } catch (ResponseStatusException withdrawn) {
+            return Optional.empty();
+        }
+        return Optional.of(new OwnerSource(source.repositoryId(), source.repository(), source.revision(), topics));
     }
 
     public String assessmentIdentity(User owner, UUID product, UUID review, int index) {
@@ -33,10 +94,12 @@ public class ReviewObservation {
 
     public Map<Position,Group> groups(User owner, UUID product, UUID review) {
         var local = store.planningReport(owner, review);
-        if (local == null || !product.equals(local.get("productId")) || !"completed".equals(local.get("outcome")))
+        if (local == null || !product.equals(local.get("productId")) || !"completed".equals(local.get("outcome"))
+                || !canPlan(local, review))
             return Map.of();
         if (Boolean.TRUE.equals(local.get("archived"))) return assessments(local, product, review);
-        if (local.get("sourceUpdates") instanceof List<?> rows) return source(rows, product, review);
+        if (local.get("sourceUpdates") instanceof List<?> rows)
+            return source(rows, product, review, local.get("source") instanceof ReviewSource pin ? pin : null);
         Map<Position,Group> result = new HashMap<>();
         if (local.get("evidenceUpdates") instanceof List<?> rows) {
             for (int step = 0; step < rows.size(); step++) {
@@ -67,7 +130,7 @@ public class ReviewObservation {
 
     private record Occurrence(Position position, String identity, Citation citation) {}
 
-    private static Map<Position,Group> source(List<?> rows, UUID product, UUID review) {
+    private static Map<Position,Group> source(List<?> rows, UUID product, UUID review, ReviewSource pin) {
         Map<Object,List<Occurrence>> matches = new LinkedHashMap<>();
         for (int step = 0; step < rows.size(); step++) {
             if (!(rows.get(step) instanceof Map<?,?> row) || !(row.get("topic") instanceof String topic)
@@ -91,7 +154,8 @@ public class ReviewObservation {
             // Preserve the first original identity and honor every pre-grouping ledger receipt.
             var group = new Group(items.getFirst().identity(),
                     Set.copyOf(items.stream().map(Occurrence::identity).toList()),
-                    items.stream().map(Occurrence::citation).filter(Objects::nonNull).toList());
+                    items.stream().map(Occurrence::citation).filter(Objects::nonNull).toList(),
+                    pin == null ? null : pin.repository(), pin == null ? null : pin.revision());
             for (var item : items) result.put(item.position(), group);
         }
         return result;

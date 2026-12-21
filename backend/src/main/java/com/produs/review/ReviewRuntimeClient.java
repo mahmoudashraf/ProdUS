@@ -105,6 +105,10 @@ class ReviewRuntimeClient {
         if (grant.source() && grant.plan().ordered()) {
             brief += " Approved sequence: OVERVIEW, " + String.join(", ", grant.plan().areas())
                     + ". Only these checks, in this order, on one job. Reconcile after the last selected check.";
+            if (grant.verificationContext()!=null) brief += " Verify an applied fix in the new revision. "
+                    + "Base the assessment on the final worker verification outcome and cited evidence, not the absence of findings. "
+                    + "State what the code supports, what is uncertain and the next useful check. "
+                    + "Do not claim tests ran, change task status or declare release readiness.";
             if (grant.plan().areas().contains("CONTROLS")) brief += " CONTROLS is an inventory only: separate documented"
                     + " claims from observed checks, CI attestations and tests. Effectiveness unverified."
                     + " No security assessment, gap seeking or live verification.";

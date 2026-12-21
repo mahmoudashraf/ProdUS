@@ -9,7 +9,11 @@ import {
 } from '@mui/material';
 import { useContext, useState } from 'react';
 
+import { isCommit, reviewAreaLabels, type FixComparison } from '../review/reviewModel';
+import type { SourceCitation } from '../review/sourceFindings';
+
 import { FormMemory } from './Controls';
+import { FixVerification } from './FixVerification';
 import { last, title, today, type Context, type Entry, type Journey } from './journey';
 import type { Step } from './PlanEditor';
 import { WorkEvidence } from './WorkEvidence';
@@ -31,6 +35,43 @@ const topicsByKind: Record<string, string[]> = {
 function utcDate(time: number) {
   const date = new Date(time);
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+}
+
+// A single source check must account for the entire issue assigned to this task.
+// Planning eligibility can lapse after application; the journal retains the original citation.
+type Issue = Omit<FixComparison, 'target'> & { originalReview: unknown };
+
+function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
+  const baseline = entry.data.revision;
+  const goal = last(j, 'goal');
+  const refs = step.evidenceRefs;
+  if (
+    !j.id || !j.product || entry.kind !== 'apply' || step.kind !== 'fix' || 'observation' in step ||
+    !goal || entry.data.scope !== goal.version || !Array.isArray(refs) || !isCommit(baseline)
+  ) return;
+  const linked = j.entries.filter(e => e.version < entry.version && refs.includes('e' + e.version));
+  const findings = linked.filter(e => e.kind === 'finding');
+  const note = findings[0];
+  if (linked.length !== refs.length || findings.length !== 1 || !note || note.version <= goal.version) return;
+  const { repository, revision, text, citations, basis } = note.data;
+  const citation: SourceCitation | undefined = Array.isArray(citations) ? citations[0] : undefined;
+  if (
+    (basis != null && basis !== 'owner') || revision !== baseline || typeof repository !== 'string' ||
+    !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(repository) ||
+    typeof text !== 'string' || !text.trim() || !citation ||
+    !Number.isSafeInteger(citation.step) || citation.step < 0 ||
+    !Number.isSafeInteger(citation.index) || citation.index < 0 ||
+    !Number.isSafeInteger(citation.line) || citation.line < 1 ||
+    typeof citation.path !== 'string' || !citation.path.trim() ||
+    citation.topic === 'CONTROLS' || citation.topic === 'OVERVIEW' ||
+    !Object.hasOwn(reviewAreaLabels, citation.topic)
+  ) return;
+  return {
+    originalReview: note.data.review,
+    journey: j.id, work: entry.version, step: step.ref, note: note.version,
+    baseline, repository, text, title: step.title, proof: step.proof,
+    topic: citation.topic, path: citation.path, line: citation.line,
+  };
 }
 
 export function baseline(j: Journey, entry: Entry, step: Step) {
@@ -89,6 +130,10 @@ export function baseline(j: Journey, entry: Entry, step: Step) {
   return {
     entry,
     step,
+    product: j.product,
+    fix: !issue && j.flags.enabled && j.flags.drafts && j.flags.execution && !j.closed && !j.optedOut
+      ? fixIssue(j, entry, step)
+      : undefined,
     receipt,
     workspace,
     revision,
@@ -127,14 +172,15 @@ export function Verification({
   return (
     <>
       {(detailed ? reviews : reviews.slice(0, 1)).map((review, i) => {
-        const { fact, coverage, status, target, comparable } = review.data;
+        const { fact, coverage, status, target, comparable, baseline, path, line, reviewer } = review.data;
         const evidence = facts.find(e => e.version === fact && e.version < review.version);
+        const source = review.data.review;
+        const comparableProof = source != null
+          ? !task.issue && task.step.kind === 'fix' && review.data.accept === true &&
+            isCommit(baseline) && baseline === revision && isCommit(target) && target !== baseline
+          : !!revision && target === revision && evidence?.data.direction === 'supports';
         const historical =
-          status === 'fixed' &&
-          (!revision ||
-            target !== revision ||
-            comparable !== true ||
-            evidence?.data.direction !== 'supports');
+          status === 'fixed' && (comparable !== true || !comparableProof);
         return (
           <Stack key={review.version} spacing={0.5}>
             {detailed && (
@@ -149,9 +195,23 @@ export function Verification({
               </Typography>
             )}
             <Typography variant="body2" color={historical ? 'text.secondary' : 'text.primary'}>
-              {historical && detailed ? 'Previously recorded: ' : 'Verification: '}
+              {historical && (detailed || source != null) ? 'Previously recorded: ' : 'Verification: '}
               {title(String(status || 'unverified'))}. {String(coverage || 'No checks recorded')}
             </Typography>
+            {source != null && (
+              <Stack spacing={0.5}>
+                <Typography variant="body2">
+                  Source only · {String(path)}:{String(line)} · {comparable === true ? 'Comparable' : 'Not comparable'}
+                </Typography>
+                <Typography variant="body2">Baseline: {String(baseline)}</Typography>
+                <Typography variant="body2">Checked commit: {String(target)}</Typography>
+                {detailed && (
+                  <Typography variant="body2" color="text.secondary">
+                    Review: {String(source)} · Reviewer: {String(reviewer)}
+                  </Typography>
+                )}
+              </Stack>
+            )}
             {fact != null && <WorkEvidence j={j} refs={['e' + fact]} />}
             {detailed && evidence && <Observation fact={evidence} />}
           </Stack>
@@ -161,15 +221,26 @@ export function Verification({
   );
 }
 
-export function ProofForm({
+type ProofProps = Pick<Context, 'save' | 'busy'> & {
+  task: Task;
+  fact: Entry | undefined;
+};
+
+export function ProofForm(props: ProofProps) {
+  return (
+    <>
+      <FixVerification task={props.task} save={props.save} busy={props.busy} />
+      <ManualProof {...props} />
+    </>
+  );
+}
+
+function ManualProof({
   task,
   fact,
   save,
   busy,
-}: Pick<Context, 'save' | 'busy'> & {
-  task: Task;
-  fact: Entry | undefined;
-}) {
+}: ProofProps) {
   const memory = useContext(FormMemory);
   const key = memory?.step + ':review:' + task.entry.version + ':' + task.step.ref;
   const previous = memory?.drafts.get(key);

@@ -10,7 +10,14 @@ import useAuth from '@/hooks/useAuth';
 import apiClient from '@/lib/api-client';
 
 import { getJson } from '../api';
-import { hasPlanningWindow, planningDeadline, reviewPath, type ReviewReport } from '../review/reviewModel';
+import {
+  hasPlanningWindow,
+  planningDeadline,
+  repositoriesPath,
+  reviewPath,
+  type ReviewReport,
+  type ReviewRepositories,
+} from '../review/reviewModel';
 import { inventoryOnlyForPlanning } from '../review/sourceFindings';
 
 import Assist from './Assist';
@@ -18,6 +25,8 @@ import { FormMemory } from './Controls';
 import {
   last,
   names,
+  ownerNoteAreas,
+  ownerNotesLabel,
   pathFor,
   apiFor,
   type Context,
@@ -32,6 +41,11 @@ import { Validation } from './Validation';
 import { Work } from './Work';
 import { CustomerTrial, DecisionSummary } from './Outcomes';
 
+// Saved work and proof belong to the journal, even after a repository refresh retires its report.
+const journalOnly = (step: string) =>
+  ['apply', 'proof', 'history', 'entry'].includes(step.split(':')[0]!) ||
+  step.startsWith('fact:proof');
+
 export default function JourneyPage() {
   const { user } = useAuth();
   const params = useParams<{ id?: string }>();
@@ -43,8 +57,9 @@ function View({ owner, product }: { owner: string; product: string }) {
   const search = useSearchParams();
   const router = useRouter();
   const client = useQueryClient();
-  const ref = search?.get('review') || '';
   const step = search?.get('step') || 'home';
+  const ref = journalOnly(step) ? '' : search?.get('review') || '';
+  const ownerNotes = ['findings', 'goal'].includes(step) && search?.get('basis') === 'owner';
   const origin = search?.get('from') || 'home';
   const drafts = useRef(new Map<string, Fields>());
   const [question, setQuestion] = useState('');
@@ -60,15 +75,36 @@ function View({ owner, product }: { owner: string; product: string }) {
   const report = useQuery({
     queryKey: ['journey-review', owner, product, ref],
     queryFn: () => getJson<ReviewReport>(reviewPath + '/' + encodeURIComponent(ref)),
-    enabled: !!product && !!ref && !!query.data?.flags.enabled,
+    enabled: !!product && !!ref && query.data?.product === product && !!query.data.flags.enabled,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
   });
   const j = query.data;
+  const review =
+    !report.isError &&
+    report.data?.productId === product &&
+    report.data.ref === ref &&
+    report.data.outcome === 'completed' &&
+    !report.data.awaitingFinal
+      ? report.data
+      : undefined;
+  const connections = useQuery({
+    queryKey: ['review-repositories', product],
+    queryFn: () =>
+      getJson<ReviewRepositories>(
+        repositoriesPath + '?' + new URLSearchParams({ productId: product })
+      ),
+    enabled: ownerNotes && !!review && !!j?.flags.drafts,
+    gcTime: 0,
+    retry: false,
+  });
+  const ownerAreas =
+    ownerNotes && review && connections.isSuccess ? ownerNoteAreas(review, connections.data) : [];
   const expiresAt = report.data?.archived ? undefined : report.data?.expiresAt;
   useEffect(() => {
-    if (!expiresAt || expiresAt <= Date.now() || !report.data?.reviewAreas?.includes('CONTROLS')) return;
+    if (!expiresAt || expiresAt <= Date.now() || !report.data?.reviewAreas?.includes('CONTROLS'))
+      return;
     const timer = window.setTimeout(() => {
       void client.invalidateQueries({ queryKey: ['journey-review', owner, product, ref] });
       void client.invalidateQueries({ queryKey: ['journey', owner, product] });
@@ -89,8 +125,12 @@ function View({ owner, product }: { owner: string; product: string }) {
       const from = ['help', 'brief', 'responses'].includes(step) ? origin : step;
       if (from !== 'home') p.set('from', from);
     }
-    if (ref) p.set('review', ref);
-    return pathFor(product) + (p.size ? '?' + p.toString() : '');
+    if (ref && !journalOnly(to) && (!ownerNotes || ['findings', 'goal'].includes(to))) {
+      p.set('review', ref);
+      if (ownerNotes) p.set('basis', 'owner');
+    }
+    const params = p.toString();
+    return pathFor(product) + (params ? '?' + params : '');
   };
   const go = (to: string) => {
     if (to === 'help' && !['brief', 'responses'].includes(step))
@@ -133,11 +173,14 @@ function View({ owner, product }: { owner: string; product: string }) {
       }
       if (kind === 'apply') await client.invalidateQueries({ queryKey: ['workspaces'] });
       if (kind === 'goal' && after === 'help') router.replace(path('help'));
-      else go(kind === 'goal' && ref ? (step === 'findings' ? 'findings' : 'plan') : after);
+      else
+        go(
+          kind === 'goal' && ref ? (ownerNotes || step === 'findings' ? 'findings' : 'plan') : after
+        );
     },
   });
   if (query.isLoading) return <LinearProgress />;
-  if (!j?.flags.enabled || query.isError)
+  if (!j?.flags.enabled || query.isError || (product && j.product !== product))
     return (
       <Alert severity="warning">
         This decision is unavailable. <Link href="/dashboard">Home</Link>
@@ -157,13 +200,7 @@ function View({ owner, product }: { owner: string; product: string }) {
             (e.data.task === 'journey-plan' &&
               (e.data.output as Fields | undefined)?.nextAction === 'prepare-plan'))))
   );
-  const review =
-    report.data?.productId === product &&
-    report.data.ref === ref &&
-    report.data.outcome === 'completed' &&
-    !report.data.awaitingFinal
-      ? report.data
-      : undefined;
+  const goal = last(j, 'goal');
   const ctx: Context = {
     j,
     go,
@@ -230,23 +267,30 @@ function View({ owner, product }: { owner: string; product: string }) {
             alignItems: 'start',
           }}
         >
-          <Stack spacing={2.5} key={step + ':' + j.version} minWidth={0}>
+          <Stack spacing={2.5} key={[step, ref, ownerNotes, j.version].join(':')} minWidth={0}>
             <Typography
               component="h1"
               variant="h2"
               sx={{ fontSize: { xs: '1.6rem', md: '2rem' }, fontWeight: 700, lineHeight: 1.2 }}
             >
-              {page === 'home'
-                ? String(last(j, 'goal')?.data.goal)
-                : page === 'goal' && !j.id && !product
-                  ? 'Start with a question'
-                  : names[page] || names[source?.kind || ''] || 'Your decision'}
+              {ownerNotes && page === 'findings'
+                ? ownerNotesLabel
+                : page === 'home'
+                  ? String(goal?.data.goal)
+                  : page === 'goal' && !j.id && !product
+                    ? 'Start with a question'
+                    : names[page] || names[source?.kind || ''] || 'Your decision'}
             </Typography>
             {!j.flags.drafts && (
               <Alert severity="info">Saving is paused. You can still read past decisions.</Alert>
             )}
-            {review && ['goal', 'findings', 'assist', 'suggestion', 'plan', 'preview', 'approve'].includes(page) &&
-              hasPlanningWindow(review) && !inventoryOnlyForPlanning(review) && (
+            {!ownerNotes &&
+              review &&
+              ['goal', 'findings', 'assist', 'suggestion', 'plan', 'preview', 'approve'].includes(
+                page
+              ) &&
+              hasPlanningWindow(review) &&
+              !inventoryOnlyForPlanning(review) && (
                 <Alert severity="info">
                   Plan by {planningDeadline(review.expiresAt)}. Apply any work linked to this review
                   before it becomes read-only. Existing work will stay available.
@@ -278,22 +322,30 @@ function View({ owner, product }: { owner: string; product: string }) {
                 </Button>
               </Alert>
             )}
-            {ref && !review && !report.isLoading && (
+            {ref && !ownerNotes && !review && !report.isLoading && (
               <Alert severity="info">
                 The saved review is not available for planning. No new review was started.
               </Alert>
             )}
-            {j.closed &&
-            ![
-              'goal',
-              'home',
-              'steps',
-              'history',
-              'summary',
-              'entry',
-              'responses',
-              'apply',
-            ].includes(page) ? (
+            {(['goal', 'findings'].includes(page) && report.isLoading) ||
+            (ownerNotes && connections.isLoading) ? (
+              <LinearProgress aria-label="Loading saved review" />
+            ) : ownerNotes && (!j.flags.drafts || !ownerAreas.length) ? (
+              <Alert severity="info">
+                Owner notes need a completed review of the current public GitHub commit. No new
+                review was started.
+              </Alert>
+            ) : j.closed &&
+              ![
+                'goal',
+                'home',
+                'steps',
+                'history',
+                'summary',
+                'entry',
+                'responses',
+                'apply',
+              ].includes(page) ? (
               <Alert
                 severity="info"
                 action={<Button onClick={() => go('goal')}>Set a new goal</Button>}
@@ -304,14 +356,22 @@ function View({ owner, product }: { owner: string; product: string }) {
               <DecisionSummary {...ctx} />
             ) : page === 'trial' ? (
               <CustomerTrial {...ctx} />
-            ) : step === 'findings' && report.isLoading ? (
-              <LinearProgress aria-label="Loading saved review" />
-            ) : page === 'findings' ? (
-              <ReviewPlanning {...ctx} />
+            ) : page === 'findings' || (ownerNotes && page === 'goal') ? (
+              <ReviewPlanning {...ctx} {...(ownerNotes && { ownerAreas })} />
             ) : page === 'home' || page === 'steps' ? (
               <Overview {...ctx} />
             ) : page === 'history' || page === 'entry' ? (
-              <History {...ctx} />
+              <>
+                <History {...ctx} />
+                {source?.kind === 'apply' && (
+                  <Button onClick={() => go('apply:' + source.version)}>View saved work</Button>
+                )}
+                {source?.kind === 'proof' && !j.closed && (
+                  <Button onClick={() => go('proof:' + source.data.work + ':' + source.data.step)}>
+                    Check the result
+                  </Button>
+                )}
+              </>
             ) : source?.kind === 'assistance' &&
               (source.version !== j.version || j.optedOut || !j.flags.assistance) ? (
               <Alert severity="warning">This suggestion is no longer current.</Alert>

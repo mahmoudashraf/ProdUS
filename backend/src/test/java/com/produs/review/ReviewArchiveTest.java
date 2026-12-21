@@ -49,7 +49,7 @@ class ReviewArchiveTest {
 
     private OwnerReviewStore store(ReviewRuntimeClient client) {
         return new OwnerReviewStore(grants, new ReviewOutputs(grants, mock(ReviewEvents.class), db),
-                client, config, db, named, archive);
+                client, config, db, named, archive, null);
     }
 
     @BeforeEach
@@ -217,6 +217,16 @@ class ReviewArchiveTest {
         db.update("delete from review_outputs");
         timeline("e-" + hash("ref:" + repositoryId).substring(0, 32));
         return pin;
+    }
+
+    @Test
+    void compactedFixCheckKeepsOnlyItsKindNotTheTaskBrief() {
+        savedSource(true);
+        db.update("update review_grants set review_areas='DEVOPS',verification_context=?", "{\"text\":\"private brief\"}");
+        outbox.purge();
+        assertThat(db.queryForObject("select verification_context from review_grants",String.class)).isEqualTo("{}");
+        assertThat(controller.read(owner, "ref")).containsEntry("verificationReview",true)
+                .doesNotContainKey("verification");
     }
 
     @Test

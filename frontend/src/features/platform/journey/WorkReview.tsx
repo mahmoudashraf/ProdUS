@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 
 import { citationLabel } from '../review/sourceFindings';
 
+import { FixVerification } from './FixVerification';
 import { title, type Context, type Entry, type Journey } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
 import { conflictingReviewLinks, WorkEvidence } from './WorkEvidence';
@@ -131,14 +132,17 @@ export function Assignment({ j, task }: { j: Journey; task: Task }) {
 function AppliedStep({
   j,
   go,
+  busy,
+  save,
   entry,
   step,
-}: Pick<Context, 'j' | 'go'> & { entry: Entry; step: Step }) {
+}: Pick<Context, 'j' | 'go' | 'busy' | 'save'> & { entry: Entry; step: Step }) {
   const task = baseline(j, entry, step);
   return (
     <>
       <Assignment j={j} task={task} />
       <Verification j={j} task={task} />
+      <FixVerification task={task} busy={busy} save={save} />
       <Button
         sx={{ alignSelf: 'flex-start' }}
         aria-label={'Check this task: ' + step.title}
@@ -307,7 +311,7 @@ export function WorkReview(context: Context) {
             </Typography>
           )}
           {page === 'apply' ? (
-            <AppliedStep j={j} go={go} entry={record} step={s} />
+            <AppliedStep j={j} go={go} busy={busy} save={save} entry={record} step={s} />
           ) : s.serviceName ? (
             <ServicePreview j={j} step={s} />
           ) : null}

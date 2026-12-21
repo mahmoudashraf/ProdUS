@@ -90,7 +90,7 @@ jobs:
         env:
           PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
         working-directory: backend
-        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,*CostsTest,*DecisionTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,JourneyOwnerNoteTest,JourneyFixChecksTest,*CostsTest,*DecisionTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
       - name: Exercise native repository turns with a single JVM processor
         env:
           PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex

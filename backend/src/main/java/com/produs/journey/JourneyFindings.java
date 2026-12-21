@@ -4,7 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.entity.User;
 import com.produs.review.ReviewObservation;
+import com.produs.review.ReviewObservation.Citation;
 import com.produs.review.ReviewObservation.Group;
+import com.produs.review.ReviewObservation.OwnerSource;
 import com.produs.review.ReviewObservation.Position;
 import lombok.RequiredArgsConstructor;
 import java.util.*;
@@ -19,6 +21,7 @@ final class JourneyFindings {
     private final Journal journal;
     private final Set<String> applied;
     private final Map<UUID,Map<Position,Group>> reports = new HashMap<>();
+    private final Map<UUID,Optional<OwnerSource>> ownerSources = new HashMap<>();
     private final Set<String> claimed = new HashSet<>();
     private final Set<Integer> references = new HashSet<>();
 
@@ -40,13 +43,52 @@ final class JourneyFindings {
         return link;
     }
 
-    ObjectNode accepted(JsonNode data) {
-        var group = resolve(data);
-        allow(group != null);
+    private void unique(Set<String> aliases) {
         int goal = journal.latest("goal").version();
         check(journal.entries().stream().noneMatch(e -> e.kind().equals("finding") && e.version() > goal
-                && group.aliases().contains(e.data().path("identity").asText())));
-        return link(data, group).put("text", text(data, "text", 500));
+                && aliases.contains(e.data().path("identity").asText())));
+    }
+
+    // Rebuild the same owner assertion on use. The coordinates are not a report position.
+    private ObjectNode ownerNote(JsonNode data, JsonNode location) {
+        check(journal.product() != null);
+        UUID review = id(data, "review");
+        String topic = text(data, "topic", 90);
+        String issue = text(data, "text", 500);
+        String path = text(location, "path", 240);
+        int line = num(location, "line", 1, Integer.MAX_VALUE);
+        // A citation must name one repository-relative path without resolving it on disk.
+        check(path.equals(location.get("path").textValue()));
+        for (var part : path.split("/", -1))
+            check(part.matches("[A-Za-z0-9_@.+()\\[\\]-]+") && !part.equals(".") && !part.equals("..")
+                    && !part.equalsIgnoreCase(".git"));
+
+        var source = ownerSources.computeIfAbsent(review,
+                key -> observations.ownerSource(owner, journal.product(), key)).orElse(null);
+        if (source == null || !source.topics().contains(topic)
+                || !source.revision().equals(journal.latest("goal").data().path("revision").textValue())) return null;
+        String identity = hash(List.of("owner", journal.product(), source.repositoryId(), source.repository(),
+                source.revision(), topic, path, line, issue));
+        return obj("basis", "owner", "review", review, "topic", topic, "identity", identity, "text", issue,
+                "repository", source.repository(), "revision", source.revision(),
+                "citations", List.of(new Citation(0, 0, topic, path, line)));
+    }
+
+    ObjectNode accepted(JsonNode data) {
+        if ("owner".equals(data.path("basis").textValue())) {
+            exact(data, "basis review topic text path line");
+            var note = ownerNote(data, data);
+            allow(note != null);
+            unique(Set.of(note.get("identity").textValue()));
+            return note;
+        }
+        var group = resolve(data);
+        allow(group != null);
+        unique(group.aliases());
+        var note = link(data, group).put("text", text(data, "text", 500));
+        if (group.repository() != null && group.revision() != null)
+            note.put("repository", group.repository()).put("revision", group.revision());
+        return note;
     }
 
     ObjectNode direct(JsonNode data) {
@@ -60,7 +102,13 @@ final class JourneyFindings {
     // Only one accepted note in a group can supply a plan. That same note can
     // support several steps in one approval (for example a test and its fix).
     boolean eligible(Entry entry) {
-        if (journal.changedSince(entry.version(), "goal")) return false;
+        if (!entry.kind().equals("finding") || journal.changedSince(entry.version(), "goal")) return false;
+        if ("owner".equals(entry.data().path("basis").textValue())) {
+            var note = ownerNote(entry.data(), entry.data().at("/citations/0"));
+            if (!entry.data().equals(note)) return false;
+            String identity = note.get("identity").textValue();
+            return !applied.contains(identity) && claimed.add(identity);
+        }
         var group = resolve(entry.data());
         return group != null && group.aliases().contains(entry.data().path("identity").asText())
                 && Collections.disjoint(applied, group.aliases()) && claimed.add(group.identity());

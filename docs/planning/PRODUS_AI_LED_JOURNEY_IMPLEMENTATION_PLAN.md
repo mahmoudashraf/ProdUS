@@ -268,6 +268,13 @@ The empty scanner selection was real; nonempty scanner mapping, proof of
 a completed fix and other negative cases are covered by tests, not claims
 about this specific review. This did not qualify a new skill package.
 
+### Engineering recheck (J3 to J4)
+
+1. Use reviewed, attributed findings while available. On a completed public review whose pin still matches, the owner may separately record a note with an area, location and issue. A note is owner testimony, not recovered Codex evidence. Archived summaries and control inventories do not become source findings.
+2. Give each fix one issue and a concrete proof requirement. Preview and accept the selected briefs or workspace milestones before making a change. Preserve this baseline. No coding, checkout, payment or new grant starts from accepting a plan.
+3. After the fix lands, open its task, refresh the public branch and approve one new, read-only check. The grant binds the applied task, original finding, repository, different commit, single review area and reservation. Codex inspects the target in one session. The manager assesses the cited result, not an empty findings list.
+4. Read the completed result and accept its evidence explicitly while the grant is current. Only that task receives proof. A supported change is source-level evidence, not proof of a deployment or passed runtime tests. A still-open issue needs more work; inconclusive evidence remains unverified. Keep other tasks, service acceptance and release decisions independent.
+
 ### J4–J6 owner workflow (21 December 2026)
 
 Start at **Your decision** in the existing product, or at `/journey` for a

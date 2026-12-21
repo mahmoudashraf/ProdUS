@@ -116,6 +116,7 @@ class ReviewArchive {
         view.put("deadline", null);
         view.put("outcome", grant.outcome());
         view.put("archived", true);
+        if (grant.verificationContext() != null) view.put("verificationReview", true);
         view.put("evidenceIds", ids);
         view.put("evidence", mapping);
         view.put("timeline", timeline);
@@ -190,7 +191,8 @@ class ReviewArchive {
                 """, rows);
         db.update("""
                 update review_grants set run_id=null,delegation_id=null,job_id=null,deadline=null,cli_thread=null,
-                    revision=0,watermark=0,scope_refs=null,next_step=null,snapshot_ref='archived' where grant_ref=?
+                    revision=0,watermark=0,scope_refs=null,next_step=null,snapshot_ref='archived',
+                    verification_context=case when verification_context is not null then '{}' end where grant_ref=?
                 """, ref);
     }
 }

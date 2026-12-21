@@ -20,6 +20,12 @@ class JourneyWork {
     private final WorkspaceController workspaces;
     private final EntityManager em;
 
+    ObjectNode acceptCheck(User user, Journal journal, ObjectNode data) {
+        allow(journal.product()!=null);
+        var report=observations.completedRecheck(user,journal.product(),id(data,"review"));
+        return JourneyFixChecks.accept(journal,data,JSON.valueToTree(report));
+    }
+
     ObjectNode linkedMilestones(Journal j){
         var result=obj();
         if(j.product()==null)return result;
@@ -70,7 +76,7 @@ class JourneyWork {
         return new JourneyFindings(observations,u,j,appliedIdentities(j));
     }
 
-    private Entry evidence(Journal j,String ref){
+    static Entry evidence(Journal j,String ref){
         check(ref.matches("e[1-9][0-9]{0,7}"));
         int version=Integer.parseInt(ref.substring(1));
         check(version<=j.version());

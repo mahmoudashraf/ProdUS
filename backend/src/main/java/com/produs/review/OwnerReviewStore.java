@@ -2,6 +2,7 @@ package com.produs.review;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.produs.entity.User;
+import com.produs.journey.JourneyFixChecks;
 import com.produs.review.ReviewGrants.Grant;
 import com.produs.review.ReviewProperties.Mode;
 import lombok.RequiredArgsConstructor;
@@ -27,11 +28,12 @@ class OwnerReviewStore {
     private final JdbcTemplate db;
     private final NamedParameterJdbcTemplate named;
     private final ReviewArchive archive;
+    private final JourneyFixChecks checks;
 
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
                      boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
-                     List<String> reviewAreas, JsonNode approvedReservationMicros) {
+                     List<String> reviewAreas, JsonNode approvedReservationMicros, JsonNode verification) {
         // Do not let JSON number coercion truncate a fractional approval or accept a string.
         boolean approves(Integer reservation) {
             return reservation != null && approvedReservationMicros != null
@@ -159,18 +161,27 @@ class OwnerReviewStore {
         if (db.queryForList("select id from product_profiles where id=? and owner_id=? for update",
                 UUID.class, selection.productId(), owner.getId()).isEmpty()) throw denied();
         String approved = mode == Mode.EVIDENCE ? null : config.getCodexSnapshot();
+        boolean verifying = selection.verification()!=null && !selection.verification().isNull();
+        if (verifying && (!connected || !plan.ordered() || plan.areas().size()!=1 || plan.areas().contains("CONTROLS")))
+            throw denied();
+        String verification = null;
         if (connected) {
             ReviewRepository target = grants.connectedSource(owner.getId(), selection.productId(), selection.scanId(), ids);
             if (!target.revision().equals(selection.approvedSourceRevision())) throw denied();
             target.access(config, owner.getId(), selection.productId());
             approved = target.digest();
+            if (verifying) {
+                if (target.privateRepositoryId()!=null) throw denied();
+                verification = json(checks.bind(owner,selection.productId(),selection.verification(),
+                        target.name(),target.revision(),plan.areas().getFirst()));
+            }
         }
         if (!Objects.equals(approved, selection.approvedCodexSnapshot())) throw denied();
         var existing = db.queryForList("select grant_ref from review_grants where owner_id=? and owner_request_id=?",
                 String.class, owner.getId(), selection.requestId());
         if (!existing.isEmpty()) {
             Grant grant = owned(owner, existing.getFirst());
-            if (grant.mode() != mode || !plan.equals(grant.plan()) || grant.securityGuidance() != selection.approveSecurityGuidance()
+            if (!Objects.equals(verification,grant.verificationContext()) || grant.mode() != mode || !plan.equals(grant.plan()) || grant.securityGuidance() != selection.approveSecurityGuidance()
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             // Older requests had no quote. A retry cannot create another allowance entry.
@@ -187,7 +198,7 @@ class OwnerReviewStore {
         }
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
                 selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence(),
-                selection.approveSecurityGuidance(), plan);
+                selection.approveSecurityGuidance(), plan, verification);
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);
@@ -276,6 +287,7 @@ class OwnerReviewStore {
         var snapshot = grants.verify(grant);
         var view = new LinkedHashMap<String, Object>();
         view.put("archived", false);
+        if (grant.verificationContext()!=null) view.put("verification",object(grant.verificationContext()));
         ReviewArchive.methods(db, grant, view);
         view.put("ref", ref);
         view.put("scanId", grant.scanId());

@@ -12,10 +12,11 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import { deleteJson, getJson, postJson } from '../api';
+import { ownerNoteAreas } from '../journey/journey';
 import JourneyEntry from '../journey/JourneyEntry';
 import { Surface } from '../PlatformComponents';
 
@@ -28,6 +29,7 @@ import {
   reviewProgress,
   type EvidenceChoice,
   type ReviewReport,
+  type ReviewRepositories,
 } from './reviewModel';
 import ReviewSequence from './ReviewSequence';
 import { hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
@@ -160,11 +162,17 @@ function Assessment({
 }) {
   const { checks, step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } =
     reviewProgress(review);
+  // Observe the list already loaded by OwnerEvidenceReview. Opening a report never reads code.
+  const connections = useQuery<ReviewRepositories>({
+    queryKey: ['review-repositories', review.productId],
+    queryFn: skipToken,
+  });
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
-  const planBy = !readOnly && hasPlanningWindow(review) && (active || !inventoryOnlyForPlanning(review));
+  const recheck = !!review.verification || !!review.verificationReview;
+  const planBy = !recheck && !readOnly && hasPlanningWindow(review) && (active || !inventoryOnlyForPlanning(review));
   const total = checks.plan.length;
   const canControl =
     active &&
@@ -318,10 +326,13 @@ function Assessment({
       )}
       {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
       {review.outcome === 'completed' &&
-        !inventoryOnlyForPlanning(review) &&
+        !recheck && !inventoryOnlyForPlanning(review) &&
         (!readOnly || (review.archived && final?.status === 'completed')) && (
           <JourneyEntry product={review.productId} review={review.ref} />
         )}
+      {connections.isSuccess && ownerNoteAreas(review, connections.data).length > 0 && (
+        <JourneyEntry product={review.productId} review={review.ref} ownerNotes />
+      )}
       {!!review.deliveredMethods?.length && (
         <Box>
           <Typography variant="body2" fontWeight={600}>

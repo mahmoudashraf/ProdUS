@@ -1,6 +1,9 @@
 export const reviewPath = '/scanner/reviews';
 export const repositoriesPath = reviewPath + '/repositories';
 
+export const isCommit = (value: unknown): value is string =>
+  typeof value === 'string' && /^[0-9a-f]{40}$/.test(value);
+
 export type ReviewRepository = {
   id: string;
   provider: 'GITHUB' | 'GITLAB';
@@ -33,6 +36,7 @@ export function isGitHubRepositoryUrl(url: string) {
 }
 
 export type ReviewSource = {
+  provider?: string;
   repositoryId?: string | null;
   repository: string;
   revision: string;
@@ -70,6 +74,13 @@ type SafeguardEvidence = Citation & {
 };
 
 export type SourceUpdate = {
+  revision?: string;
+  verification?: {
+    outcome: 'supported' | 'still-open' | 'inconclusive';
+    path: string;
+    line: number;
+    reason: string;
+  };
   paths?: string[];
   eligibleFiles?: number;
   reviewedLines?: number;
@@ -97,6 +108,25 @@ export const reviewAreaLabels = {
   CONTROLS: 'Documented safeguards',
 } as const;
 export type ReviewArea = keyof typeof reviewAreaLabels;
+export type FixSelection = {
+  journey: string;
+  work: number;
+  step: string;
+  note: number;
+};
+
+export type FixComparison = FixSelection & {
+  baseline: string;
+  repository: string;
+  topic: Exclude<ReviewArea, 'CONTROLS'>;
+  path: string;
+  line: number;
+  text: string;
+  title: string;
+  proof: string;
+  target: string;
+};
+
 export const checkLabels = { OVERVIEW: 'Overview', ...reviewAreaLabels };
 const supportedAreas = Object.keys(reviewAreaLabels) as ReviewArea[];
 // Missing plans and older grants cover only the original pair, never the whole catalogue.
@@ -148,6 +178,7 @@ export function reviewCapacity(options: ReviewOptions) {
 }
 
 export type ReviewSelection = {
+  verification?: FixSelection;
   reviewAreas?: ReviewArea[];
   approvedReservationMicros?: number;
   requestId: string;
@@ -178,6 +209,8 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  verification?: FixComparison;
+  verificationReview?: boolean;
   reviewAreas?: ReviewArea[] | null;
   currentCheck?: ReviewArea | 'OVERVIEW';
   archived?: boolean;

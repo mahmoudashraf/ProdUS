@@ -97,3 +97,5 @@ databaseChangeLog:
       file: db/changelog/V048__owner_journey.sql
   - include:
       file: db/changelog/V049__engineering_review_areas.sql
+  - include:
+      file: db/changelog/V050__repository_verification.sql

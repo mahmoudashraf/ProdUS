@@ -89,6 +89,74 @@ class NativeFindingsTest {
                 "paths", List.of(), "focus", List.of(), "findings", List.of()));
     }
 
+    private String verification(String answer) throws IOException {
+        return NativeFindings.validate(workspace, target, "PERFORMANCE", answer, true);
+    }
+
+    private static Map<String,Object> verdict(String outcome, String path, Object line, String reason) {
+        return Map.of("outcome", outcome, "path", path, "line", line, "reason", reason);
+    }
+
+    @Test
+    void verificationRequiresEmptyOrientationThenOneExplicitVerdictOnTheNewSource() throws IOException {
+        Files.writeString(workspace.resolve("moved.ts"), "load();\r\n  \r\nreturn page();\r\n");
+        String overview = NativeFindings.validate(workspace, target, "OVERVIEW", answer(), true);
+        assertThat(overview).isEqualTo(NativeFindings.validate(workspace, target, "OVERVIEW", answer()));
+        assertThatThrownBy(() -> NativeFindings.validate(workspace, target, "OVERVIEW",
+                answer(issue("moved.ts", 3)), true)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> verification(answer())).isInstanceOf(ResponseStatusException.class);
+
+        for (String outcome : List.of("supported", "still-open", "inconclusive")) {
+            var row = verdict(outcome, "moved.ts", 3, "The paging call delegates the read to a separate service.");
+            var raw = json(Map.of("verification", row));
+            assertThat(object(verification(raw))).isEqualTo(Map.of("topic", "PERFORMANCE",
+                    "revision", target.revision(), "findings", List.of(), "paths", List.of("moved.ts"),
+                    "focus", List.of(1), "verification", row));
+            reject(raw);
+            for (String phase : List.of("OVERVIEW", "CONTROLS"))
+                assertThatThrownBy(() -> NativeFindings.validate(workspace, target, phase, raw, true))
+                        .isInstanceOf(ResponseStatusException.class);
+        }
+    }
+
+    @Test
+    void verdictCannotSupplyProvenanceOrSubstituteFindingsOrProseForADecision() throws IOException {
+        Files.writeString(workspace.resolve("a.ts"), "load();");
+        var row = verdict("still-open", "a.ts", 1, "The limit is applied only after fetching all rows.");
+        for (String answer : List.of(answer(issue("a.ts", 1)), json(Map.of("verification", row, "revision", "forged")),
+                json(Map.of("verification", row, "findings", List.of(issue("a.ts", 1)))),
+                json(Map.of("verification", Map.of("path", "a.ts", "line", 1, "reason", "The fix is supported.")))))
+            assertThatThrownBy(() -> verification(answer)).isInstanceOf(ResponseStatusException.class);
+        for (var field : Map.<String,Object>of("outcome", "fixed", "reviewer", "owner", "file", 1,
+                "reason", "   ok           ", "line", "1").entrySet()) {
+            var bad = new HashMap<>(row);
+            bad.put(field.getKey(), field.getValue());
+            assertThatThrownBy(() -> verification(json(Map.of("verification", bad))))
+                    .isExactlyInstanceOf(ResponseStatusException.class);
+        }
+    }
+
+    @Test
+    void onlyBlankOrOutOfRangeTargetLinesQualifyForCorrection() throws IOException {
+        String source = "return orders.get(\"latest\");";
+        Path file = Files.writeString(workspace.resolve("a.ts"), source + "\n \nconst token = 'private';\n");
+        Files.createSymbolicLink(workspace.resolve("alias.ts"), file);
+        String reason = "The caller does not establish how many orders are loaded.";
+        for (int line : List.of(2, 4, Integer.MAX_VALUE)) {
+            var row = verdict("inconclusive", "a.ts", line, reason);
+            assertThatThrownBy(() -> verification(json(Map.of("verification", row))))
+                    .isInstanceOf(SourceReadiness.UnusableCitation.class);
+        }
+        for (var row : List.of(verdict("supported", "a.ts", 0, reason), verdict("supported", "a.ts", 1.5, reason),
+                verdict("supported", "a.ts", 3, reason), verdict("supported", "alias.ts", 1, reason),
+                verdict("supported", "../a.ts", 1, reason), verdict("supported", "missing.ts", 1, reason),
+                verdict("supported", "a.ts", 1, "Evidence: " + source), verdict("supported", "a.ts", 1, reason + "\n"),
+                verdict("supported", "a.ts", 1, "Bearer sample"), verdict("supported", "a.ts", 1, reason.repeat(5)))) {
+            assertThatThrownBy(() -> verification(json(Map.of("verification", row))))
+                    .isExactlyInstanceOf(ResponseStatusException.class).hasMessageNotContaining(source);
+        }
+    }
+
     @Test
     void assignsIndicesInCitationOrderAndReusesThemForTheSamePath() throws IOException {
         Files.createDirectory(workspace.resolve("src"));

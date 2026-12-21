@@ -16,14 +16,20 @@ final class NativeFindings {
     // Keep space for all six remaining topics and the signed command receipt.
     private static final int MAX_OBSERVATION = 4096 - 224;
     private static final Set<String> METADATA = Set.of(".git", ".hg", ".svn", ".codex", ".agents", ".env");
+    private static final List<String> OUTCOMES = List.of("supported", "still-open", "inconclusive");
+    private static final int PROOF_PATH_LIMIT = 512;
+    private static final int MIN_REASON = 12;
+    private static final int MAX_REASON = 200;
+    private static final Map<String,Object> PATH = Map.of("type", "string", "minLength", 1,
+            "description", "Exact repository-relative path");
+    private static final Map<String,Object> LINE = Map.of("type", "integer", "minimum", 1);
 
     private NativeFindings() {}
 
     static Map<String,Object> schema() {
         var level = Map.of("type", "string", "enum", List.of("high", "medium", "low"));
         var fields = Map.of(
-                "path", Map.of("type", "string", "minLength", 1, "description", "Exact repository-relative path"),
-                "line", Map.of("type", "integer", "minimum", 1),
+                "path", PATH, "line", LINE,
                 "priority", level, "confidence", level,
                 "title", prose(100), "impact", sentence(200), "reason", sentence(200),
                 "recommendation", sentence(200), "verify", sentence(160), "service", prose(80));
@@ -41,17 +47,29 @@ final class NativeFindings {
 
     static Map<String,Object> inventorySchema() {
         return schema(Map.of(
-                "path", Map.of("type", "string", "minLength", 1, "description", "Exact repository-relative path"),
-                "line", Map.of("type", "integer", "minimum", 1),
+                "path", PATH, "line", LINE,
                 "evidenceKind", Map.of("type", "string", "enum", EvidenceKind.values()),
                 "title", prose(100), "reason", prose(200)));
     }
 
-    private static Map<String,Object> schema(Map<String,?> fields) {
-        var item = Map.of("type", "object", "additionalProperties", false,
+    static Map<String,Object> verificationSchema(String phase) {
+        if ("OVERVIEW".equals(phase)) return closed(Map.of("findings",
+                Map.of("type", "array", "maxItems", 0, "items", Map.of("type", "string"))));
+        return closed(Map.of("verification", closed(Map.of(
+                "outcome", Map.of("type", "string", "enum", OUTCOMES),
+                "path", Map.of("type", "string", "minLength", 1, "maxLength", PROOF_PATH_LIMIT,
+                        "description", "Exact repository-relative path in the target"), "line", LINE,
+                "reason", Map.of("type", "string", "minLength", MIN_REASON, "maxLength", MAX_REASON,
+                        "description", "Explain how the cited source bears on the regression and acceptance criteria.")))));
+    }
+
+    private static Map<String,Object> closed(Map<String,?> fields) {
+        return Map.of("type", "object", "additionalProperties", false,
                 "properties", fields, "required", List.copyOf(fields.keySet()));
-        return Map.of("type", "object", "additionalProperties", false, "required", List.of("findings"),
-                "properties", Map.of("findings", Map.of("type", "array", "maxItems", 2, "items", item)));
+    }
+
+    private static Map<String,Object> schema(Map<String,?> fields) {
+        return closed(Map.of("findings", Map.of("type", "array", "maxItems", 2, "items", closed(fields))));
     }
 
     private static Map<String,Object> sentence(int limit) {
@@ -65,9 +83,16 @@ final class NativeFindings {
     }
 
     static String validate(Path workspace, ReviewRepository target, String phase, String answer) throws IOException {
+        return validate(workspace, target, phase, answer, false);
+    }
+
+    static String validate(Path workspace, ReviewRepository target, String phase, String answer,
+                           boolean verification) throws IOException {
         if (answer == null || !Files.isDirectory(workspace, NOFOLLOW_LINKS)) throw invalid();
         var data = object(answer);
-        if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
+        if (verification && !"OVERVIEW".equals(phase)) return verdict(workspace, target, phase, data);
+        if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows)
+                || rows.size() > (verification ? 0 : 2)) throw invalid();
 
         var numbers = new LinkedHashMap<String,Integer>();
         var findings = new ArrayList<Map<String,Object>>();
@@ -98,19 +123,58 @@ final class NativeFindings {
         var checked = SourceReadiness.parse(indexed, phase, target.revision(), files, List.copyOf(numbers.values()));
         var observation = object(checked.finding());
         observation.put("paths", List.copyOf(numbers.keySet()));
+        return bounded(observation);
+    }
+
+    private static String verdict(Path workspace, ReviewRepository target, String phase,
+                                  Map<String,Object> data) throws IOException {
+        // A signed verification requires an explicit decision and one checkable source citation.
+        // Neither missing findings nor the wording of the rationale is a verdict.
+        if (!ReviewPlan.SUPPORTED.contains(phase) || "CONTROLS".equals(phase)
+                || data.size() != 1 || !(data.get("verification") instanceof Map<?,?> row)) throw invalid();
+        var fields = object(json(row));
+        if (fields.size() != 4 || !OUTCOMES.contains(id(fields, "outcome"))) throw invalid();
+        String path = verificationPath(fields);
+        int line = positive(fields, "line");
+        String reason = text(fields, "reason", MAX_REASON);
+        if (reason.strip().length() < MIN_REASON || reason.chars().anyMatch(Character::isISOControl)
+                || RepositoryCheckout.sensitive(reason)
+                || reason.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
+        var source = lines(workspace, path, List.of(line), List.of(reason));
+        if (line > source.size() || source.get(line - 1).isBlank()) throw new SourceReadiness.UnusableCitation();
+        return bounded(Map.of("topic", phase, "revision", target.revision(), "findings", List.of(),
+                "paths", List.of(path), "focus", List.of(1), "verification", fields));
+    }
+
+    private static String bounded(Map<String,Object> observation) {
         String result = json(observation);
         if (result.length() > MAX_OBSERVATION) throw invalid();
         return result;
     }
 
-    private static List<String> lines(Path workspace, String path, List<Integer> cited, List<String> prose) throws IOException {
+    static String verificationPath(Map<String,Object> fields) {
+        // The journey proof must be able to retain the citation exactly, without trimming or truncation.
+        String path = text(fields, "path", PROOF_PATH_LIMIT);
+        if (!path.equals(path.strip())) throw invalid();
+        parts(path);
+        return path;
+    }
+
+    private static String[] parts(String path) {
         // Never normalize away traversal or follow a link, even one pointing back into the export.
         if (path.contains("\\") || path.contains(":") || path.chars().anyMatch(Character::isISOControl)) throw invalid();
-        Path file = workspace;
-        for (String part : path.split("/", -1)) {
+        var parts = path.split("/", -1);
+        for (String part : parts) {
             String name = part.toLowerCase(Locale.ROOT);
             if (part.isEmpty() || part.equals(".") || part.equals("..") || METADATA.contains(name)
                     || name.startsWith(".env.") || RepositoryCheckout.sensitive(part)) throw invalid();
+        }
+        return parts;
+    }
+
+    private static List<String> lines(Path workspace, String path, List<Integer> cited, List<String> prose) throws IOException {
+        Path file = workspace;
+        for (String part : parts(path)) {
             file = file.resolve(part);
             if (Files.isSymbolicLink(file)) throw invalid();
         }

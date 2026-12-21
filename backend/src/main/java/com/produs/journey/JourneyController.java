@@ -120,7 +120,7 @@ public class JourneyController {
                 check(d.path("enabled").isBoolean());
                 yield obj("enabled",d.get("enabled"),"decision",decision.version());
             }
-            case "proof" -> ValidationRules.proof(j,d);
+            case "proof" -> d.has("review") ? work.acceptCheck(u,j,d) : ValidationRules.proof(j,d);
             case "preview" -> work.preview(u,j,d);
             case "approve" -> {allow(store.flags.isExecution());yield work.approve(u,j,d);}
             case "cancel" -> {

@@ -8,14 +8,16 @@ import { SupabaseAuthContext } from '@/contexts/SupabaseAuthContext';
 
 import { getJson } from '../api';
 
-import { pathFor, type Flags } from './journey';
+import { ownerNotesLabel, pathFor, type Flags } from './journey';
 export default function JourneyEntry({
   product,
   review,
+  ownerNotes = false,
   inbox = false,
 }: {
   product?: string;
   review?: string;
+  ownerNotes?: boolean;
   inbox?: boolean;
 }) {
   const user = useContext(SupabaseAuthContext)?.user;
@@ -28,9 +30,12 @@ export default function JourneyEntry({
   });
   if (!data?.enabled || (inbox && !data.help) || (!inbox && user?.role !== 'PRODUCT_OWNER'))
     return null;
+  if (ownerNotes && (!data.drafts || !product || !review)) return null;
   const target = inbox
     ? '/journey/inbox'
-    : pathFor(product) + (review ? '?step=findings&review=' + encodeURIComponent(review) : '');
+    : pathFor(product) +
+      (review ? '?step=findings&review=' + encodeURIComponent(review) : '') +
+      (ownerNotes ? '&basis=owner' : '');
   return (
     <Button
       component={NextLink}
@@ -41,7 +46,9 @@ export default function JourneyEntry({
       {inbox
         ? 'Review requests'
         : review
-          ? 'Plan work from this review'
+          ? ownerNotes
+            ? ownerNotesLabel
+            : 'Plan work from this review'
           : product
             ? 'Review my next decision'
             : 'Explore an idea'}

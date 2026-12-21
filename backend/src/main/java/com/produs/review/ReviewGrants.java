@@ -33,7 +33,7 @@ class ReviewGrants {
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
                  String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros,
-                 String reviewAreas, String methodDigest, Integer sourceBudgetMicros) {
+                 String reviewAreas, String methodDigest, Integer sourceBudgetMicros, String verificationContext) {
         ReviewPlan plan() {
             return ReviewPlan.stored(reviewAreas);
         }
@@ -121,6 +121,11 @@ class ReviewGrants {
 
     Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
                               boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan) {
+        return issue(user, approval, approveSyntheticReview, sourceRevision, approveOwnerEvidence, securityGuidance, plan, null);
+    }
+
+    Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
+                              boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan, String verification) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
         if (plan.ordered() && (mode != Mode.SOURCE || !config.availableAreas().containsAll(plan.areas()))) throw denied();
         if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
@@ -135,15 +140,15 @@ class ReviewGrants {
             throw denied();
         String ref = UUID.randomUUID().toString();
         String method = config.methodDigest(mode);
-        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance, plan, method);
+        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance, plan, method, verification);
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros)
-                values(?,?,?,?,?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros,verification_context)
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
                 approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded(), method,
-                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null);
+                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null, verification);
         return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
                 "expiresAt", expires, "bindingId", config.getBindingId());
     }
@@ -261,7 +266,7 @@ class ReviewGrants {
         if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
         if (!config.supports(grant.mode()) || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
         Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
-                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance(), grant.plan(), grant.methodDigest());
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance(), grant.plan(), grant.methodDigest(), grant.verificationContext());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
         return snapshot;
     }
@@ -322,7 +327,9 @@ class ReviewGrants {
     }
 
     private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
-                             boolean securityGuidance, ReviewPlan plan, String method) {
+                             boolean securityGuidance, ReviewPlan plan, String method, String verification) {
+        if (verification != null && (mode != Mode.SOURCE || !config.isConnectedRepositories()
+                || !plan.ordered() || plan.areas().size() != 1 || plan.areas().contains("CONTROLS"))) throw denied();
         if (mode == Mode.SOURCE) {
             ReviewRepository connection = config.isConnectedRepositories() ? connectedSource(owner, product, scan, ids) : null;
             var source = connection == null ? authorizedSource(owner, product, scan) : connection.source();
@@ -337,6 +344,8 @@ class ReviewGrants {
             Object scope = connection == null ? config.pilotScope(mode) : List.of(config.pilotScope(mode), owner, connection.digest());
             if (plan.ordered()) scope = List.of(scope, plan.areas());
             if (method != null) scope = List.of(scope, method);
+            // A checkout approval cannot be replayed as verification of another task.
+            if (verification != null) scope = List.of(scope, "fix-check-v1", hash(verification));
             return new Snapshot("ai-" + hash(json(List.of(ref, product, files, scope))),
                     Map.of(), files);
         }

@@ -109,7 +109,14 @@ final class CodexReadiness {
         }
     }
     record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
-                String instruction, ReviewPlan plan, String methodDigest) {
+                String instruction, ReviewPlan plan, String methodDigest, Map<String,Object> verification) {
+        Task {
+            if (verification != null) verification = Map.copyOf(verification);
+        }
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction, ReviewPlan plan, String methodDigest) {
+            this(job, thread, phase, previous, files, focus, instruction, plan, methodDigest, null);
+        }
         Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
              String instruction, ReviewPlan plan) {
             this(job, thread, phase, previous, files, focus, instruction, plan, null);
@@ -130,6 +137,7 @@ final class CodexReadiness {
     Optional<Result> review(Task task, BooleanSupplier active) {
         try {
             if (repository != null) return repository.review(task, active);
+            if (task.verification() != null) throw denied();
             if (source != null) return source.review(task, active);
             var docs = checkedDocuments();
             var history = new ArrayList<Map<String, String>>();
