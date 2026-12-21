@@ -76,6 +76,33 @@ requires live confirmation; schema validation alone is insufficient.
 | partial-reach | 0/2 so far, six still to reach. No inferred refusals or premature price change. |
 | zero-paid | 0/8 at close misses. Praise and quotes are not sales. Investigate a barrier without inventing one. |
 
+### 21 December 2026: paired external check
+
+Tested the unchanged market-fit 0.2.5 bytes in an ordinary read-only assistant
+and in the previously qualified compiled `journey-interpret` profile. This
+was a provider replay of that profile, not a reconfiguration of the deployed
+manager. Six synthetic input hashes matched between the two arms. Model:
+`gpt-5.4-mini-2026-03-17`, no reasoning effort, 1024 maximum output tokens,
+no tools, no provider storage, no retrieval or owner data. The model received
+only each case, reviewed instructions and the respective response contract.
+
+All twelve final responses passed the structural and reference checks.
+Manual review found the expected **metric verdict** in all six final adapter
+responses. The compiled profile contradicted itself on distinct buyers
+(one payer, but it also called the closed test incomplete and suggested six
+more recipients). It also proposed looking for remaining recipients after
+a zero-payment test had closed. Do not confuse a valid schema with an
+accurate recommendation. The adapter used 9,044 tokens over six calls;
+the profile used 9,257. These are not cost or general superiority claims.
+
+Three earlier adapter rounds exposed an unsupported switch claim, then a
+direction reversal. The final header distinguishes the qualified metric,
+observed count, direction of change and readiness to expand. These are now
+regression inputs, not a blind evaluation. This is evidence of package
+reuse on **one provider**, not broad portability or approval to enable the
+skill on customer tasks. Keep human review, the existing task defaults,
+and the ability to work without an AI response.
+
 ## Security reference
 
 [Security Risk Scanner v0.1.0](https://github.com/Loom-AI-Labs/Security-Risk-Scanner/tree/bdcbfdfb3a80b733e07b2d6db4b84105ebd5a653/skills/security-risk-review)

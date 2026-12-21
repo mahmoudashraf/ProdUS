@@ -1,5 +1,6 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { Validation } from '../journey/Validation';
+import { Overview } from '../journey/Overview';
 import Assist from '../journey/Assist';
 import { CustomerTrial, DecisionSummary, OutcomeRows, reportText } from '../journey/Outcomes';
 import { type Journey, type Entry, type Fields } from '../journey/journey';
@@ -66,6 +67,26 @@ test('a suggestion to review results opens the exact saved record, not a new bla
   render(<Assist j={journal} page="suggestion" busy={false} go={go} save={jest.fn()} />);
   fireEvent.click(screen.getByText('View saved results'));
   expect(go).toHaveBeenCalledWith('entry:3');
+});
+
+test('an unrelated proof or dismissed suggestion does not send an active pilot back to discovery', () => {
+  const go = jest.fn();
+  const entries = [
+    ...j.entries,
+    entry(7, 'followup', { decision: 6, signals: ['incident'], next: 'incident' }),
+    entry(8, 'proof'),
+  ];
+  const pilot = {
+    ...j,
+    version: 8,
+    entries,
+    flags: { ...j.flags, assistance: true },
+    next: 'Check the customer impact before expanding.',
+  };
+  render(<Overview j={pilot} page="home" go={go} busy={false} save={jest.fn()} />);
+  fireEvent.click(screen.getByText('Record incident details'));
+  expect(go).toHaveBeenCalledWith('fact:incident');
+  expect(screen.getByText('Ask LoomAI')).toBeVisible();
 });
 
 test('purchase, delivery and capacity lead to independent records for this version only', () => {

@@ -368,6 +368,8 @@ class JourneyTest {
         assertThat(api.home(owner,null).path("next").asText()).contains("support");
         save("followup",log.put("incidents",1));
         assertThat(api.home(owner,null).path("next").asText()).contains("impact");
+        save("fact",fact().put("topic","operations"));
+        assertThat(api.home(owner,null).path("next").asText()).contains("impact");
         save("goal",goal().put("revision","two"));
         assertThatThrownBy(()->save("followup",log)).isInstanceOf(ResponseStatusException.class);
     }

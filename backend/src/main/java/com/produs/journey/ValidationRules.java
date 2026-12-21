@@ -160,7 +160,9 @@ final class ValidationRules {
         int since=Math.max(j.latest("goal").version(),decision==null?0:decision.version());
         var fact=j.last("fact");
         var follow=j.last("followup");
-        if(follow!=null&&follow.version()>since&&!j.changedSince(follow.version(),"goal","fact","costs","proof","trial")){
+        // An unrelated observation or task receipt does not resolve the pilot's open concerns.
+        if(follow!=null&&follow.version()>since&&(!follow.data().path("signals").isEmpty()
+                ||!j.changedSince(follow.version(),"fact","costs","proof","trial"))){
             return switch(follow.data().path("next").asText()){
                 case "incident" -> "Check the customer impact before expanding.";
                 case "workflow" -> "Repeat the failed customer task before expanding.";
@@ -199,6 +201,8 @@ final class ValidationRules {
                 case "withdraw" -> "Decision withdrawn. Set a new goal to start again.";
                 default -> "Review your decision on "+decision.data().path("next").asText()+".";
             };
+        if(decision!=null&&decision.version()==since)
+            return "The evidence has changed. Revisit your decision before expanding.";
         var start=j.last("start");var result=j.last("result");
         if(start==null||j.changedSince(start.version(),"goal"))return "Choose the most important assumption to test.";
         if(result==null||result.version()<start.version())return "Record what happened by "+start.data().path("end").asText()+".";

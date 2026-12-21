@@ -81,6 +81,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
           : 'summary',
       } as Record<string, string>
     )[recent?.kind || ''] ||
+    (issues.length && returned ? destinations[String(returned.data.next)] : undefined) ||
     (outstanding
       ? 'proof'
       : currentTest && (last(j, 'result')?.version ?? 0) < test.version
@@ -125,7 +126,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
   return (
     <>
       <Typography variant="body1" sx={{ fontSize: '1.1rem', lineHeight: 1.5 }}>
-        {recent?.kind === 'trial'
+        {!issues.length && recent?.kind === 'trial'
           ? primary === 'plan'
             ? 'Investigate where customers needed help or could not finish.'
             : 'Compare the task results with the time you can spend.'
