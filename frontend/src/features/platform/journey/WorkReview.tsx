@@ -15,14 +15,7 @@ import { useEffect, useState } from 'react';
 import { title, type Context, type Entry, type Journey } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
 import { WorkEvidence } from './WorkEvidence';
-
-type Receipt = {
-  state: string;
-  workspace?: string;
-  module?: string;
-  milestones?: string[];
-  risks?: string[];
-};
+import { baseline, type Task, Verification } from './WorkProof';
 
 function workspacePath(product: string, workspace: string) {
   return '/products/' + product + '?tab=workspaces&workspace=' + encodeURIComponent(workspace);
@@ -57,21 +50,9 @@ function ServicePreview({ j, step }: { j: Journey; step: Step }) {
   );
 }
 
-function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step }) {
-  const receipts = entry.data.receipts as Record<string, Receipt> | undefined;
-  const receipt = receipts?.[step.ref];
-  const proof = j.entries.findLast(
-    e =>
-      e.kind === 'proof' &&
-      e.version > entry.version &&
-      e.data.work === entry.version &&
-      e.data.step === step.ref
-  );
-  const workspace = receipt?.workspace;
-  const path =
-    workspace && workspace === step.workspace && j.product
-      ? workspacePath(j.product, workspace)
-      : undefined;
+export function Assignment({ j, task }: { j: Journey; task: Task }) {
+  const { receipt, step, workspace } = task;
+  const path = workspace && j.product ? workspacePath(j.product, workspace) : undefined;
   const { milestones, risks } = receipt ?? {};
   return (
     <>
@@ -103,6 +84,21 @@ function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step 
               Milestone ID: {milestones.join(', ')}
             </Typography>
           )}
+          {milestones.map(id => {
+            const current = j.milestones?.[id];
+            return (
+              <Typography key={id} variant="body2">
+                {current
+                  ? 'Current milestone: ' +
+                    current.title +
+                    ' · ' +
+                    title(current.status.toLowerCase().replaceAll('_', ' '))
+                  : 'Current milestone status unavailable.'}
+                {current?.changed &&
+                  ' The milestone changed. Check against the original agreement.'}
+              </Typography>
+            );
+          })}
           <Stack direction="row" flexWrap="wrap">
             <Button component={Link} href={path}>
               Open workspace
@@ -126,11 +122,28 @@ function AppliedStep({ j, entry, step }: { j: Journey; entry: Entry; step: Step 
       ) : (
         <Alert severity="warning">Receipt unavailable. Check saved work before trying again.</Alert>
       )}
-      <Typography variant="body2">
-        Verification:{' '}
-        {proof ? title(String(proof.data.status)) + '. ' + proof.data.coverage : 'Unverified'}
-      </Typography>
-      {proof?.data.fact != null && <WorkEvidence j={j} refs={['e' + proof.data.fact]} />}
+    </>
+  );
+}
+
+function AppliedStep({
+  j,
+  go,
+  entry,
+  step,
+}: Pick<Context, 'j' | 'go'> & { entry: Entry; step: Step }) {
+  const task = baseline(j, entry, step);
+  return (
+    <>
+      <Assignment j={j} task={task} />
+      <Verification j={j} task={task} />
+      <Button
+        sx={{ alignSelf: 'flex-start' }}
+        aria-label={'Check this task: ' + step.title}
+        onClick={() => go('proof:' + entry.version + ':' + step.ref)}
+      >
+        Check this task
+      </Button>
     </>
   );
 }
@@ -287,7 +300,7 @@ export function WorkReview(context: Context) {
             </Typography>
           )}
           {page === 'apply' ? (
-            <AppliedStep j={j} entry={record} step={s} />
+            <AppliedStep j={j} go={go} entry={record} step={s} />
           ) : s.serviceName ? (
             <ServicePreview j={j} step={s} />
           ) : null}

@@ -10,12 +10,17 @@ export function availableEvidence(j: Journey) {
   return j.entries.filter(e =>
     e.kind === 'finding'
       ? e.version > goal && !used.has(e.data) && !identities.has(e.data.identity)
-      : ['fact', 'result', 'costs', 'proof'].includes(e.kind)
+      : e.version > goal &&
+        ['fact', 'result', 'costs', 'proof', 'trial', 'followup'].includes(e.kind)
   );
 }
 
 export function evidenceSummary({ kind, data: d }: Entry) {
   switch (kind) {
+    case 'trial':
+      return 'Customer task: ' + d.task + ' (' + d.unaided + ' of ' + d.attempts + ' without help)';
+    case 'followup':
+      return 'Pilot observation: ' + d.notes;
     case 'finding':
       return 'Accepted finding: ' + d.text;
     case 'fact':

@@ -146,7 +146,9 @@ export function Support({
   select,
 }: Context & { question: string; selection: Selection; select: (s: Selection) => void }) {
   const step = stepForHelp(origin === 'fact:recovery' ? origin : origin.split(':')[0] || 'home');
-  const role = selection.role || roleFor(j, step, question || undefined);
+  const role =
+    selection.role ||
+    roleFor(j, origin === 'trial' || origin === 'followup' ? origin : step, question || undefined);
   const style = selection.style || matching(j.offers, role)[0]?.mode || 'review';
   const { selected } = selection;
   const [language, setLanguage] = useState('');

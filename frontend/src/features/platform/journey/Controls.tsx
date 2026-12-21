@@ -65,7 +65,12 @@ export function Form({
             label={label}
             name={key}
             fullWidth
-            required={type !== 'optional' && type !== 'amount' && key !== 'questions'}
+            required={
+              type !== 'optional' &&
+              type !== 'optional-text' &&
+              type !== 'amount' &&
+              key !== 'questions'
+            }
             onChange={e => remember(key, e.target.value)}
             defaultValue={Array.isArray(def) ? def.join('\n') : def}
             select={Array.isArray(type)}

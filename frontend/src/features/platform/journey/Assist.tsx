@@ -13,6 +13,7 @@ import { useState } from 'react';
 import { Details } from './Controls';
 import { last, savedFindings, type Context, type Fields, type Entry } from './journey';
 import { availableEvidence } from './WorkEvidence';
+import { trialSummary } from './Outcomes';
 
 function reference(e: Entry) {
   const d = e.data;
@@ -22,6 +23,8 @@ function reference(e: Entry) {
     );
   if (e.kind === 'costs') return d.basis + ' costs for ' + d.period;
   if (e.kind === 'proof') return d.status + ': ' + d.coverage;
+  if (e.kind === 'trial') return d.task + ': ' + trialSummary(d);
+  if (e.kind === 'followup') return d.date + ' · ' + d.notes;
   return String(d.text || e.kind);
 }
 export default function Assist({ j, page, save, busy, go, review }: Context) {
@@ -44,10 +47,15 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
           (e.kind === 'fact' &&
             ['alternative', 'demand', 'retention'].includes(String(e.data.topic)) &&
             e.version > Number(goal?.version))
-        : ['result', 'proof', 'fact', 'costs', 'followup'].includes(e.kind)
+        : e.version > (goal?.version ?? 0) &&
+          ['result', 'proof', 'fact', 'costs', 'followup', 'trial'].includes(e.kind)
   );
   if (!j.flags.assistance || j.optedOut)
-    return <Alert severity="info">AI is off. Manual work is still available.</Alert>;
+    return (
+      <Alert severity="info" action={<Button onClick={() => go('steps')}>Choose a step</Button>}>
+        AI is off. Manual work is still available.
+      </Alert>
+    );
   if (page === 'suggestion' && draft) {
     const output = draft.data.output as Fields | undefined;
     if (draft.version !== j.version)

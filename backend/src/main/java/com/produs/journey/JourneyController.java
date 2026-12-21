@@ -64,15 +64,8 @@ public class JourneyController {
         response.set("activity",JSON.valueToTree(tasks.activity(j)));
         response.set("briefs",JSON.valueToTree(help.sent(j)));
         response.set("choices",work.choices(j));
-        var decision=j.last("decision");
-        if(decision!=null){
-            boolean changed=j.changedSince(decision.version(),"goal","fact","apply","proof","result","costs","start","followup","finding");
-            response.set("safeSummary",obj("asOf",decision.time(),"outcome",changed?"revisit":decision.data().path("outcome").asText(),
-                    "releaseVerified",false));
-            var reminder=j.last("reminder");
-            boolean on=reminder!=null&&reminder.version()>decision.version()?reminder.data().path("enabled").asBoolean():decision.data().path("reminder").asBoolean();
-            if(on&&!j.changedSince(decision.version(),"goal","followup"))response.put("reminder",decision.data().path("next").asText());
-        }
+        response.set("milestones",work.linkedMilestones(j));
+        JourneyOutcomes.summarize(j,response);
         return response;
     }
     @PostMapping @Transactional
@@ -87,6 +80,9 @@ public class JourneyController {
         check(c!=null&&!"assistance".equals(c.kind()));
         var previous=store.replay(j,c);
         if(previous!=null)return previous;
+        // Closing does not erase receipts or remove the right to decline a pending request.
+        if(JourneyOutcomes.stopped(j)) current(Set.of("goal","preference").contains(c.kind())
+                || "response".equals(c.kind()) && Set.of("decline","cancel").contains(c.data().path("action").asText()));
         var d=c.data();
         allow(store.flags.isDrafts()||"cancel".equals(c.kind()));
         var result=switch(c.kind()){
@@ -96,6 +92,7 @@ public class JourneyController {
             }
             case "goal" -> ValidationRules.goal(d);
             case "fact" -> ValidationRules.fact(d);
+            case "trial" -> JourneyOutcomes.trial(j,d);
             case "guide" -> {
                 var questions=strings(d,"guide",12,300);check(!questions.isEmpty());yield obj("guide",questions);
             }

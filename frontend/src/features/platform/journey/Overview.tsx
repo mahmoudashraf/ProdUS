@@ -3,26 +3,52 @@ import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 
 import { Details } from './Controls';
 import { last, names, title, today, type Context } from './journey';
+import { inScope, OutcomeRows } from './Outcomes';
 export function Overview({ j, go, save, busy, page }: Context) {
   const recent = j.entries.at(-1);
   const outstanding = j.outstanding?.length || 0;
   const test = last(j, 'start');
   const currentTest = test && test.version > (last(j, 'goal')?.version ?? 0);
   const currentDecision = (last(j, 'decision')?.version ?? 0) > (last(j, 'goal')?.version ?? 0);
+  const returned = inScope(j, 'followup');
+  const issues =
+    returned && currentDecision && returned.version > last(j, 'decision')!.version
+      ? ((returned.data.signals as string[] | undefined) ?? [])
+      : [];
+  const destinations: Record<string, string> = {
+    incident: 'fact',
+    workflow: 'trial',
+    capacity: 'costs',
+    cost: 'costs',
+    retention: 'guide',
+    scope: 'decision',
+    review: 'decision',
+    evidence: 'followup',
+  };
+  const reason: Record<string, string> = {
+    incident: 'Customer incident',
+    workflow: 'Task failed',
+    capacity: 'Hours exceeded',
+    cost: 'Cost pressure',
+    retention: 'Repeat use dropped',
+    scope: 'Customer limit exceeded',
+  };
+  if (j.closed)
+    return (
+      <>
+        <Typography>{j.next}</Typography>
+        <Button onClick={() => go('summary')}>Decision summary</Button>
+        <Button onClick={() => go('history')}>Decision history</Button>
+        {!!j.briefs?.length && <Button onClick={() => go('responses')}>Replies and quotes</Button>}
+        <Button variant="contained" onClick={() => go('goal')}>
+          Set a new goal
+        </Button>
+      </>
+    );
   const reply = j.flags.help && j.briefs?.some(b => ['quoted', 'replied'].includes(b.state));
   const primary =
     (j.reminder && j.reminder <= today() ? 'followup' : undefined) ||
-    (recent?.kind === 'followup'
-      ? (
-          {
-            incident: 'fact',
-            capacity: 'costs',
-            retention: 'guide',
-            review: 'decision',
-            evidence: 'followup',
-          } as Record<string, string>
-        )[String(recent.data.next)]
-      : undefined) ||
+    (recent?.kind === 'followup' && destinations[String(recent.data.next)]) ||
     (reply ? 'responses' : undefined) ||
     (
       {
@@ -33,13 +59,26 @@ export function Overview({ j, go, save, busy, page }: Context) {
         experiment: 'start',
         apply: 'apply',
         costs: 'calculated',
+        trial:
+          Number(recent?.data.failed) > 0 || Number(recent?.data.assisted) > 0
+            ? 'plan'
+            : inScope(j, 'costs')
+              ? 'decision'
+              : 'costs',
+        result:
+          recent?.data.status === 'limited-trial'
+            ? 'trial'
+            : recent?.data.status === 'incomplete'
+              ? 'result'
+              : 'guide',
+        reminder: 'summary',
         ...(recent?.kind === 'fact' && recent.data.topic === 'recovery'
           ? { fact: 'decision' }
           : {}),
         assistance: j.flags.assistance && !j.optedOut ? 'suggestion' : 'fact',
         decision: ['limited-pilot', 'proceed'].includes(String(recent?.data.outcome))
           ? 'followup'
-          : 'history',
+          : 'summary',
       } as Record<string, string>
     )[recent?.kind || ''] ||
     (outstanding
@@ -57,11 +96,13 @@ export function Overview({ j, go, save, busy, page }: Context) {
     'guide',
     'experiment',
     ...(currentTest ? ['result'] : []),
+    'trial',
     'costs',
     'plan',
     ...(last(j, 'apply') ? ['proof', 'apply'] : []),
     'decision',
     ...(currentDecision ? ['followup'] : []),
+    ...(j.safeSummary ? ['summary'] : []),
     ...(!j.product ? ['product'] : []),
     ...(j.flags.help && j.briefs?.length ? ['responses'] : []),
     'history',
@@ -84,7 +125,11 @@ export function Overview({ j, go, save, busy, page }: Context) {
   return (
     <>
       <Typography variant="body1" sx={{ fontSize: '1.1rem', lineHeight: 1.5 }}>
-        {j.next}
+        {recent?.kind === 'trial'
+          ? primary === 'plan'
+            ? 'Investigate where customers needed help or could not finish.'
+            : 'Compare the task results with the time you can spend.'
+          : j.next}
       </Typography>
       {recent && (
         <Typography>
@@ -93,10 +138,23 @@ export function Overview({ j, go, save, busy, page }: Context) {
         </Typography>
       )}
       {j.safeSummary && (
-        <Typography>
+        <Button sx={{ alignSelf: 'flex-start' }} onClick={() => go('summary')}>
           Decision: {title(j.safeSummary.outcome)} ·{' '}
           {new Date(j.safeSummary.asOf).toLocaleDateString()}
-        </Typography>
+        </Button>
+      )}
+      {!!issues.length && (
+        <Stack spacing={1}>
+          <Typography fontWeight={600}>Needs review</Typography>
+          <Stack direction="row" gap={1} flexWrap="wrap">
+            {issues.map(key => (
+              <Button key={key} onClick={() => go(destinations[key] || 'decision')}>
+                {reason[key] || title(key)}
+              </Button>
+            ))}
+            <Button onClick={() => go('decision')}>Revisit decision</Button>
+          </Stack>
+        </Stack>
       )}
       {j.reminder && (
         <Alert
@@ -126,6 +184,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
       <Button sx={{ alignSelf: 'flex-start' }} onClick={() => go('steps')}>
         Choose another step
       </Button>
+      <OutcomeRows j={j} go={go} />
       {j.flags.assistance && (
         <Stack direction="row" flexWrap="wrap">
           {!j.optedOut && primary !== 'assist' && (

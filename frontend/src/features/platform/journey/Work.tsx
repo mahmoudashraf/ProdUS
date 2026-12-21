@@ -1,45 +1,182 @@
-import { Button, Checkbox, FormControlLabel, TextField, MenuItem, Typography } from '@mui/material';
+import {
+  Alert,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  Stack,
+  TextField,
+  MenuItem,
+  Typography,
+} from '@mui/material';
 import Link from 'next/link';
 import { useState } from 'react';
 
 import { Form } from './Controls';
-import { last, savedFindings, type Context, type Fields } from './journey';
+import { savedFindings, type Context, type Fields } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
-import { availableEvidence } from './WorkEvidence';
-import { WorkReview } from './WorkReview';
+import { availableEvidence, WorkEvidence } from './WorkEvidence';
+import { baseline, Observation, ProofForm, Verification } from './WorkProof';
+import { Assignment, WorkReview } from './WorkReview';
 
 function Choose({
   choices,
   value,
   set,
   label,
+  disabled,
 }: {
-  choices: { id: string; name: string }[];
+  choices: { id: string; name: string; detail?: string }[];
   value: string;
   set: (s: string) => void;
   label: string;
+  disabled?: boolean;
 }) {
   return (
-    <TextField select value={value} onChange={e => set(e.target.value)} label={label}>
+    <TextField
+      select
+      disabled={!!disabled}
+      value={value}
+      onChange={e => set(e.target.value)}
+      label={label}
+      slotProps={{ select: { renderValue: () => choices.find(c => c.id === value)?.name } }}
+    >
       <MenuItem value="">None</MenuItem>
       {choices.map(c => (
-        <MenuItem key={c.id} value={c.id}>
+        <MenuItem
+          key={c.id}
+          value={c.id}
+          aria-label={c.name}
+          title={c.detail}
+          sx={c.detail ? { display: 'block', whiteSpace: 'normal', overflowWrap: 'anywhere' } : {}}
+        >
           {c.name}
+          {c.detail && (
+            <Typography component="span" display="block" variant="body2" color="text.secondary">
+              {c.detail}
+            </Typography>
+          )}
         </MenuItem>
       ))}
     </TextField>
   );
 }
+
+function CheckWork({ j, go, save, busy, proofTarget }: Context) {
+  const [work, setWork] = useState(proofTarget ?? '');
+  const [proof, setProof] = useState('');
+  const choices = j.entries
+    .filter(e => e.kind === 'apply')
+    .reverse()
+    .flatMap(entry =>
+      (entry.data.steps as Step[]).map(step => ({
+        id: entry.version + ':' + step.ref,
+        name: step.title + ' · ' + step.proof,
+        detail: 'Saved work ' + entry.version + ' · ' + (step.assignee || 'No owner recorded'),
+        entry,
+        step,
+      }))
+    );
+  const selected = choices.find(c => c.id === work);
+  const task = selected && baseline(j, selected.entry, selected.step);
+  const fact = task?.facts.find(e => String(e.version) === proof);
+  return (
+    <>
+      <Choose
+        choices={choices}
+        value={selected?.id ?? ''}
+        set={id => {
+          setWork(id);
+          setProof('');
+          go(id ? 'proof:' + id : 'proof');
+        }}
+        label="Which task?"
+      />
+      {work && !task && (
+        <Alert severity="warning">
+          This task is unavailable. Choose saved work from this decision.
+        </Alert>
+      )}
+      {!choices.length && <Button onClick={() => go('plan')}>Prepare work</Button>}
+      {task && (
+        <>
+          <Stack spacing={1}>
+            <Typography variant="h4">{task.step.title}</Typography>
+            {task.goal && <Typography>Decision: {task.goal}</Typography>}
+            <Typography>Agreed proof: {task.step.proof}</Typography>
+            <Typography variant="body2">
+              Version: {task.revision || 'Not recorded'} · Owner:{' '}
+              {task.step.assignee || 'Not recorded'}
+              {' · '}Assigned: {task.assigned ? task.assigned + ' (UTC)' : 'Date unavailable'}
+            </Typography>
+            <WorkEvidence j={j} refs={task.step.evidenceRefs ?? []} />
+            {task.workspace && task.step.workspaceName && (
+              <Typography>Workspace: {task.step.workspaceName}</Typography>
+            )}
+            <Assignment j={j} task={task} />
+            <Button
+              sx={{ alignSelf: 'flex-start' }}
+              onClick={() => go('apply:' + task.entry.version)}
+            >
+              View saved work
+            </Button>
+          </Stack>
+          <Verification j={j} task={task} detailed />
+          {task.issue ? (
+            <Alert severity="warning">{task.issue}</Alert>
+          ) : (
+            <Typography variant="body2">
+              {task.facts.length ? 'Choose' : 'No matching evidence yet. Add'} an observed{' '}
+              {task.topics.join(' or ')} result dated {task.assigned} (UTC) or later.
+            </Typography>
+          )}
+        </>
+      )}
+      {task?.issue ? (
+        <Button onClick={() => go('plan')}>Plan work for the current decision</Button>
+      ) : (
+        <>
+          <Choose
+            choices={
+              task?.facts.map(e => ({
+                id: String(e.version),
+                name: String(e.data.text),
+                detail: [e.data.date, e.data.source, e.data.direction].join(' · '),
+              })) ?? []
+            }
+            value={fact ? proof : ''}
+            set={setProof}
+            label="Evidence after assignment"
+            disabled={!task?.facts.length}
+          />
+          {fact && (
+            <Stack spacing={0.5}>
+              <Typography>{String(fact.data.text)}</Typography>
+              <Observation fact={fact} />
+            </Stack>
+          )}
+          <Button
+            sx={{ alignSelf: 'flex-start' }}
+            onClick={() => go(task ? 'fact:proof:' + work : 'fact:proof')}
+          >
+            Add a new observation
+          </Button>
+          {task && (
+            <ProofForm key={work + ':' + proof} task={task} fact={fact} busy={busy} save={save} />
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 export function Work(context: Context) {
-  const { j, page, save, busy, go, review, source } = context;
+  const { j, page, save, busy, review, source } = context;
   const [workspace, setWorkspace] = useState('');
   const [service, setService] = useState('');
   const [risk, setRisk] = useState('');
   const [obs, setObs] = useState('');
   const [included, setIncluded] = useState<string[]>([]);
-  const [work, setWork] = useState('');
-  const [proof, setProof] = useState('');
-  const [agree, setAgree] = useState(false);
+  if (page === 'proof') return <CheckWork key={j.id + ':' + context.proofTarget} {...context} />;
   const draftSteps = (source?.data.output as Fields | undefined)?.steps as Step[] | undefined;
   const options = j.choices;
   const observations = savedFindings(j, review).filter(
@@ -48,52 +185,6 @@ export function Work(context: Context) {
   const observation = observations.find(o => o.id === obs);
   const riskRows =
     options?.risks?.filter(r => !r.workspace && (!r.service || r.service === service)) || [];
-  if (page === 'proof') {
-    const choices = j.entries
-      .filter(e => e.kind === 'apply')
-      .flatMap(e =>
-        (e.data.steps as Step[]).map(s => ({
-          id: e.version + ':' + s.ref,
-          name: s.title + ' · ' + s.proof,
-        }))
-      );
-    const [v, ref] = work.split(':');
-    const facts = j.entries
-      .filter(e => e.kind === 'fact' && e.version > Number(v))
-      .map(e => ({ id: String(e.version), name: String(e.data.text) }));
-    return (
-      <>
-        <Choose
-          choices={choices}
-          value={work}
-          set={s => {
-            setWork(s);
-            setProof('');
-          }}
-          label="Which task?"
-        />
-        <Choose choices={facts} value={proof} set={setProof} label="Evidence after assignment" />
-        <Button onClick={() => go('fact')}>Add a new observation</Button>
-        <Form
-          fields={[
-            ['target', 'Version checked', undefined, last(j, 'goal')?.data.revision],
-            ['coverage', 'What did you verify?', 'notes'],
-            ['status', 'Outcome', ['unverified', 'still-open', 'fixed', 'new', 'reopened']],
-          ]}
-          action="Record my review"
-          busy={busy || !proof}
-          submit={d =>
-            save('proof', { ...d, work: Number(v), step: ref, fact: Number(proof), accept: agree })
-          }
-        >
-          <FormControlLabel
-            label="I checked the same version and accept this evidence as proof of the fix"
-            control={<Checkbox checked={agree} onChange={(_, v) => setAgree(v)} />}
-          />
-        </Form>
-      </>
-    );
-  }
   if (page === 'plan' && draftSteps?.length)
     return <PlanEditor key={source?.version} {...context} steps={draftSteps} />;
   if (page === 'plan')

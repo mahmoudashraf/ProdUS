@@ -1,13 +1,12 @@
-import { Alert, Button, Stack, Typography, Checkbox, FormControlLabel } from '@mui/material';
-import { useState } from 'react';
+import { Button, Typography } from '@mui/material';
 
-import { Capacity, costFields } from './Capacity';
+import { Capacity, CostsForm } from './Capacity';
 import { Form, Details, type Input } from './Controls';
 import { type Context, type Fields, last, lines, today } from './journey';
+import { Release } from './Release';
 export function Validation({ j, page, save, busy, go, source, origin, review }: Context) {
   const current = last(j, page);
   const goal = last(j, 'goal');
-  const [remind, setRemind] = useState(false);
   const draft =
     source?.kind === 'assistance'
       ? ((source.data.output as Fields)?.experiment as Fields)
@@ -92,8 +91,12 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
           ['limits', 'What remains unclear?'],
         ],
         'Save evidence',
-        origin === 'decision' ? { topic: 'recovery', kind: 'observed', direction: 'unknown' } : {},
-        origin === 'decision' ? 'decision' : 'home'
+        origin === 'decision'
+          ? { topic: 'recovery', kind: 'observed', direction: 'unknown' }
+          : origin?.startsWith('proof')
+            ? { topic: proofTopic(j.entries, origin), kind: 'observed', direction: 'unknown' }
+            : {},
+        origin === 'decision' || origin?.startsWith('proof') ? origin : 'home'
       );
     case 'guide':
       return (
@@ -169,128 +172,22 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
       );
     }
     case 'costs':
-      return (
-        <>
-          <Typography>
-            Monthly estimates. Enter prices in the selected currency and unpaid time in minutes.
-            Leave unknowns blank.
-          </Typography>
-          {form(costFields, 'Calculate and save', values, 'calculated')}
-        </>
-      );
+      return <CostsForm {...{ j, page, save, busy, go, source, origin, review }} />;
     case 'calculated':
       return <Capacity j={j} go={go} page={page} />;
-    case 'followup': {
-      const decision = last(j, 'decision');
-      if (!decision || decision.version < Number(goal?.version))
-        return <Button onClick={() => go('decision')}>Record the new baseline</Button>;
-      return (
-        <>
-          <Typography>
-            {String(decision.data.audience)} · {String(decision.data.target)}
-          </Typography>
-          <Typography>Agreed limits: {String(decision.data.limits)}</Typography>
-          <Typography>
-            Manual observations only. Leave anything you did not measure blank.
-          </Typography>
-          <Form
-            fields={[
-              ['date', 'Observed on', 'date', today()],
-              ['source', 'Where did these numbers come from?'],
-              ['eligible', 'Customers with another occasion to use it', 'optional'],
-              ['repeated', 'Customers who came back', 'optional'],
-              ['minutes', 'Support time in minutes', 'optional'],
-              ['capacity', 'Available minutes for this period', 'optional'],
-              ['incidents', 'Customer incidents', 'optional'],
-              ['notes', 'What changed?', 'notes'],
-            ]}
-            action="Compare with my decision"
-            busy={busy}
-            submit={d => save('followup', { ...d, decision: decision.version })}
-          />
-        </>
-      );
-    }
-    case 'decision': {
-      const latest = j.entries.find(e => e.version === j.recovery?.version && e.kind === 'fact');
-      const recovery = j.recovery?.confirmed ? latest : undefined;
-      return (
-        <>
-          <Alert severity="info">
-            This records your decision without releasing the product.
-            {!!j.outstanding?.length && (
-              <Stack alignItems="flex-start">
-                <Typography>
-                  {j.outstanding.length === 1
-                    ? 'One task still needs proof.'
-                    : j.outstanding.length + ' tasks still need proof.'}
-                </Typography>
-                <Button onClick={() => go('proof')}>Check the work</Button>
-              </Stack>
-            )}
-          </Alert>
-          <Capacity j={j} go={go} page={page} />
-          <Stack alignItems="flex-start" spacing={1}>
-            {latest && (
-              <Typography>
-                Latest recovery check ({String(latest.data.date)}): {String(latest.data.text)}
-              </Typography>
-            )}
-            {!recovery && (
-              <>
-                <Typography>
-                  Add a successful recovery observation for this version before choosing a pilot or
-                  launch.
-                </Typography>
-                <Button onClick={() => go('fact:recovery')}>Record a recovery check</Button>
-              </>
-            )}
-          </Stack>
-          <Form
-            fields={[
-              [
-                'outcome',
-                'Decision',
-                recovery
-                  ? [
-                      'hold',
-                      'limited-pilot',
-                      ...(!j.outstanding?.length ? ['proceed'] : []),
-                      'narrow',
-                      'stop',
-                    ]
-                  : ['hold', 'narrow', 'stop'],
-              ],
-              ['reason', 'Why now?', 'notes'],
-              ['limits', 'Limits for customers and support'],
-              ['responder', 'Who responds to a problem?'],
-              ['exceptions', 'Unresolved risks you accept, or none'],
-              ['next', 'Review again on', 'date'],
-            ]}
-            action="Confirm and record decision"
-            busy={busy}
-            submit={d =>
-              save('decision', {
-                ...d,
-                recovery: ['proceed', 'limited-pilot'].includes(String(d.outcome))
-                  ? recovery?.version
-                  : undefined,
-                confirm: true,
-                reminder: remind,
-              })
-            }
-          >
-            <FormControlLabel
-              control={<Checkbox checked={remind} onChange={(_, checked) => setRemind(checked)} />}
-              label="Show a reminder here on my review date"
-            />
-          </Form>
-        </>
-      );
-    }
+    case 'followup':
+    case 'decision':
+      return <Release j={j} go={go} page={page} save={save} busy={busy} />;
     case 'product':
       return form([['name', 'Product name']], 'Create product');
     default:
       return null;
   }
+}
+
+function proofTopic(entries: Context['j']['entries'], origin: string) {
+  const [, version, ref] = origin.split(':');
+  const work = entries.find(e => e.version === Number(version) && e.kind === 'apply');
+  const step = (work?.data.steps as Fields[] | undefined)?.find(s => s.ref === ref);
+  return step?.kind === 'test' ? 'demand' : step?.kind === 'operations' ? 'operations' : 'delivery';
 }

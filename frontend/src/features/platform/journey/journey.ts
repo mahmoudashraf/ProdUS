@@ -71,6 +71,8 @@ export type Journey = {
   activity?: { time: number; status: string }[];
   outstanding?: string[];
   recovery?: { version: number; confirmed: boolean };
+  closed?: boolean;
+  milestones?: Record<string, { title: string; status: string; changed: boolean }>;
   safeSummary?: { outcome: string; asOf: number };
   optedOut?: boolean;
   reminder?: string;
@@ -82,7 +84,8 @@ export type Context = {
   busy: boolean;
   review?: ReviewReport | undefined;
   page: string;
-  origin?: string;
+  origin?: string | undefined;
+  proofTarget?: string | undefined;
   source?: Entry | undefined;
 };
 export const last = (j: Journey, k: string) =>
@@ -201,6 +204,9 @@ export const outcomes: Record<string, string> = {
 export function roleFor(j: Journey, page: string, question?: string) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
   if (['costs', 'calculated'].includes(page)) return 'Operations specialist';
+  if (page === 'trial') return 'Product designer';
+  if (page === 'followup') return 'Operations specialist';
+  if (page === 'plan' && last(j, 'finding')) return 'DevOps engineer';
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';
   if (['experiment', 'start', 'result'].includes(page)) return 'Business developer';
   if (page === 'fact') return 'Market researcher';
@@ -222,6 +228,8 @@ export const stepForHelp = (step: string) =>
   (
     ({
       calculated: 'costs',
+      trial: 'experiment',
+      followup: 'decision',
       'fact:recovery': 'decision',
       start: 'experiment',
       preview: 'plan',
@@ -261,6 +269,8 @@ export const names: Record<string, string> = {
   result: 'Record results',
   costs: 'Time and cost',
   calculated: 'Monthly capacity',
+  trial: 'Check a customer task',
+  summary: 'Decision summary',
   plan: 'Plan the work',
   preview: 'Review changes',
   approve: 'Confirm work',

@@ -7,6 +7,36 @@ permissions:
   contents: read
 
 jobs:
+  disconnected:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare browser fixture without application credentials
+        working-directory: frontend
+        run: |
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund esbuild@0.25.12
+          test -x /usr/bin/google-chrome
+      - name: Verify manual decisions without a provider and explicit opt-in after reconnect
+        working-directory: backend
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+          JOURNEY_CHROMIUM: /usr/bin/google-chrome
+        run: mvn -B -ntp -Dtest=JourneyBrowserTest -Djourney.browser=true test
   review:
     # Keep the runner's stock namespace policy. Check the deployment host
     # separately with the same CLI before accepting any source review.
@@ -53,12 +83,14 @@ jobs:
             -c 'permissions.review.network.enabled=false' -- /bin/sh -ec \
             'test "$(cat expected)" = marker; if cat ../sibling >/dev/null 2>&1 || touch unexpected >/dev/null 2>&1; then exit 1; fi'
       - name: Check the four skill packages and external security reference
-        run: node AI-Skills/check.mjs
+        run: |
+          node AI-Skills/check.mjs
+          node --test AI-Skills/portable/*.test.mjs
       - name: Verify owner decisions, scanner review, signed callbacks, CLI sessions and the owner client
         env:
           PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
         working-directory: backend
-        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,*CostsTest,*DecisionTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
       - name: Exercise native repository turns with a single JVM processor
         env:
           PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
@@ -105,7 +137,7 @@ jobs:
       - run: npm test -- --runInBand --ci
       - run: npm run build
   package:
-    needs: [review, studio]
+    needs: [review, studio, disconnected]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:

@@ -213,6 +213,17 @@ async function run() {
       await p.reload();
       await check(p, /Try a small pilot/);
       assert.equal(await p.getByText('Ask LoomAI').count(), 0);
+      await click(p, 'Check a customer task');
+      await fill(p, {
+        task: 'Send a handoff',
+        attempts: 8,
+        completed: 6,
+        assisted: 2,
+        source: 'Handoff log',
+        notes: 'Two needed help opening the link',
+      });
+      await click(p, 'Save task results');
+      await check(p, /4 of 8 finished without help/);
       await step(p, 'Time and cost');
       await fill(p, {
         customers: 20,

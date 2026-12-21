@@ -1,0 +1,245 @@
+import {
+  Alert,
+  Button,
+  Checkbox,
+  FormControlLabel,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useState } from 'react';
+
+import { Capacity } from './Capacity';
+import { Form, type Input } from './Controls';
+import { type Context, type Entry, type Fields, last, title, today } from './journey';
+import { inScope, trialSummary } from './Outcomes';
+import { FollowUp, Observations } from './ReleaseReview';
+
+const releases = ['limited-pilot', 'proceed'];
+
+export function Release(ctx: Context) {
+  const { j, go, page } = ctx;
+  const scope = last(j, 'goal');
+  const current = inScope(j, 'decision');
+  if (j.closed || ['stop', 'withdraw'].includes(String(current?.data.outcome))) {
+    return (
+      <Stack alignItems="flex-start">
+        <Typography>This decision is closed. The original record is in your history.</Typography>
+        <Button onClick={() => go('goal')}>Set a new goal</Button>
+      </Stack>
+    );
+  }
+  if (page === 'followup') {
+    if (!scope || !current || current.data.target !== scope.data.revision)
+      return <Button onClick={() => go('decision')}>Record the new baseline</Button>;
+    return <FollowUp key={current.version} {...ctx} decision={current} />;
+  }
+  return <Decision key={j.version} {...ctx} previous={current} />;
+}
+
+function Decision({ j, go, save, busy, previous }: Context & { previous: Entry | undefined }) {
+  const [outcome, choose] = useState('hold');
+  const [remind, setRemind] = useState(false);
+  const [error, setError] = useState('');
+  const scope = last(j, 'goal');
+  const since = scope?.version ?? 0;
+  const latest = j.entries.find(
+    e =>
+      e.version === j.recovery?.version &&
+      e.version > since &&
+      e.kind === 'fact' &&
+      e.data.topic === 'recovery'
+  );
+  const recovery = scope && j.recovery?.confirmed ? latest : undefined;
+  const release = releases.includes(outcome);
+  const close = outcome === 'stop' || outcome === 'withdraw';
+  const options = ['hold', 'narrow', 'stop'];
+  if (recovery) {
+    options.push('limited-pilot');
+    if (j.outstanding?.length === 0) options.push('proceed');
+  }
+  if (releases.includes(String(previous?.data.outcome))) options.push('withdraw');
+
+  const fields: Input[] = [['reason', 'Why now?', 'notes']];
+  if (!close) {
+    fields.push(
+      [
+        'limits',
+        'Limits for customers and support',
+        outcome === 'hold' ? 'optional-text' : undefined,
+      ],
+      ['responder', 'Who responds to a problem?', release ? undefined : 'optional-text']
+    );
+    if (release) {
+      fields.push(
+        ['backup', 'Backup responder', 'optional-text'],
+        ['rollback', 'How to pause or roll back', 'optional-text'],
+        ['volume', 'Maximum customers', 'optional'],
+        ['currency', 'Budget currency', ['USD', 'EUR', 'GBP'], inScope(j, 'costs')?.data.currency],
+        ['costLimit', 'Monthly cost limit', 'amount']
+      );
+    }
+    fields.push(
+      ['exceptions', 'Unresolved risks you accept, or none', release ? undefined : 'optional-text'],
+      ['next', 'Review again on', 'date']
+    );
+  }
+  const record = (data: Fields) => {
+    if (!scope || !options.includes(outcome)) return;
+    if (!close && String(data.next) < today())
+      return setError('Choose today or a later review date.');
+    if (release && data.volume === 0)
+      return setError('Set a positive customer limit or leave it blank.');
+    const details = Object.fromEntries(
+      Object.entries(data).filter(([, v]) => v !== '' && v != null)
+    );
+    if (details.costLimit == null) delete details.currency;
+    save('decision', {
+      ...details,
+      scope: scope.version,
+      target: scope.data.revision,
+      outcome,
+      ...(outcome === 'withdraw' && { decision: previous?.version }),
+      ...(release && { recovery: recovery?.version }),
+      confirm: true,
+      reminder: !close && remind,
+    });
+  };
+  return (
+    <>
+      <Stack alignItems="flex-start">
+        <Typography>This records your decision. It does not release the product.</Typography>
+        {scope && (
+          <Typography fontWeight={600}>
+            {String(scope.data.revision)} · {String(scope.data.audience)}
+          </Typography>
+        )}
+        {previous && (
+          <Typography>
+            Last decision: {title(String(previous.data.outcome))}
+            {previous.data.limits != null && ' · ' + String(previous.data.limits)}
+          </Typography>
+        )}
+        <Button onClick={() => go('goal')}>Change scope</Button>
+      </Stack>
+      <TextField
+        select
+        label="Decision"
+        name="outcome"
+        value={outcome}
+        onChange={e => {
+          choose(e.target.value);
+          setError('');
+          setRemind(false);
+        }}
+      >
+        {options.map(option => (
+          <MenuItem key={option} value={option}>
+            {option === 'withdraw' ? 'Withdraw decision' : title(option)}
+          </MenuItem>
+        ))}
+      </TextField>
+      {close ? (
+        <Alert severity="warning">
+          This closes the decision and ends reminders. It does not undo work or roll back software.
+        </Alert>
+      ) : (
+        <>
+          <Evidence j={j} go={go} />
+          <Stack alignItems="flex-start" spacing={0.5}>
+            {latest && (
+              <Typography>
+                Latest recovery check ({String(latest.data.date)}): {String(latest.data.text)}
+              </Typography>
+            )}
+            {!recovery && (
+              <>
+                <Typography>
+                  Add a successful recovery observation for this version before choosing a pilot or
+                  launch.
+                </Typography>
+                <Button onClick={() => go('fact:recovery')}>Record a recovery check</Button>
+              </>
+            )}
+            {!!j.outstanding?.length && (
+              <>
+                <Typography>
+                  {j.outstanding.length === 1
+                    ? 'One task still needs proof.'
+                    : j.outstanding.length + ' tasks still need proof.'}{' '}
+                  Proceed is unavailable.
+                </Typography>
+                <Button onClick={() => go('proof')}>Check the work</Button>
+              </>
+            )}
+          </Stack>
+        </>
+      )}
+      <Form
+        fields={fields}
+        memoryKey={'choice:' + since + ':' + (previous?.version ?? 0)}
+        action={
+          close
+            ? outcome === 'stop'
+              ? 'Confirm stop'
+              : 'Confirm withdrawal'
+            : 'Confirm and record decision'
+        }
+        busy={busy || !scope}
+        submit={record}
+      >
+        {release && (
+          <Alert severity="info">
+            {title(outcome)} for {String(scope?.data.revision)} only. Unchecked items stay open.
+            Monitoring is manual. No live alerts are connected.
+          </Alert>
+        )}
+        {!close && (
+          <FormControlLabel
+            control={<Checkbox checked={remind} onChange={(_, checked) => setRemind(checked)} />}
+            label="Show a reminder here on my review date"
+          />
+        )}
+        {error && <Alert severity="error">{error}</Alert>}
+      </Form>
+    </>
+  );
+}
+
+function Evidence({ j, go }: Pick<Context, 'j' | 'go'>) {
+  const result = inScope(j, 'result');
+  const trial = inScope(j, 'trial');
+  const sample = trial?.data.revision === last(j, 'goal')?.data.revision ? trial?.data : undefined;
+  return (
+    <>
+      <Observations j={j} go={go} />
+      <Stack spacing={0.5} alignItems="flex-start">
+        <Typography>
+          Demand:{' '}
+          {result && result.version > (last(j, 'start')?.version ?? 0)
+            ? String(result.data.converted) +
+              ' of ' +
+              String(result.data.reached) +
+              ' met the target. ' +
+              title(String(result.data.status)) +
+              '.'
+            : 'No test result for this scope.'}
+        </Typography>
+        <Typography>
+          {sample
+            ? 'Task sample: ' +
+              String(sample.task) +
+              ' (' +
+              String(sample.date) +
+              '). ' +
+              trialSummary(sample) +
+              ' Not production verification.'
+            : 'No customer task sample for this version.'}
+        </Typography>
+        <Button onClick={() => go('trial')}>Check a customer task</Button>
+      </Stack>
+      <Capacity j={j} go={go} page="decision" />
+    </>
+  );
+}

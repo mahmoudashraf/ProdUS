@@ -20,6 +20,36 @@ class JourneyWork {
     private final WorkspaceController workspaces;
     private final EntityManager em;
 
+    ObjectNode linkedMilestones(Journal j){
+        var result=obj();
+        if(j.product()==null)return result;
+        var linked=new HashMap<UUID,JsonNode>();
+        for(var e:j.entries()) if(e.kind().equals("apply")){
+            for(var step:e.data().path("steps")){
+                var receipt=e.data().path("receipts").path(step.path("ref").asText());
+                for(var milestone:receipt.path("milestones"))
+                    linked.put(UUID.fromString(milestone.asText()),step);
+            }
+        }
+        if(linked.isEmpty())return result;
+        // The receipt is history, not continuing authority to read a reassigned workspace.
+        db.query("""
+            select m.id,m.workspace_id,m.title,m.description,m.status
+            from milestones m join project_workspaces w on w.id=m.workspace_id
+            join package_instances p on p.id=w.package_instance_id
+            where w.owner_id=? and p.owner_id=? and p.product_profile_id=? and w.status<>'CLOSED'
+            """,r->{
+                var key=r.getObject(1,UUID.class);
+                var step=linked.get(key);
+                if(step==null||!step.path("workspace").asText().equals(r.getString(2)))return;
+                var expected=step.has("expectedMilestone")?step.get("expectedMilestone"):step;
+                boolean changed=!expected.path("title").asText().equals(r.getString(3))
+                        ||!expected.path("proof").asText().equals(r.getString(4));
+                result.set(key.toString(),obj("title",r.getString(3),"status",r.getString(5),"changed",changed));
+            },j.owner(),j.owner(),j.product());
+        return result;
+    }
+
     ObjectNode choices(Journal j){
         if(j.product()==null)return obj();
         var ws=db.query("""
@@ -64,7 +94,7 @@ class JourneyWork {
         int version=Integer.parseInt(ref.substring(1));
         check(version<=j.version());
         var entry=j.entries().get(version-1);
-        check(List.of("fact","result","costs","proof","finding").contains(entry.kind()));
+        check(List.of("fact","result","costs","proof","finding","trial","followup").contains(entry.kind()));
         return entry;
     }
 
@@ -108,6 +138,7 @@ class JourneyWork {
             var refs=strings(s,"evidenceRefs",24,20);
             for(String k:refs){
                 var source=evidence(j,k);
+                current(source.version()>goal.version());
                 if(source.kind().equals("finding")&&validatedFindings.add(k)){
                     validateFinding(u,j,source);
                     current(!applied.contains(source.data().get("identity").asText()));

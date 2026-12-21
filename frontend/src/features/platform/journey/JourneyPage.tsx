@@ -29,6 +29,7 @@ import { ReviewPlanning } from './ReviewPlanning';
 import { Support, SupportHint } from './Support';
 import { Validation } from './Validation';
 import { Work } from './Work';
+import { CustomerTrial, DecisionSummary } from './Outcomes';
 
 export default function JourneyPage() {
   const { user } = useAuth();
@@ -96,14 +97,14 @@ function View({ owner, product }: { owner: string; product: string }) {
       try {
         return (await apiClient.post<Entry>(url, body, { timeout: 145000 })).data;
       } catch (error) {
-        // A lost acknowledgement is not a reason to issue a second workspace command.
-        if (kind !== 'apply' || !j?.id) throw error;
+        // Recover a committed journal write. Never replay an effect or charge on timeout.
+        if (!j?.id || kind === 'product') throw error;
         const current = await getJson<Journey>(apiFor(product));
         const receipt =
           current.id === j.id &&
           current.product === j.product &&
           current.entries.find(
-            e => e.kind === 'apply' && e.command === body.command && e.version === body.version + 1
+            e => e.kind === kind && e.command === body.command && e.version === body.version + 1
           );
         if (!receipt) throw error;
         return receipt;
@@ -133,6 +134,7 @@ function View({ owner, product }: { owner: string; product: string }) {
       </Alert>
     );
   const [requested, version] = step.split(':');
+  const proofReturn = /^fact:proof(?::[0-9]+:[a-zA-Z0-9-]+)?$/.test(step) ? step.slice(5) : '';
   const page = !j.id && requested !== 'help' ? 'goal' : requested || 'home';
   const source = j.entries.find(
     e =>
@@ -158,7 +160,8 @@ function View({ owner, product }: { owner: string; product: string }) {
     source,
     review,
     page,
-    origin: step === 'fact:recovery' ? 'decision' : origin,
+    origin: step === 'fact:recovery' ? 'decision' : proofReturn || origin,
+    proofTarget: page === 'proof' && step.startsWith('proof:') ? step.slice(6) : undefined,
     busy: mutation.isPending || !j.flags.drafts,
     save: (kind, data, after = 'home') => {
       if (!mutation.isPending && j.flags.drafts) mutation.mutate({ kind, data, after });
@@ -169,12 +172,14 @@ function View({ owner, product }: { owner: string; product: string }) {
   const work = ['plan', 'preview', 'approve', 'apply', 'proof'].includes(page);
   const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
   const back =
-    step === 'fact:recovery'
+    proofReturn ||
+    (step === 'fact:recovery'
       ? 'decision'
       : help && origin !== 'home' && !!names[origin.split(':')[0] || '']
         ? origin
-        : 'home';
-  const showHint = !help && !secondary && page !== 'findings' && j.flags.help;
+        : 'home');
+  const showHint =
+    !help && !secondary && !j.closed && !['summary', 'findings'].includes(page) && j.flags.help;
   const hint = (
     <SupportHint {...ctx} page={step === 'fact:recovery' ? 'decision' : page} question={question} />
   );
@@ -256,7 +261,28 @@ function View({ owner, product }: { owner: string; product: string }) {
                 The saved review is not available for planning. No new review was started.
               </Alert>
             )}
-            {step === 'findings' && report.isLoading ? (
+            {j.closed &&
+            ![
+              'goal',
+              'home',
+              'steps',
+              'history',
+              'summary',
+              'entry',
+              'responses',
+              'apply',
+            ].includes(page) ? (
+              <Alert
+                severity="info"
+                action={<Button onClick={() => go('goal')}>Set a new goal</Button>}
+              >
+                This decision is closed.
+              </Alert>
+            ) : page === 'summary' ? (
+              <DecisionSummary {...ctx} />
+            ) : page === 'trial' ? (
+              <CustomerTrial {...ctx} />
+            ) : step === 'findings' && report.isLoading ? (
               <LinearProgress aria-label="Loading saved review" />
             ) : page === 'findings' ? (
               <ReviewPlanning {...ctx} />

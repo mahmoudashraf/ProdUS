@@ -1,0 +1,267 @@
+import {
+  Button,
+  Checkbox,
+  FormControlLabel,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import { useContext, useState } from 'react';
+
+import { FormMemory } from './Controls';
+import { last, title, today, type Context, type Entry, type Journey } from './journey';
+import type { Step } from './PlanEditor';
+import { WorkEvidence } from './WorkEvidence';
+
+type Receipt = {
+  state: string;
+  workspace?: string;
+  milestones?: string[];
+  risks?: string[];
+};
+
+// Match the task/evidence pairs in ValidationRules.proof, never the wording of a note.
+const topicsByKind: Record<string, string[]> = {
+  test: ['demand', 'retention'],
+  operations: ['operations', 'recovery'],
+  fix: ['delivery', 'recovery'],
+};
+
+function utcDate(time: number) {
+  const date = new Date(time);
+  return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
+}
+
+export function baseline(j: Journey, entry: Entry, step: Step) {
+  const receipt = (entry.data.receipts as Record<string, Receipt> | undefined)?.[step.ref];
+  const workspace =
+    receipt?.state === 'assigned' && receipt.workspace === step.workspace && j.product
+      ? receipt.workspace
+      : undefined;
+  const ready = workspace
+    ? Array.isArray(receipt?.milestones) && Array.isArray(receipt?.risks)
+    : receipt?.state === 'brief-ready' && !step.workspace;
+  const revision = typeof entry.data.revision === 'string' ? entry.data.revision : '';
+  const assigned = utcDate(entry.time);
+  const original = j.entries.findLast(e => e.kind === 'goal' && e.version < entry.version);
+  const goal = String(original?.data.goal ?? '');
+  const scope = entry.data.scope ?? original?.version;
+  const topics = topicsByKind[step.kind] ?? [];
+  let issue = '';
+  if (!ready || !assigned || !revision || !original || !topics.length)
+    issue = 'The original assignment or version is unavailable. This task remains unverified.';
+  else if (
+    original.version !== scope ||
+    original !== last(j, 'goal') ||
+    original.data.revision !== revision
+  )
+    issue = 'The goal or version has changed. This review only applies to the earlier decision.';
+
+  const end = today();
+  const facts = issue
+    ? []
+    : j.entries
+        .filter(e => {
+          if (e.kind !== 'fact' || e.version <= entry.version) return false;
+          const { date, kind, topic, scope: factScope, revision: factRevision } = e.data;
+          return (
+            kind === 'observed' &&
+            topics.includes(String(topic)) &&
+            (factScope == null || factScope === scope) &&
+            (factRevision == null || factRevision === revision) &&
+            typeof date === 'string' &&
+            date >= assigned &&
+            date <= end &&
+            utcDate(Date.parse(date)) === date
+          );
+        })
+        .reverse();
+  const reviews = j.entries
+    .filter(
+      e =>
+        e.kind === 'proof' &&
+        e.version > entry.version &&
+        e.data.work === entry.version &&
+        e.data.step === step.ref
+    )
+    .reverse();
+  return {
+    entry,
+    step,
+    receipt,
+    workspace,
+    revision,
+    assigned,
+    goal,
+    topics,
+    issue,
+    facts,
+    reviews,
+  };
+}
+export type Task = ReturnType<typeof baseline>;
+
+export function Observation({ fact }: { fact: Entry }) {
+  const { topic, date, source, direction, limits } = fact.data;
+  return (
+    <Typography variant="body2" color="text.secondary">
+      {title(String(topic))} · {String(date)} · {String(source || 'Source unavailable')} ·{' '}
+      {title(String(direction || 'unknown'))}
+      {limits ? ' · Limits: ' + limits : ''}
+    </Typography>
+  );
+}
+
+export function Verification({
+  j,
+  task,
+  detailed,
+}: {
+  j: Journey;
+  task: Task;
+  detailed?: boolean;
+}) {
+  const { reviews, facts, revision } = task;
+  if (!reviews.length) return <Typography variant="body2">Verification: Unverified</Typography>;
+  return (
+    <>
+      {(detailed ? reviews : reviews.slice(0, 1)).map((review, i) => {
+        const { fact, coverage, status, target, comparable } = review.data;
+        const evidence = facts.find(e => e.version === fact && e.version < review.version);
+        const historical =
+          status === 'fixed' &&
+          (!revision ||
+            target !== revision ||
+            comparable !== true ||
+            evidence?.data.direction !== 'supports');
+        return (
+          <Stack key={review.version} spacing={0.5}>
+            {detailed && (
+              <Typography variant="subtitle2">
+                {i ? 'Earlier review' : 'Latest review'} · {utcDate(review.time)} · Version:{' '}
+                {String(target || 'Not recorded')}
+              </Typography>
+            )}
+            {historical && (
+              <Typography fontWeight={600} variant="body2">
+                Unverified for this decision. The earlier result no longer applies.
+              </Typography>
+            )}
+            <Typography variant="body2" color={historical ? 'text.secondary' : 'text.primary'}>
+              {historical && detailed ? 'Previously recorded: ' : 'Verification: '}
+              {title(String(status || 'unverified'))}. {String(coverage || 'No checks recorded')}
+            </Typography>
+            {fact != null && <WorkEvidence j={j} refs={['e' + fact]} />}
+            {detailed && evidence && <Observation fact={evidence} />}
+          </Stack>
+        );
+      })}
+    </>
+  );
+}
+
+export function ProofForm({
+  task,
+  fact,
+  save,
+  busy,
+}: Pick<Context, 'save' | 'busy'> & {
+  task: Task;
+  fact: Entry | undefined;
+}) {
+  const memory = useContext(FormMemory);
+  const key = memory?.step + ':review:' + task.entry.version + ':' + task.step.ref;
+  const previous = memory?.drafts.get(key);
+  const [target, setTarget] = useState(String(previous?.target ?? task.revision));
+  const [coverage, setCoverage] = useState(String(previous?.coverage ?? ''));
+  const [status, setStatus] = useState('unverified');
+  const [agree, setAgree] = useState(false);
+  const same = target.trim() === task.revision;
+  const supports = fact?.data.direction === 'supports';
+  const fixed = status === 'fixed';
+  const blocked =
+    busy ||
+    !fact ||
+    !coverage.trim() ||
+    !target.trim() ||
+    (!same && status !== 'unverified') ||
+    (fixed && (!supports || !agree));
+  return (
+    <Stack
+      component="form"
+      spacing={2}
+      onSubmit={event => {
+        event.preventDefault();
+        if (blocked || !fact) return;
+        save('proof', {
+          work: task.entry.version,
+          step: task.step.ref,
+          fact: fact.version,
+          target: target.trim(),
+          coverage: coverage.trim(),
+          status,
+          accept: fixed && agree,
+        });
+      }}
+    >
+      <TextField
+        required
+        label="Version checked"
+        name="target"
+        value={target}
+        onChange={e => {
+          setAgree(false);
+          setTarget(e.target.value);
+          memory?.drafts.set(key, { target: e.target.value, coverage });
+        }}
+        helperText={!same && 'A different version can only be recorded as unverified.'}
+        slotProps={{ htmlInput: { maxLength: 120 } }}
+      />
+      <TextField
+        required
+        multiline
+        minRows={3}
+        label="What did you verify?"
+        name="coverage"
+        value={coverage}
+        onChange={e => {
+          setCoverage(e.target.value);
+          memory?.drafts.set(key, { target, coverage: e.target.value });
+        }}
+        slotProps={{ htmlInput: { maxLength: 600 } }}
+      />
+      <TextField
+        required
+        select
+        label="Outcome"
+        name="status"
+        value={status}
+        onChange={e => {
+          setStatus(e.target.value);
+          setAgree(false);
+        }}
+        helperText={fact && !supports && 'Only a supporting observation can confirm a fix.'}
+      >
+        {['unverified', 'still-open', 'fixed', 'new', 'reopened'].map(value => (
+          <MenuItem key={value} value={value}>
+            {title(value)}
+          </MenuItem>
+        ))}
+      </TextField>
+      <FormControlLabel
+        label="I checked the same version and accept this evidence as proof of the fix"
+        control={
+          <Checkbox
+            disabled={!fixed || !same || !supports}
+            checked={agree}
+            onChange={(_, v) => setAgree(v)}
+          />
+        }
+      />
+      <Button type="submit" variant="contained" disabled={blocked} sx={{ alignSelf: 'flex-start' }}>
+        Record my review
+      </Button>
+    </Stack>
+  );
+}

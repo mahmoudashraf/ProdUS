@@ -268,6 +268,45 @@ class JourneyTest {
         assertThatThrownBy(()->api.reply(peer,ref,obj("version",2,"action","reply"))).isInstanceOf(ResponseStatusException.class);
         verify(runtime,never()).execute(any(),any(),any());
     }
+    @Test void scopedTrialKeepsUnassistedDeliverySeparateFromDemandAndExistingWork(){
+        var sample=obj("task","Collect two files","scope",1,"attempts",8,"completed",6,"assisted",2,
+                "source","Observed session","notes","Two people stopped","date",LocalDate.now().toString());
+        assertThatThrownBy(()->save("trial",sample.deepCopy().put("assisted",7))).isInstanceOf(ResponseStatusException.class);
+        var trial=save("trial",sample);
+        assertThat(trial.data().path("unaided").asInt()).isEqualTo(4);
+        assertThat(trial.data().path("failed").asInt()).isEqualTo(2);
+        assertThat(trial.data().has("minutes")).isFalse();
+        assertThat(trial.data().path("revision").asText()).isEqualTo("one");
+        save("preview",obj("steps",List.of(diy("test","e2"))));
+        save("goal",goal().put("revision","two"));
+        conflict(()->save("trial",sample));
+        conflict(()->save("preview",obj("steps",List.of(diy("test","e2")))));
+        when(runtime.ready()).thenReturn(true);
+        conflict(()->api.assist(owner,j,cmd("assistance",obj("task","journey-next","refs",List.of("e2"),"confirm",true))));
+        assertThat(api.home(owner,null).path("activity")).isEmpty();
+        verify(runtime,never()).execute(any(),any(),any());
+    }
+    @Test void closingAnApprovedPilotStopsRemindersAndRequestsWithoutErasingHistory(){
+        save("fact",fact().put("topic","recovery"));
+        save("decision",obj("outcome","limited-pilot","next",LocalDate.now().toString(),"reminder",true,
+                "confirm",true,"recovery",v,"reason","Private","limits","Private","responder","Private","exceptions","None"));
+        var closed=save("decision",obj("outcome","withdraw","decision",v,"reason","Private","confirm",true));
+        var journal=api.home(owner,null);
+        assertThat(journal.path("closed").asBoolean()).isTrue();
+        assertThat(journal.has("reminder")).isFalse();
+        assertThat(journal.path("safeSummary")).isEqualTo(obj("asOf",closed.time(),"outcome","withdraw","releaseVerified",false));
+        conflict(()->save("reminder",obj("enabled",true)));
+        conflict(()->save("followup",obj("decision",v)));
+        when(runtime.ready()).thenReturn(true);
+        conflict(()->api.assist(owner,j,cmd("assistance",obj("task","journey-next","refs",List.of(),"confirm",true))));
+        verify(runtime,never()).execute(any(),any(),any());
+        save("goal",goal().put("revision","two"));
+        var again=api.home(owner,null);
+        assertThat(again.path("closed").asBoolean()).isFalse();
+        assertThat(again.has("recovery")).isFalse();
+        assertThat(again.at("/safeSummary/outcome").asText()).isEqualTo("revisit");
+        assertThat(again.path("entries")).hasSize(5);
+    }
     @Test void specialistKeepsInboxButHasNoOwnerActions(){
         when(runtime.ready()).thenReturn(true);
         peer.setRole(User.UserRole.SPECIALIST);
@@ -462,6 +501,11 @@ class JourneyTest {
         conflict(()->api.save(owner,j,new Command(c.command(),c.version(),"apply",obj("approval",1))));
         assertThat(hash(receipt.data().path("steps"))).isEqualTo(approval.data().path("digest").asText());
         var assigned=receipt.data().at("/receipts/s1");
+        var milestonePath="/milestones/"+assigned.at("/milestones/0").asText();
+        var status=api.home(owner,product).at(milestonePath);
+        assertThat(status.path("title").asText()).isEqualTo(step.path("title").asText());
+        assertThat(status.path("changed").asBoolean(true)).isFalse();
+        assertThat(status.path("status").asText()).isNotBlank();
         assertThat(assigned.path("risks")).isEqualTo(step.path("risks"));
         assertThat(id(assigned,"workspace")).isEqualTo(w.getId());
         assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();

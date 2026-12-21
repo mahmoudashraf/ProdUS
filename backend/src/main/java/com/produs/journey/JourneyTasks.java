@@ -45,7 +45,8 @@ class JourneyTasks {
                 facts.add(obj("ref",ref,"kind","accepted-finding","text",e.data().get("text")));
                 continue;
             }
-            check(List.of("fact","result","costs","proof","followup").contains(e.kind()));
+            check(List.of("fact","result","costs","proof","followup","trial").contains(e.kind()));
+            current(e.version()>j.latest("goal").version());
             if(buyer)check(e.equals(j.latest("result"))||e.kind().equals("fact")&&
                     Set.of("demand","alternative","retention").contains(e.data().path("topic").asText())
                     &&e.version()>j.latest("goal").version());
@@ -54,7 +55,8 @@ class JourneyTasks {
             if(e.kind().equals("result"))fact.set("test",j.at(e.data().path("baseline").asInt(),"start").data().path("spec"));
             facts.add(obj("ref",ref,"kind",kind,"text",fact.toString()));
         }
-        var effects=j.entries().reversed().stream().filter(e->List.of("apply","start","guide","decision","proof").contains(e.kind()))
+        var effects=j.entries().reversed().stream().filter(e->e.version()>j.latest("goal").version() &&
+                List.of("apply","start","guide","decision","proof").contains(e.kind()))
                 .limit(6).map(e->e.kind()+" recorded: "+e.version()).toList();
         var available=new ArrayList<>(List.of("request-evidence","hold"));
         if(plan)available.add("prepare-plan");
@@ -62,8 +64,8 @@ class JourneyTasks {
         else if(code.equals("journey-experiment"))available.add("prepare-test");
         else {
             available.add("prepare-test");
-            if(j.last("result")!=null)available.add("review-results");
-            if(j.last("finding")!=null)available.add("prepare-plan");
+            if(j.last("result")!=null&&!j.changedSince(j.last("result").version(),"goal","start"))available.add("review-results");
+            if(j.last("finding")!=null&&!j.changedSince(j.last("finding").version(),"goal"))available.add("prepare-plan");
             if(j.last("apply")!=null)available.add("verify");
         }
         var value=obj("contract","journey.v1","decisionRef","decision-"+j.version(),"goal",goal.path("goal"),
@@ -95,6 +97,7 @@ class JourneyTasks {
     }
     private Attempt reserve(User u,UUID journey,Command c){
         var j=store.lock(u,journey);
+        current(!JourneyOutcomes.stopped(j));
         allow(!optedOut(j)&&runtime.ready()&&store.flags.isDrafts());
         var code=one(c.data(),"task","journey-next","journey-interpret","journey-experiment","journey-plan");
         allow(!code.equals("journey-interpret")||store.flags.isReassessment());
