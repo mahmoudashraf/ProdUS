@@ -1,14 +1,16 @@
 name: Verify and package owner review
 on:
   push:
-    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill, codex/produs-journey-01084]
+    branches: [release/produs-review-01082-0875, release/produs-connected-review-01082-0875, codex/produs-repository-review, codex/produs-findings-skill, codex/produs-journey-01084, codex/produs-owner-methods-01084]
 
 permissions:
   contents: read
 
 jobs:
   review:
-    runs-on: ubuntu-24.04
+    # Match the host that passed the native worker probe. Keep the stock
+    # namespace/AppArmor policy; a failed isolation check blocks packaging.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -20,6 +22,13 @@ jobs:
           java-version: '21'
           cache: maven
           cache-dependency-path: backend/pom.xml
+      - name: Install native checkout tools on the unprivileged test runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
+          test "$(id -u)" -ne 0
+          /usr/bin/bwrap --version
+          /usr/bin/rg --version
       - name: Verify the pinned Linux CLI in a separate build context
         working-directory: ${{ runner.temp }}
         run: |
@@ -36,8 +45,8 @@ jobs:
         env:
           PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
         working-directory: backend
-        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,Review*Test,Connected*Test,RepositoryScan*Test,RepositoryToolsTest,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
-      - name: Exercise the repository tool loop with a single JVM processor
+        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+      - name: Exercise native repository turns with a single JVM processor
         env:
           PRODUS_TEST_CODEX_BIN: ${{ runner.temp }}/cli/codex
         working-directory: backend
@@ -47,7 +56,10 @@ jobs:
           mkdir -p "$RUNNER_TEMP/artifact"
           cp "$RUNNER_TEMP/cli/codex" "$RUNNER_TEMP/artifact/codex"
           cp backend/target/produs-backend-*.jar "$RUNNER_TEMP/artifact/app.jar"
-          jar --create --file "$RUNNER_TEMP/artifact/probe.jar" -C backend/target/test-classes com/produs/review/ReviewWorkerSmoke.class -C backend/target/test-classes 'com/produs/review/ReviewWorkerSmoke$1.class'
+          jar --create --file "$RUNNER_TEMP/artifact/probe.jar" \
+            -C backend/target/test-classes com/produs/review/ReviewWorkerSmoke.class \
+            -C backend/target/test-classes 'com/produs/review/ReviewWorkerSmoke$1.class' \
+            -C backend/target/test-classes com/produs/review/RepositoryWorkerSmoke.class
           cd "$RUNNER_TEMP/artifact"
           sha256sum app.jar probe.jar codex > SHA256SUMS
       - uses: actions/upload-artifact@v4

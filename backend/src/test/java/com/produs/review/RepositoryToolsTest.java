@@ -8,9 +8,30 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.UUID;
 
+import static com.produs.review.ReviewJson.hash;
+import static com.produs.review.ReviewJson.json;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class RepositoryToolsTest {
+    @Test
+    void existingConnectionsKeepTheirEvidenceIdButRequireNewApproval() {
+        var source = UUID.randomUUID();
+        var sha = "a".repeat(40);
+        var legacy = "repository-reliability-performance-v1";
+        for (var pin : List.of(new ReviewRepository(source, "GITHUB", "org/product", "main", sha),
+                new ReviewRepository(source, "GITHUB", "org/product", "main", sha, 27L))) {
+            // Encode the previous release independently of the current policy.
+            var oldApproval = hash(json(pin.privateRepositoryId() == null
+                    ? List.of(legacy, source, "GITHUB", "org/product", "main", sha, 4, 60, 12000, 10000)
+                    : List.of(legacy, "private", 27L, source, "GITHUB", "org/product", "main", sha, 4, 60, 12000, 10000)));
+            var evidence = UUID.nameUUIDFromBytes(oldApproval.getBytes(UTF_8));
+            assertThat(pin.source().repositoryId()).isEqualTo(evidence);
+            assertThat(pin.digest()).isNotEqualTo(oldApproval).isEqualTo(hash(json(List.of(
+                    "repository-native-checkout-v2", evidence, "GITHUB", "org/product", "main", sha))));
+        }
+    }
+
     @Test
     void workspaceExposesCompleteTrackedFilesIncludingDocumentationAndDependencies(@TempDir Path root) throws Exception {
         var fixture = RepositoryFixture.create(root,"orders");
