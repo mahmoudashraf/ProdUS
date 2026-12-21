@@ -8,9 +8,9 @@ permissions:
 
 jobs:
   review:
-    # Match the host that passed the native worker probe. Keep the stock
-    # namespace/AppArmor policy; a failed isolation check blocks packaging.
-    runs-on: ubuntu-26.04
+    # Keep the runner's stock namespace policy. Check the deployment host
+    # separately with the same CLI before accepting any source review.
+    runs-on: ubuntu-22.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -39,6 +39,17 @@ jobs:
           mkdir cli
           tar -xzf cli.tgz -C cli --strip-components=4 package/vendor/x86_64-unknown-linux-musl/bin/codex
           printf '%s  %s\n' edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 cli/codex | sha256sum -c -
+      - name: Verify native read-only command support on the runner
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          mkdir -m 700 cli-home tree
+          echo marker > tree/expected
+          echo private > sibling
+          HOME="$PWD/cli-home" CODEX_HOME="$PWD/cli-home" cli/codex sandbox -P review -C "$PWD/tree" \
+            -c 'permissions.review.filesystem={":minimal"="read",":workspace_roots"={"."="read"}}' \
+            -c 'permissions.review.network.enabled=false' -- /bin/sh -ec \
+            'test "$(cat expected)" = marker; if cat ../sibling >/dev/null 2>&1 || touch unexpected >/dev/null 2>&1; then exit 1; fi'
       - name: Check the four skill packages and external security reference
         run: node AI-Skills/check.mjs
       - name: Verify owner decisions, scanner review, signed callbacks, CLI sessions and the owner client
