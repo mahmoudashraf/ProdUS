@@ -52,7 +52,9 @@ async function run() {
             {
               filter: /^(next\/(link|navigation)|@\/hooks\/useAuth|@\/lib\/api-client|\.\.\/api)$/,
             },
-            a => (a.importer.includes('/journey/') ? { path: a.path, namespace: 'shell' } : null)
+            a => (a.importer.includes('/journey/') ||
+              (a.path === '../api' && a.importer.endsWith('/review/useReviewOptions.ts'))
+              ? { path: a.path, namespace: 'shell' } : null)
           );
           b.onLoad({ filter: /.*/, namespace: 'shell' }, a => ({
             contents:
