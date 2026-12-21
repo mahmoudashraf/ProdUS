@@ -75,6 +75,32 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void growingNativeThreadLeavesRoomForTheResultAndACitationCorrection() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED, false);
+        var inspect = object(RepositoryFixture.response(RepositoryFixture.command("call_1","ls")).orElseThrow());
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        inspect.put("usage", Map.of("input_tokens", 80000, "output_tokens", 1000));
+        answer.put("usage", Map.of("input_tokens", 84000, "output_tokens", 1000));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(inspect).getBytes(UTF_8)),
+                Optional.of(json(inspect).getBytes(UTF_8)), Optional.of(json(answer).getBytes(UTF_8)));
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),200);
+        turn.verify("{\"findings\":[]}");
+        exchange(nativeRequest(),200);
+        turn.verify("{\"findings\":[]}");
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(4)).nativeResponse(sent.capture(),anyInt());
+        var calls = sent.getAllValues();
+        assertThat(object(calls.get(1))).doesNotContainKey("tool_choice");
+        assertThat(object(calls.get(2))).containsEntry("tool_choice", "none");
+        assertThat(object(calls.get(3))).containsEntry("tool_choice", "none");
+        assertThat(turn.inputTokens()).isEqualTo(328000);
+        assertThat(turn.outputTokens()).isEqualTo(4000);
+    }
+
+    @Test
     void reservesAnAnswerInTheOriginalThreadBeforeSpendingTheLastCallOnExploration() throws Exception {
         turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.SECONDS.toNanos(24));
         var call = RepositoryFixture.command("call_1","cat src/module.ts");

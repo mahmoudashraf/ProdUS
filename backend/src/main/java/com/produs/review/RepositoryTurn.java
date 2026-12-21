@@ -23,6 +23,7 @@ final class RepositoryTurn {
     private final boolean overview;
     private int responses;
     private int inputTokens;
+    private int lastInputTokens;
     private int outputTokens;
     private boolean failed;
     private String finalText;
@@ -103,10 +104,12 @@ final class RepositoryTurn {
         // Quarter-microdollars for gpt-5.4-mini: 3 per input token and 18 per output.
         // Charge uncached rates; allow for protocol overhead before sending, then account actuals.
         int remaining = reservation * 4 - inputTokens * 3 - outputTokens * 18;
-        // Native calls include the whole thread. Leave room for the result and
-        // a citation correction rather than discovering exhaustion after a read.
-        // The overview is orientation; the approved objectives have their own turns.
+        // The native thread grows across topics. Before another exploration call,
+        // estimate three context replays (explore, answer, correct) with room
+        // for new tool output. This is a scheduling hint, not the spend guard.
+        long explorationHeadroom = 3L * 3 * (lastInputTokens + 8192) + 18L * (4096 + 2048 + 1024);
         boolean finish = responses > 0 && (seconds <= 32
+                || remaining < explorationHeadroom
                 || remaining <= reservation * (overview ? 3 : 1.5));
         if (finish) {
             request.put("tool_choice", "none");
@@ -147,6 +150,7 @@ final class RepositoryTurn {
                 || 3L*in + 18L*out > remaining || !active.getAsBoolean()
                 || !(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw invalid();
         responses++;
+        lastInputTokens = in;
         inputTokens += in;
         outputTokens += out;
         finalText = null;
