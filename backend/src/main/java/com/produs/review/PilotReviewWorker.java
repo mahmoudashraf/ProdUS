@@ -409,6 +409,8 @@ class PilotReviewWorker {
                 fail(grant, "The final check could not be confirmed.");
                 return false;
             }
+            if (grant.plan().areas().size() > 2)
+                observation = RepositoryRecap.terminal(data, call.task().previous());
             events.append(grant, "completed", observation, call.keys());
         } else if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
         else events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());

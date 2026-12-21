@@ -1780,6 +1780,8 @@ class ReviewIntegrationTest {
                 assertThat(data).containsEntry("evidenceRefs", scope);
                 var update = object((String)data.get("text"));
                 assertThat(update).containsEntry("lastReceipt",Map.of("jobRevision",i+1,"status",receipt.get("status")));
+                if (i == turns-1 && turns > 3) assertThat(update).containsKey("earlierEngineeringFindings");
+                else assertThat(update).doesNotContainKey("earlierEngineeringFindings");
                 if (areas != null) assertThat(update).containsEntry("topic",i == 0 ? "OVERVIEW" : areas.get(i-1))
                         .containsEntry("remainingTopics",areas.subList(i,areas.size()));
                 else if (i > 0 && !manager.connected()) assertThat(update).containsEntry("topic",
