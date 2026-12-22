@@ -33,12 +33,11 @@ export function useWorkspaceCommandSummary({
   participantList,
   supportList,
   disputeList,
-  scannerEvidenceList,
   readiness,
   governance,
   selectedMilestone,
 }: WorkspaceCommandSummaryInput) {
-  const readinessScore = readiness?.diagnosis?.readinessScore ?? (scannerEvidenceList.length ? 100 : 0);
+  const readinessScore = readiness?.diagnosis?.readinessScore ?? 0;
   const readinessStatus = readiness?.blockerCount
     ? 'Blocked by scanner evidence'
     : readiness?.diagnosis

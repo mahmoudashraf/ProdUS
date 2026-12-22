@@ -2,6 +2,7 @@ import { Button, Stack, TextField, Typography, Box, MenuItem } from '@mui/materi
 import type { ReactNode } from 'react';
 import { createContext, useContext } from 'react';
 
+import { displayValue } from './decisionSummary';
 import { title, type Fields } from './journey';
 export type Input = [string, string, (string | string[] | undefined)?, unknown?];
 export const FormMemory = createContext<{
@@ -116,13 +117,13 @@ const hidden = [
   'taskHash',
   'owner',
 ];
-export function Details({ data }: { data: unknown }) {
+export function Details({ data, currency }: { data: unknown; currency?: string | undefined }) {
   if (data === null || data === undefined) return null;
   if (Array.isArray(data))
     return (
       <Stack spacing={0.75}>
         {data.map(a => (
-          <Details key={a?.ref ?? a?.id ?? JSON.stringify(a)} data={a} />
+          <Details key={a?.ref ?? a?.id ?? JSON.stringify(a)} data={a} currency={currency} />
         ))}
       </Stack>
     );
@@ -132,6 +133,7 @@ export function Details({ data }: { data: unknown }) {
         {typeof data === 'boolean' ? (data ? 'Yes' : 'No') : String(data)}
       </Typography>
     );
+  const iso = 'currency' in data && typeof data.currency === 'string' ? data.currency : currency;
   return (
     <Stack spacing={1.2}>
       {Object.entries(data)
@@ -141,7 +143,7 @@ export function Details({ data }: { data: unknown }) {
             <Typography variant="body2" color="text.secondary">
               {title(k)}
             </Typography>
-            <Details data={v} />
+            <Details data={displayValue(k, v, iso)} currency={iso} />
           </Box>
         ))}
     </Stack>

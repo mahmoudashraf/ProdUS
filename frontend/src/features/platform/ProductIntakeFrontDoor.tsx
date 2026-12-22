@@ -1,9 +1,10 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
 
 import type { ChangeEvent } from 'react';
 import { ArrowForwardOutlined, LockOutlined } from '@mui/icons-material';
 import { Box, Button, Stack, TextField, Typography } from '@mui/material';
-import { DotLabel, PastelChip, Surface, appleColors } from './PlatformComponents';
+import { DotLabel, Surface, appleColors } from './PlatformComponents';
 import {
   type IntakeDocumentItem,
   ProductIntakeDocumentsPanel,
@@ -70,16 +71,14 @@ export function ProductIntakeFrontDoor({
       <Box sx={{ maxWidth: 880, mx: 'auto' }}>
         <Stack spacing={2.2}>
           <Box>
-            <PastelChip label="Owner front door" accent={appleColors.purple} />
             <Typography variant="h2" sx={{ mt: 1.25, mb: 0.75 }}>
-              Let's see what it takes to make this production-ready
+              What are you building?
             </Typography>
             <Typography
               color="text.secondary"
               sx={{ fontSize: 16, lineHeight: 1.7, maxWidth: 720 }}
             >
-              Tell ProdUS about the product in plain words. ProdUS checks it privately, shows what
-              it understood, and turns the result into a launch-readiness path.
+              Start with a brief. You can add code, files or a live link later.
             </Typography>
           </Box>
 
@@ -93,15 +92,24 @@ export function ProductIntakeFrontDoor({
           />
 
           <TextField
-            label="Describe your product in your own words"
+            label="Who is it for, and what do you need to decide?"
             value={brief}
             onChange={event => onBriefChange(event.target.value)}
             multiline
-            minRows={5}
+            minRows={3}
             fullWidth
             placeholder="What does it do, who is it for, and what would ready mean to you?"
           />
 
+          {!demoCapabilities.productAnalysis ? (
+            <Stack spacing={1.5} alignItems="flex-start">
+              <Button variant="contained" onClick={onManualSetup} endIcon={<ArrowForwardOutlined />}>Continue to product details</Button>
+              <Typography variant="body2" color="text.secondary">Create your product first. Optional AI help is available when you review a decision.</Typography>
+            </Stack>
+          ) : <>
+          <details>
+            <summary style={{cursor:'pointer'}}>Links and files (optional){documents.length ? ' · '+selectedDocumentCount+' selected for AI' : ''}</summary>
+            <Stack spacing={2} mt={2}>
           <Box
             sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}
           >
@@ -129,6 +137,8 @@ export function ProductIntakeFrontDoor({
             onToggleDocument={onToggleDocument}
           />
 
+            </Stack>
+          </details>
           <Box
             sx={{
               display: 'grid',
@@ -183,8 +193,7 @@ export function ProductIntakeFrontDoor({
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, color: 'text.secondary' }}>
             <LockOutlined sx={{ fontSize: 17 }} />
             <Typography variant="caption" sx={{ lineHeight: 1.5 }}>
-              Private by default. ProdUS only shares the files you select, uses short-lived access
-              for AI analysis, and keeps ProdUS as the system of record.
+              AI receives your brief and selected inputs. Review its suggestions before creating your product.
             </Typography>
           </Box>
 
@@ -207,6 +216,7 @@ export function ProductIntakeFrontDoor({
               Set up manually instead
             </Button>
           </Stack>
+          </>}
         </Stack>
       </Box>
     </Surface>

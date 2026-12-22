@@ -140,7 +140,8 @@ export default function WorkspaceCommandPage({
   });
   const workspaceChat = useQuery({
     queryKey: ['workspaces', selectedWorkspace?.id, 'chat'],
-    enabled: !!selectedWorkspace?.id,
+    enabled: workspaceView === 'chat' && !!selectedWorkspace?.id,
+    retry: false,
     queryFn: () => getJson<WorkspaceChat>(`/workspaces/${selectedWorkspace?.id}/chat`),
   });
   const sendWorkspaceChatMessage = useMutation({
@@ -620,6 +621,8 @@ export default function WorkspaceCommandPage({
                   isUploadingScannerEvidence: uploadScannerEvidence.isPending,
                   isGeneratingLaunchReport: generateLaunchReadinessReport.isPending,
                   isLaunchReportLoading: launchReadinessReport.isFetching,
+                  launchReportUnavailable: launchReadinessReport.isError,
+                  findingsUnavailable: workspaceRiskSummary.isError,
                   isRefreshingReadiness: enrichScannerReadiness.isPending,
                   isScannerLoading: workspaceScannerReadiness.isFetching,
                   isShipConfidenceLoading: shipConfidence.isFetching,
@@ -770,7 +773,7 @@ export default function WorkspaceCommandPage({
                 isLoading: workspaceChat.isFetching,
                 isSending: sendWorkspaceChatMessage.isPending,
                 onSendMessage: (body, mentionedRiskIds) =>
-                  sendWorkspaceChatMessage.mutate({ body, mentionedRiskIds }),
+                  sendWorkspaceChatMessage.mutateAsync({ body, mentionedRiskIds }),
               }
             : undefined
         }

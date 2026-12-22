@@ -306,9 +306,26 @@ export function Support({
           {offer ? (
             <OfferSummary offer={offer} />
           ) : (
-            <Alert severity="info">
-              No matching offer yet. Ask a colleague or continue independently.
-            </Alert>
+            <Stack spacing={1}>
+              <Alert severity="info">
+                No matching offer yet. Ask a colleague or continue independently.
+              </Alert>
+              <TextField
+                multiline
+                fullWidth
+                label="Brief to copy"
+                slotProps={{ input: { readOnly: true } }}
+                value={[
+                  role,
+                  question || last(j, 'goal')?.data.goal,
+                  outcomes[role],
+                  'Please send your price and availability before starting.',
+                ]
+                  .filter(Boolean)
+                  .join('\n')}
+                onFocus={event => event.target.select()}
+              />
+            </Stack>
           )}
         </>
       )}

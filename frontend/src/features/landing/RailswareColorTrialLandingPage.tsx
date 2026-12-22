@@ -1,10 +1,10 @@
 'use client';
+import { entryPath, inviteOnly } from '@/utils/founderStart';
 
 import NextLink from 'next/link';
 import {
   ArrowForwardOutlined,
   AutoAwesomeOutlined,
-  CheckCircleOutlineOutlined,
   FactCheckOutlined,
   GroupsOutlined,
   Inventory2Outlined,
@@ -83,7 +83,7 @@ const servicePaths = [
 export default function RailswareColorTrialLandingPage() {
   const { isLoggedIn, user } = useAuth();
   const dashboardLabel = isLoggedIn ? `Open ${user?.role === 'PRODUCT_OWNER' ? 'Product Home' : 'Dashboard'}` : 'Start product review';
-  const dashboardHref = isLoggedIn ? '/dashboard' : '/register';
+  const dashboardHref = isLoggedIn ? '/dashboard' : entryPath + '?start=product';
 
   return (
     <Box data-railsware-trial-root sx={{ minHeight: '100vh', bgcolor: rw.canvas, color: rw.ink, overflowX: 'hidden' }}>
@@ -108,7 +108,7 @@ export default function RailswareColorTrialLandingPage() {
                   fontSize: 13,
                 }}
               >
-                AI-guided product launch workspace
+                ProdUS for startup founders
               </Typography>
               <Typography
                 component="h1"
@@ -120,27 +120,21 @@ export default function RailswareColorTrialLandingPage() {
                   color: rw.ink,
                 }}
               >
-                Turn a prototype into a launch-ready product.
+                What are you working on?
               </Typography>
               <Typography sx={{ fontSize: { xs: 20, md: 25 }, lineHeight: 1.6, color: rw.ink, maxWidth: 710, fontWeight: 400 }}>
-                ProdUS shows founders what to fix, where AI can help, and which service path should start next. No scanner clutter. No endless planning page. Just the decision and the proof behind it.
+                Test whether customers will pay for an idea, or check what’s holding an existing product back from launch.
               </Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ maxWidth: { xs: '100%', sm: 560 } }}>
-                <Button component={NextLink} href={dashboardHref} size="large" variant="contained" endIcon={<ArrowForwardOutlined />} sx={primaryButtonSx}>
-                  {dashboardLabel}
+                <Button component={NextLink} href={isLoggedIn ? user?.role === 'PRODUCT_OWNER' ? '/journey' : '/dashboard' : entryPath + '?start=idea'} size="large" variant="contained" endIcon={<ArrowForwardOutlined />} sx={primaryButtonSx}>
+                  I have an idea
                 </Button>
-                <Button component={NextLink} href="/catalog" size="large" variant="outlined" startIcon={<TravelExploreOutlined />} sx={secondaryButtonSx}>
-                  Explore services
+                <Button component={NextLink} href={dashboardHref} size="large" variant="outlined" startIcon={<TravelExploreOutlined />} sx={secondaryButtonSx}>
+                  I have a product
                 </Button>
               </Stack>
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={{ xs: 1.4, sm: 2.8 }}>
-                {['Owner-ready verdict', 'AI opportunities', 'Verified delivery paths'].map((label) => (
-                  <Stack key={label} direction="row" spacing={1} alignItems="center">
-                    <CheckCircleOutlineOutlined sx={{ color: rw.orange, fontSize: 22 }} />
-                    <Typography sx={{ fontWeight: 900, color: rw.ink }}>{label}</Typography>
-                  </Stack>
-                ))}
-              </Stack>
+              <Typography sx={{ color: rw.muted, lineHeight:1.6 }}>Example: invite 8 studios to a paid pilot. If 2 pay, check whether they can finish the first task without help.</Typography>
+              {!isLoggedIn && inviteOnly && <Typography color="text.secondary">Demo access is by invitation. Sign in with your invited account.</Typography>}
               <MobileHeroProofPreview />
             </Stack>
 
@@ -155,7 +149,7 @@ export default function RailswareColorTrialLandingPage() {
             <SectionEyebrow>What the owner gets</SectionEyebrow>
             <SectionTitle>One workspace that explains the next decision.</SectionTitle>
             <SectionBody>
-              The product home should feel like a clear launch conversation: what is ready, what is blocked, what AI can unlock, and what service work should start first.
+              See what customers have tried, what it costs to support them, and which launch risks still need work. Choose a next step yourself or ask an expert.
             </SectionBody>
           </Stack>
 
@@ -192,10 +186,10 @@ export default function RailswareColorTrialLandingPage() {
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '0.9fr 1.1fr' }, gap: { xs: 2, md: 6 }, alignItems: 'end' }}>
             <Box>
               <SectionEyebrow>Service paths</SectionEyebrow>
-              <SectionTitle>Practical workstreams, not a confusing catalog.</SectionTitle>
+              <SectionTitle>Find help for the next step.</SectionTitle>
             </Box>
             <SectionBody>
-              Services stay tied to the product verdict. A founder can see why a path matters before comparing teams or approving work.
+              Compare services and teams after signing in. You decide whether to request help.
             </SectionBody>
           </Box>
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', lg: 'repeat(4, 1fr)' }, gap: 1.8 }}>
@@ -266,28 +260,24 @@ function TrialHeader({ isLoggedIn }: { isLoggedIn: boolean }) {
                   backgroundImage: `repeating-linear-gradient(45deg, ${rw.orange} 0 8px, ${rw.amber} 8px 14px, #fff2d8 14px 18px)`,
                 }}
               />
-              <Box sx={{ display: { xs: 'none', sm: 'block' }, lineHeight: 1 }}>
-                <Typography sx={{ fontWeight: 950, fontSize: 18, lineHeight: 1.05, letterSpacing: 0.5 }}>ProdUS</Typography>
-                <Typography sx={{ color: rw.softMuted, fontWeight: 800, fontSize: 12 }}>Launch workspace</Typography>
+              <Box sx={{ lineHeight: 1 }}>
+                <Typography sx={{ fontWeight: 950, fontSize: 18, lineHeight: 1.05, letterSpacing: 0 }}>ProdUS</Typography>
+                <Typography sx={{ color: rw.softMuted, fontWeight: 800, fontSize: 12 }}>Founder tools</Typography>
               </Box>
             </Stack>
           </NextLink>
 
           <Stack direction="row" spacing={1.2} sx={{ display: { xs: 'none', md: 'flex' } }}>
-            <HeaderLink href="/catalog">Services</HeaderLink>
-            <HeaderLink href="/teams">Teams</HeaderLink>
-            <HeaderLink href="/solo-experts">Experts</HeaderLink>
+            {!isLoggedIn && <Typography sx={{alignSelf:'center',fontSize:14,color:rw.muted}}>Sign in to browse:</Typography>}
+            <HeaderLink href={isLoggedIn ? '/catalog' : '/login?start=services'}>Services</HeaderLink>
+            <HeaderLink href={isLoggedIn ? '/teams' : '/login?start=teams'}>Teams</HeaderLink>
+            <HeaderLink href={isLoggedIn ? '/solo-experts' : '/login?start=experts'}>Experts</HeaderLink>
           </Stack>
 
           <Stack direction="row" spacing={1}>
-            <Button component={NextLink} href="/dashboard" variant="outlined" sx={{ minHeight: 42, borderColor: rw.ink, borderRadius: 999, color: rw.ink, fontWeight: 900 }}>
-              Dashboard
+            <Button component={NextLink} href={isLoggedIn ? '/dashboard' : '/login'} variant="outlined" sx={{ minHeight: 44, borderColor: rw.ink, borderRadius: 999, color: rw.ink, fontWeight: 900 }}>
+              {isLoggedIn ? 'Home' : 'Sign in'}
             </Button>
-            {!isLoggedIn && (
-              <Button component={NextLink} href="/login" variant="text" sx={{ minHeight: 42, color: rw.ink, fontWeight: 950 }}>
-                Log in
-              </Button>
-            )}
           </Stack>
         </Stack>
       </Container>
@@ -331,10 +321,10 @@ function RailswareLikeHeroVisual() {
       <PhotoCard src="/assets/images/widget/dashboard-2.jpg" alt="Founder workspace" sx={{ right: '6%', top: '12%', width: '38%', height: 300, borderRadius: '34px 72px 34px 72px' }} />
       <PhotoCard src="/assets/images/cards/card-2.jpg" alt="Product planning desk" sx={{ left: '24%', top: '42%', width: '34%', height: 260, borderRadius: '42px 42px 10px 68px' }} />
       <PhotoCard src="/assets/images/cards/card-3.jpg" alt="Product collaboration" sx={{ right: '0%', top: '46%', width: '32%', height: 180, borderRadius: '52px 18px 52px 18px' }} />
-      <MetricBubble sx={{ left: '39%', top: '20%', bgcolor: rw.ink, color: rw.white }} label="82" helper="ready" />
-      <MetricBubble sx={{ left: '26%', top: '34%', bgcolor: rw.white, color: rw.purple }} label="AI" helper="ideas" />
-      <MetricBubble sx={{ left: '47%', top: '34%', bgcolor: rw.amber, color: rw.ink }} label="5" helper="found" />
-      <Box sx={{ position: 'absolute', left: '54%', bottom: '8%', color: rw.white, fontWeight: 950, fontSize: 20 }}>Product proof</Box>
+      <MetricBubble sx={{ left: '39%', top: '20%', bgcolor: rw.ink, color: rw.white }} label="8" helper="invited" />
+      <MetricBubble sx={{ left: '26%', top: '34%', bgcolor: rw.white, color: rw.purple }} label="1" helper="pilot" />
+      <MetricBubble sx={{ left: '47%', top: '34%', bgcolor: rw.amber, color: rw.ink }} label="2" helper="paid" />
+      <Box sx={{ position: 'absolute', left: '24%', bottom: '7%', color: rw.ink, bgcolor: rw.white, px: 1.5, py: 0.75, fontWeight: 800, fontSize: 15 }}>Example pilot</Box>
     </Box>
   );
 }
@@ -422,11 +412,11 @@ function MobileHeroProofPreview() {
           boxShadow: '0 16px 32px rgba(24,15,61,0.16)',
         }}
       />
-      <MobileMetricBubble sx={{ left: 135, top: 32, bgcolor: rw.ink, color: rw.white }} label="82" helper="ready" />
-      <MobileMetricBubble sx={{ left: 76, top: 94, bgcolor: rw.white, color: rw.purple }} label="AI" helper="ideas" />
-      <MobileMetricBubble sx={{ left: 171, top: 102, bgcolor: rw.amber, color: rw.ink }} label="5" helper="found" />
+      <MobileMetricBubble sx={{ left: 135, top: 32, bgcolor: rw.ink, color: rw.white }} label="8" helper="invited" />
+      <MobileMetricBubble sx={{ left: 76, top: 94, bgcolor: rw.white, color: rw.purple }} label="1" helper="pilot" />
+      <MobileMetricBubble sx={{ left: 171, top: 102, bgcolor: rw.amber, color: rw.ink }} label="2" helper="paid" />
       <Box sx={{ position: 'absolute', left: 18, bottom: 18, px: 1.4, py: 0.9, borderRadius: 999, bgcolor: 'rgba(255,255,255,0.94)', border: `1px solid ${rw.line}`, boxShadow: '0 14px 30px rgba(24,15,61,0.12)' }}>
-        <Typography sx={{ color: rw.ink, fontWeight: 950, fontSize: 13, lineHeight: 1 }}>Product proof</Typography>
+        <Typography sx={{ color: rw.ink, fontWeight: 950, fontSize: 13, lineHeight: 1 }}>Example pilot</Typography>
       </Box>
     </Box>
   );
@@ -572,12 +562,13 @@ function JourneyStep({ index, title, description, icon }: { index: number; title
 }
 
 function ServicePathTile({ path, index }: { path: string; index: number }) {
+  const { isLoggedIn } = useAuth();
   const isWarm = index % 2 === 0;
 
   return (
     <Box
       component={NextLink}
-      href="/catalog"
+      href={isLoggedIn ? "/catalog" : "/login?start=services"}
       sx={{
         minHeight: 96,
         p: 2.2,

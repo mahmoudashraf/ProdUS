@@ -206,25 +206,41 @@ export function CostsForm({
         Leave unknowns blank. Forecast and actual figures stay separate.
       </Typography>
       <Box sx={grid}>{render(scope)}</Box>
-      <Typography variant="subtitle2">Volume and monthly limits · {draft.currency}</Typography>
-      <Box sx={grid}>{render(limits)}</Box>
-      <Typography variant="body2">
-        Shared time excludes support. All minutes count toward capacity and are valued as unpaid
-        unless already covered by cash costs.
-      </Typography>
-      {actual && (
-        <TextField
-          select
-          size="small"
-          label="Support log"
-          value={rate ? 'rate' : 'total'}
-          onChange={e => change('supportMode', e.target.value)}
-        >
-          <MenuItem value="total">Monthly total</MenuItem>
-          <MenuItem value="rate">Per customer</MenuItem>
-        </TextField>
-      )}
-      <Box sx={grid}>{render(monthly)}</Box>
+      <Typography variant="subtitle2">Monthly cash flow · {draft.currency}</Typography>
+      <Box sx={grid}>
+        {render([...limits, ...monthly].filter(([, , type], i) => i === 0 || type === 'amount'))}
+      </Box>
+      <Box
+        component="details"
+        open={
+          limits
+            .slice(1, 2)
+            .concat(monthly.slice(0, 4))
+            .some(([name]) => !!draft[name]) || undefined
+        }
+      >
+        <Typography component="summary" sx={{ cursor: 'pointer', display: 'list-item', mb: 2 }}>
+          Support time and capacity
+        </Typography>
+        <Box sx={grid}>{render(limits.slice(1, 2))}</Box>
+        <Typography variant="body2">
+          Shared time excludes support. All minutes count toward capacity and are valued as unpaid
+          unless already covered by cash costs.
+        </Typography>
+        {actual && (
+          <TextField
+            select
+            size="small"
+            label="Support log"
+            value={rate ? 'rate' : 'total'}
+            onChange={e => change('supportMode', e.target.value)}
+          >
+            <MenuItem value="total">Monthly total</MenuItem>
+            <MenuItem value="rate">Per customer</MenuItem>
+          </TextField>
+        )}
+        <Box sx={grid}>{render(monthly.slice(0, 4))}</Box>
+      </Box>
       <Box component="details" open={extras.some(([name]) => !!draft[name]) || undefined}>
         <Typography
           component="summary"
@@ -239,10 +255,7 @@ export function CostsForm({
         </Typography>
         <Box sx={grid}>{render(extras)}</Box>
       </Box>
-      <Box
-        component="details"
-        open={!actual || stress.some(([name]) => !!draft[name]) || undefined}
-      >
+      <Box component="details" open={stress.some(([name]) => !!draft[name]) || undefined}>
         <Typography
           component="summary"
           variant="subtitle2"

@@ -64,7 +64,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
           Your decision changed. Request a new suggestion to use the latest evidence.
         </Alert>
       );
-    if (!output)
+    if (draft.data.status !== 'draft' || !output)
       return (
         <>
           <Alert severity="warning">
@@ -90,7 +90,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
     const editor =
       hasSteps && output.nextAction === 'prepare-plan'
         ? 'plan'
-        : output.experiment
+        : output.nextAction === 'prepare-test' && output.experiment
           ? 'experiment'
           : '';
     const needsEvidence = output.nextAction === 'request-evidence';
@@ -102,6 +102,9 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
     const nextPage = moreFindings ? 'plan' : actions[String(output.nextAction)] || 'fact';
     return (
       <>
+        <Typography variant="body2" color="text.secondary">
+          LoomAI suggestion · {new Date(draft.time).toLocaleDateString()}
+        </Typography>
         <Typography variant="h4" sx={{ fontSize: '1.35rem', fontWeight: 600 }}>
           {String(output.suggestedOutcome)}
         </Typography>
@@ -119,7 +122,7 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
         <Details
           data={{
             unknowns: output.unknowns,
-            experiment: output.experiment,
+            experiment: editor === 'experiment' ? output.experiment : undefined,
           }}
         />
         {editor === 'plan' && (
@@ -161,7 +164,8 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
     );
   }
   const need =
-    (task === 'journey-plan' && (!refs.length || refs.some(ref => !findings.some(e => 'e' + e.version === ref)))) ||
+    (task === 'journey-plan' &&
+      (!refs.length || refs.some(ref => !findings.some(e => 'e' + e.version === ref)))) ||
     (task === 'journey-interpret' && !refs.includes('e' + result?.version));
   return (
     <>
@@ -185,13 +189,17 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
         Share this goal, its scope, recent action labels and only the evidence you select. Test
         results include the original test.
       </Typography>
-      <Details data={goal?.data} />
+      <details>
+        <summary style={{ cursor: 'pointer' }}>Goal and scope shared with LoomAI</summary>
+        <Details data={goal?.data} />
+      </details>
       {facts.map(e => (
         <Stack key={e.version}>
           <FormControlLabel
             label={e.kind + ' · ' + reference(e)}
             control={
               <Checkbox
+                disabled={refs.length >= 24 && !refs.includes('e' + e.version)}
                 checked={refs.includes('e' + e.version)}
                 onChange={(_, on) =>
                   setRefs(on ? [...refs, 'e' + e.version] : refs.filter(x => x !== 'e' + e.version))
@@ -207,10 +215,18 @@ export default function Assist({ j, page, save, busy, go, review }: Context) {
               }
             />
           )}
-          <Details data={e.kind === 'finding' ? undefined : e.data} />
+          {e.kind !== 'finding' && (
+            <details>
+              <summary style={{ cursor: 'pointer' }}>Evidence details</summary>
+              <Details data={e.data} />
+            </details>
+          )}
         </Stack>
       ))}
-      <Alert severity="info">Uses one AI request. No customer contact or workspace changes.</Alert>
+      <Alert severity="info">
+        {refs.length} of 24 evidence items selected. Uses one AI request. No customer contact or
+        workspace changes.
+      </Alert>
       <Button
         variant="contained"
         disabled={busy || need}

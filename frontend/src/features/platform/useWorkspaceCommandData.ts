@@ -29,6 +29,7 @@ import {
 import { useWorkspaceEvidenceAttachmentControls } from './useWorkspaceEvidenceAttachmentControls';
 
 interface IWorkspaceCommandDataInput {
+  view?: string;
   canAttachEvidence: boolean;
   productId?: string | undefined;
   selectedWorkspaceId?: string | null;
@@ -36,9 +37,11 @@ interface IWorkspaceCommandDataInput {
 
 export function useWorkspaceCommandData({
   canAttachEvidence,
+  view,
   productId,
   selectedWorkspaceId,
 }: IWorkspaceCommandDataInput) {
+  const panel = (...names: string[]) => !view || names.includes(view);
   const packages = useQuery({
     queryKey: ['packages'],
     queryFn: () => getJson<PackageInstance[]>('/packages'),
@@ -47,9 +50,9 @@ export function useWorkspaceCommandData({
     queryKey: ['workspaces'],
     queryFn: () => getJson<ProjectWorkspace[]>('/workspaces'),
   });
-  const teams = useQuery({ queryKey: ['teams'], queryFn: () => getJson<Team[]>('/teams') });
+  const teams = useQuery({ enabled: panel('team','services'), queryKey: ['teams'], queryFn: () => getJson<Team[]>('/teams') });
   const catalogModules = useQuery({
-    queryKey: ['catalog-modules'],
+    queryKey: ['catalog-modules'], enabled: panel('services','team','proof'),
     queryFn: () => getJson<ServiceModule[]>('/catalog/modules'),
   });
   const allPackages = packages.data || [];
@@ -78,7 +81,7 @@ export function useWorkspaceCommandData({
   });
   const serviceFindingImpact = useQuery({
     queryKey: ['workspaces', selectedWorkspace?.id, 'services', 'finding-impact'],
-    enabled: !!selectedWorkspace?.id,
+    enabled: panel('services','proof') && !!selectedWorkspace?.id,
     queryFn: () =>
       getJson<WorkspaceServiceFindingImpact[]>(
         `/workspaces/${selectedWorkspace?.id}/services/finding-impact`
@@ -96,7 +99,7 @@ export function useWorkspaceCommandData({
 
   const deliverables = useQuery({
     queryKey: ['workspaces', 'milestones', selectedMilestone?.id, 'deliverables'],
-    enabled: !!selectedMilestone?.id,
+    enabled: panel('proof','handoff','services') && !!selectedMilestone?.id,
     queryFn: () =>
       getJson<Deliverable[]>(`/workspaces/milestones/${selectedMilestone?.id}/deliverables`),
   });
@@ -119,7 +122,7 @@ export function useWorkspaceCommandData({
   });
   const attachmentControls = useWorkspaceEvidenceAttachmentControls({
     canAttachEvidence,
-    selectedWorkspaceId: selectedWorkspace?.id,
+    selectedWorkspaceId: panel('services','team','proof','handoff') ? selectedWorkspace?.id : undefined,
   });
   const governance = useQuery({
     queryKey: ['productization-engine', 'workspace-governance', selectedWorkspace?.id],
@@ -131,7 +134,7 @@ export function useWorkspaceCommandData({
   });
   const scannerEvidence = useQuery({
     queryKey: ['scanner-evidence', selectedWorkspace?.id],
-    enabled: !!selectedWorkspace?.id,
+    enabled: panel('proof','handoff') && !!selectedWorkspace?.id,
     queryFn: () =>
       getJson<ScannerEvidenceItem[]>(`/scanner/evidence?workspaceId=${selectedWorkspace?.id}`),
   });
@@ -145,7 +148,7 @@ export function useWorkspaceCommandData({
   });
   const shipConfidence = useQuery({
     queryKey: ['productization-engine', 'workspace-ship-confidence', selectedWorkspace?.id],
-    enabled: !!selectedWorkspace?.id,
+    enabled: panel('proof') && !!selectedWorkspace?.id,
     queryFn: () =>
       getJson<ShipConfidenceHistory>(
         `/productization-engine/workspaces/${selectedWorkspace?.id}/ship-confidence`
@@ -153,23 +156,9 @@ export function useWorkspaceCommandData({
   });
   const launchReadinessReport = useQuery({
     queryKey: ['productization-engine', 'workspace-launch-readiness-report', selectedWorkspace?.id],
-    enabled: !!selectedWorkspace?.id,
+    enabled: panel('proof') && !!selectedWorkspace?.id,
     retry: false,
-    queryFn: async () => {
-      try {
-        return await getJson<LaunchReadinessReport>(
-          `/productization-engine/workspaces/${selectedWorkspace?.id}/launch-readiness-report/latest`
-        );
-      } catch (error: any) {
-        if (
-          error?.response?.status === 400 &&
-          String(error?.response?.data?.detail || '').includes('No launch readiness report')
-        ) {
-          return null;
-        }
-        throw error;
-      }
-    },
+    queryFn: async () => (await getJson<LaunchReadinessReport | null>(`/productization-engine/workspaces/${selectedWorkspace?.id}/launch-readiness-report/latest`)) || null,
   });
 
   const deliverableList = deliverables.data || [];
@@ -181,25 +170,15 @@ export function useWorkspaceCommandData({
   const disputeList = disputes.data || [];
   const scannerEvidenceList = scannerEvidence.data || [];
   const readiness = workspaceScannerReadiness.data;
-  const queries = [
-    packages,
-    workspaces,
-    teams,
-    catalogModules,
-    serviceFindingImpact,
-    packageModules,
-    milestones,
-    deliverables,
-    participants,
-    supportRequests,
-    disputes,
-    attachmentControls.attachments,
-    governance,
-    scannerEvidence,
-    workspaceScannerReadiness,
-    shipConfidence,
-    launchReadinessReport,
-  ];
+  const sections = {
+    plans: packages, workspaces, teams, catalog: catalogModules, 'service links':serviceFindingImpact,
+    services: packageModules, milestones, deliverables, people: participants, support:supportRequests,
+    disputes, files:attachmentControls.attachments, 'acceptance criteria':governance,
+    evidence:scannerEvidence, 'check results':workspaceScannerReadiness,
+    history:shipConfidence, report:launchReadinessReport,
+  };
+  const queries = Object.values(sections);
+  const failed = Object.entries(sections).filter(([,query])=>query.isEnabled && query.isError);
 
   return {
     ...attachmentControls,
@@ -220,6 +199,8 @@ export function useWorkspaceCommandData({
     packages,
     participantList,
     participants,
+    missingSections: failed.map(([key]) => key),
+    retryMissing: () => failed.forEach(([,q]) => void q.refetch()),
     queriesLoading: queries.some(query => query.isLoading),
     queryError: queries.find(query => query.error)?.error,
     readiness,

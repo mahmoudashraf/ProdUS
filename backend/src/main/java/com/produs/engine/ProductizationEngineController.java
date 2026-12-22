@@ -1,6 +1,7 @@
 package com.produs.engine;
 
 import com.produs.entity.User;
+import org.springframework.http.ResponseEntity;
 import com.produs.engine.ProductizationEngineService.AutomatedCheckRequest;
 import com.produs.engine.ProductizationEngineService.AutomatedCheckResponse;
 import com.produs.engine.ProductizationEngineService.CriterionResponse;
@@ -57,8 +58,9 @@ public class ProductizationEngineController {
     }
 
     @GetMapping("/products/{productId}/launch-readiness-report/latest")
-    public LaunchReadinessReportResponse latestProductLaunchReadinessReport(@AuthenticationPrincipal User user, @PathVariable UUID productId) {
-        return engineService.latestProductLaunchReadinessReport(user, productId);
+    public ResponseEntity<LaunchReadinessReportResponse> latestProductLaunchReadinessReport(@AuthenticationPrincipal User user, @PathVariable UUID productId) {
+        return engineService.latestProductLaunchReadinessReport(user, productId).map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/products/{productId}/launch-readiness-report")
@@ -141,8 +143,9 @@ public class ProductizationEngineController {
     }
 
     @GetMapping("/workspaces/{workspaceId}/launch-readiness-report/latest")
-    public LaunchReadinessReportResponse latestWorkspaceLaunchReadinessReport(@AuthenticationPrincipal User user, @PathVariable UUID workspaceId) {
-        return engineService.latestWorkspaceLaunchReadinessReport(user, workspaceId);
+    public ResponseEntity<LaunchReadinessReportResponse> latestWorkspaceLaunchReadinessReport(@AuthenticationPrincipal User user, @PathVariable UUID workspaceId) {
+        return engineService.latestWorkspaceLaunchReadinessReport(user, workspaceId).map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.noContent().build());
     }
 
     @PostMapping("/workspaces/{workspaceId}/launch-readiness-report")

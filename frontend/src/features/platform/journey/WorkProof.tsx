@@ -46,31 +46,64 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
   const goal = last(j, 'goal');
   const refs = step.evidenceRefs;
   if (
-    !j.id || !j.product || entry.kind !== 'apply' || step.kind !== 'fix' || 'observation' in step ||
-    !goal || entry.data.scope !== goal.version || !Array.isArray(refs) || !isCommit(baseline)
-  ) return;
+    !j.id ||
+    !j.product ||
+    entry.kind !== 'apply' ||
+    step.kind !== 'fix' ||
+    'observation' in step ||
+    !goal ||
+    entry.data.scope !== goal.version ||
+    !Array.isArray(refs) ||
+    !isCommit(baseline)
+  )
+    return;
   const linked = j.entries.filter(e => e.version < entry.version && refs.includes('e' + e.version));
   const findings = linked.filter(e => e.kind === 'finding');
   const note = findings[0];
-  if (linked.length !== refs.length || findings.length !== 1 || !note || note.version <= goal.version) return;
+  if (
+    linked.length !== refs.length ||
+    findings.length !== 1 ||
+    !note ||
+    note.version <= goal.version
+  )
+    return;
   const { repository, revision, text, citations, basis } = note.data;
   const citation: SourceCitation | undefined = Array.isArray(citations) ? citations[0] : undefined;
   if (
-    (basis != null && basis !== 'owner') || revision !== baseline || typeof repository !== 'string' ||
+    (basis != null && basis !== 'owner') ||
+    revision !== baseline ||
+    typeof repository !== 'string' ||
     !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(repository) ||
-    typeof text !== 'string' || !text.trim() || !citation ||
-    !Number.isSafeInteger(citation.step) || citation.step < 0 ||
-    !Number.isSafeInteger(citation.index) || citation.index < 0 ||
-    !Number.isSafeInteger(citation.line) || citation.line < 1 ||
-    typeof citation.path !== 'string' || !citation.path.trim() ||
-    citation.topic === 'CONTROLS' || citation.topic === 'OVERVIEW' ||
+    typeof text !== 'string' ||
+    !text.trim() ||
+    !citation ||
+    !Number.isSafeInteger(citation.step) ||
+    citation.step < 0 ||
+    !Number.isSafeInteger(citation.index) ||
+    citation.index < 0 ||
+    !Number.isSafeInteger(citation.line) ||
+    citation.line < 1 ||
+    typeof citation.path !== 'string' ||
+    !citation.path.trim() ||
+    citation.topic === 'CONTROLS' ||
+    citation.topic === 'OVERVIEW' ||
     !Object.hasOwn(reviewAreaLabels, citation.topic)
-  ) return;
+  )
+    return;
   return {
     originalReview: note.data.review,
-    journey: j.id, work: entry.version, step: step.ref, note: note.version,
-    baseline, repository, text, title: step.title, proof: step.proof,
-    topic: citation.topic, path: citation.path, line: citation.line,
+    journey: j.id,
+    work: entry.version,
+    step: step.ref,
+    note: note.version,
+    baseline,
+    repository,
+    text,
+    title: step.title,
+    proof: step.proof,
+    topic: citation.topic,
+    path: citation.path,
+    line: citation.line,
   };
 }
 
@@ -131,9 +164,10 @@ export function baseline(j: Journey, entry: Entry, step: Step) {
     entry,
     step,
     product: j.product,
-    fix: !issue && j.flags.enabled && j.flags.drafts && j.flags.execution && !j.closed && !j.optedOut
-      ? fixIssue(j, entry, step)
-      : undefined,
+    fix:
+      !issue && j.flags.enabled && j.flags.drafts && j.flags.execution && !j.closed && !j.optedOut
+        ? fixIssue(j, entry, step)
+        : undefined,
     receipt,
     workspace,
     revision,
@@ -158,6 +192,29 @@ export function Observation({ fact }: { fact: Entry }) {
   );
 }
 
+export function verificationStatus(task: Task, review = task.reviews[0]) {
+  if (!review || task.issue || review.data.status !== 'fixed' || review.data.comparable !== true)
+    return 'unverified';
+  const { baseline, target, accept, fact } = review.data;
+  if (review.data.review != null) {
+    return task.step.kind === 'fix' &&
+      accept === true &&
+      isCommit(baseline) &&
+      baseline === task.revision &&
+      isCommit(target) &&
+      target !== baseline
+      ? 'code'
+      : 'unverified';
+  }
+  return task.revision &&
+    target === task.revision &&
+    task.facts.some(
+      e => e.version === fact && e.version < review.version && e.data.direction === 'supports'
+    )
+    ? 'observation'
+    : 'unverified';
+}
+
 export function Verification({
   j,
   task,
@@ -167,20 +224,23 @@ export function Verification({
   task: Task;
   detailed?: boolean;
 }) {
-  const { reviews, facts, revision } = task;
+  const { reviews, facts } = task;
+  const verified = verificationStatus(task);
   if (!reviews.length) return <Typography variant="body2">Verification: Unverified</Typography>;
   return (
     <>
+      {verified === 'code' && (
+        <Typography fontWeight={600}>Code fix verified. Live behavior was not checked.</Typography>
+      )}
+      {verified === 'observation' && (
+        <Typography fontWeight={600}>Verified by observation for this version.</Typography>
+      )}
       {(detailed ? reviews : reviews.slice(0, 1)).map((review, i) => {
-        const { fact, coverage, status, target, comparable, baseline, path, line, reviewer } = review.data;
+        const { fact, coverage, status, target, comparable, baseline, path, line, reviewer } =
+          review.data;
         const evidence = facts.find(e => e.version === fact && e.version < review.version);
         const source = review.data.review;
-        const comparableProof = source != null
-          ? !task.issue && task.step.kind === 'fix' && review.data.accept === true &&
-            isCommit(baseline) && baseline === revision && isCommit(target) && target !== baseline
-          : !!revision && target === revision && evidence?.data.direction === 'supports';
-        const historical =
-          status === 'fixed' && (comparable !== true || !comparableProof);
+        const historical = status === 'fixed' && verificationStatus(task, review) === 'unverified';
         return (
           <Stack key={review.version} spacing={0.5}>
             {detailed && (
@@ -195,13 +255,16 @@ export function Verification({
               </Typography>
             )}
             <Typography variant="body2" color={historical ? 'text.secondary' : 'text.primary'}>
-              {historical && (detailed || source != null) ? 'Previously recorded: ' : 'Verification: '}
+              {historical && (detailed || source != null)
+                ? 'Previously recorded: '
+                : 'Verification: '}
               {title(String(status || 'unverified'))}. {String(coverage || 'No checks recorded')}
             </Typography>
             {source != null && (
               <Stack spacing={0.5}>
                 <Typography variant="body2">
-                  Source only · {String(path)}:{String(line)} · {comparable === true ? 'Comparable' : 'Not comparable'}
+                  Source only · {String(path)}:{String(line)} ·{' '}
+                  {comparable === true ? 'Comparable' : 'Not comparable'}
                 </Typography>
                 <Typography variant="body2">Baseline: {String(baseline)}</Typography>
                 <Typography variant="body2">Checked commit: {String(target)}</Typography>
@@ -230,17 +293,18 @@ export function ProofForm(props: ProofProps) {
   return (
     <>
       <FixVerification task={props.task} save={props.save} busy={props.busy} />
-      <ManualProof {...props} />
+      <details open={verificationStatus(props.task) === 'unverified' || undefined}>
+        <summary style={{ cursor: 'pointer' }}>Record a manual check</summary>
+        <Typography variant="body2" sx={{ my: 2 }}>
+          This is a new check. Confirm the version before saving your result.
+        </Typography>
+        <ManualProof {...props} />
+      </details>
     </>
   );
 }
 
-function ManualProof({
-  task,
-  fact,
-  save,
-  busy,
-}: ProofProps) {
+function ManualProof({ task, fact, save, busy }: ProofProps) {
   const memory = useContext(FormMemory);
   const key = memory?.step + ':review:' + task.entry.version + ':' + task.step.ref;
   const previous = memory?.drafts.get(key);

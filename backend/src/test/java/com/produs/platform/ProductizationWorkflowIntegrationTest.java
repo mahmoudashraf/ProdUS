@@ -17,6 +17,8 @@ import com.produs.entity.User;
 import com.produs.repository.UserRepository;
 import com.produs.service.S3Service;
 import com.produs.teams.Team;
+import com.produs.teams.TeamMember;
+import com.produs.teams.TeamMemberRepository;
 import com.produs.teams.TeamCapability;
 import com.produs.teams.TeamCapabilityRepository;
 import com.produs.teams.TeamRepository;
@@ -95,6 +97,9 @@ class ProductizationWorkflowIntegrationTest {
 
     @Autowired
     private TeamRepository teamRepository;
+
+    @Autowired
+    private TeamMemberRepository teamMemberRepository;
 
     @Autowired
     private TeamCapabilityRepository capabilityRepository;
@@ -848,6 +853,24 @@ class ProductizationWorkflowIntegrationTest {
                 .andReturn();
         UUID workspaceId = readId(workspaceResult);
 
+        String chatPath = "/api/workspaces/{id}/chat";
+        mockMvc.perform(get(chatPath, workspaceId).with(auth(anotherOwner))).andExpect(status().isForbidden());
+        mockMvc.perform(post(chatPath + "/messages", workspaceId).with(auth(anotherOwner))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"body\":\"Not allowed\"}"))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get(chatPath, workspaceId).with(auth(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.threadId").doesNotExist())
+                .andExpect(jsonPath("$.participants", hasSize(1)))
+                .andExpect(jsonPath("$.messages", hasSize(0)));
+        mockMvc.perform(post(chatPath + "/messages", workspaceId).with(auth(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"body\":\"Pilot update\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.threadId").isNotEmpty());
+        mockMvc.perform(get(chatPath, workspaceId).with(auth(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.messages[0].body").value("Pilot update"));
+
         mockMvc.perform(get("/api/workspaces/{id}/participants", workspaceId).with(auth(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
@@ -1349,6 +1372,9 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.integrations", hasSize(1)))
                 .andExpect(jsonPath("$.integrations[0].signals", hasSize(1)));
 
+        mockMvc.perform(get("/api/productization-engine/workspaces/{id}/launch-readiness-report/latest", workspaceId).with(auth(owner)))
+                .andExpect(status().isNoContent());
+
         mockMvc.perform(post("/api/productization-engine/workspaces/{id}/launch-readiness-report", workspaceId)
                         .with(auth(owner))
                         .contentType(MediaType.APPLICATION_JSON)
@@ -1368,6 +1394,23 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reportVersion").value(1))
                 .andExpect(jsonPath("$.workspaceId").value(workspaceId.toString()));
+
+        mockMvc.perform(get("/api/productization-engine/products/{id}/launch-readiness-report/latest", productId).with(auth(owner)))
+                .andExpect(status().isNoContent());
+        for (String report : List.of("products/" + productId, "workspaces/" + workspaceId)) {
+            String url = "/api/productization-engine/" + report + "/launch-readiness-report";
+            mockMvc.perform(get(url + "/latest").with(auth(anotherOwner))).andExpect(status().isForbidden());
+            mockMvc.perform(post(url).with(auth(anotherOwner)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                    .andExpect(status().isForbidden());
+        }
+        mockMvc.perform(post("/api/productization-engine/products/{id}/launch-readiness-report", productId)
+                        .with(auth(owner)).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workspaceId").doesNotExist())
+                .andExpect(jsonPath("$.statusLabel").value("Launch readiness not assessed"));
+        mockMvc.perform(get("/api/productization-engine/products/{id}/launch-readiness-report/latest", productId).with(auth(owner)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workspaceId").doesNotExist());
 
         mockMvc.perform(get("/api/admin/audit-events").with(auth(admin)))
                 .andExpect(status().isOk())
@@ -1455,6 +1498,46 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)))
                 .andExpect(jsonPath("$[0].title").value("Launch readiness evidence pack"));
+
+        assertTeamVisibility(workspaceId, catalog, owner, admin, teamManager, anotherOwner);
+    }
+
+    private void assertTeamVisibility(UUID workspaceId, PlatformCatalog catalog, User owner, User admin,
+                                      User firstManager, User anotherOwner) throws Exception {
+        User manager = saveUser("second-team@produs.test", User.UserRole.TEAM_MANAGER);
+        User specialist = saveUser("second-specialist@produs.test", User.UserRole.SPECIALIST);
+        Team other = saveRecommendedTeam(manager, catalog);
+        TeamMember member = new TeamMember();
+        member.setTeam(other);
+        member.setUser(specialist);
+        teamMemberRepository.save(member);
+        String prefix = "/api/commerce/workspaces/" + workspaceId + "/";
+        for (String section : List.of("support-requests", "disputes")) {
+            String url = prefix + section;
+            mockMvc.perform(get(url).with(auth(specialist))).andExpect(status().isForbidden());
+            mockMvc.perform(post(url).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                            .content("""
+                                {"teamId":"%s","title":"Second team work","description":"Second team only."}
+                                """.formatted(other.getId())))
+                    .andExpect(status().isOk());
+            for (User viewer : List.of(owner, admin)) {
+                mockMvc.perform(get(url).with(auth(viewer))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$", hasSize(section.equals("disputes") ? 2 : 3)));
+            }
+            for (User viewer : List.of(manager, specialist)) {
+                mockMvc.perform(get(url).with(auth(viewer))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$", hasSize(1)))
+                        .andExpect(jsonPath("$[0].title").value("Second team work"));
+            }
+            mockMvc.perform(get(url).with(auth(firstManager))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(section.equals("disputes") ? 1 : 2)));
+            mockMvc.perform(get(url).with(auth(anotherOwner))).andExpect(status().isForbidden());
+        }
+        member.setActive(false);
+        teamMemberRepository.save(member);
+        for (String section : List.of("support-requests", "disputes")) {
+            mockMvc.perform(get(prefix + section).with(auth(specialist))).andExpect(status().isForbidden());
+        }
     }
 
     private JsonNode analyzeAiProject(User owner) throws Exception {

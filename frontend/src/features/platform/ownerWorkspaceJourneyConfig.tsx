@@ -1,4 +1,5 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
 
 import { type JourneyStepItem } from './OwnerWorkspaceJourneyNav';
 import { PastelChip, appleColors } from './PlatformComponents';
@@ -73,14 +74,14 @@ export const buildOwnerWorkspaceJourneyItems = ({
     },
     {
       value: 'profile',
-      label: 'Edit profile',
+      label: demoCapabilities.profileEditing ? 'Edit profile' : 'Product profile',
       detail: 'Update name, stage, links, stack, summary, and risk notes directly at any point in the product lifecycle.',
       accent: appleColors.purple,
       meta: <PastelChip label="Manual" accent={appleColors.purple} bg="#f1efff" />,
     },
     {
       value: 'refresh',
-      label: 'Refresh brief',
+      label: demoCapabilities.productAnalysis ? 'Refresh brief' : 'Product profile',
       detail: 'Rerun AI analysis, review suggested profile updates, and save only owner-approved fields.',
       accent: appleColors.blue,
       meta: <PastelChip label="Owner chooses" accent={appleColors.blue} bg="#e8f2ff" />,

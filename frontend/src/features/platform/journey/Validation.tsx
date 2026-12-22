@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Button, Typography } from '@mui/material';
 
 import { Capacity, CostsForm } from './Capacity';
@@ -6,6 +7,7 @@ import { type Context, type Fields, last, lines, today } from './journey';
 import { Release } from './Release';
 import { inScope } from './Outcomes';
 export function Validation({ j, page, save, busy, go, source, origin, review }: Context) {
+  const [example, setExample] = useState(false);
   const goal = last(j, 'goal');
   const current = page === 'goal' ? goal : inScope(j, page);
   const draft =
@@ -113,24 +115,47 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
       );
     case 'experiment':
       return (
-        <Form
-          fields={[
-            ['buyer', 'Buyer', undefined, goal?.data.audience],
-            ['offer', 'What are you offering?'],
-            ['channel', 'How will you reach them?'],
-            ['metric', 'What counts as success?'],
-            ['denominator', 'How many will you approach?', 'number'],
-            ['threshold', 'How many successes would justify a pilot?', 'number'],
-            ['days', 'Test length in days', 'number'],
-            ['effort', 'Time or cost limit'],
-            ['fallback', 'What will you change if it fails?'],
-            ['guide', 'Questions, one per line', 'notes', inScope(j, 'guide')?.data.guide],
-          ]}
-          values={values}
-          action="Review test"
-          busy={busy}
-          submit={d => save('experiment', { ...d, guide: lines(String(d.guide)) }, 'start')}
-        />
+        <>
+          {!draft && !current && !example && (
+            <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setExample(true)}>
+              Try an example: ask 8 studios, aim for 2 paid pilots
+            </Button>
+          )}
+          <Form
+            key={String(example)}
+            fields={[
+              ['buyer', 'Buyer', undefined, goal?.data.audience],
+              ['offer', 'What are you offering?'],
+              ['channel', 'How will you reach them?'],
+              ['metric', 'What counts as success?'],
+              ['denominator', 'How many will you approach?', 'number'],
+              ['threshold', 'How many successes would justify a pilot?', 'number'],
+              ['days', 'Test length in days', 'number'],
+              ['effort', 'Time or cost limit'],
+              ['fallback', 'What will you change if it fails?'],
+              ['guide', 'Questions, one per line', 'notes', inScope(j, 'guide')?.data.guide],
+            ]}
+            values={
+              example
+                ? {
+                    buyer: 'Independent studios',
+                    offer: 'A paid pilot for one customer project',
+                    channel: 'Personal email',
+                    metric: 'A studio pays for a pilot',
+                    denominator: 8,
+                    threshold: 2,
+                    days: 7,
+                    effort: 'Four hours',
+                    fallback: 'Ask what stopped them from paying',
+                    guide: 'How do you solve this today?\nWould you pay for a pilot this week?',
+                  }
+                : values
+            }
+            action="Review test"
+            busy={busy}
+            submit={d => save('experiment', { ...d, guide: lines(String(d.guide)) }, 'start')}
+          />
+        </>
       );
     case 'start': {
       const test = inScope(j, 'experiment');

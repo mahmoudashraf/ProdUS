@@ -8,12 +8,12 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
 import { postJson } from './api';
+import WorkspaceScope from './WorkspaceScope';
 import OwnerProductDeliveryWorkspace from './OwnerProductDeliveryWorkspace';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
 import {
   EmptyState,
   PastelChip,
-  ProgressRing,
   SectionTitle,
   StatusChip,
   Surface,
@@ -113,16 +113,13 @@ export default function OwnerProductWorkspacesArea({
           justifyContent="space-between"
         >
           <Stack spacing={1} sx={{ minWidth: 0, maxWidth: 820 }}>
-            <PastelChip label="Workspace field" accent={appleColors.green} bg="#e7f8ee" />
             <Typography variant="h2">
               {workspaces.length === 1 ? 'Product workspace' : 'Product workspaces'}
             </Typography>
             <Typography color="text.secondary" sx={{ lineHeight: 1.65 }}>
-              This is where {selectedProduct.name} turns scanner risks, selected services, people,
-              proof, and handoff into practical work. The product keeps the evidence history; the
-              workspace is where the work moves.
+              Choose a workspace for {selectedProduct.name} or start one with a name.
             </Typography>
-            <DeliveryPath />
+
           </Stack>
           <Button
             onClick={openCreateWorkspace}
@@ -209,7 +206,7 @@ export default function OwnerProductWorkspacesArea({
 
       <Surface>
         <SectionTitle
-          title={workspaces.length === 1 ? 'Active workspace' : 'Active workspaces'}
+          title="Your workspaces"
           action={
             <PastelChip
               label={isLoading ? 'Loading' : `${workspaces.length} found`}
@@ -235,7 +232,7 @@ export default function OwnerProductWorkspacesArea({
             ))}
           </Box>
         ) : (
-          <EmptyState label="No workspace has been started for this product yet. Create a plan when you are ready to turn services, fixes, and people into workspace work." />
+          <EmptyState label="No workspaces yet. Start one now and add services or people when you need them." />
         )}
       </Surface>
     </Stack>
@@ -250,12 +247,10 @@ function WorkspaceCard({
   workspace: ProjectWorkspace;
 }) {
   const planName = workspace.packageInstance?.name || 'Workspace plan';
-  const planSummary = workspace.packageInstance?.summary;
   const showPlanName = planName && planName.trim() !== workspace.name.trim();
   const planStatus = workspace.packageInstance?.status;
   const productStage = workspace.packageInstance?.productProfile?.businessStage;
   const workspaceHref = `/products/${productId}?tab=workspaces&workspace=${workspace.id}`;
-  const progress = workspaceProgressFromStatus(workspace.status);
   const accent = workspaceStatusAccent(workspace.status);
 
   return (
@@ -317,25 +312,9 @@ function WorkspaceCard({
               )}
             </Box>
           </Stack>
-          <ProgressRing value={progress} size={58} color={accent} label="done" />
         </Stack>
 
-        {planSummary && (
-          <Typography
-            variant="body2"
-            color="text.secondary"
-            sx={{
-              display: '-webkit-box',
-              lineHeight: 1.55,
-              overflow: 'hidden',
-              overflowWrap: 'anywhere',
-              WebkitBoxOrient: 'vertical',
-              WebkitLineClamp: 2,
-            }}
-          >
-            {planSummary}
-          </Typography>
-        )}
+        <WorkspaceScope workspaceId={workspace.id} />
 
         <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
           <StatusChip label={workspace.status} />
@@ -357,56 +336,6 @@ function WorkspaceCard({
       </Stack>
     </Box>
   );
-}
-
-function DeliveryPath() {
-  const steps = [
-    { label: 'Plan work', color: appleColors.purple },
-    { label: 'Workspace', color: appleColors.green },
-    { label: 'Fixes and proof', color: appleColors.blue },
-    { label: 'Handoff', color: appleColors.cyan },
-  ];
-
-  return (
-    <Box
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: { xs: '1fr', md: 'repeat(4, minmax(0, 1fr))' },
-        gap: 0.75,
-        mt: 1,
-      }}
-    >
-      {steps.map((step, index) => (
-        <Box
-          key={step.label}
-          sx={{
-            border: '1px solid',
-            borderColor: `${step.color}2e`,
-            borderRadius: 1,
-            bgcolor: `${step.color}0d`,
-            minWidth: 0,
-            px: 1,
-            py: 0.8,
-          }}
-        >
-          <Typography variant="caption" sx={{ color: step.color, fontWeight: 900 }}>
-            {index + 1}. {step.label}
-          </Typography>
-        </Box>
-      ))}
-    </Box>
-  );
-}
-
-function workspaceProgressFromStatus(status: ProjectWorkspace['status']) {
-  if (status === 'CLOSED' || status === 'DELIVERED') return 100;
-  if (status === 'SUPPORT_HANDOFF') return 88;
-  if (status === 'MILESTONE_REVIEW') return 72;
-  if (status === 'ACTIVE_DELIVERY') return 56;
-  if (status === 'SCOPE_NEGOTIATION') return 36;
-  if (status === 'AWAITING_TEAM_PROPOSAL') return 18;
-  if (status === 'BLOCKED') return 42;
-  return 8;
 }
 
 function workspaceStatusAccent(status: ProjectWorkspace['status']) {
@@ -452,17 +381,7 @@ function ProductWorkspaceDetail({
   }
   return (
     <Stack spacing={2.5}>
-      <Button
-        component={NextLink}
-        href={listHref}
-        variant="text"
-        startIcon={<KeyboardBackspaceOutlined />}
-        sx={{ alignSelf: 'flex-start', minHeight: 40 }}
-      >
-        Back to workspace list
-      </Button>
-
-      <OwnerProductDeliveryWorkspace listHref={listHref} product={product} workspace={workspace} />
+      <OwnerProductDeliveryWorkspace key={workspace.id} listHref={listHref} product={product} workspace={workspace} />
     </Stack>
   );
 }

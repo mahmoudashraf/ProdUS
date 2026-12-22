@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAdvancedForm } from '@/hooks/enterprise';
-import { postFormData, postJson, putJson } from './api';
+import { postFormData, postJson } from './api';
 import { appleColors } from './PlatformComponents';
 import {
   buildProductAnalysisChatContext,
@@ -16,7 +16,6 @@ import type {
   ProductAnalysisMode,
   ProductCreationActionResponse,
   ProductProfile,
-  ProductizationCart,
   ServiceModuleRecommendation,
 } from './types';
 
@@ -103,19 +102,8 @@ export function useProductOnboardingWizardState() {
 
   const createProduct = useMutation({
     mutationFn: async () => {
-      const product = await postJson<ProductProfile, ProductOnboardingProfileValues>(
-        '/products',
-        form.values
-      );
-      await putJson<
-        ProductizationCart,
-        { productProfileId: string; title: string; businessGoal: string }
-      >('/productization-cart/current', {
-        productProfileId: product.id,
-        title: `${product.name} Planning`,
-        businessGoal: form.values.summary,
-      });
-      return product;
+      // A saved product and a service draft are separate. Only explicit plan actions attach a draft.
+      return postJson<ProductProfile, ProductOnboardingProfileValues>('/products', form.values);
     },
     onSuccess: async product => {
       await queryClient.invalidateQueries({ queryKey: ['products'] });

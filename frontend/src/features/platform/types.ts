@@ -707,7 +707,7 @@ export interface ProductScannerSummary {
   ownerReviewEnabled?: boolean;
   ownerReviewMode?: 'source' | 'documents' | 'evidence';
   product: ProductProfile;
-  readinessScore: number;
+  readinessScore: number | null;
   counts: ScannerSummaryCounts;
   sources: ScanSource[];
   recentRuns: ScanRun[];
@@ -837,7 +837,7 @@ export interface WorkspaceChatMessage {
 
 export interface WorkspaceChat {
   workspaceId: string;
-  threadId: string;
+  threadId: string | null;
   title: string;
   participants: WorkspaceChatParticipant[];
   messages: WorkspaceChatMessage[];

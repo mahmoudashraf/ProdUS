@@ -1,4 +1,5 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
 
 import { useEffect, useMemo, useState } from 'react';
 import NextLink from 'next/link';
@@ -97,6 +98,21 @@ export default function OwnerProductProfileEditPanel({ product }: { product: Pro
     setShowSaved(false);
     setForm((current) => ({ ...current, [field]: value }));
   };
+
+  if (!demoCapabilities.profileEditing) return (
+    <Surface>
+      <Stack spacing={2} alignItems="flex-start" sx={{ overflowWrap: 'anywhere' }}>
+        <Typography variant="h3">{product.name}</Typography>
+        <Typography>{product.summary}</Typography>
+        {[
+          ['Stage', product.businessStage], ['Website',product.productUrl], ['Repository',product.repositoryUrl],
+          ['Technology',product.techStack], ['Known risks',product.riskProfile],
+        ].map(([label,value]) => value ? <Typography key={label}><strong>{label}:</strong> {value}</Typography> : null)}
+        <Typography color="text.secondary">This demo shows your saved profile. Your decision and evidence can still change.</Typography>
+        <Button component={NextLink} href={'/products/'+product.id+'/journey'}>Review my decision</Button>
+      </Stack>
+    </Surface>
+  );
 
   return (
     <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #fbfdff 100%)' }}>

@@ -298,7 +298,7 @@ export default function OwnerWorkspaceFindingsArea({
         isFetching={scannerSummaryFetching || productRiskSummary.isFetching}
         onOpenRisks={() => onOpenFindingsView('risks')}
         onOpenProofLibrary={() => onOpenFindingsView('evidence')}
-        onOpenScannerTools={() => onOpenFindingsView('technical')}
+        onOpenScannerTools={() => onOpenTechnicalProofView('run')}
         onOpenReview={() => onOpenFindingsView('review')}
       />
     );

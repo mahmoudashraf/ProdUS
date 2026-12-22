@@ -38,7 +38,7 @@ export default function PublicPlatformShell({ children }: { children: ReactNode 
             spacing={2}
             sx={{ minHeight: 76 }}
           >
-            <NextLink href="/" aria-label="ProdOps Network home" style={{ color: 'inherit', textDecoration: 'none' }}>
+            <NextLink href="/" aria-label="ProdUS home" style={{ color: 'inherit', textDecoration: 'none' }}>
               <Logo />
             </NextLink>
             <Stack
@@ -66,13 +66,8 @@ export default function PublicPlatformShell({ children }: { children: ReactNode 
                 variant="outlined"
                 sx={{ minHeight: 42, minWidth: 104 }}
               >
-                Dashboard
+                {isLoggedIn ? 'Home' : 'Sign in'}
               </Button>
-              {!isLoggedIn && (
-                <Button component={NextLink} href="/login" variant="contained" sx={{ minHeight: 42, minWidth: 104 }}>
-                  Log in
-                </Button>
-              )}
             </Stack>
           </Stack>
         </Container>

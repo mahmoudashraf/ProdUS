@@ -1,0 +1,149 @@
+{
+  "version": 1,
+  "routes": [
+    {
+      "method": "GET",
+      "path": "/api/products/{productId}/ai-opportunities",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "read",
+      "screen": "AI opportunities",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/{productId}/share-links",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "read",
+      "screen": "Saved share links",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/milestones/{milestoneId}/deliverables",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Proof",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/governance",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Acceptance criteria",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/scanner-readiness",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Workspace checks",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/ship-confidence",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Proof history",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/launch-readiness-report/latest",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Workspace report",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/commerce/workspaces/{workspaceId}/support-requests",
+      "upstream": "receiver",
+      "access": "workspace-support-viewer",
+      "effect": "read",
+      "screen": "Assigned teams",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/commerce/workspaces/{workspaceId}/disputes",
+      "upstream": "receiver",
+      "access": "workspace-dispute-viewer",
+      "effect": "read",
+      "screen": "Handoff",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/evidence",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Proof",
+      "optional": true,
+      "requiredQuery": {
+        "workspaceId": "uuid"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/attachments",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Proof",
+      "optional": true,
+      "requiredQuery": {
+        "workspaceId": "uuid"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspaceId}/chat",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "read",
+      "screen": "Discussion",
+      "optional": true
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspaceId}/chat/messages",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "write",
+      "screen": "Discussion",
+      "optional": true,
+      "confirmation": "Send decision/update"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/launch-readiness-report",
+      "upstream": "receiver",
+      "access": "workspace-viewer",
+      "effect": "write",
+      "screen": "Workspace report",
+      "optional": true,
+      "confirmation": "Generate snapshot or Regenerate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-engine/products/{productId}/launch-readiness-report",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Product report",
+      "optional": true,
+      "confirmation": "Generate snapshot or Regenerate"
+    }
+  ]
+}

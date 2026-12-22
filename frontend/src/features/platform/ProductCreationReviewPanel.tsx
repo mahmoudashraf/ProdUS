@@ -49,7 +49,7 @@ export default function ProductCreationReviewPanel({
             <PastelChip label="Final owner check" accent={appleColors.purple} />
             <Typography variant="h2">Review before ProdUS creates the product</Typography>
             <Typography color="text.secondary" sx={{ lineHeight: 1.65 }}>
-              Confirm the product context and selected services. After this, ProdUS creates the product profile, opens its product page, and keeps those choices in Planning.
+              Review the product details. Creating a product will not move or delete your draft services.
             </Typography>
             <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
               <PastelChip label={formatLabel(values.businessStage)} accent={appleColors.purple} bg="#f1efff" />

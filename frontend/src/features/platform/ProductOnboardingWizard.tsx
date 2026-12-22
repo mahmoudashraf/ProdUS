@@ -1,4 +1,5 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
 
 import { useEffect } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -21,7 +22,7 @@ import {
 } from './ProductOnboardingJourneyShell';
 import ProductOnboardingAnalysisResultPanel from './ProductOnboardingAnalysisResultPanel';
 import ProductOnboardingManualProfilePanel from './ProductOnboardingManualProfilePanel';
-import ProductOnboardingSideGuidePanel from './ProductOnboardingSideGuidePanel';
+import JourneyEntry from './journey/JourneyEntry';
 import type { ProductizationCart } from './types';
 import {
   analysisModeOptions,
@@ -73,12 +74,14 @@ export default function ProductOnboardingWizard() {
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
-  const currentStep: ProductCreationStep = isProductCreationStep(stepParam)
+  const currentStep: ProductCreationStep = stepParam === 'ai-review' && !demoCapabilities.productAnalysis
+    ? 'setup' : isProductCreationStep(stepParam)
     ? stepParam
     : aiAnalysis
       ? 'ai-review'
       : 'setup';
-  const selectedServiceCount = currentCart.data?.serviceItems.length || 0;
+  const availableDraft = currentCart.data?.productProfile ? undefined : currentCart.data;
+  const selectedServiceCount = availableDraft?.serviceItems.length || 0;
   const isSetupStep = currentStep === 'setup';
 
   const openStep = (step: ProductCreationStep) => {
@@ -86,7 +89,11 @@ export default function ProductOnboardingWizard() {
     next.set('step', step);
     routeRouter.push(`${pathname || '/products/new'}?${next.toString()}`, { scroll: false });
   };
-  const openSetup = () => openStep('setup');
+  const openSetup = () => {
+    if (currentStep === 'review') return openStep('manual');
+    if (currentStep === 'manual') setAiBrief(form.values.summary);
+    openStep('setup');
+  };
   const openServicesCatalog = () => {
     routeRouter.push('/services?view=templates');
   };
@@ -104,10 +111,10 @@ export default function ProductOnboardingWizard() {
     <>
       <PageHeader
         title="Create Product"
-        description="Create the product context from a blank idea, a selected service path, or AI-assisted product understanding."
-        action={
+        description=""
+        action={isSetupStep &&
           <Button
-            variant="outlined"
+            variant="text"
             onClick={() => router.push('/products')}
             sx={{ minHeight: 42 }}
           >
@@ -128,15 +135,15 @@ export default function ProductOnboardingWizard() {
       <Box
         sx={{
           display: 'grid',
-          gridTemplateColumns: { xs: '1fr', xl: isSetupStep ? '1fr 340px' : '1fr' },
+          gridTemplateColumns: { xs: '1fr', xl: 'minmax(0,1fr)' },
           gap: 2.5,
         }}
       >
         <Stack spacing={2.5}>
           <ProductCreationInternalHeader step={currentStep} onBackToSetup={openSetup} />
-          {isSetupStep && (
+          {isSetupStep && demoCapabilities.productAnalysis && (
             <ProductCreationStartingPointPanel
-              cart={currentCart.data}
+              cart={availableDraft}
               fromAiCatalog={fromAiCatalog}
               fromCatalog={fromCatalog}
               onManualProfile={() => openStep('manual')}
@@ -179,10 +186,14 @@ export default function ProductOnboardingWizard() {
               onToggleDocument={updateAiDocumentShare}
               onRemoveDocument={removeAiDocumentFile}
               onAnalyze={() => analyzeProductWithAI.mutate()}
-              onManualSetup={() => openStep('manual')}
+              onManualSetup={() => {
+                if (aiBrief.trim()) form.setValue('summary', aiBrief.trim());
+                openStep('manual');
+              }}
             />
           )}
 
+          {currentStep === 'setup' && <JourneyEntry />}
           {analyzeProductWithAI.isPending && (
             <>
               <ProductCreationAnalyzeNotice />
@@ -238,7 +249,7 @@ export default function ProductOnboardingWizard() {
 
           {currentStep === 'manual' && (
             <>
-              <ProductCreationManualIntro selectedServiceCount={selectedServiceCount} />
+              {demoCapabilities.productAnalysis && <ProductCreationManualIntro selectedServiceCount={selectedServiceCount} />}
               <ProductOnboardingManualProfilePanel
                 values={form.values}
                 isCreating={createProduct.isPending}
@@ -250,7 +261,7 @@ export default function ProductOnboardingWizard() {
 
           {currentStep === 'review' && (
             <ProductCreationReviewPanel
-              cart={currentCart.data}
+              cart={availableDraft}
               isCreating={createProduct.isPending}
               isRemovingService={removeSelectedService.isPending}
               values={form.values}
@@ -262,15 +273,15 @@ export default function ProductOnboardingWizard() {
           )}
         </Stack>
 
-        {isSetupStep && (
+        {isSetupStep && !!availableDraft?.serviceItems.length && (
           <Stack spacing={2.5}>
             <ProductCreationCartSnapshot
-              cart={currentCart.data}
+              cart={availableDraft}
               isRemovingService={removeSelectedService.isPending}
               onChangeServices={openServicesCatalog}
               onRemoveService={itemId => removeSelectedService.mutate(itemId)}
             />
-            <ProductOnboardingSideGuidePanel />
+
           </Stack>
         )}
       </Box>

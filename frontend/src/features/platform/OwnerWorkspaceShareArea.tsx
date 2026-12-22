@@ -1,4 +1,6 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import NextLink from 'next/link';
 import { useMemo, useState } from 'react';
@@ -122,6 +124,18 @@ export default function OwnerWorkspaceShareArea({
     return <EmptyState label="Select a product before creating share links." />;
   }
 
+  if (!demoCapabilities.publicLinks) return (
+    <Surface>
+      <Stack spacing={1.5} alignItems="flex-start">
+        <Typography variant="h3">Share a decision summary</Typography>
+        <Typography>Public links are read-only in this demo. You can review a decision and download its summary when one is ready.</Typography>
+        <Button component={NextLink} variant="contained" href={'/products/' + selectedProduct.id + '/journey'}>Review my decision</Button>
+        <QueryState isLoading={links.isLoading} error={links.error} />
+        {links.data?.map(link => <Typography key={link.id}>{link.title} · {link.active ? 'Active' : 'Inactive'}</Typography>)}
+        {links.data?.length === 0 && <Typography color="text.secondary">No saved links.</Typography>}
+      </Stack>
+    </Surface>
+  );
   return (
     <Stack spacing={2.5}>
       <QueryState isLoading={links.isLoading} error={links.error || createLink.error || revokeLink.error} />

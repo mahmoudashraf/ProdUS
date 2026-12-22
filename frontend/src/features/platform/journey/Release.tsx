@@ -10,7 +10,7 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 
-import { Capacity } from './Capacity';
+import { Capacity, duration } from './Capacity';
 import { Form, type Input } from './Controls';
 import { type Context, type Entry, type Fields, last, title, today } from './journey';
 import { inScope, trialSummary } from './Outcomes';
@@ -52,6 +52,9 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
       e.data.topic === 'recovery'
   );
   const recovery = scope && j.recovery?.confirmed ? latest : undefined;
+  const costs = inScope(j, 'costs');
+  const base = costs?.data.base as Fields | undefined;
+  const over = Number(base?.over);
   const release = releases.includes(outcome);
   const close = outcome === 'stop' || outcome === 'withdraw';
   const options = ['hold', 'narrow', 'stop'];
@@ -108,6 +111,17 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   };
   return (
     <>
+      <Alert severity={!recovery || over > 0 || Number(base?.overBudget) > 0 ? 'warning' : 'info'}>
+        {!recovery
+          ? 'Hold for now. There is no confirmed recovery check for this version.'
+          : over > 0
+            ? 'Narrow the pilot. The expected workload is ' + duration(over) + ' above capacity.'
+            : Number(base?.overBudget) > 0
+              ? 'Narrow the pilot. Expected costs exceed the budget.'
+              : j.outstanding?.length
+                ? 'Check outstanding tasks before expanding beyond a limited pilot.'
+                : 'Review the evidence and set customer limits before committing to a pilot.'}
+      </Alert>
       <Stack alignItems="flex-start">
         <Typography>This records your decision. It does not release the product.</Typography>
         {scope && (

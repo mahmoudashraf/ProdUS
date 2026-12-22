@@ -223,14 +223,6 @@ function Assessment({
           </Typography>
         )}
       </Box>
-      {review.source?.repositoryId && (
-        <ReviewSequence
-          review={review}
-          checks={checks}
-          active={active && busy && review.jobState === 'running'}
-          readOnly={readOnly}
-        />
-      )}
       {review.source && hasInventory(review) && (
         <Typography variant="body2" color="text.secondary">
           Documented safeguards are an inventory only. Documentation and test definitions do not
@@ -261,6 +253,12 @@ function Assessment({
               <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
             )}
         </Stack>
+      )}
+      {review.source?.repositoryId && (
+        <>
+          {!active && <Typography color="text.secondary">Code review only. Live behavior was not verified.</Typography>}
+          <ReviewSequence review={review} checks={checks} active={active && busy && review.jobState === 'running'} readOnly={readOnly} />
+        </>
       )}
       {review.stopUnconfirmed ? (
         <Alert severity="warning">LoomAI hasn&apos;t confirmed that the worker has stopped.</Alert>

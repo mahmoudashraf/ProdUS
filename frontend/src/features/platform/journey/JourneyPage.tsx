@@ -196,9 +196,15 @@ function View({ owner, product }: { owner: string; product: string }) {
         e.kind === page ||
         (e.kind === 'assistance' &&
           e.data.status === 'draft' &&
-          (page !== 'plan' ||
-            (e.data.task === 'journey-plan' &&
-              (e.data.output as Fields | undefined)?.nextAction === 'prepare-plan'))))
+          ((page === 'experiment' &&
+            e.data.task === 'journey-experiment' &&
+            (e.data.output as Fields | undefined)?.nextAction === 'prepare-test' &&
+            !!(e.data.output as Fields)?.experiment) ||
+            (page === 'plan' &&
+              e.data.task === 'journey-plan' &&
+              ((e.data.output as Fields | undefined)?.nextAction === 'request-evidence' ||
+                ((e.data.output as Fields | undefined)?.nextAction === 'prepare-plan' &&
+                  !!((e.data.output as Fields)?.steps as Fields[] | undefined)?.length))))))
   );
   const goal = last(j, 'goal');
   const ctx: Context = {
@@ -225,6 +231,7 @@ function View({ owner, product }: { owner: string; product: string }) {
   const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
   const back =
     proofReturn ||
+    (page === 'entry' ? 'history' : '') ||
     (step === 'fact:recovery'
       ? 'decision'
       : help && origin !== 'home' && !!names[origin.split(':')[0] || '']
@@ -296,9 +303,6 @@ function View({ owner, product }: { owner: string; product: string }) {
                   before it becomes read-only. Existing work will stay available.
                 </Alert>
               )}
-            {showHint && !['home', 'goal'].includes(page) && (
-              <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>
-            )}
             {mutation.isPending && (
               <>
                 <LinearProgress />
@@ -384,9 +388,7 @@ function View({ owner, product }: { owner: string; product: string }) {
             ) : (
               <Validation {...ctx} />
             )}
-            {showHint && ['home', 'goal'].includes(page) && (
-              <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>
-            )}
+            {showHint && <Box display={{ xs: 'block', md: 'none' }}>{hint}</Box>}
           </Stack>
           {showHint && <Box display={{ xs: 'none', md: 'block' }}>{hint}</Box>}
         </Box>

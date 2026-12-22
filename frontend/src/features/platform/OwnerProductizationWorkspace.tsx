@@ -1,7 +1,6 @@
 'use client';
 
 import { Box, Stack } from '@mui/material';
-import JourneyEntry from './journey/JourneyEntry';
 import OwnerWorkspaceActionsArea from './OwnerWorkspaceActionsArea';
 import OwnerWorkspaceAiArea from './OwnerWorkspaceAiArea';
 import OwnerWorkspaceFindingsArea from './OwnerWorkspaceFindingsArea';
@@ -120,6 +119,7 @@ export default function OwnerProductizationWorkspace({
     queriesLoading,
     queryError,
   } = useOwnerProductizationWorkspaceData({
+    workspaceTab,
     selectedProductId,
     selectedPackageId,
     selectedFindingId,
@@ -397,7 +397,7 @@ export default function OwnerProductizationWorkspace({
           display: 'grid',
           gridTemplateColumns: {
             xs: 'minmax(0, 1fr)',
-            lg: isProductHome ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 340px',
+            lg: isProductHome || workspaceTab === 'workspaces' ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 340px',
           },
           gap: 2.5,
           minWidth: 0,
@@ -405,7 +405,6 @@ export default function OwnerProductizationWorkspace({
         }}
       >
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
-          {isProductHome && selectedProduct && <JourneyEntry product={selectedProduct.id} />}
           <OwnerProductizationWorkspaceLead
             currentAreaLabel={currentAreaLabel}
             currentDetailLabel={currentDetailLabel}
@@ -439,6 +438,7 @@ export default function OwnerProductizationWorkspace({
             launchReadinessReport={launchReadinessReport.data ?? null}
             launchReadinessReportGenerating={generateLaunchReadinessReport.isPending}
             launchReadinessReportLoading={launchReadinessReport.isFetching}
+            launchReadinessReportUnavailable={launchReadinessReport.isError}
             launchStatus={launchStatus}
             latestCompletedTools={latestCompletedTools}
             onGenerateLaunchReadinessReport={() => generateLaunchReadinessReport.mutate()}
@@ -623,7 +623,7 @@ export default function OwnerProductizationWorkspace({
           />
         </Stack>
 
-        {!isProductHome && (
+        {!isProductHome && workspaceTab !== 'workspaces' && (
           <OwnerWorkspaceSideRailHost
             activeSuggestions={assistantSuggestions.data?.suggestions || []}
             assistantActions={assistantActionProps}

@@ -49,6 +49,7 @@ function ReportList({ title, items, accent, empty }: { title: string; items: str
 export default function LaunchReadinessReportPanel({
   report,
   isLoading = false,
+  unavailable,
   isGenerating = false,
   onGenerate,
   title = 'Launch snapshot',
@@ -56,11 +57,19 @@ export default function LaunchReadinessReportPanel({
 }: {
   report?: LaunchReadinessReport | null;
   isLoading?: boolean;
+  unavailable?: boolean | undefined;
   isGenerating?: boolean;
   onGenerate: () => void;
   title?: string;
   subtitle?: string;
 }) {
+  if (unavailable) return <Typography color="text.secondary">The latest snapshot could not be loaded. Retry before generating another.</Typography>;
+  let coverage: unknown;
+  try {
+    coverage = JSON.parse(report?.sourceSnapshotJson || '{}')?.checksCompleted;
+  } catch { /* Older snapshots did not record check coverage. */ }
+  const historical = typeof coverage !== 'boolean';
+  const scoreVisible = coverage === true && report?.statusLabel !== 'Launch readiness not assessed';
   return (
     <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fcff 50%, #fffaf3 100%)' }}>
       <SectionTitle
@@ -69,7 +78,7 @@ export default function LaunchReadinessReportPanel({
           <Button
             variant={report ? 'outlined' : 'contained'}
             startIcon={<ArticleOutlined />}
-            disabled={isGenerating}
+            disabled={isGenerating || isLoading}
             onClick={onGenerate}
             sx={{ minHeight: 40, whiteSpace: 'nowrap' }}
           >
@@ -84,19 +93,19 @@ export default function LaunchReadinessReportPanel({
 
       {report ? (
         <Stack spacing={1.5}>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '130px 1fr' }, gap: 1.5, alignItems: 'center' }}>
-            <Box sx={{ display: 'grid', placeItems: 'center' }}>
-              <ProgressRing value={report.shipConfidenceScore} size={104} color={scoreColor(report.shipConfidenceScore)} label="ready" />
-            </Box>
+          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: scoreVisible ? '130px 1fr' : '1fr' }, gap: 1.5, alignItems: 'center' }}>
+            {scoreVisible && <Box sx={{ display: 'grid', placeItems: 'center' }}>
+              <ProgressRing value={report.shipConfidenceScore} size={104} color={scoreColor(report.shipConfidenceScore)} label="scan score" />
+            </Box>}
             <Box>
               <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                <PastelChip label={report.statusLabel} accent={scoreColor(report.shipConfidenceScore)} bg={`${scoreColor(report.shipConfidenceScore)}12`} />
+                <PastelChip label={historical ? 'Historical snapshot' : report.statusLabel} accent={scoreVisible ? scoreColor(report.shipConfidenceScore) : appleColors.amber} />
                 <PastelChip label={`v${report.reportVersion}`} accent={appleColors.purple} />
                 <PastelChip label={report.workspaceName ? 'Workspace report' : 'Product report'} accent={appleColors.cyan} bg="#e4f9fd" />
               </Stack>
               <Typography sx={{ mt: 1, fontWeight: 950, fontSize: { xs: 18, md: 21 } }}>{report.title}</Typography>
               <Typography color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.65 }}>
-                {report.summary}
+                {historical ? 'Check coverage was not recorded. Generate a new snapshot before making a launch decision.' : report.summary}
               </Typography>
             </Box>
           </Box>
@@ -114,7 +123,7 @@ export default function LaunchReadinessReportPanel({
               <Box>
                 <Typography variant="caption" color="text.secondary">Next owner decision</Typography>
                 <Typography sx={{ mt: 0.35, fontWeight: 900, lineHeight: 1.55 }}>
-                  {report.nextOwnerDecision || 'Decide the next practical product move from the latest diagnosis.'}
+                  {historical ? 'Review the current checks.' : report.nextOwnerDecision || 'Decide the next practical product move from the latest diagnosis.'}
                 </Typography>
               </Box>
             </Stack>
@@ -135,7 +144,7 @@ export default function LaunchReadinessReportPanel({
             </Stack>
           )}
         </Stack>
-      ) : (
+      ) : isLoading || isGenerating ? null : (
         <EmptyState label="No snapshot generated yet. Generate one after product analysis, scan mapping, or workspace proof changes." />
       )}
     </Surface>

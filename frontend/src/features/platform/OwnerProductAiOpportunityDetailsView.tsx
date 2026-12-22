@@ -1,4 +1,6 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import {
   AutoAwesomeOutlined,
@@ -89,14 +91,14 @@ export default function OwnerProductAiOpportunityDetailsView({
                 || 'Review how the accepted AI opportunities shape LoomAI fit, services, launch checks, and owner next steps.'}
             </Typography>
           </Stack>
-          <Button
+          {demoCapabilities.opportunityRefresh && <Button
             variant="contained"
             startIcon={<AutoAwesomeOutlined />}
             onClick={onRefresh}
             sx={{ minHeight: 44, whiteSpace: 'normal' }}
           >
             Refresh analysis
-          </Button>
+          </Button>}
         </Stack>
       </Surface>
 
@@ -160,8 +162,7 @@ export default function OwnerProductAiOpportunityDetailsView({
             </Box>
           ) : (
             <Typography color="text.secondary" sx={{ lineHeight: 1.6 }}>
-              No accepted AI opportunities are linked to LoomAI yet. Refresh analysis and accept
-              the useful items first.
+              No accepted AI opportunities are linked to LoomAI yet.
             </Typography>
           )}
         </Stack>

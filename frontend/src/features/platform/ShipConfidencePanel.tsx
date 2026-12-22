@@ -36,7 +36,7 @@ export default function ShipConfidencePanel({
   isLoading = false,
   title = 'Launch confidence',
   subtitle = 'Each diagnosis creates a checkpoint so owners can see whether the product is getting closer to launch.',
-  showScoreRing = true,
+  showScoreRing = false,
 }: {
   history?: ShipConfidenceHistory | undefined;
   isLoading?: boolean | undefined;
@@ -72,7 +72,7 @@ export default function ShipConfidencePanel({
               </Typography>
             </Box>
           </Stack>
-          {showScoreRing && <ProgressRing value={latest?.shipConfidenceScore || 0} size={86} color={scoreColor(latest?.shipConfidenceScore)} label="ready" />}
+          {showScoreRing && latest && <ProgressRing value={latest?.shipConfidenceScore || 0} size={86} color={scoreColor(latest?.shipConfidenceScore)} label="historic" />}
         </Stack>
         {isLoading && <LinearProgress sx={{ mt: 1.5, borderRadius: 999 }} />}
       </Box>

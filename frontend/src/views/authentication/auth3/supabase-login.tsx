@@ -2,6 +2,8 @@
 
 import { Divider, Grid, Stack, Typography, useMediaQuery } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
+import { useState, useEffect } from 'react';
+import { inviteOnly, registrationOpen, startHint } from '@/utils/founderStart';
 import Link from 'next/link';
 
 import AuthSupabaseLogin from '@/components/authentication/auth-forms/AuthSupabaseLogin';
@@ -11,6 +13,8 @@ import AuthFooter from '@/components/ui-component/cards/AuthFooter';
 import Logo from '@/components/ui-component/Logo';
 
 const SupabaseLogin = () => {
+  const [intent,setIntent] = useState(startHint(''));
+  useEffect(()=>setIntent(startHint(window.location.search)),[]);
   const theme = useTheme();
   const matchDownSM = useMediaQuery(theme.breakpoints.down('md'));
 
@@ -28,7 +32,7 @@ const SupabaseLogin = () => {
               <AuthCardWrapper>
                 <Grid container spacing={2} alignItems="center" justifyContent="center">
                   <Grid sx={{ mb: 3 }}>
-                    <Link href="/" aria-label="ProdOps Network home" style={{ color: 'inherit', textDecoration: 'none' }}>
+                    <Link href="/" aria-label="ProdUS home" style={{ color: 'inherit', textDecoration: 'none' }}>
                       <Logo />
                     </Link>
                   </Grid>
@@ -53,7 +57,7 @@ const SupabaseLogin = () => {
                             fontSize="16px"
                             textAlign={matchDownSM ? 'center' : 'inherit'}
                           >
-                            Enter your credentials to continue
+                            {intent.label ? 'Next: ' + intent.label : 'Enter your credentials to continue'}
                           </Typography>
                         </Stack>
                       </Grid>
@@ -67,14 +71,16 @@ const SupabaseLogin = () => {
                   </Grid>
                   <Grid size={{ xs: 12 }}>
                     <Grid container direction="column" alignItems="center" size={{ xs: 12 }}>
-                      <Typography
+                      {!registrationOpen ? <Typography color="text.secondary" textAlign="center">
+                        {inviteOnly ? 'Demo access is by invitation. Use the email address on your invitation.' : 'Sign in with an existing account. New registrations are closed.'}
+                      </Typography> : <Typography
                         component={Link}
-                        href="/register"
+                        href={'/register'+intent.suffix}
                         variant="subtitle1"
                         sx={{ textDecoration: 'none' }}
                       >
                         Don&apos;t have an account?
-                      </Typography>
+                      </Typography>}
                     </Grid>
                   </Grid>
                 </Grid>

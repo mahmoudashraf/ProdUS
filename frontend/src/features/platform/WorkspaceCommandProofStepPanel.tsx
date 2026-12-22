@@ -115,6 +115,8 @@ type WorkspaceCommandProofStepPanelProps = {
   isUploadingScannerEvidence: boolean;
   isGeneratingLaunchReport: boolean;
   isLaunchReportLoading: boolean;
+  launchReportUnavailable?: boolean;
+  findingsUnavailable?: boolean;
   isRefreshingReadiness: boolean;
   isScannerLoading: boolean;
   isShipConfidenceLoading: boolean;
@@ -182,6 +184,8 @@ export default function WorkspaceCommandProofStepPanel({
   isUploadingScannerEvidence,
   isGeneratingLaunchReport,
   isLaunchReportLoading,
+  launchReportUnavailable,
+  findingsUnavailable,
   isRefreshingReadiness,
   isScannerLoading,
   isShipConfidenceLoading,
@@ -325,7 +329,7 @@ export default function WorkspaceCommandProofStepPanel({
         onBack={onOpenHub}
       />
 
-      {view === 'findings' && (
+      {view === 'findings' && !findingsUnavailable && (
         <OwnerWorkspaceFixesRiskThreadPanel
           workspaceId={workspace.id}
           catalogModules={catalogModules}
@@ -351,6 +355,7 @@ export default function WorkspaceCommandProofStepPanel({
           canRefresh={!!productId}
           isGeneratingLaunchReport={isGeneratingLaunchReport}
           isLaunchReportLoading={isLaunchReportLoading}
+          launchReportUnavailable={launchReportUnavailable}
           isRefreshing={isRefreshingReadiness}
           isScannerLoading={isScannerLoading}
           isShipConfidenceLoading={isShipConfidenceLoading}

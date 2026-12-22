@@ -1,4 +1,6 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import { ChevronRightOutlined, KeyboardBackspaceOutlined } from '@mui/icons-material';
 import { Box, Button, Stack, Typography } from '@mui/material';
@@ -11,9 +13,7 @@ import {
 import { WorkspaceTab, workspaceTabs } from './ownerWorkspaceModel';
 import { Surface, appleColors } from './PlatformComponents';
 
-const primaryProductTabs = workspaceTabs.filter(
-  tab => tab.value !== 'actions' && tab.value !== 'services'
-);
+const primaryProductTabs = workspaceTabs;
 
 export default function OwnerWorkspaceNavigationPanel({
   currentAreaLabel,
@@ -40,14 +40,10 @@ export default function OwnerWorkspaceNavigationPanel({
 }) {
   const isOverviewHome = workspaceTab === 'overview' && !workspaceDetailOpen;
   const isAiAreaHome = workspaceTab === 'ai' && !workspaceDetailOpen;
-  const hasCustomAreaHub =
+  const hasCustomAreaHub = (workspaceTab === 'share' && !demoCapabilities.publicLinks) ||
     (workspaceTab === 'findings' || workspaceTab === 'workspaces') && !workspaceDetailOpen;
-  const visibleJourneyItems = isOverviewHome
-    ? currentJourneyItems.filter(
-        item => item.value !== 'refresh' && item.value !== 'refresh-review'
-      )
-    : isAiAreaHome
-      ? currentJourneyItems.filter(item => item.value !== 'refresh-review')
+  const visibleJourneyItems = isAiAreaHome
+      ? currentJourneyItems.filter(item => item.value !== 'refresh-review' && (demoCapabilities.opportunityRefresh || item.value !== 'refresh'))
       : currentJourneyItems;
   const breadcrumbItems = [
     { label: 'Product Details', onClick: () => onAreaChange('overview') },
@@ -59,11 +55,13 @@ export default function OwnerWorkspaceNavigationPanel({
 
   return (
     <>
+      {!showProductAreaNavigation && !workspaceDetailOpen && !isOverviewHome && workspaceTab !== 'workspaces' &&
+        <Button startIcon={<KeyboardBackspaceOutlined />} onClick={() => onAreaChange('overview')} sx={{alignSelf:'flex-start'}}>Product Details</Button>}
       {showProductAreaNavigation && (
         <ProductAreaNavigation workspaceTab={workspaceTab} onAreaChange={onAreaChange} />
       )}
 
-      {productName &&
+      {productName && workspaceTab !== 'workspaces' &&
         (workspaceDetailOpen ? (
           <WorkspaceBreadcrumbs items={breadcrumbItems} />
         ) : !isOverviewHome && !hasCustomAreaHub ? (
@@ -90,8 +88,8 @@ export function ProductAreaNavigation({
   onAreaChange: (tab: WorkspaceTab) => void;
 }) {
   const content = (
-    <Stack spacing={0.75}>
-      <Typography variant="caption" sx={{ color: appleColors.muted, fontWeight: 900 }}>
+    <Stack component="details" spacing={0.75}>
+      <Typography component="summary" sx={{cursor:'pointer',display:'list-item',py:1,fontWeight:600}}>
         {label}
       </Typography>
       <Box
@@ -102,42 +100,40 @@ export function ProductAreaNavigation({
           gridTemplateColumns: {
             xs: 'repeat(2, minmax(0, 1fr))',
             sm: 'repeat(3, minmax(0, 1fr))',
-            lg: `repeat(${primaryProductTabs.length}, minmax(0, 1fr))`,
+            lg: `repeat(${primaryProductTabs.length - 1}, minmax(0, 1fr))`,
           },
           gap: 0.75,
           minWidth: 0,
         }}
       >
-        {primaryProductTabs.map(tab => {
-          const selected = workspaceTab === tab.value;
+        {primaryProductTabs.filter(tab => tab.value !== workspaceTab).map(tab => {
           const isProductHome = tab.value === 'overview';
           const showBackIcon = isProductHome && workspaceTab !== 'overview';
           return (
             <Button
               key={tab.value}
-              aria-current={selected ? 'page' : undefined}
               data-testid={`owner-workspace-area-${tab.value}`}
               variant="outlined"
               onClick={() => onAreaChange(tab.value)}
               startIcon={showBackIcon ? <KeyboardBackspaceOutlined /> : undefined}
-              endIcon={!selected && !showBackIcon ? <ChevronRightOutlined /> : undefined}
+              endIcon={!showBackIcon ? <ChevronRightOutlined /> : undefined}
               sx={{
                 minHeight: 44,
                 justifyContent: 'space-between',
                 borderRadius: 1,
                 px: 1,
-                color: selected ? appleColors.ink : appleColors.muted,
-                bgcolor: selected ? '#f8fafc' : '#fff',
-                borderColor: selected ? appleColors.ink : appleColors.line,
-                fontWeight: selected ? 950 : 850,
+                color: appleColors.muted,
+                bgcolor: '#fff',
+                borderColor: appleColors.line,
+                fontWeight: 850,
                 textTransform: 'none',
                 whiteSpace: 'normal',
                 textAlign: 'left',
                 '& .MuiButton-startIcon': { mr: 0.5 },
                 '& .MuiButton-endIcon': { ml: 0.5 },
                 '&:hover': {
-                  bgcolor: selected ? '#f8fafc' : '#fbfdff',
-                  borderColor: selected ? appleColors.ink : appleColors.blue,
+                  bgcolor: '#fbfdff',
+                  borderColor: appleColors.blue,
                 },
               }}
             >

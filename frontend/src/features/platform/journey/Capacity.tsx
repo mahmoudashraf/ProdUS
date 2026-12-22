@@ -5,7 +5,7 @@ import { type Context, type Entry, type Fields, last, money, title } from './jou
 
 export { CostsForm, costFields } from './CostEditor';
 
-function duration(minutes: number) {
+export function duration(minutes: number) {
   const hours = Math.floor(minutes / 60);
   const remainder = minutes % 60;
   if (!hours) return remainder + ' min';

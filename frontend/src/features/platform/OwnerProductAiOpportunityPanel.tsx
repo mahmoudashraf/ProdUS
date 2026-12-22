@@ -1,7 +1,9 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import { useMemo, useState } from 'react';
-import { Alert, Stack } from '@mui/material';
+import { Alert, Button, Stack } from '@mui/material';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getJson, postFormData, postJson } from './api';
@@ -114,10 +116,19 @@ export default function OwnerProductAiOpportunityPanel({
     setSharedFileIndexes(new Set(nextFiles.map((_, index) => index)));
   };
 
-  const activeView = view === 'loomai' ? 'details' : view;
+  const activeView = view === 'loomai' ? 'details' : demoCapabilities.opportunityRefresh || view === 'details' ? view : 'opportunities';
+  if (aiOpportunityContext.isError && !analysis) return (
+    <Alert severity="warning" action={<Button onClick={() => void aiOpportunityContext.refetch()}>Retry</Button>}>
+      Saved opportunities could not be loaded.
+    </Alert>
+  );
 
   return (
     <Stack spacing={2.5}>
+      {!demoCapabilities.opportunityRefresh &&
+        <Alert severity="info" action={<Button onClick={() => router.push('/products/'+product.id+'/journey')}>Review decision</Button>}>
+          Saved opportunities are available here. New opportunity scans are off in this demo.
+        </Alert>}
       {aiOpportunityContext.error && (
         <Alert severity="warning">
           Could not load the accepted AI opportunity context. You can still refresh analysis below.

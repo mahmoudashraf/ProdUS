@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useState } from 'react';
+import { useEffect } from 'react';
+import { startDestination } from '@/utils/founderStart';
 import { useRouter } from 'next/navigation';
 import {
   Box,
@@ -20,13 +22,17 @@ import {
 } from '@mui/material';
 import { Visibility, VisibilityOff } from '@mui/icons-material';
 import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
-import { DASHBOARD_PATH } from '@/config';
 import { authConfig } from '@/config/authConfig';
+import { termsUrl, privacyUrl, inviteOnly } from '@/utils/founderStart';
 import SocialLoginButtons from './SocialLoginButtons';
 
 const AuthSupabaseRegister = () => {
   const router = useRouter();
-  const { signUp } = useSupabaseAuth();
+  const { signUp, user, isLoading } = useSupabaseAuth();
+  const [submitted, setSubmitted] = useState(false);
+  useEffect(() => {
+    if (!isLoading && user) router.replace(startDestination(user.role));
+  },[router, isLoading, user]);
   const shouldUseMockAuth = authConfig.shouldUseMockAuth();
   
   const [formData, setFormData] = useState({
@@ -85,7 +91,7 @@ const AuthSupabaseRegister = () => {
 
     try {
       await signUp(formData.email, formData.password);
-      router.push(DASHBOARD_PATH);
+      setSubmitted(true);
     } catch (error: any) {
       setErrors({
         general: error.message || 'Failed to create account. Please try again.',
@@ -110,6 +116,10 @@ const AuthSupabaseRegister = () => {
     }
   };
 
+  if (inviteOnly || !termsUrl || !privacyUrl) {
+    return <Alert severity="info">New registrations are unavailable right now. Existing members can still sign in.</Alert>;
+  }
+  if (submitted) return <Alert severity="info">Check your email to confirm your account, then sign in to continue.</Alert>;
   return (
     <form onSubmit={handleSubmit}>
       <Stack spacing={3}>
@@ -204,9 +214,8 @@ const AuthSupabaseRegister = () => {
             label={
               <Typography variant="subtitle1">
                 I agree to the{' '}
-                <Typography variant="subtitle1" component="span" color="primary">
-                  Terms & Conditions
-                </Typography>
+                <a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>{' '}
+                and have read the <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a>
               </Typography>
             }
           />

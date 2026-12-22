@@ -46,6 +46,7 @@ interface IWorkspaceCommandHandoffPanelsProps {
   packageModules?: PackageModule[] | undefined;
   riskSummary?: ScannerRiskSummary | undefined;
   serviceCount?: number;
+  blockerCount?: number;
   workspaceProgress: number;
   canCoordinate: boolean;
   latestHandoff: HandoffDocument | undefined;
@@ -82,6 +83,7 @@ export default function WorkspaceCommandHandoffPanels({
   packageModules = [],
   riskSummary,
   serviceCount = 0,
+  blockerCount = 0,
   workspaceProgress,
   canCoordinate,
   latestHandoff,
@@ -105,6 +107,8 @@ export default function WorkspaceCommandHandoffPanels({
 }: IWorkspaceCommandHandoffPanelsProps) {
   const handoffReadiness = buildHandoffReadiness({
     latestHandoff: !!latestHandoff,
+    blockerCount,
+    riskCount,
     missingEvidenceCount,
     packageModules,
     participantCount,
@@ -272,6 +276,8 @@ type HandoffReadiness = {
 
 function buildHandoffReadiness({
   latestHandoff,
+  blockerCount,
+  riskCount,
   missingEvidenceCount,
   packageModules,
   participantCount,
@@ -281,6 +287,8 @@ function buildHandoffReadiness({
   workspaceProgress,
 }: {
   latestHandoff: boolean;
+  riskCount: number;
+  blockerCount: number;
   missingEvidenceCount: number;
   packageModules: PackageModule[];
   participantCount: number;
@@ -312,6 +320,12 @@ function buildHandoffReadiness({
     acceptedRisks.length > 0 ||
     workspaceProgress >= 50;
   const gates = [
+    {
+      label: 'Agreed work',
+      ready: packageModules.every(m => m.status === 'ACCEPTED') && blockerCount === 0 && riskCount === 0,
+      detail: blockerCount ? 'Review the remaining launch blockers.' : riskCount ? 'Review the open disputes.' :
+        packageModules.some(m => m.status !== 'ACCEPTED') ? 'Review unfinished services before handoff.' : 'No unfinished services or active disputes reported.',
+    },
     {
       label: 'Fixes resolved',
       ready: unresolvedFindings.length === 0,

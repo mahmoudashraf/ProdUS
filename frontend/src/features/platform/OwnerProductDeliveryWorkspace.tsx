@@ -3,13 +3,13 @@
 import { Alert, Button, Stack, Typography } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
+import NextLink from 'next/link';
+import KeyboardBackspaceOutlined from '@mui/icons-material/KeyboardBackspaceOutlined';
 import useAuth from '@/hooks/useAuth';
 import { UserRole } from '@/types/auth';
 
 import { deleteJson, getJson, patchJson, postJson, putJson } from './api';
 import {
-  DeliveryHero,
-  DeliveryJourneyCards,
   DeliveryOverview,
 } from './OwnerProductDeliveryWorkspacePanels';
 import { EmptyState, QueryState, Surface, formatLabel } from './PlatformComponents';
@@ -118,7 +118,8 @@ export default function OwnerProductDeliveryWorkspace({
     packageModuleList,
     participantList,
     queriesLoading,
-    queryError,
+    missingSections,
+    retryMissing,
     readiness,
     scannerEvidenceList,
     scopedAttachments,
@@ -136,6 +137,7 @@ export default function OwnerProductDeliveryWorkspace({
   } = useWorkspaceCommandData({
     canAttachEvidence,
     productId: product.id,
+    view: workspaceView,
     selectedWorkspaceId: workspace.id,
   });
   const activeWorkspace = selectedWorkspace || workspace;
@@ -148,7 +150,8 @@ export default function OwnerProductDeliveryWorkspace({
   });
   const workspaceChat = useQuery({
     queryKey: ['workspaces', activeWorkspace.id, 'chat'],
-    enabled: !!activeWorkspace.id,
+    enabled: !!activeWorkspace.id && workspaceView === 'chat',
+    retry: false,
     queryFn: () => getJson<WorkspaceChat>(`/workspaces/${activeWorkspace.id}/chat`),
   });
   const sendWorkspaceChatMessage = useMutation({
@@ -335,7 +338,6 @@ export default function OwnerProductDeliveryWorkspace({
     passedCriteriaCount,
     readinessScore,
     readinessStatus,
-    roughEdgeCount,
     selectedMilestoneCriteria,
     workspaceProgress,
   } = useWorkspaceCommandSummary({
@@ -402,21 +404,11 @@ export default function OwnerProductDeliveryWorkspace({
     pushWorkspaceRoute(view, activeWorkspace.id, options);
   };
   const assignedFindingCount = workspaceRiskSummary.data?.total || 0;
-  const nextActionView: WorkspaceCommandView = !packageModuleList.length
-    ? 'services'
-    : assignedFindingCount || readiness?.blockerCount || missingEvidenceCount
-      ? 'proof'
-      : !participantCount || roughEdgeCount
-        ? 'team'
-        : 'handoff';
-  const openNextAction = () => {
-    if (nextActionView === 'proof') {
-      openDeliveryView('proof', { proofView: assignedFindingCount ? 'findings' : 'readiness' });
-      return;
-    }
-    openDeliveryView(nextActionView);
-  };
-
+  const unavailable = [...missingSections, ...(workspaceRiskSummary.error ? ['findings'] : []),
+    ...(workspaceView === 'chat' && workspaceChat.error ? ['discussion'] : [])];
+  const pendingSupport = supportList.filter(item => ['OPEN','ACKNOWLEDGED','IN_PROGRESS','WAITING_ON_OWNER'].includes(item.status));
+  const pendingDisputes = disputeList.filter(item => !['RESOLVED','CANCELLED'].includes(item.status));
+  const loading = queriesLoading || workspaceRiskSummary.isLoading;
   if (!activeWorkspace) {
     return (
       <Surface>
@@ -428,10 +420,8 @@ export default function OwnerProductDeliveryWorkspace({
   return (
     <Stack spacing={2.5} sx={{ pb: { xs: 13, sm: 14, md: 15 } }}>
       <QueryState
-        isLoading={queriesLoading}
+        isLoading={loading}
         error={
-          queryError ||
-          workspaceChat.error ||
           sendWorkspaceChatMessage.error ||
           assignService.error ||
           assignServiceOwner.error ||
@@ -440,6 +430,13 @@ export default function OwnerProductDeliveryWorkspace({
           actionError
         }
       />
+      {!!unavailable.length && <Alert severity="warning" action={<Button onClick={()=>{
+        retryMissing();
+        if(workspaceRiskSummary.error) void workspaceRiskSummary.refetch();
+        if(workspaceView === 'chat' && workspaceChat.error) void workspaceChat.refetch();
+      }}>Retry</Button>}>
+        Could not load {unavailable.join(', ')}. The workspace picture is incomplete.
+      </Alert>}
       {governanceNotice && (
         <Alert severity="success" onClose={() => setGovernanceNotice('')}>
           {governanceNotice}
@@ -453,7 +450,16 @@ export default function OwnerProductDeliveryWorkspace({
 
       {workspaceView === 'overview' && (
         <>
-          <DeliveryOverview
+          <Stack spacing={1}>
+            <Button component={NextLink} href={listHref} startIcon={<KeyboardBackspaceOutlined />} sx={{alignSelf:'flex-start'}}>Back to workspace list</Button>
+            <Typography variant="h3" sx={{overflowWrap:'anywhere'}}>{activeWorkspace.name}</Typography>
+            <Typography color="text.secondary">{formatLabel(activeWorkspace.status)}{milestoneList.length > 0 && ' · '+completedMilestones+' of '+milestoneList.length+' milestones accepted'}</Typography>
+          </Stack>
+          {!loading && <DeliveryOverview
+            unavailable={unavailable}
+            blockerCount={readiness?.blockerCount || 0}
+            openRequests={pendingSupport.length + pendingDisputes.length}
+            remainingMilestones={milestoneList.length - completedMilestones}
             activeWorkspace={activeWorkspace}
             missingEvidenceCount={missingEvidenceCount}
             packageModules={packageModuleList}
@@ -462,49 +468,26 @@ export default function OwnerProductDeliveryWorkspace({
             supportList={supportList}
             onManageServices={() => openDeliveryView('services')}
             onManageTeam={() => openDeliveryView('team')}
-            onPrepareHandoff={() => openDeliveryView(roughEdgeCount ? 'team' : 'handoff')}
+            onPrepareHandoff={() => openDeliveryView('handoff')}
             onReviewProof={() =>
               openDeliveryView('proof', {
                 proofView: assignedFindingCount ? 'findings' : 'readiness',
               })
             }
-          />
-
-          <DeliveryHero
-            activeWorkspace={activeWorkspace}
-            assignedFindingCount={assignedFindingCount}
-            completedMilestones={completedMilestones}
-            listHref={listHref}
-            milestoneCount={milestoneList.length}
-            missingEvidenceCount={missingEvidenceCount}
-            participantCount={participantCount}
-            product={product}
-            readinessBlockers={readiness?.blockerCount || 0}
-            roughEdgeCount={roughEdgeCount}
-            serviceCount={packageModuleList.length}
-            workspaceProgress={workspaceProgress}
-            workspaceCount={workspaceList.length}
-            onNextAction={openNextAction}
-            onWorkScope={() => openDeliveryView('services')}
-          />
-
-          <DeliveryJourneyCards
-            assignedFindingCount={assignedFindingCount}
-            currentView={workspaceView}
-            handoffReady={!!latestHandoff}
-            integrationCount={integrationList.length}
-            missingEvidenceCount={missingEvidenceCount}
-            participantCount={participantCount}
-            readinessBlockers={readiness?.blockerCount || 0}
-            roughEdgeCount={roughEdgeCount}
-            serviceCount={packageModuleList.length}
-            supportCount={supportList.length}
-            onChange={openDeliveryView}
-          />
+          />}
+          <Stack direction="row" flexWrap="wrap" gap={1}>
+            {loading && <>
+              <Button onClick={()=>openDeliveryView('services')}>Services</Button>
+              <Button onClick={()=>openDeliveryView('proof',{proofView:'findings'})}>Findings</Button>
+              <Button onClick={()=>openDeliveryView('team')}>People</Button>
+            </>}
+            <Button onClick={()=>openDeliveryView('chat')}>Discussion</Button>
+            <Button onClick={()=>openDeliveryView('handoff')}>Handoff</Button>
+          </Stack>
         </>
       )}
 
-      {workspaceView !== 'overview' && (
+      {workspaceView !== 'overview' && !workspaceProofView && !workspaceTeamView && (!workspaceHandoffView || !!unavailable.length) && (
         <Surface sx={{ py: 1.25 }}>
           <Stack
             direction={{ xs: 'column', sm: 'row' }}
@@ -570,13 +553,14 @@ export default function OwnerProductDeliveryWorkspace({
         />
       )}
 
-      {workspaceView === 'chat' && (
+      {workspaceView === 'chat' && !workspaceChat.isError && (
         <WorkspaceCommandChatPanel
+          key={activeWorkspace.id}
           chat={workspaceChat.data}
           isLoading={workspaceChat.isFetching}
           isSending={sendWorkspaceChatMessage.isPending}
           onSendMessage={(body, mentionedRiskIds) =>
-            sendWorkspaceChatMessage.mutate({ body, mentionedRiskIds })
+            sendWorkspaceChatMessage.mutateAsync({ body, mentionedRiskIds })
           }
         />
       )}
@@ -612,6 +596,8 @@ export default function OwnerProductDeliveryWorkspace({
           isUploadingScannerEvidence={uploadScannerEvidence.isPending}
           isGeneratingLaunchReport={generateLaunchReadinessReport.isPending}
           isLaunchReportLoading={launchReadinessReport.isFetching}
+          launchReportUnavailable={launchReadinessReport.isError}
+          findingsUnavailable={workspaceRiskSummary.isError}
           isRefreshingReadiness={enrichScannerReadiness.isPending}
           isScannerLoading={workspaceScannerReadiness.isFetching}
           isShipConfidenceLoading={shipConfidence.isFetching}
@@ -726,7 +712,10 @@ export default function OwnerProductDeliveryWorkspace({
         />
       )}
 
-      {workspaceView === 'handoff' && (
+      {workspaceView === 'handoff' && !loading && unavailable.length > 0 && (
+        <Typography>Review the missing information above before preparing a handoff.</Typography>
+      )}
+      {workspaceView === 'handoff' && !loading && !unavailable.length && (
         <WorkspaceCommandHandoffPanels
           view={workspaceHandoffView}
           workspace={activeWorkspace}
@@ -738,10 +727,11 @@ export default function OwnerProductDeliveryWorkspace({
             ).length
           }
           milestoneCount={milestoneList.length}
-          supportCount={supportList.length}
-          riskCount={disputeList.length}
+          supportCount={pendingSupport.length}
+          riskCount={pendingDisputes.length}
+          blockerCount={readiness?.blockerCount || 0}
           missingEvidenceCount={missingEvidenceCount}
-          participantCount={participantCount}
+          participantCount={participantList.filter(p => p.active).length}
           packageModules={packageModuleList}
           riskSummary={workspaceRiskSummary.data}
           serviceCount={packageModuleList.length}

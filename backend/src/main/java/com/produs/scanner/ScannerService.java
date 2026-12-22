@@ -740,10 +740,10 @@ public class ScannerService {
                 .limit(8)
                 .map(this::toScheduleResponse)
                 .toList();
-        ScannerSummaryCounts counts = counts(allFindings);
+        ScannerSummaryCounts counts = LaunchCoverage.counts(allFindings);
         return new ProductScannerSummaryResponse(
                 toProductProfileResponse(product),
-                readinessScore(counts),
+                LaunchCoverage.complete(allToolRuns) ? LaunchCoverage.score(counts) : null,
                 counts,
                 sources,
                 runs,
@@ -3293,28 +3293,6 @@ public class ScannerService {
         throw new AccessDeniedException("Workspace scanner records are not available to this user");
     }
 
-    private ScannerSummaryCounts counts(List<NormalizedFinding> findings) {
-        long open = findings.stream().filter(finding -> finding.getStatus() == NormalizedFinding.FindingStatus.OPEN
-                || finding.getStatus() == NormalizedFinding.FindingStatus.NEW
-                || finding.getStatus() == NormalizedFinding.FindingStatus.REGRESSED).count();
-        return new ScannerSummaryCounts(
-                findings.size(),
-                open,
-                findings.stream().filter(finding -> finding.getStatus() == NormalizedFinding.FindingStatus.RESOLVED).count(),
-                findings.stream().filter(finding -> finding.getStatus() == NormalizedFinding.FindingStatus.ACCEPTED_RISK).count(),
-                findings.stream().filter(finding -> finding.getSeverity() == NormalizedFinding.FindingSeverity.CRITICAL).count(),
-                findings.stream().filter(finding -> finding.getSeverity() == NormalizedFinding.FindingSeverity.HIGH).count(),
-                findings.stream().filter(finding -> finding.getSeverity() == NormalizedFinding.FindingSeverity.MEDIUM).count(),
-                findings.stream().filter(finding -> finding.getSeverity() == NormalizedFinding.FindingSeverity.LOW).count(),
-                findings.stream().filter(finding -> finding.getSeverity() == NormalizedFinding.FindingSeverity.INFO).count()
-        );
-    }
-
-    private int readinessScore(ScannerSummaryCounts counts) {
-        long penalty = counts.critical() * 18 + counts.high() * 10 + counts.medium() * 5 + counts.low() * 2;
-        long resolvedCredit = Math.min(12, counts.resolved() * 2);
-        return (int) Math.max(0, Math.min(100, 100 - penalty + resolvedCredit));
-    }
 
     private List<ScannerToolCoverageResponse> scannerToolCoverage(
             ProductProfile product,
@@ -3331,16 +3309,7 @@ public class ScannerService {
                 findingsByToolRun.computeIfAbsent(finding.getToolRun().getId(), ignored -> new ArrayList<>()).add(finding);
             }
         }
-        Map<String, ToolRun> latestByToolKey = new LinkedHashMap<>();
-        for (ToolRun toolRun : toolRuns) {
-            if (isBlank(toolRun.getToolKey())) {
-                continue;
-            }
-            ToolRun current = latestByToolKey.get(toolRun.getToolKey());
-            if (current == null || isAfter(toolRunTime(toolRun), toolRunTime(current))) {
-                latestByToolKey.put(toolRun.getToolKey(), toolRun);
-            }
-        }
+        Map<String, ToolRun> latestByToolKey = LaunchCoverage.latest(toolRuns);
 
         return scannerProperties.getTools().entrySet().stream()
                 .map(entry -> {
@@ -3415,25 +3384,6 @@ public class ScannerService {
         return ScanRun.ScanDepth.SAFE_STATIC;
     }
 
-    private LocalDateTime toolRunTime(ToolRun toolRun) {
-        if (toolRun.getCompletedAt() != null) {
-            return toolRun.getCompletedAt();
-        }
-        if (toolRun.getUpdatedAt() != null) {
-            return toolRun.getUpdatedAt();
-        }
-        return toolRun.getCreatedAt();
-    }
-
-    private boolean isAfter(LocalDateTime left, LocalDateTime right) {
-        if (left == null) {
-            return false;
-        }
-        if (right == null) {
-            return true;
-        }
-        return left.isAfter(right);
-    }
 
     private ScanSourceResponse toSourceResponse(ScanSource source) {
         return new ScanSourceResponse(
@@ -4196,7 +4146,7 @@ public class ScannerService {
 
     public record ProductScannerSummaryResponse(
             ProductProfileResponse product,
-            int readinessScore,
+            Integer readinessScore,
             ScannerSummaryCounts counts,
             List<ScanSourceResponse> sources,
             List<ScanRunResponse> recentRuns,

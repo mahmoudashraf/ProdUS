@@ -2,6 +2,7 @@ import ArrowForward from '@mui/icons-material/ArrowForward';
 import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 
 import { Details } from './Controls';
+import { decisionResult } from './decisionSummary';
 import { last, names, title, today, type Context } from './journey';
 import { inScope, OutcomeRows } from './Outcomes';
 export function Overview({ j, go, save, busy, page }: Context) {
@@ -57,7 +58,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
         finding: j.flags.assistance && !j.optedOut ? 'assist' : 'plan',
         ...(j.flags.help ? { brief: 'brief', send: 'responses' } : {}),
         experiment: 'start',
-        apply: 'apply',
+        apply: outstanding ? 'proof' : 'apply',
         costs: 'calculated',
         trial:
           Number(recent?.data.failed) > 0 || Number(recent?.data.assisted) > 0
@@ -111,15 +112,29 @@ export function Overview({ j, go, save, busy, page }: Context) {
   if (page === 'steps')
     return (
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
-        {choices.map(x => (
-          <Button
-            key={x}
-            sx={{ justifyContent: 'space-between', minHeight: 44 }}
-            endIcon={<ArrowForward />}
-            onClick={() => go(x)}
-          >
-            {names[x]}
-          </Button>
+        {Object.entries({
+          'Learn about customers': ['goal', 'fact', 'guide', 'experiment', 'result'],
+          'Check the product': ['trial', 'costs', 'product'],
+          'Do the work': ['plan', 'apply', 'proof', 'responses'],
+          'Decide on launch': ['decision', 'followup', 'summary', 'history'],
+        }).map(([label, group]) => (
+          <Stack key={label} sx={{ p: 1.5 }}>
+            <Typography variant="subtitle1" fontWeight={600}>
+              {label}
+            </Typography>
+            {group
+              .filter(x => choices.includes(x))
+              .map(x => (
+                <Button
+                  key={x}
+                  sx={{ justifyContent: 'space-between', minHeight: 44 }}
+                  endIcon={<ArrowForward />}
+                  onClick={() => go(x)}
+                >
+                  {names[x]}
+                </Button>
+              ))}
+          </Stack>
         ))}
       </Box>
     );
@@ -203,6 +218,13 @@ export function History({ j, page, source, go }: Context) {
   if (page === 'entry' && source)
     return (
       <>
+        {decisionResult(source) && <Typography variant="h5">{decisionResult(source)}</Typography>}
+        {source.kind === 'assistance' && source.version !== j.version && (
+          <Alert severity="info">Saved for reference. This suggestion is no longer current.</Alert>
+        )}
+        {source.kind === 'followup' && source === inScope(j, 'followup') && !j.closed && (
+          <Button onClick={() => go('costs')}>Review costs and adjust scope</Button>
+        )}
         <Details data={source.data} />
         {source.kind === 'result' &&
           source === inScope(j, 'result') &&
@@ -229,7 +251,17 @@ export function History({ j, page, source, go }: Context) {
           endIcon={<ArrowForward />}
           onClick={() => go('entry:' + e.version)}
         >
-          {e.version}. {names[e.kind] || title(e.kind)} · {new Date(e.time).toLocaleDateString()}
+          <Stack alignItems="flex-start" sx={{ overflowWrap: 'anywhere' }}>
+            <span>
+              {e.version}. {names[e.kind] || title(e.kind)} ·{' '}
+              {new Date(e.time).toLocaleDateString()}
+            </span>
+            {decisionResult(e) && (
+              <Typography component="span" color="text.primary">
+                {decisionResult(e)}
+              </Typography>
+            )}
+          </Stack>
         </Button>
       ))}
     </>

@@ -348,7 +348,7 @@ const ProfileSection = () => {
                               handleListItemClick(
                                 event,
                                 1,
-                                '/dashboard?focus=products&clearSelectedProduct=1'
+                                '/dashboard'
                               )
                             }
                           >

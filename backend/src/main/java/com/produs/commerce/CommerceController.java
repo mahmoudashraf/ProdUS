@@ -373,10 +373,16 @@ public class CommerceController {
     ) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
-        requireWorkspaceSupportViewer(user, workspace);
-        return supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
-                .map(request -> toSupportRequestResponse(request))
-                .toList();
+        var requests = supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        if (!isAdmin(user) && !isWorkspaceOwner(user, workspace)) {
+            var visible = visibleTeams(user);
+            requests = requests.stream().filter(request -> visible.test(request.getTeam())).toList();
+            if (requests.isEmpty() && subscriptionRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
+                    .noneMatch(subscription -> visible.test(subscription.getTeam()))) {
+                throw new AccessDeniedException("Workspace support requests are not available to this user");
+            }
+        }
+        return requests.stream().map(request -> toSupportRequestResponse(request)).toList();
     }
 
     @PostMapping("/workspaces/{workspaceId}/support-requests")
@@ -511,10 +517,15 @@ public class CommerceController {
     public List<DisputeCaseResponse> workspaceDisputes(@AuthenticationPrincipal User user, @PathVariable UUID workspaceId) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
-        requireWorkspaceDisputeViewer(user, workspace);
-        return disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
-                .map(dispute -> toDisputeCaseResponse(dispute))
-                .toList();
+        var disputes = disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        if (!isAdmin(user) && !isWorkspaceOwner(user, workspace)) {
+            var visible = visibleTeams(user);
+            disputes = disputes.stream().filter(dispute -> visible.test(dispute.getTeam())).toList();
+            if (disputes.isEmpty()) {
+                throw new AccessDeniedException("Workspace disputes are not available to this user");
+            }
+        }
+        return disputes.stream().map(dispute -> toDisputeCaseResponse(dispute)).toList();
     }
 
     @PostMapping("/workspaces/{workspaceId}/disputes")
@@ -829,43 +840,12 @@ public class CommerceController {
         throw new AccessDeniedException("Invoice is not available to this user");
     }
 
-    private void requireWorkspaceDisputeViewer(User user, ProjectWorkspace workspace) {
-        if (isAdmin(user) || isWorkspaceOwner(user, workspace)) {
-            return;
-        }
-        List<DisputeCase> workspaceDisputes = disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
-        boolean managesAssignedTeam = workspaceDisputes.stream()
-                .anyMatch(dispute -> dispute.getTeam() != null && isTeamManager(user, dispute.getTeam()));
-        if (managesAssignedTeam) {
-            return;
-        }
-        Set<UUID> memberTeamIds = teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+    private java.util.function.Predicate<Team> visibleTeams(User user) {
+        Set<UUID> memberships = teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
                 .map(TeamMember::getTeam)
                 .map(Team::getId)
                 .collect(java.util.stream.Collectors.toSet());
-        boolean memberOfAssignedTeam = workspaceDisputes.stream()
-                .anyMatch(dispute -> dispute.getTeam() != null && memberTeamIds.contains(dispute.getTeam().getId()));
-        if (memberOfAssignedTeam) {
-            return;
-        }
-        throw new AccessDeniedException("Workspace disputes are not available to this user");
-    }
-
-    private void requireWorkspaceSupportViewer(User user, ProjectWorkspace workspace) {
-        if (isAdmin(user) || isWorkspaceOwner(user, workspace)) {
-            return;
-        }
-        boolean hasSubscriptionAccess = subscriptionRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
-                .anyMatch(subscription -> isTeamManager(user, subscription.getTeam()) || isTeamMember(user, subscription.getTeam()));
-        if (hasSubscriptionAccess) {
-            return;
-        }
-        boolean hasRequestAccess = supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
-                .anyMatch(request -> isTeamManager(user, request.getTeam()) || isTeamMember(user, request.getTeam()));
-        if (hasRequestAccess) {
-            return;
-        }
-        throw new AccessDeniedException("Workspace support requests are not available to this user");
+        return team -> team != null && (isTeamManager(user, team) || memberships.contains(team.getId()));
     }
 
     private void requireSupportParticipant(User user, ProjectWorkspace workspace, Team team) {

@@ -17,6 +17,9 @@ import com.produs.requirements.RequirementIntakeRepository;
 import com.produs.scanner.NormalizedFinding;
 import com.produs.scanner.NormalizedFindingRepository;
 import com.produs.scanner.ScanRun;
+import com.produs.scanner.ToolRunRepository;
+import com.produs.scanner.LaunchCoverage;
+import java.util.Optional;
 import com.produs.scanner.ScanRunRepository;
 import com.produs.scanner.ScannerEvidenceItem;
 import com.produs.scanner.ScannerEvidenceItemRepository;
@@ -76,6 +79,7 @@ public class ProductizationEngineService {
     private final NormalizedFindingRepository normalizedFindingRepository;
     private final ScannerEvidenceItemRepository scannerEvidenceItemRepository;
     private final ScanRunRepository scanRunRepository;
+    private final ToolRunRepository toolRunRepository;
     private final ProductServiceRecommendationRepository serviceRecommendationRepository;
     private final LaunchReadinessReportRepository launchReadinessReportRepository;
     private final ScannerFindingClassifier scannerFindingClassifier;
@@ -148,13 +152,11 @@ public class ProductizationEngineService {
     }
 
     @Transactional(readOnly = true)
-    public LaunchReadinessReportResponse latestProductLaunchReadinessReport(User user, UUID productId) {
+    public Optional<LaunchReadinessReportResponse> latestProductLaunchReadinessReport(User user, UUID productId) {
         ProductProfile product = productRepository.findById(productId)
                 .orElseThrow(() -> new IllegalArgumentException("Product not found"));
         requireProductOwner(user, product);
-        LaunchReadinessReport report = launchReadinessReportRepository.findFirstByProductProfileIdOrderByCreatedAtDesc(productId)
-                .orElseThrow(() -> new IllegalArgumentException("No launch readiness report has been generated yet"));
-        return toLaunchReadinessReportResponse(report);
+        return launchReadinessReportRepository.findFirstByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId).map(this::toLaunchReadinessReportResponse);
     }
 
     @Transactional
@@ -416,13 +418,11 @@ public class ProductizationEngineService {
     }
 
     @Transactional(readOnly = true)
-    public LaunchReadinessReportResponse latestWorkspaceLaunchReadinessReport(User user, UUID workspaceId) {
+    public Optional<LaunchReadinessReportResponse> latestWorkspaceLaunchReadinessReport(User user, UUID workspaceId) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
         requireWorkspaceViewer(user, workspace);
-        LaunchReadinessReport report = launchReadinessReportRepository.findFirstByWorkspaceIdOrderByCreatedAtDesc(workspaceId)
-                .orElseThrow(() -> new IllegalArgumentException("No launch readiness report has been generated yet"));
-        return toLaunchReadinessReportResponse(report);
+        return launchReadinessReportRepository.findFirstByWorkspaceIdOrderByCreatedAtDesc(workspaceId).map(this::toLaunchReadinessReportResponse);
     }
 
     @Transactional
@@ -944,12 +944,24 @@ public class ProductizationEngineService {
                 ? scannerEvidenceItemRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())
                 : scannerEvidenceItemRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
         List<String> selectedServices = launchReportSelectedServices(product, workspace, findings);
-        List<String> readyItems = launchReportReadyItems(product, workspace, latestSnapshot, evidenceItems, selectedServices);
+        var runs = workspace == null ? scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())
+                : scanRunRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        boolean covered = !runs.isEmpty() && LaunchCoverage.complete(toolRunRepository
+                .findByScanRunIdInOrderByCreatedAtAsc(runs.stream().map(ScanRun::getId).toList()));
+        var counts = LaunchCoverage.counts(workspace == null
+                ? normalizedFindingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(product.getId())
+                : normalizedFindingRepository.findByProductProfileIdAndWorkspaceIdOrderBySeverityDescCreatedAtDesc(product.getId(), workspace.getId()));
+        int score = covered ? LaunchCoverage.score(counts) : 0;
+        boolean blocked = counts.high() + counts.critical() > 0 || latestSnapshot != null && latestSnapshot.priorityFixCount() > 0;
+        List<String> readyItems = launchReportReadyItems(product, workspace, covered && !blocked ? latestSnapshot : null, evidenceItems, selectedServices);
         List<String> riskItems = launchReportRiskItems(findings, latestDiagnosis);
         List<String> proofCollected = launchReportProofCollected(workspace, evidenceItems);
         List<String> proofMissing = launchReportProofMissing(workspace, findings);
         String nextDecision = launchReportNextDecision(latestSnapshot, riskItems, proofMissing, selectedServices);
 
+        if (blocked) nextDecision = "Fix the open launch blockers and check again.";
+        else if (!covered) nextDecision = "Complete the missing checks before deciding whether to launch.";
+        else if (counts.open() > 0) nextDecision = "Review the remaining findings before launching.";
         LaunchReadinessReport report = new LaunchReadinessReport();
         report.setProductProfile(product);
         report.setWorkspace(workspace);
@@ -957,13 +969,16 @@ public class ProductizationEngineService {
         report.setGeneratedBy(user);
         report.setReportVersion((int) launchReadinessReportRepository.countByProductProfileId(product.getId()) + 1);
         report.setTitle((workspace == null ? product.getName() : workspace.getName()) + " launch readiness report");
-        report.setShipConfidenceScore(latestSnapshot == null ? 0 : latestSnapshot.shipConfidenceScore());
-        report.setStatusLabel(latestSnapshot == null ? "Needs first diagnosis" : latestSnapshot.statusLabel());
-        report.setSummary(launchReportSummary(product, workspace, latestSnapshot, focus));
+        report.setShipConfidenceScore(score);
+        report.setStatusLabel(!covered ? "Launch readiness not assessed" : blocked ? "Not ready"
+                : counts.open() > 0 || !proofMissing.isEmpty() || score < 82 ? "Needs attention" : "Ready to review");
+        report.setSummary(!covered
+                ? (blocked ? "Known blockers remain. " : "") + "The required checks are incomplete."
+                : report.getStatusLabel() + ". Scan score: " + score + "/100. " + counts.open() + " open findings.");
         report.setReadySummary(readyItems.isEmpty()
                 ? "ProdUS has not collected enough proof yet to mark a launch area as supported."
                 : "Current proof supports " + readyItems.size() + " launch-readiness signal(s).");
-        report.setRiskSummary(riskItems.isEmpty()
+        report.setRiskSummary(blocked && riskItems.isEmpty() ? "Review open blockers in Scanners." : riskItems.isEmpty()
                 ? "No open high-priority launch blockers are visible in the latest diagnosis."
                 : riskItems.size() + " risk item(s) should be reviewed before the next user-facing launch.");
         report.setNextOwnerDecision(nextDecision);
@@ -977,6 +992,8 @@ public class ProductizationEngineService {
                 "workspaceId", workspace == null ? "" : workspace.getId().toString(),
                 "diagnosisId", latestDiagnosis == null ? "" : latestDiagnosis.getId().toString(),
                 "diagnosisSource", latestDiagnosis == null ? "" : latestDiagnosis.getDiagnosisSource().name(),
+                "checksCompleted", covered,
+                "focus", focus == null ? "" : focus,
                 "scannerEvidenceCount", evidenceItems.size(),
                 "selectedServiceCount", selectedServices.size(),
                 "generatedFrom", "ProdUS deterministic readiness snapshot"
@@ -996,7 +1013,7 @@ public class ProductizationEngineService {
                     .filter(module -> module != null)
                     .forEach(module -> services.putIfAbsent(firstNonBlank(module.getStableCode(), module.getSlug(), module.getName()), module.getName()));
         }
-        if (product != null) {
+        if (workspace == null && product != null) {
             serviceRecommendationRepository.findByProductProfileIdOrderBySequenceNumberAscCreatedAtAsc(product.getId()).stream()
                     .map(ProductServiceRecommendation::getServiceModule)
                     .filter(module -> module != null)
@@ -1094,21 +1111,6 @@ public class ProductizationEngineService {
         return missing.values().stream().limit(10).toList();
     }
 
-    private static String launchReportSummary(
-            ProductProfile product,
-            ProjectWorkspace workspace,
-            DiagnosisSnapshotResponse latestSnapshot,
-            String focus
-    ) {
-        String context = workspace == null
-                ? product.getName()
-                : workspace.getName() + " for " + product.getName();
-        String score = latestSnapshot == null
-                ? "No ship-confidence checkpoint exists yet"
-                : "Ship confidence is " + latestSnapshot.shipConfidenceScore() + "/100 (" + latestSnapshot.statusLabel() + ")";
-        return context + " is being reviewed for prototype-to-product readiness. " + score + ". "
-                + firstNonBlank(focus, "Use this report to decide the next practical fix before exposing the product to more users.");
-    }
 
     private static String launchReportNextDecision(
             DiagnosisSnapshotResponse latestSnapshot,

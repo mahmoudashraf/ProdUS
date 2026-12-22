@@ -50,6 +50,7 @@ test('incident return opens a matching observation, and a new goal never reuses 
 test('a suggestion to review results opens the exact saved record, not a new blank submission', () => {
   const go = jest.fn();
   const advice = entry(7, 'assistance', {
+    status: 'draft',
     task: 'journey-interpret',
     output: {
       nextAction: 'review-results',
@@ -67,6 +68,16 @@ test('a suggestion to review results opens the exact saved record, not a new bla
   render(<Assist j={journal} page="suggestion" busy={false} go={go} save={jest.fn()} />);
   fireEvent.click(screen.getByText('View saved results'));
   expect(go).toHaveBeenCalledWith('entry:3');
+});
+
+test('a failed suggestion cannot promote an attached outcome', () => {
+  const advice = entry(7, 'assistance', {
+    status:'failed', output:{nextAction:'review-results',why:'Not confirmed',suggestedOutcome:'Launch now',evidenceRefs:[]},
+  });
+  const journal = {...j, flags:{...j.flags,assistance:true}, entries:[...j.entries,advice], version:7};
+  render(<Assist j={journal} page="suggestion" busy={false} go={jest.fn()} save={jest.fn()} />);
+  expect(screen.queryByText('Launch now')).not.toBeInTheDocument();
+  expect(screen.getByText(/could not be confirmed/)).toBeVisible();
 });
 
 test('an unrelated proof or dismissed suggestion does not send an active pilot back to discovery', () => {

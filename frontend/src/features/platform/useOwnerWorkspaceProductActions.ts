@@ -56,7 +56,6 @@ export function useOwnerWorkspaceProductActions({
   requirementForm,
   selectedPackage,
   selectedProduct,
-  selectedWorkspace,
   setCartNotice,
   setPendingRequirementId,
   setProjectName,
@@ -215,10 +214,9 @@ export function useOwnerWorkspaceProductActions({
   });
   const generateLaunchReadinessReport = useMutation({
     mutationFn: () => {
-      const payload: { workspaceId?: string; focus: string } = {
-        focus: 'Give the owner a practical launch, pilot, or paid-beta decision from the current diagnosis, services, scanner proof, and workspace context.',
+      const payload = {
+        focus: 'Give the owner a practical launch, pilot, or paid-beta decision from the current diagnosis, services, scanner proof,.',
       };
-      if (selectedWorkspace?.id) payload.workspaceId = selectedWorkspace.id;
       return postJson<LaunchReadinessReport, typeof payload>(`/productization-engine/products/${selectedProduct?.id}/launch-readiness-report`, payload);
     },
     onSuccess: async () => {

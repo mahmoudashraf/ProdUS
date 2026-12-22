@@ -202,6 +202,10 @@ jobs:
           push: true
           build-args: |
             NEXT_PUBLIC_API_URL=/api
+            NEXT_PUBLIC_OWNER_DEMO=true
+            NEXT_PUBLIC_INVITE_ONLY=true
+            NEXT_PUBLIC_TERMS_URL=${{ vars.PRODUS_TERMS_URL }}
+            NEXT_PUBLIC_PRIVACY_URL=${{ vars.PRODUS_PRIVACY_URL }}
             NEXT_PUBLIC_SUPABASE_URL=https://produs.demos.loomai.pro
             NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-review-client
             NEXT_PUBLIC_MOCK_AUTH_ENABLED=false

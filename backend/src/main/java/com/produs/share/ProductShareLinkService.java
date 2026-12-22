@@ -171,18 +171,29 @@ public class ProductShareLinkService {
         );
     }
 
+    // Historical reports have no coverage record. Never publish their default score or verdict.
+    private boolean hasCoverageRecord(LaunchReadinessReport report) {
+        try {
+            var snapshot = objectMapper.readTree(report.getSourceSnapshotJson());
+            return snapshot != null && snapshot.path("checksCompleted").isBoolean();
+        } catch (java.io.IOException | IllegalArgumentException ignored) {
+            return false;
+        }
+    }
+
     private PublicLaunchStatus launchStatus(UUID productId) {
-        return launchReadinessReportRepository.findFirstByProductProfileIdOrderByCreatedAtDesc(productId)
+        return launchReadinessReportRepository.findFirstByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId)
+                .filter(this::hasCoverageRecord)
                 .map(report -> new PublicLaunchStatus(
                         report.getStatusLabel(),
-                        report.getShipConfidenceScore(),
+                        "Launch readiness not assessed".equals(report.getStatusLabel()) ? null : report.getShipConfidenceScore(),
                         firstNonBlank(report.getSummary(), report.getReadySummary(), report.getRiskSummary(), "Launch readiness summary is available."),
                         true
                 ))
                 .orElse(new PublicLaunchStatus(
                         "Launch status not available yet",
                         null,
-                        "No launch-readiness report exists for this product yet.",
+                        "No product report with recorded check coverage is available yet.",
                         false
                 ));
     }
@@ -249,7 +260,7 @@ public class ProductShareLinkService {
     }
 
     private PublicShareSummary evidenceSummary(UUID productId) {
-        LaunchReadinessReport report = launchReadinessReportRepository.findFirstByProductProfileIdOrderByCreatedAtDesc(productId)
+        LaunchReadinessReport report = launchReadinessReportRepository.findFirstByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId)
                 .orElse(null);
         if (report == null) {
             return new PublicShareSummary(

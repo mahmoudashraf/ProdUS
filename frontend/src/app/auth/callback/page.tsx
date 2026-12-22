@@ -5,12 +5,12 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
-import { DASHBOARD_PATH } from '@/config';
+import { startDestination } from '@/utils/founderStart';
 import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
 
 export default function AuthCallback() {
   const router = useRouter();
-  const { isAuthenticated, isLoading } = useSupabaseAuth();
+  const { isAuthenticated, isLoading, user } = useSupabaseAuth();
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
@@ -24,12 +24,12 @@ export default function AuthCallback() {
     }
     // Wait for the app profile, not just an OAuth redirect or a cached session.
     if (!isLoading && isAuthenticated) {
-      router.replace(DASHBOARD_PATH);
+      router.replace(startDestination(user?.role));
       return;
     }
     const timer = window.setTimeout(() => setFailed(true), 15000);
     return () => window.clearTimeout(timer);
-  }, [isAuthenticated, isLoading, router]);
+  }, [isAuthenticated, isLoading, router, user?.role]);
 
   return (
     <Stack

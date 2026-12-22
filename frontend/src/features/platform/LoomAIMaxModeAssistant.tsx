@@ -64,7 +64,7 @@ export function LoomAIMaxModeAssistant({
   }, [onStatusChange, status]);
 
   useEffect(() => {
-    if (disabled) {
+    if (disabled || !process.env.NEXT_PUBLIC_LOOMAI_MAX_MODE_WIDGET_URL) {
       setStatus('idle');
       return undefined;
     }

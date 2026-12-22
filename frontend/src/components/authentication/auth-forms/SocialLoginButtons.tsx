@@ -1,4 +1,5 @@
 'use client';
+import { privacyUrl, rememberStart, termsUrl } from '@/utils/founderStart';
 
 import Apple from '@mui/icons-material/Apple';
 import Facebook from '@mui/icons-material/Facebook';
@@ -69,6 +70,7 @@ export default function SocialLoginButtons({ registration = false }: { registrat
     setLoading(provider);
     setError(false);
     try {
+      rememberStart();
       await signInWithOAuth(provider);
       // The auth callback, not the start of a redirect, confirms the session.
     } catch {
@@ -102,9 +104,10 @@ export default function SocialLoginButtons({ registration = false }: { registrat
             Continue with {name}
           </Button>
         ))}
-      <Typography variant="body2" align="center" color="text.secondary">
-        By continuing, you agree to our Terms of Service and Privacy Policy
-      </Typography>
+      {termsUrl && privacyUrl && <Typography variant="body2" align="center" color="text.secondary">
+        <a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms of Service</a> and{' '}
+        <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a>
+      </Typography>}
     </Stack>
   );
 }

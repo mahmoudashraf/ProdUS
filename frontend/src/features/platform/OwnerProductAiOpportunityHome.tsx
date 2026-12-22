@@ -1,4 +1,6 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import {
   AutoAwesomeOutlined,
@@ -118,7 +120,7 @@ export default function OwnerProductAiOpportunityHome({
                   context?.aiOpportunityReport?.summary ||
                   product.aiCreationSummary ||
                   'These are the AI opportunities currently saved for this product.'
-                : 'No AI opportunity context has been accepted for this product yet. Refresh analysis, review the result, then accept only what should shape Planning.'}
+                : 'No opportunities have been saved for this product yet.'}
             </Typography>
           </Stack>
           <Stack
@@ -126,14 +128,14 @@ export default function OwnerProductAiOpportunityHome({
             spacing={1}
             sx={{ minWidth: { lg: 220 } }}
           >
-            <Button
+            {demoCapabilities.opportunityRefresh && <Button
               variant="contained"
               startIcon={<AutoAwesomeOutlined />}
               onClick={onRefresh}
               sx={{ minHeight: 44, whiteSpace: 'normal' }}
             >
               Refresh analysis
-            </Button>
+            </Button>}
             <Button
               variant="outlined"
               endIcon={<ArrowForwardOutlined />}
@@ -375,12 +377,12 @@ export default function OwnerProductAiOpportunityHome({
             label="Review saved details"
             onClick={onViewDetails}
           />
-          <ActionRouteCard
+          {demoCapabilities.opportunityRefresh && <ActionRouteCard
             accent={appleColors.purple}
             detail="Rerun AI when the product direction, customer proof, repo, or pitch changes."
             label="Refresh analysis"
             onClick={onRefresh}
-          />
+          />}
         </Box>
       )}
     </Stack>

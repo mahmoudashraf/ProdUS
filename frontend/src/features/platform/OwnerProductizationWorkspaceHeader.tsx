@@ -4,7 +4,6 @@ import type { ComponentProps } from 'react';
 import { Box } from '@mui/material';
 import {
   EmptyState,
-  PageHeader,
   QueryState,
 } from './PlatformComponents';
 import OwnerWorkspaceProductHero from './OwnerWorkspaceProductHero';
@@ -46,13 +45,8 @@ export function OwnerProductizationWorkspaceHeader({
 }) {
   return (
     <>
-      <PageHeader
-        title="Product Workspace"
-        description="Selected-product actions only: launch decision, workspace scope, scanners, AI opportunities, and controlled sharing."
-      />
       <QueryState isLoading={isLoading} error={error} />
 
-      {selectedProduct && <OwnerWorkspaceSelectedProductBar product={selectedProduct} />}
 
       {selectedProduct && showReadinessReveal && hasLaunchEvidenceContext && (
         <Box sx={{ mb: 2.5 }}>
@@ -128,7 +122,7 @@ export function OwnerProductizationWorkspaceLead({
   const internalTitle = workspaceDetailOpen ? currentDetailLabel : currentAreaLabel;
   const internalDescription = workspaceDetailOpen
     ? currentDetailText
-    : `Choose the next ${currentAreaLabel.toLowerCase()} view for ${product?.name || 'this product'}.`;
+    : undefined;
   const showGenericInternalHeader = workspaceTab !== 'workspaces';
   const areaNavigation = (
     <ProductAreaNavigation
@@ -141,7 +135,8 @@ export function OwnerProductizationWorkspaceLead({
 
   return (
     <>
-      {!isProductHome && areaNavigation}
+      {!isProductHome && product && workspaceTab !== 'workspaces' && <OwnerWorkspaceSelectedProductBar product={product} />}
+      {!isProductHome && workspaceTab !== 'workspaces' && !workspaceDetailOpen && areaNavigation}
 
       {product && isProductHome ? (
         <OwnerWorkspaceProductHero

@@ -21,10 +21,7 @@ const Logo = () => (
     </Box>
     <Box sx={{ lineHeight: 1, display: { xs: 'none', sm: 'block' } }}>
       <Typography sx={{ fontWeight: 800, fontSize: 18, lineHeight: 1.05, color: '#101828' }}>
-        ProdOps
-      </Typography>
-      <Typography sx={{ fontWeight: 700, fontSize: 12, lineHeight: 1.15, color: '#64748b' }}>
-        Network
+        ProdUS
       </Typography>
     </Box>
   </Stack>

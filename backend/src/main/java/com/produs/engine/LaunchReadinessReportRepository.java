@@ -6,7 +6,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface LaunchReadinessReportRepository extends JpaRepository<LaunchReadinessReport, UUID> {
-    Optional<LaunchReadinessReport> findFirstByProductProfileIdOrderByCreatedAtDesc(UUID productProfileId);
+    Optional<LaunchReadinessReport> findFirstByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(UUID productProfileId);
     Optional<LaunchReadinessReport> findFirstByWorkspaceIdOrderByCreatedAtDesc(UUID workspaceId);
     long countByProductProfileId(UUID productProfileId);
 }

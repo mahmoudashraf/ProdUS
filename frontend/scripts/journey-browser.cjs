@@ -227,6 +227,8 @@ async function run() {
       await click(p, 'Save task results');
       await check(p, /4 of 8 finished without help/);
       await step(p, 'Time and cost');
+      await p.getByText('Support time and capacity', {exact:true}).click();
+      await p.getByText('Busy month · forecast only', {exact:true}).click();
       await fill(p, {
         customers: 20,
         price: 49,

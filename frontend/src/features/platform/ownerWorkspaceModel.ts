@@ -132,7 +132,6 @@ export const ownerProofLine = ({
 export const buildOwnerLaunchStatus = ({
   hasProduct,
   hasEvidenceContext,
-  productHealthScore,
   scannerReadinessScore,
   blockerCount,
   improvementCount,
@@ -142,10 +141,10 @@ export const buildOwnerLaunchStatus = ({
   completedTools,
   totalTools,
 }: OwnerLaunchStatusInput): OwnerLaunchStatus => {
-  const score = hasEvidenceContext ? scannerReadinessScore : productHealthScore;
-  const normalizedBlockers = Math.max(0, blockerCount || criticalCount || 0);
+  const score = hasEvidenceContext && completedTools > 0 && completedTools === totalTools ? scannerReadinessScore : 0;
+  const normalizedBlockers = Math.max(0, blockerCount || 0, criticalCount || 0);
   const normalizedImprovements = Math.max(0, improvementCount);
-  const completeSuite = totalTools > 0 && completedTools === totalTools;
+  const completeSuite = hasEvidenceContext && totalTools > 0 && completedTools === totalTools;
   const confidence = completeSuite ? 'High evidence confidence' : completedTools > 0 ? 'Partial evidence confidence' : 'Needs evidence';
 
   if (!hasProduct) {
@@ -164,7 +163,7 @@ export const buildOwnerLaunchStatus = ({
   if ((!hasEvidenceContext || !completeSuite) && !normalizedBlockers && !criticalCount) {
     return {
       label: 'Evidence needed',
-      headline: completedTools ? 'Some checks are still missing' : 'Evidence needed before launch call',
+      headline: completedTools ? 'Some checks are still missing' : 'Launch readiness not assessed',
       score,
       accent: appleColors.amber,
       confidence,
@@ -179,7 +178,7 @@ export const buildOwnerLaunchStatus = ({
     return {
       label: 'Not ready',
       headline: `Not ready - ${blockers} blocker${blockers === 1 ? '' : 's'} first`,
-      score: scannerReadinessScore,
+      score,
       accent: appleColors.red,
       confidence,
       reason: `${blockers} launch blocker${blockers === 1 ? '' : 's'} must be fixed before launch. ${normalizedImprovements} improvement${normalizedImprovements === 1 ? '' : 's'} can be scheduled after the blockers are assigned.`,
@@ -193,7 +192,7 @@ export const buildOwnerLaunchStatus = ({
     return {
       label: 'Needs attention',
       headline: improvements ? `Needs attention - ${improvements} improvement${improvements === 1 ? '' : 's'} to plan` : 'Review the readiness score before launch',
-      score: scannerReadinessScore,
+      score,
       accent: appleColors.amber,
       confidence,
       reason: improvements ? `No launch blockers are confirmed, but ${improvements} improvement${improvements === 1 ? '' : 's'} should be scheduled before a public launch or paid beta.` : 'The score is below the review threshold. No specific improvement was listed.',
@@ -205,7 +204,7 @@ export const buildOwnerLaunchStatus = ({
   return {
     label: 'Ready to review',
     headline: 'Ready for human launch review',
-    score: scannerReadinessScore,
+    score,
     accent: appleColors.green,
     confidence: completeSuite ? 'High evidence confidence' : 'Good evidence confidence',
     reason: 'No major open scanner blockers are visible. Keep a human launch review and final evidence export before go-live.',

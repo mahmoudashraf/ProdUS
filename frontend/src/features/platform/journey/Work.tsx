@@ -15,7 +15,7 @@ import { Form } from './Controls';
 import { savedFindings, type Context, type Fields } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
 import { availableEvidence, WorkEvidence } from './WorkEvidence';
-import { baseline, Observation, ProofForm, Verification } from './WorkProof';
+import { baseline, Observation, ProofForm, Verification, verificationStatus } from './WorkProof';
 import { Assignment, WorkReview } from './WorkReview';
 
 function Choose({
@@ -81,6 +81,48 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
   const fact = task?.facts.find(e => String(e.version) === proof);
   return (
     <>
+      {!work && choices.length > 0 && (
+        <Stack spacing={1}>
+          <Typography variant="h4">Work to verify</Typography>
+          {choices.map(c => {
+            const status = verificationStatus(baseline(j, c.entry, c.step));
+            return (
+              <Button
+                key={c.id}
+                onClick={() => {
+                  setWork(c.id);
+                  setProof('');
+                  go('proof:' + c.id);
+                }}
+                sx={{
+                  textAlign: 'left',
+                  justifyContent: 'space-between',
+                  gap: 2,
+                  py: 1,
+                  borderBottom: 1,
+                  borderColor: 'divider',
+                }}
+              >
+                <Stack component="span">
+                  <Typography component="span" fontWeight={600}>
+                    {c.step.title}
+                  </Typography>
+                  <Typography component="span" variant="body2" color="text.secondary">
+                    {c.step.assignee || 'No owner recorded'}
+                  </Typography>
+                </Stack>
+                <Typography component="span" variant="body2" sx={{ flexShrink: 0 }}>
+                  {status === 'code'
+                    ? 'Code fix verified'
+                    : status === 'observation'
+                      ? 'Evidence verified'
+                      : 'Check task'}
+                </Typography>
+              </Button>
+            );
+          })}
+        </Stack>
+      )}
       <Choose
         choices={choices}
         value={selected?.id ?? ''}
@@ -177,7 +219,13 @@ export function Work(context: Context) {
   const [obs, setObs] = useState('');
   const [included, setIncluded] = useState<string[]>([]);
   if (page === 'proof') return <CheckWork key={j.id + ':' + context.proofTarget} {...context} />;
-  const draftSteps = (source?.data.output as Fields | undefined)?.steps as Step[] | undefined;
+  const output = source?.data.output as Fields | undefined;
+  const draftSteps =
+    source?.version === j.version &&
+    source?.data.task === 'journey-plan' &&
+    output?.nextAction === 'prepare-plan'
+      ? (output.steps as Step[])
+      : undefined;
   const options = j.choices;
   const observations = savedFindings(j, review).filter(
     o => !o.planned && (!o.accepted || source?.data.task !== 'journey-plan')
@@ -276,8 +324,12 @@ export function Work(context: Context) {
             ['kind', 'Work type', workspace ? ['fix'] : ['test', 'operations', 'fix']],
             ['assignee', 'Responsible person (note only)', undefined, 'Me'],
           ]}
-          busy={busy || (!!workspace && !service) || (!!obs && !observation) ||
-            included.some(ref => !evidence.some(e => 'e' + e.version === ref))}
+          busy={
+            busy ||
+            (!!workspace && !service) ||
+            (!!obs && !observation) ||
+            included.some(ref => !evidence.some(e => 'e' + e.version === ref))
+          }
           action="Preview changes"
           submit={d =>
             save(
@@ -308,30 +360,29 @@ export function Work(context: Context) {
             )
           }
         >
-          {evidence
-            .map(e => (
-              <FormControlLabel
-                key={e.version}
-                label={
-                  'Link ' +
-                  e.kind +
-                  ': ' +
-                  String(e.data.text || e.data.notes || e.data.period || e.data.coverage)
-                }
-                control={
-                  <Checkbox
-                    checked={included.includes('e' + e.version)}
-                    onChange={(_, v) =>
-                      setIncluded(
-                        v
-                          ? [...included, 'e' + e.version]
-                          : included.filter(k => k !== 'e' + e.version)
-                      )
-                    }
-                  />
-                }
-              />
-            ))}
+          {evidence.map(e => (
+            <FormControlLabel
+              key={e.version}
+              label={
+                'Link ' +
+                e.kind +
+                ': ' +
+                String(e.data.text || e.data.notes || e.data.period || e.data.coverage)
+              }
+              control={
+                <Checkbox
+                  checked={included.includes('e' + e.version)}
+                  onChange={(_, v) =>
+                    setIncluded(
+                      v
+                        ? [...included, 'e' + e.version]
+                        : included.filter(k => k !== 'e' + e.version)
+                    )
+                  }
+                />
+              }
+            />
+          ))}
         </Form>
       </>
     );

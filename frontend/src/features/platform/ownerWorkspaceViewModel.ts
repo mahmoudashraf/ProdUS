@@ -110,7 +110,13 @@ export function buildOwnerWorkspaceViewModel({
     diagnosis => diagnosis.diagnosisSource === 'SCANNER_READINESS'
   );
   const scannerCounts = scannerSummary?.counts;
-  const scannerReadiness = scannerSummary?.readinessScore ?? (scannerCounts?.total ? 72 : 100);
+  const scannerToolCoverage = scannerSummary?.toolCoverage || [];
+  const latestCompletedTools = scanToolOptions.filter(option => scannerToolCoverage.some(tool => tool.toolKey === option.key && tool.latestStatus === 'COMPLETED')).length;
+  const hasFullCoverage = scanToolOptions.length > 0 && latestCompletedTools === scanToolOptions.length;
+  const scannerReadiness = hasFullCoverage ? scannerSummary?.readinessScore ?? 0 : 0;
+  const scanSignal = hasFullCoverage && scannerSummary?.readinessScore != null
+    ? 'scanner score ' + scannerReadiness + '/100'
+    : 'readiness not assessed; ' + latestCompletedTools + ' checks complete';
   const scannerOpenFindings = (scannerSummary?.findings || []).filter(finding =>
     ['NEW', 'OPEN', 'REGRESSED'].includes(finding.status)
   );
@@ -126,7 +132,7 @@ export function buildOwnerWorkspaceViewModel({
     )
   );
   const scannerReadinessPromptFacts = latestScannerDiagnosis
-    ? `Scanner ship-readiness map: score ${latestScannerDiagnosis.readinessScore}/100, priority fixes ${latestScannerDiagnosis.topBlockerCount || 0}, proof items ${latestScannerDiagnosis.evidenceCount || 0}, unmapped findings ${latestScannerDiagnosis.unmappedFindingCount || 0}. Mapped services: ${scannerMappedServices.join(', ') || 'none'}. Top mapped findings: ${
+    ? `Scanner ship-readiness map: ${scanSignal}, priority fixes ${latestScannerDiagnosis.topBlockerCount || 0}, proof items ${latestScannerDiagnosis.evidenceCount || 0}, unmapped findings ${latestScannerDiagnosis.unmappedFindingCount || 0}. Mapped services: ${scannerMappedServices.join(', ') || 'none'}. Top mapped findings: ${
         scannerMappedFindings
           .slice(0, 6)
           .map(
@@ -137,7 +143,7 @@ export function buildOwnerWorkspaceViewModel({
       }.`
     : 'No scanner readiness diagnosis has been generated yet.';
   const diagnosisPromptFacts = latestDiagnosis
-    ? `Visible diagnosis facts: readiness score ${latestDiagnosis.readinessScore}/100, status ${formatLabel(latestDiagnosis.status)}, source ${formatLabel(latestDiagnosis.diagnosisSource || 'MANUAL_DETERMINISTIC')}, AI state ${latestDiagnosis.aiExecuted ? 'AI explanation executed' : 'no AI run'}, finding count ${latestDiagnosis.findings.length}. Diagnosis summary: "${latestDiagnosis.summary || 'not recorded'}". Access signals: "${latestDiagnosis.accessSignals || 'not recorded'}". Top findings: ${
+    ? `Visible diagnosis facts: ${scanSignal}, status ${formatLabel(latestDiagnosis.status)}, source ${formatLabel(latestDiagnosis.diagnosisSource || 'MANUAL_DETERMINISTIC')}, AI state ${latestDiagnosis.aiExecuted ? 'AI explanation executed' : 'no AI run'}, finding count ${latestDiagnosis.findings.length}. Diagnosis summary: "${latestDiagnosis.summary || 'not recorded'}". Access signals: "${latestDiagnosis.accessSignals || 'not recorded'}". Top findings: ${
         latestDiagnosis.findings
           .slice(0, 6)
           .map(
@@ -145,18 +151,14 @@ export function buildOwnerWorkspaceViewModel({
               `${finding.title} (${finding.severity}, ${finding.status}, area ${finding.readinessArea || 'not classified'}, recommended service ${finding.recommendedModuleName || 'not mapped'}): ${finding.businessRisk || finding.description}`
           )
           .join('; ') || 'none recorded'
-      }. Scanner facts: scanner score ${scannerReadiness}/100 with ${scannerCounts?.critical || 0} critical, ${scannerCounts?.high || 0} high, and ${scannerCounts?.open || 0} open findings; scanner top findings ${
+      }. Scanner facts: ${scanSignal} with ${scannerCounts?.critical || 0} critical, ${scannerCounts?.high || 0} high, and ${scannerCounts?.open || 0} open findings; scanner top findings ${
         scannerOpenFindings
           .slice(0, 4)
           .map(finding => `${finding.title} (${finding.severity}, ${finding.status})`)
           .join('; ') || 'none open'
       }. Ship-confidence history: ${shipConfidenceTrendSummary || 'not available yet'} Latest checkpoint: ${shipConfidenceLatest ? `${shipConfidenceLatest.shipConfidenceScore}/100, ${shipConfidenceLatest.statusLabel}, next step ${shipConfidenceLatest.suggestedNextStep}` : 'none'}. ${scannerReadinessPromptFacts}`
-    : `No deterministic product diagnosis exists yet for ${selectedProduct?.name || 'this product'}. Ask the owner to run diagnosis before making readiness claims. Scanner facts: scanner score ${scannerReadiness}/100 with ${scannerCounts?.critical || 0} critical, ${scannerCounts?.high || 0} high, and ${scannerCounts?.open || 0} open findings.`;
-  const scannerToolCoverage = scannerSummary?.toolCoverage || [];
-  const latestCoveredTools = scannerToolCoverage.filter(tool => !!tool.latestStatus).length;
-  const latestCompletedTools = scannerToolCoverage.filter(
-    tool => tool.latestStatus === 'COMPLETED'
-  ).length;
+    : `No deterministic product diagnosis exists yet for ${selectedProduct?.name || 'this product'}. Ask the owner to run diagnosis before making readiness claims. Scanner facts: ${scanSignal} with ${scannerCounts?.critical || 0} critical, ${scannerCounts?.high || 0} high, and ${scannerCounts?.open || 0} open findings.`;
+  const latestCoveredTools = latestCompletedTools;
   const latestMappedToolFindings = scannerToolCoverage.reduce(
     (total, tool) => total + (tool.mappedFindingCount || 0),
     0
@@ -164,7 +166,7 @@ export function buildOwnerWorkspaceViewModel({
   const latestCompletedScannerRun = scannerSummary?.recentRuns.find(
     run => run.status === 'COMPLETED'
   );
-  const latestScannerRun = latestCompletedScannerRun || scannerSummary?.recentRuns[0];
+  const latestScannerRun = scannerSummary?.recentRuns[0];
   const scannerProofSummary = {
     lastScanLabel: shortDateTime(latestScannerRun?.completedAt || latestScannerRun?.startedAt),
     completedChecks: latestCompletedTools,
@@ -184,14 +186,15 @@ export function buildOwnerWorkspaceViewModel({
   );
   const buildTargetRequirementId = pendingRequirementId || submittedRequirement?.id || '';
   const topOwnerRisks = buildTopOwnerRisks({ scannerMappedFindings, scannerOpenFindings });
-  const launchBlockerCount =
-    latestScannerDiagnosis?.topBlockerCount ??
+  const launchBlockerCount = Math.max(
+    latestScannerDiagnosis?.topBlockerCount ?? 0,
+    (scannerCounts?.critical || 0) + (scannerCounts?.high || 0),
     scannerOpenFindings.filter(
       finding => finding.severity === 'CRITICAL' || finding.severity === 'HIGH'
-    ).length;
+    ).length);
   const launchImprovementCount = Math.max(
     0,
-    (scannerOpenFindings.length || latestMappedToolFindings || scannerCounts?.open || 0) -
+    (scannerCounts?.open ?? scannerOpenFindings.length) -
       launchBlockerCount
   );
   const hasLaunchEvidenceContext =
@@ -202,14 +205,14 @@ export function buildOwnerWorkspaceViewModel({
     latestMappedToolFindings > 0;
   const launchStatus = buildOwnerLaunchStatus({
     hasProduct: !!selectedProduct,
-    hasEvidenceContext: hasLaunchEvidenceContext,
+    hasEvidenceContext: hasLaunchEvidenceContext && scannerSummary?.readinessScore != null,
     productHealthScore: health,
     scannerReadinessScore: scannerReadiness,
     blockerCount: launchBlockerCount,
     improvementCount: launchImprovementCount,
     criticalCount: scannerCounts?.critical || 0,
-    openFindingCount: scannerOpenFindings.length,
-    mappedFindingCount: latestMappedToolFindings,
+    openFindingCount: scannerCounts?.open ?? scannerOpenFindings.length,
+    mappedFindingCount: scannerMappedFindings.filter(f => ['OPEN','SERVICE_SELECTED'].includes(f.status)).length,
     completedTools: latestCompletedTools,
     totalTools: scanToolOptions.length,
   });

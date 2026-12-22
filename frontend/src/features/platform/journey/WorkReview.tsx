@@ -18,7 +18,7 @@ import { FixVerification } from './FixVerification';
 import { title, type Context, type Entry, type Journey } from './journey';
 import { PlanEditor, type Step } from './PlanEditor';
 import { conflictingReviewLinks, WorkEvidence } from './WorkEvidence';
-import { baseline, type Task, Verification } from './WorkProof';
+import { baseline, type Task, Verification, verificationStatus } from './WorkProof';
 
 function workspacePath(product: string, workspace: string) {
   return '/products/' + product + '?tab=workspaces&workspace=' + encodeURIComponent(workspace);
@@ -83,9 +83,11 @@ export function Assignment({ j, task }: { j: Journey; task: Task }) {
               : 'Existing service: no new milestone'}
           </Typography>
           {!!milestones.length && (
-            <Typography variant="body2" color="text.secondary">
-              Milestone ID: {milestones.join(', ')}
-            </Typography>
+            <>
+              <Typography variant="body2" color="text.secondary">
+                Milestone ID: {milestones.join(', ')}
+              </Typography>
+            </>
           )}
           {milestones.map(id => {
             const current = j.milestones?.[id];
@@ -140,9 +142,14 @@ function AppliedStep({
   const task = baseline(j, entry, step);
   return (
     <>
-      <Assignment j={j} task={task} />
       <Verification j={j} task={task} />
-      <FixVerification task={task} busy={busy} save={save} />
+      <Assignment j={j} task={task} />
+      {task.fix && (
+        <details open={verificationStatus(task) === 'unverified' || undefined}>
+          <summary style={{ cursor: 'pointer' }}>Check a newer code version</summary>
+          <FixVerification task={task} busy={busy} save={save} />
+        </details>
+      )}
       <Button
         sx={{ alignSelf: 'flex-start' }}
         aria-label={'Check this task: ' + step.title}
@@ -270,12 +277,25 @@ export function WorkReview(context: Context) {
       : j.entries.find(e => e.version === approval?.data.preview && e.kind === 'preview');
   const original = (preview?.data.steps as Step[] | undefined) ?? steps;
   const selected = previewing ? steps.filter(s => included.includes(s.ref)) : steps;
-  const conflict = current && page !== 'apply' && conflictingReviewLinks(j, context.review, selected);
+  const conflict =
+    current && page !== 'apply' && conflictingReviewLinks(j, context.review, selected);
   const excluded = original.filter(s => !selected.some(item => item.ref === s.ref));
   const missing = excluded.filter(s => selected.some(item => item.dependsOn.includes(s.ref)));
+  const checks =
+    page === 'apply' ? steps.map(step => verificationStatus(baseline(j, record, step))) : [];
+  const codeCount = checks.filter(s => s === 'code').length;
+  const observed = checks.filter(s => s === 'observation').length;
   const revision = record.data.revision ?? preview?.data.revision;
   return (
     <>
+      {!!checks.length && (
+        <Typography variant="h5" role="status">
+          {codeCount > 0 &&
+            codeCount + (codeCount === 1 ? ' code fix verified' : ' code fixes verified') + ' · '}
+          {observed > 0 && observed + ' verified by observation · '}
+          {checks.length - codeCount - observed} unverified
+        </Typography>
+      )}
       {page === 'apply' && <SavedPlans j={j} go={go} version={record.version} />}
       <Typography variant="body2" color="text.secondary">
         {page === 'apply' ? 'Saved work' : page === 'approve' ? 'Approval' : 'Preview'}{' '}
@@ -295,20 +315,25 @@ export function WorkReview(context: Context) {
             {s.serviceName ? s.workspaceName + ' / ' + s.serviceName : 'Do it yourself'}
           </Typography>
           <Typography>Proof: {s.proof}</Typography>
-          {s.observation && (
-            <Typography>Linked to one saved observation. Not a confirmed incident.</Typography>
-          )}
-          {Array.isArray(s.observation?.citations) && (
-            <Typography variant="body2">{citationLabel(s.observation.citations)}</Typography>
-          )}
           <WorkEvidence j={j} refs={s.evidenceRefs ?? []} />
-          {!!s.dependsOn.length && (
-            <Typography>
-              Requires:{' '}
-              {s.dependsOn
-                .map(ref => steps.find(item => item.ref === ref)?.title ?? ref)
-                .join(', ')}
-            </Typography>
+          {(!!s.observation || !!s.dependsOn.length) && (
+            <details open={page !== 'apply' || undefined}>
+              <summary style={{ cursor: 'pointer' }}>Sources and dependencies</summary>
+              {s.observation && (
+                <Typography>Linked to one saved observation. Not a confirmed incident.</Typography>
+              )}
+              {Array.isArray(s.observation?.citations) && (
+                <Typography variant="body2">{citationLabel(s.observation.citations)}</Typography>
+              )}
+              {!!s.dependsOn.length && (
+                <Typography>
+                  Requires:{' '}
+                  {s.dependsOn
+                    .map(ref => steps.find(item => item.ref === ref)?.title ?? ref)
+                    .join(', ')}
+                </Typography>
+              )}
+            </details>
           )}
           {page === 'apply' ? (
             <AppliedStep j={j} go={go} busy={busy} save={save} entry={record} step={s} />
@@ -342,7 +367,10 @@ export function WorkReview(context: Context) {
       )}
       <Alert severity="info">No other findings, invitations, charges or release.</Alert>
       {conflict && (
-        <Alert severity="warning">A selected finding is unavailable or linked more than once. Revise the plan before continuing.</Alert>
+        <Alert severity="warning">
+          A selected finding is unavailable or linked more than once. Revise the plan before
+          continuing.
+        </Alert>
       )}
       {page !== 'apply' && !current && (
         <>
@@ -359,7 +387,9 @@ export function WorkReview(context: Context) {
         <>
           <Button
             variant="contained"
-            disabled={!selected.length || busy || !j.flags.execution || !!missing.length || conflict}
+            disabled={
+              !selected.length || busy || !j.flags.execution || !!missing.length || conflict
+            }
             onClick={() =>
               save(
                 'approve',
@@ -375,7 +405,9 @@ export function WorkReview(context: Context) {
           </Button>
         </>
       )}
-      {page === 'approve' && current && <ApprovalActions {...context} approval={record} conflict={conflict} />}
+      {page === 'approve' && current && (
+        <ApprovalActions {...context} approval={record} conflict={conflict} />
+      )}
       {page === 'apply' && <Button onClick={() => go('proof')}>Check the result</Button>}
     </>
   );

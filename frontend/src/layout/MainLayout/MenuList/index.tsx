@@ -231,7 +231,7 @@ function buildOwnerProductWorkspaceMenu(
           id: 'product-switch-home',
           title: 'Home',
           type: 'item',
-          url: '/dashboard?focus=products&clearSelectedProduct=1',
+          url: '/dashboard',
           icon: IconHome,
           breadcrumbs: true,
         },

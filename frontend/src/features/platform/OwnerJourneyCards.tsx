@@ -59,7 +59,7 @@ export function OwnerReadinessVerdictReveal({
       <Box sx={{ maxWidth: 760, mx: 'auto' }}>
         <Stack spacing={2}>
           <Typography variant="caption" color="text.secondary" sx={{ fontWeight: 850 }}>
-            Your readiness check is complete
+            Launch readiness
           </Typography>
           <Stack direction="row" spacing={1.3} alignItems="center">
             <Box sx={{ width: 12, height: 12, borderRadius: '50%', bgcolor: launchStatus.accent, flexShrink: 0 }} />
@@ -73,7 +73,7 @@ export function OwnerReadinessVerdictReveal({
             <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1} alignItems={{ sm: 'center' }}>
               <Box>
                 <Typography variant="caption" color="text.secondary">Readiness</Typography>
-                <Typography variant="h3">{launchStatus.score}%</Typography>
+                <Typography variant="h3">{completedChecks === totalChecks && totalChecks > 0 ? launchStatus.score + '%' : 'Incomplete'}</Typography>
               </Box>
               <Typography variant="body2" color="text.secondary" sx={{ maxWidth: 420, lineHeight: 1.55 }}>
                 This is the starting line for {productName}. Completed checks show coverage; readiness reflects unresolved blockers and proof.
@@ -147,7 +147,7 @@ export function OwnerLaunchReadyCelebration({
   onGenerateReport: () => void;
   isGenerating: boolean;
 }) {
-  if (blockerCount > 0 || readinessScore < 82) return null;
+  if (totalChecks <= 0 || completedChecks !== totalChecks || blockerCount > 0 || readinessScore < 82) return null;
 
   return (
     <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f6fff9 100%)', borderColor: `${appleColors.green}30` }}>
@@ -157,7 +157,7 @@ export function OwnerLaunchReadyCelebration({
           <Box>
             <Typography variant="h2">Ready for human launch review</Typography>
             <Typography color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.6 }}>
-              Every launch blocker visible to ProdUS is cleared and the required proof is in place for the selected launch decision.
+              The completed checks show no open blockers. Review customer results, costs and recovery before deciding to launch.
             </Typography>
           </Box>
         </Stack>

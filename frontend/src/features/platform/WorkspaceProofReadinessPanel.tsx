@@ -17,6 +17,7 @@ export default function WorkspaceProofReadinessPanel({
   canRefresh,
   isGeneratingLaunchReport,
   isLaunchReportLoading,
+  launchReportUnavailable,
   isRefreshing,
   isScannerLoading,
   isShipConfidenceLoading,
@@ -35,6 +36,7 @@ export default function WorkspaceProofReadinessPanel({
   canRefresh: boolean;
   isGeneratingLaunchReport: boolean;
   isLaunchReportLoading: boolean;
+  launchReportUnavailable?: boolean | undefined;
   isRefreshing: boolean;
   isScannerLoading: boolean;
   isShipConfidenceLoading: boolean;
@@ -83,6 +85,7 @@ export default function WorkspaceProofReadinessPanel({
 
       <LaunchReadinessReportPanel
         report={launchReport}
+        unavailable={launchReportUnavailable}
         isLoading={isLaunchReportLoading}
         isGenerating={isGeneratingLaunchReport}
         onGenerate={onGenerateLaunchReport}
@@ -93,7 +96,7 @@ export default function WorkspaceProofReadinessPanel({
       <PlatformAssistantCard
         title="Workspace fix path assistant"
         description="Explain launch risks, missing proof, and the next owner decision from the stored fix path."
-        prompt={`Use thinker mode and read-only context only. Explain the launch fix path for workspace "${workspace.name}". Product: ${workspace.packageInstance?.productProfile?.name || 'not recorded'}. Readiness score: ${readinessScore}. Status: ${readinessStatus}. Risks linked to services: ${readiness?.mappedFindingCount || 0}. Priority fixes: ${readiness?.blockerCount || 0}. Missing proof: ${readiness?.missingEvidenceCount || 0}. Risks needing review: ${readiness?.unmappedFindingCount || 0}. Launch-confidence history: ${shipConfidence?.trendSummary || 'not available yet'}. Latest checkpoint: ${latestCheckpoint}. Suggested services: ${(readiness?.milestoneRisks || []).flatMap((risk) => risk.mappedServices).slice(0, 8).join(', ') || 'none'}. Milestone risks: ${(readiness?.milestoneRisks || []).slice(0, 6).map((risk) => `${risk.milestoneTitle}: ${risk.scannerFindingCount} scan risks, ${risk.missingEvidenceCount} proof gaps, highest ${risk.highestSeverity || 'none'}`).join('; ') || 'none'}. Tell the owner what could stop launch, which service work addresses it, what proof is missing, and what decision is safe next. Do not mutate workspace state.`}
+        prompt={`Use thinker mode and read-only context only. Explain the launch fix path for workspace "${workspace.name}". Product: ${workspace.packageInstance?.productProfile?.name || 'not recorded'}. Historical diagnosis score: ${readiness?.diagnosis ? readinessScore : 'not assessed'}. Do not infer launch readiness from a historical score. Status: ${readinessStatus}. Risks linked to services: ${readiness?.mappedFindingCount || 0}. Priority fixes: ${readiness?.blockerCount || 0}. Missing proof: ${readiness?.missingEvidenceCount || 0}. Risks needing review: ${readiness?.unmappedFindingCount || 0}. Launch-confidence history: ${shipConfidence?.trendSummary || 'not available yet'}. Latest checkpoint: ${latestCheckpoint}. Suggested services: ${(readiness?.milestoneRisks || []).flatMap((risk) => risk.mappedServices).slice(0, 8).join(', ') || 'none'}. Milestone risks: ${(readiness?.milestoneRisks || []).slice(0, 6).map((risk) => `${risk.milestoneTitle}: ${risk.scannerFindingCount} scan risks, ${risk.missingEvidenceCount} proof gaps, highest ${risk.highestSeverity || 'none'}`).join('; ') || 'none'}. Tell the owner what could stop launch, which service work addresses it, what proof is missing, and what decision is safe next. Do not mutate workspace state.`}
         conversationId={`workspace-scanner-readiness-${workspace.id}`}
         context={{
           pageType: 'workspace-scanner-readiness',

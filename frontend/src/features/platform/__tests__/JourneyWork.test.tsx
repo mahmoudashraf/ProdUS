@@ -109,7 +109,7 @@ function suggestion(steps: Fields[]) {
   const source = entry(3, 'assistance', {
     status: 'draft',
     task: 'journey-plan',
-    output: { steps },
+    output: { nextAction: 'prepare-plan', steps },
   });
   return { ...context('plan', source), source };
 }
@@ -423,7 +423,7 @@ test('applied observation identities cannot be accidentally resubmitted as new f
   const source = entry(4, 'assistance', {
     status: 'draft',
     task: 'journey-plan',
-    output: { steps: [verify] },
+    output: { nextAction: 'prepare-plan', steps: [verify] },
   });
   const ctx = context('plan', prior, source);
   render(<Work {...ctx} source={source} />);

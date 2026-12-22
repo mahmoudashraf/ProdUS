@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useRouter } from 'next/navigation';
 import {
   Box,
   Button,
@@ -20,7 +19,6 @@ import {
 } from '@mui/material';
 import { Visibility, VisibilityOff } from '@mui/icons-material';
 import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
-import { DASHBOARD_PATH } from '@/config';
 import { authConfig } from '@/config/authConfig';
 import { MOCK_CREDENTIALS } from '@/data/mockUsers';
 import { supabase } from '@/lib/supabase';
@@ -35,7 +33,6 @@ const demoCredentialOptions = [
 ];
 
 const AuthSupabaseLogin = () => {
-  const router = useRouter();
   const { signIn } = useSupabaseAuth();
   const shouldUseMockAuth = authConfig.shouldUseMockAuth();
   
@@ -78,7 +75,6 @@ const AuthSupabaseLogin = () => {
 
     try {
       await signIn(email, password);
-      router.push(DASHBOARD_PATH);
     } catch (error: any) {
       setErrors({
         general: error.message || 'Failed to sign in. Please check your credentials.',
