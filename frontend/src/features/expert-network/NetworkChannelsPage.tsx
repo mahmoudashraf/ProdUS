@@ -21,7 +21,7 @@ export function NetworkChannelsPage() {
   });
   const slug = params?.get('channel');
   const channel = channels.data?.find(c => c.slug === slug);
-  const post = params?.get('post');
+  const post = params?.get('post') ?? null;
   const returnTo = params?.get('returnTo');
   const fromSearch = returnTo?.startsWith(root + '/search?') && returnTo;
   const creating = params?.get('new') === 'yes';
