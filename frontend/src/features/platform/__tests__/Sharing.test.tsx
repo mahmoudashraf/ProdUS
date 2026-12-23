@@ -12,7 +12,7 @@ import {
   reportDetail,
 } from '../sharing/model';
 import Reader from '../sharing/Reader';
-import { ReportSummary } from '../sharing/Reports';
+import { FullReport, ReportSummary } from '../sharing/Reports';
 import { LinkDetails } from '../OwnerShareLinksListPanel';
 import type {
   LaunchReadinessReport,
@@ -57,6 +57,19 @@ const data = {
 } as PublicProductShare;
 afterEach(() => {
   demoCapabilities.publicLinks = true;
+});
+test('private report history and findings remain available without public sharing', () => {
+  demoCapabilities.publicLinks = false;
+  const item = {
+    ...saved, createdAt: '2026-12-23T12:00:00Z', readyItems: [], riskItems: [],
+    selectedServices: [], proofCollected: [], proofMissing: [],
+  };
+  render(<FullReport r={r} productId="p" item={item} older={false} />);
+  expect(screen.getByRole('link', { name: /Saved snapshots/ })).toHaveAttribute(
+    'href', r.to('history', { viaReport: 'yes' })
+  );
+  expect(screen.getByRole('link', { name: /View current findings/ }).getAttribute('href')).toContain('show=Open');
+  expect(screen.queryByText('Choose what to share')).toBeNull();
 });
 test('simple introductions share only the product, without any stale report scope', () => {
   const draft = {

@@ -33,6 +33,33 @@ class LaunchCoverageTest {
     }
 
     @Test
+    void reportsFollowCurrentAssignmentsAndDoNotReopenHistoricalFindings() {
+        var workspace = new com.produs.workspace.ProjectWorkspace();
+        workspace.setId(java.util.UUID.randomUUID());
+        var thread = new ScannerRiskThread();
+        thread.setFingerprint("file");
+        thread.setWorkspace(workspace);
+        thread.setSeverity(NormalizedFinding.FindingSeverity.INFO);
+        var old = new NormalizedFinding();
+        old.setFingerprint("file");
+        old.setSeverity(NormalizedFinding.FindingSeverity.HIGH);
+        var other = new ScannerRiskThread();
+        other.setFingerprint("other");
+        other.setSeverity(NormalizedFinding.FindingSeverity.HIGH);
+        var threads = List.of(thread, other);
+        var product = LaunchCoverage.reportCounts(threads, List.of(old), null);
+        assertThat(LaunchCoverage.findingSummary(product)).isEqualTo("2 open findings: 1 blocker, 1 improvement.");
+        var assigned = LaunchCoverage.reportCounts(threads, List.of(), workspace.getId());
+        assertThat(LaunchCoverage.findingSummary(assigned)).isEqualTo("1 open finding: 0 blockers, 1 improvement.");
+        thread.setWorkspace(null);
+        assertThat(LaunchCoverage.reportCounts(threads, List.of(old), workspace.getId()).total()).isZero();
+        thread.setCurrentState(ScannerRiskThread.RiskState.FIXED_BY_LATEST_SCAN);
+        other.setCurrentState(ScannerRiskThread.RiskState.ACCEPTED_RISK);
+        assertThat(LaunchCoverage.reportCounts(threads, List.of(old), null).open()).isZero();
+        assertThat(LaunchCoverage.reportCounts(List.of(), List.of(old, old), null).high()).isOne();
+    }
+
+    @Test
     void resolvedFindingsAreNotOpenBlockers() {
         var resolved = new NormalizedFinding();
         resolved.setStatus(NormalizedFinding.FindingStatus.RESOLVED);

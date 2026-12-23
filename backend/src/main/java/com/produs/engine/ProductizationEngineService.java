@@ -19,6 +19,7 @@ import com.produs.scanner.NormalizedFindingRepository;
 import com.produs.scanner.ScanRun;
 import com.produs.scanner.ToolRunRepository;
 import com.produs.scanner.LaunchCoverage;
+import com.produs.scanner.ScannerRiskThreadRepository;
 import java.util.Optional;
 import com.produs.scanner.ScanRunRepository;
 import com.produs.scanner.ScannerEvidenceItem;
@@ -77,6 +78,7 @@ public class ProductizationEngineService {
     private final IntegrationConnectionRepository integrationConnectionRepository;
     private final IntegrationSignalRepository integrationSignalRepository;
     private final NormalizedFindingRepository normalizedFindingRepository;
+    private final ScannerRiskThreadRepository riskThreads;
     private final ScannerEvidenceItemRepository scannerEvidenceItemRepository;
     private final ScanRunRepository scanRunRepository;
     private final ToolRunRepository toolRunRepository;
@@ -966,9 +968,13 @@ public class ProductizationEngineService {
                 : scanRunRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
         boolean covered = !runs.isEmpty() && LaunchCoverage.complete(toolRunRepository
                 .findByScanRunIdInOrderByCreatedAtAsc(runs.stream().map(ScanRun::getId).toList()));
-        var counts = LaunchCoverage.counts(workspace == null
+        var observations = workspace == null
                 ? normalizedFindingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(product.getId())
-                : normalizedFindingRepository.findByProductProfileIdAndWorkspaceIdOrderBySeverityDescCreatedAtDesc(product.getId(), workspace.getId()));
+                : normalizedFindingRepository.findByProductProfileIdAndWorkspaceIdOrderBySeverityDescCreatedAtDesc(product.getId(), workspace.getId());
+        var counts = LaunchCoverage.reportCounts(
+                riskThreads.findByProductProfileIdOrderBySeverityDescUpdatedAtDesc(product.getId()),
+                observations.stream().sorted(Comparator.comparing(NormalizedFinding::getCreatedAt).reversed()).toList(),
+                workspace == null ? null : workspace.getId());
         int score = covered ? LaunchCoverage.score(counts) : 0;
         boolean blocked = counts.high() + counts.critical() > 0 || latestSnapshot != null && latestSnapshot.priorityFixCount() > 0;
         List<String> readyItems = launchReportReadyItems(product, workspace, covered && !blocked ? latestSnapshot : null, evidenceItems, selectedServices);
@@ -990,9 +996,10 @@ public class ProductizationEngineService {
         report.setShipConfidenceScore(score);
         report.setStatusLabel(!covered ? "Launch readiness not assessed" : blocked ? "Not ready"
                 : counts.open() > 0 || !proofMissing.isEmpty() || score < 82 ? "Needs attention" : "Ready to review");
-        report.setSummary(!covered
+        String summary = !covered
                 ? (blocked ? "Known blockers remain. " : "") + "The required checks are incomplete."
-                : report.getStatusLabel() + ". Scan score: " + score + "/100. " + counts.open() + " open findings.");
+                : report.getStatusLabel() + ". Scan score: " + score + "/100.";
+        report.setSummary(counts.total() == 0 ? summary : summary + " " + LaunchCoverage.findingSummary(counts));
         report.setReadySummary(readyItems.isEmpty()
                 ? "ProdUS has not collected enough proof yet to mark a launch area as supported."
                 : "Current proof supports " + readyItems.size() + " launch-readiness signal(s).");

@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { demoCapabilities } from '@/config/demoCapabilities';
 
 import { paths } from '../delivery/model';
+import { reviewsFor } from '../technical/reviews';
 import { Focus, Next, ReviewPage, Row } from '../technical/ReviewLayout';
 import type { LaunchReadinessReport } from '../types';
 
@@ -186,7 +187,7 @@ export function FullReport({
             {(
               [
                 ['What looks supported', item.readyItems],
-                ['Risks to review', item.riskItems],
+                ['Diagnosis notes', item.riskItems],
                 ['Services in this report', item.selectedServices],
                 ['Evidence collected', item.proofCollected],
                 ['Missing evidence', item.proofMissing],
@@ -214,14 +215,20 @@ export function FullReport({
               </Box>
             ))}
           </Box>
-          {demoCapabilities.publicLinks && (
+          <Box>
+            <Row
+              title="View current findings"
+              href={r.space ? w.findings : reviewsFor(productId).list('Open')}
+              icon={<IconFileText />}
+              hint={r.space ? 'Assigned to this workspace' : 'Across this product'}
+            />
             <Row
               title="Saved snapshots"
               href={r.to('history', { viaReport: 'yes' })}
               icon={<IconHistory />}
               hint={r.name}
             />
-          )}
+          </Box>
         </>
       )}
     </ReviewPage>

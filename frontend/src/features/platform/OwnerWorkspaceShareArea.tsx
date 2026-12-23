@@ -122,7 +122,7 @@ function Share({
         throw Error();
       return items;
     },
-    enabled: !readOnly && (screen === 'history' || !!r.snapshot),
+    enabled: screen === 'history' || !!r.snapshot,
     retry: false,
   });
   const list = links.data || [];
@@ -169,12 +169,10 @@ function Share({
     return <ReportPicker {...{ r, spaces, loading: loadingSpaces, retry: retrySpaces }} />;
   if (screen === 'generate') return <Generate r={r} productId={product.id} />;
   if (screen === 'history' || r.snapshot) {
-    if (readOnly || history.isError || !history.data)
+    if (history.isError || !history.data)
       return (
         <ReviewPage {...parent} title="Saved snapshots">
-          {readOnly ? (
-            notice
-          ) : history.isError ? (
+          {history.isError ? (
             <Retry run={() => void history.refetch()} label="Saved reports" />
           ) : (
             'Loading reports…'

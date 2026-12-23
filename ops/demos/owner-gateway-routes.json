@@ -86,12 +86,15 @@
       "method": "GET",
       "path": "/api/scanner/evidence",
       "upstream": "receiver",
-      "access": "workspace-viewer",
+      "access": "product-or-workspace-viewer",
       "effect": "read",
       "screen": "Proof",
       "optional": true,
       "requiredQuery": {
         "workspaceId": "uuid"
+      },
+      "alternativeQuery": {
+        "findingId": "uuid"
       }
     },
     {
@@ -249,6 +252,232 @@
       "screen": "Assign finding",
       "optional": false,
       "confirmation": "Confirm selected service and finding"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/{workspaceId}/scanner/check-progress",
+      "access": "workspace-viewer",
+      "screen": "Check status",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/packages/{packageId}/modules",
+      "access": "product-owner",
+      "screen": "Current services",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/packages/{packageId}/team-recommendations",
+      "access": "product-owner",
+      "screen": "Team suggestions",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/shortlists",
+      "access": "product-owner",
+      "screen": "Team shortlist",
+      "requiredQuery": {
+        "packageId": "uuid"
+      },
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/productization-engine/products/{productId}/launch-readiness-report/history",
+      "access": "product-owner",
+      "screen": "Report history",
+      "requiredQuery": {
+        "workspaceId": "uuid-if-present"
+      },
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/runs/{runId}",
+      "access": "product-or-workspace-viewer",
+      "screen": "Review detail",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/runs/{runId}/tools",
+      "access": "product-or-workspace-viewer",
+      "screen": "Review coverage",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/runs/{runId}/findings",
+      "access": "product-or-workspace-viewer",
+      "screen": "Review findings",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/runs/{runId}/comparison",
+      "access": "product-or-workspace-viewer",
+      "screen": "Review comparison",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/findings/{findingId}",
+      "access": "product-or-workspace-viewer",
+      "screen": "Finding",
+      "effect": "read",
+      "upstream": "receiver",
+      "optional": true
+    },
+    {
+      "method": "PUT",
+      "path": "/api/productization-cart/current",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Select draft product",
+      "optional": false,
+      "confirmation": "Select draft product"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/productization-cart/current",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Delete draft",
+      "optional": false,
+      "confirmation": "Delete draft"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-cart/services",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Save to draft",
+      "optional": false,
+      "confirmation": "Save to draft"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/productization-cart/services/{itemId}",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Remove from draft",
+      "optional": false,
+      "confirmation": "Remove from draft"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspaceId}/services",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Add service",
+      "optional": false,
+      "confirmation": "Add service"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/workspaces/{workspaceId}/services/{moduleId}",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Remove service",
+      "optional": false,
+      "confirmation": "Remove service"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/{workspaceId}/services/{moduleId}/owner",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Assign service owner",
+      "optional": false,
+      "confirmation": "Assign service owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspaceId}/services/{serviceModuleId}/findings",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Include findings",
+      "optional": false,
+      "confirmation": "Include findings"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/{workspaceId}/services/{serviceModuleId}/findings/{findingId}/exclude",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Remove finding",
+      "optional": false,
+      "confirmation": "Remove finding"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/{workspaceId}/scanner/risks/{findingId}/owner",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Assign finding owner",
+      "optional": false,
+      "confirmation": "Assign finding owner"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspaces/milestones/{milestoneId}/deliverables",
+      "upstream": "receiver",
+      "access": "workspace-contributor",
+      "effect": "write",
+      "screen": "Add output",
+      "optional": false,
+      "confirmation": "Add output"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/handoff",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Save handoff",
+      "optional": false,
+      "confirmation": "Save handoff"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-engine/workspaces/{workspaceId}/health-reviews",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Record health review",
+      "optional": false,
+      "confirmation": "Record health review"
     }
   ]
 }

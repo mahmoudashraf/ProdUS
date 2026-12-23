@@ -24,8 +24,9 @@ class OwnerReviewController {
     private final ReviewGitHubLinks links;
 
     @GetMapping
-    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam UUID productId,
+    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam(required = false) UUID productId,
                                      @RequestParam(required = false) UUID repositoryId) {
+        if (productId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a product first.");
         return store.options(owner, productId, repositoryId);
     }
 

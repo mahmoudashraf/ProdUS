@@ -32,7 +32,10 @@ export function FindingRow({
 }) {
   const workspace = spaces.find(w => w.id === risk.workspaceId);
   const service = risk.recommendedModule?.name;
-  const source = [risk.sourceTool, risk.affectedComponent].filter(Boolean).join(' · ');
+  const component = risk.affectedComponent;
+  const source = [risk.sourceTool, component && !risk.title.includes(component) ? component : null]
+    .filter(Boolean)
+    .join(' · ');
   const scope = risk.workspaceId
     ? [service || 'Service not recorded', workspace?.name || 'Workspace unavailable'].join(' · ')
     : service && open(risk)

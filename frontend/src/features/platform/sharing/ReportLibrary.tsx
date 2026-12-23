@@ -3,8 +3,6 @@ import { IconCheck, IconFileText, IconFolder, IconHistory } from '@tabler/icons-
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 
-import { demoCapabilities } from '@/config/demoCapabilities';
-
 import { postJson } from '../api';
 import { ReviewPage, Row } from '../technical/ReviewLayout';
 import type { LaunchReadinessReport, ProjectWorkspace } from '../types';
@@ -52,9 +50,7 @@ export function ReportPicker({
           </Alert>
         )}
       </Box>
-      {!demoCapabilities.publicLinks ? null : (
-        <Row icon={<IconHistory />} title="Saved snapshots" hint={r.name} href={r.to('history')} />
-      )}
+      <Row icon={<IconHistory />} title="Saved snapshots" hint={r.name} href={r.to('history')} />
     </ReviewPage>
   );
 }

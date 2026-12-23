@@ -107,8 +107,8 @@ export default function Decision({
               </Button>
             </>
           )}
-          <Button component={Link} href={pathFor(product)} sx={{ alignSelf: 'flex-start' }}>
-            Review my decision
+          <Button component={Link} href={pathFor(product) + '?step=' + (report ? 'summary' : 'decision')} sx={{ alignSelf: 'flex-start' }}>
+            {report ? 'Review my decision' : 'Record your decision'}
           </Button>
         </>
       )}
