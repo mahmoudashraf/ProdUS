@@ -26,25 +26,25 @@ function Start({ allowIdea }: { allowIdea: boolean }) {
         title={allowIdea ? 'What are you working on?' : 'Add your first product'}
       >
         {allowIdea
-          ? 'Start with what you have today.'
+          ? 'Review your code before launch or explore an idea privately.'
           : 'Connect your GitHub repository to review your product.'}
       </Heading>
       {allowIdea ? (
         <div className={css.choices}>
+          <Link href={routes.add} prefetch={false} className={css.choice}>
+            <IconBox stroke={1.65} size={29} />
+            <strong>I have a product</strong>
+            <span>Find what needs fixing in your GitHub code and decide who can help.</span>
+            <b>
+              Connect my repository <IconArrowRight size={19} />
+            </b>
+          </Link>
           <Link href="/journey" prefetch={false} className={css.choice}>
             <IconBulb stroke={1.65} size={29} />
             <strong>I have an idea</strong>
             <span>Who is it for, and why would they choose it?</span>
             <b>
               Explore my idea <IconArrowRight size={19} />
-            </b>
-          </Link>
-          <Link href={routes.add} prefetch={false} className={css.choice}>
-            <IconBox stroke={1.65} size={29} />
-            <strong>I have a product</strong>
-            <span>Is it ready to launch? Start with the code you have on GitHub.</span>
-            <b>
-              Connect my repository <IconArrowRight size={19} />
             </b>
           </Link>
         </div>

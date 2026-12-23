@@ -119,6 +119,22 @@ class JourneyTest {
         assertThat(applied.data().path("guide").toString()).isEqualTo("[\"Who approved it?\",\"Keep\"]");
         assertThat(api.inbox(peer)).isEmpty();
     }
+    @Test void technicalConsultationsKeepTheSelectedRoleAndShareOnlyTheApprovedQuestion(){
+        var profile=new ExpertProfile();profile.setUser(peer);profile.setDisplayName("Engineer");experts.save(profile);
+        String due=LocalDate.now().plusDays(5).toString();
+        var data=obj("mode","review","terms","Estimate first","deliverable","Fix and verification plan",
+                "window","2 days","basis","quote","language","English","currency","USD","valid",due);
+        api.publish(peer,data.put("role","Software engineer"));
+        api.publish(peer,data.put("revision",1).put("role","Performance engineer"));
+        assertThat(api.home(owner,null).path("offers").toString()).contains("Performance engineer");
+        save("brief",obj("mode","review","recipient",peer.getId(),"offer",2,"ceiling",9000,
+                "question","How can we check booking latency?","output","Fix plan","due",due,"step","home"));
+        assertThat(api.inbox(peer)).isEmpty();
+        save("send",obj("brief",v));
+        assertThat(api.inbox(peer).getFirst().path("brief").toString())
+                .contains("Performance engineer","How can we check booking latency?")
+                .doesNotContain("Weekends","Test a pilot",owner.getEmail());
+    }
     @Test void offerCanBePausedAndRepublishedButNotOverwrittenByAnOldForm(){
         var profile=new ExpertProfile();profile.setUser(peer);profile.setDisplayName("Consultant");experts.save(profile);
         var data=obj("role","Business analyst","mode","review","terms","Scope only","deliverable","Brief",

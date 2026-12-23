@@ -4,6 +4,7 @@ import {
   IconArrowRight,
   IconClock,
   IconClipboardCheck,
+  IconUsers,
 } from '@tabler/icons-react';
 import Link from 'next/link';
 import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
@@ -24,12 +25,20 @@ export default function ProductDecision({
   risks: { id: string }[];
 }) {
   const links = reviewsFor(productId);
-  const { review, currentRisks, firstBlocker, unavailable, loading, active } = proof;
+  const { review, unavailable, loading, active } = proof;
+  const currentRisks = proof.currentRisks?.filter(r => r.productProfileId === productId);
+  const firstBlocker =
+    proof.firstBlocker?.productProfileId === productId && open(proof.firstBlocker)
+      ? proof.firstBlocker
+      : undefined;
   const blocked = !!firstBlocker || launch.blockerCount > 0;
   const recorded =
     !!review || !!proof.completedChecks || !!currentRisks?.length || !!risks.length || blocked;
   const top = firstBlocker || currentRisks?.find(open);
   const incomplete = review?.incomplete;
+  const focus =
+    firstBlocker || (!blocked && !active && !unavailable && !incomplete ? top : undefined);
+  const findingUrl = focus && links.finding(focus.id) + '&origin=product';
   const pending = loading && !recorded;
   const Icon = blocked ? IconAlertTriangle : active ? IconClock : IconClipboardCheck;
   const tone = blocked
@@ -50,7 +59,7 @@ export default function ProductDecision({
           : incomplete
             ? 'Review incomplete'
             : !recorded
-              ? 'Ready for your first review?'
+              ? 'Check your product before launch'
               : launch.label === 'Evidence needed'
                 ? 'Launch readiness not confirmed'
                 : launch.headline;
@@ -67,7 +76,7 @@ export default function ProductDecision({
             : incomplete
               ? 'Missing checks do not confirm fixes.'
               : !recorded
-                ? 'Choose a technical review or start with a business question.'
+                ? 'Start with a technical review to see what needs attention.'
                 : top?.title ||
                   (launch.label === 'Evidence needed'
                     ? 'Check overall coverage before deciding to launch.'
@@ -77,7 +86,7 @@ export default function ProductDecision({
     <Stack
       gap={1.25}
       alignItems="flex-start"
-      sx={{ borderBlock: 1, borderColor: 'divider', py: 2.5, minWidth: 0 }}
+      sx={{ borderTop: 1, borderBottom: 1, borderColor: 'divider', py: 2, minWidth: 0 }}
     >
       <Stack
         direction="row"
@@ -99,8 +108,8 @@ export default function ProductDecision({
           {reason}
         </Typography>
       )}
-      {firstBlocker?.businessRisk && (
-        <Typography color="text.secondary">{firstBlocker.businessRisk}</Typography>
+      {focus?.businessRisk && focus.businessRisk !== reason && (
+        <Typography color="text.secondary">{focus.businessRisk}</Typography>
       )}
       {blocked && (incomplete || active || unavailable) && (
         <Typography color="warning.dark">
@@ -113,14 +122,24 @@ export default function ProductDecision({
       )}
       {recorded && (
         <Stack direction="row" gap={1} flexWrap="wrap">
-          {firstBlocker && (
+          {findingUrl && (
             <Button
               variant="contained"
               component={Link}
-              href={links.finding(firstBlocker.id) + '&origin=product'}
+              href={findingUrl}
               endIcon={<IconArrowRight size={18} />}
             >
-              Review blocker
+              {firstBlocker ? 'Review blocker' : 'Review finding'}
+            </Button>
+          )}
+          {findingUrl && (
+            <Button
+              variant="outlined"
+              component={Link}
+              href={findingUrl + '&task=help'}
+              startIcon={<IconUsers size={18} />}
+            >
+              Get expert help
             </Button>
           )}
           {active && (
@@ -138,11 +157,11 @@ export default function ProductDecision({
             </Button>
           )}
           <Button
-            variant={firstBlocker || active || unavailable || incomplete ? 'text' : 'contained'}
+            variant={findingUrl || active || unavailable || incomplete ? 'text' : 'contained'}
             component={Link}
             href={links.list()}
           >
-            View findings
+            {focus ? 'All findings' : 'View findings'}
           </Button>
           {(risks.length > 0 || top) && <Button onClick={plan}>Plan fixes</Button>}
         </Stack>
@@ -156,7 +175,7 @@ export default function ProductDecision({
       {review && (
         <Box>
           <Typography variant="body2" fontWeight={600}>
-            Latest review: {review.label}
+            Latest scan: {review.label}
           </Typography>
           <Typography variant="body2" color="text.secondary">
             {review.context}

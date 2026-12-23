@@ -254,6 +254,8 @@ export const roles = [
   'Operations specialist',
   'Security engineer',
   'DevOps engineer',
+  'Performance engineer',
+  'Software engineer',
 ];
 export const outcomes: Record<string, string> = {
   'Business analyst': 'A customer profile, the problem and the biggest market risk.',
@@ -263,7 +265,19 @@ export const outcomes: Record<string, string> = {
   'Operations specialist': 'A practical plan for supporting customers at launch.',
   'Security engineer': 'A review of data handling and a plan to verify improvements.',
   'DevOps engineer': 'A release and recovery rehearsal with named responders.',
+  'Performance engineer': 'A plan to reduce delays and measure the change under load.',
+  'Software engineer': 'A proposed code change and a way to verify the fix.',
 };
+export function findingSpecialist(suggested?: string, area?: string, service?: string) {
+  const match = roles.find(role => suggested?.trim().toLowerCase() === role.toLowerCase());
+  if (match) return match;
+  const context = [suggested, area, service].join(' ');
+  if (/security|secrets|credential|privacy/i.test(context)) return 'Security engineer';
+  if (/performance|latency|load testing/i.test(context)) return 'Performance engineer';
+  if (/devops|release|deployment|reliability|infrastructure/i.test(context))
+    return 'DevOps engineer';
+  return 'Software engineer';
+}
 export function roleFor(j: Journey, page: string, question?: string) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
   if (page === 'followup') return 'Operations specialist';

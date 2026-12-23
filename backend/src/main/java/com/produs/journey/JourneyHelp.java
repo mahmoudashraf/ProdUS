@@ -16,7 +16,8 @@ import static com.produs.journey.JourneyData.*;
 class JourneyHelp {
     private final JourneyStore store;
     private final JdbcTemplate db;
-    static final String[] ROLES={"Business analyst","Business developer","Market researcher","Product designer","Operations specialist","Security engineer","DevOps engineer"};
+    static final String[] ROLES={"Business analyst","Business developer","Market researcher","Product designer",
+            "Operations specialist","Security engineer","DevOps engineer","Performance engineer","Software engineer"};
     private static final String OFFER="""
             select o.provider,o.revision,o.body,o.updated_ms,p.display_name,p.availability,p.timezone
             from journey_offers o join expert_profiles p on p.user_id=o.provider

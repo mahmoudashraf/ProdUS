@@ -1,9 +1,9 @@
 import Welcome from '@/features/landing/Welcome';
 
 export const metadata = {
-  title: 'ProdUS | Review your idea and plan your launch',
+  title: 'ProdUS | Check your product before launch',
   description:
-    'Find out who might pay for your idea or what could hold up your launch. Get help from an expert when you need it.',
+    'Review your GitHub code, prioritize fixes and verify changes with your team or an expert. Still at the idea stage? Explore your idea privately.',
 };
 
 export default function HomePage() {

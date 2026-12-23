@@ -1,5 +1,6 @@
 'use client';
-import { Button, Stack, Typography } from '@mui/material';
+import { Box, Button, Stack, Typography } from '@mui/material';
+import { IconClipboardCheck, IconNotes } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import NextLink from 'next/link';
 import { useContext } from 'react';
@@ -7,23 +8,23 @@ import { useContext } from 'react';
 import { SupabaseAuthContext } from '@/contexts/SupabaseAuthContext';
 
 import { getJson } from '../api';
+import { Row } from '../technical/ReviewLayout';
 
 import { decisionResult } from './decisionSummary';
 import { apiFor, type Journey, last, ownerNotesLabel, pathFor, type Flags } from './journey';
+import { pendingWork } from './pendingWork';
 export default function JourneyEntry({
   product,
   review,
   ownerNotes = false,
   inbox = false,
   summary = false,
-  primary = false,
 }: {
   product?: string;
   review?: string;
   ownerNotes?: boolean;
   inbox?: boolean;
   summary?: boolean;
-  primary?: boolean;
 }) {
   const user = useContext(SupabaseAuthContext)?.user;
   const { data, isError, refetch } = useQuery({
@@ -61,67 +62,49 @@ export default function JourneyEntry({
     return <Typography color="text.secondary">Checking saved decisions...</Typography>;
   if (j?.id && j.flags.enabled && !inbox && !review && j.product === (product || null)) {
     const recent = j.entries.at(-1);
-    const verify = !j.closed && !!j.outstanding?.length;
-    const href = verify
-      ? target + '?step=proof'
-      : j.scopeChanged
-        ? target + '?step=decision'
-        : target;
+    const check = pendingWork(j);
+    const note = String(last(j, 'goal')?.data.goal || '');
+    const result =
+      recent && ['decision', 'apply', 'proof', 'finding'].includes(recent.kind)
+        ? decisionResult(recent)
+        : '';
     return (
-      <Stack
-        spacing={1}
-        alignItems="stretch"
-        sx={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}
-      >
-        <Typography variant="subtitle1" fontWeight={600}>
-          {String(last(j, 'goal')?.data.goal || 'Your next decision')}
-        </Typography>
-        {j.scopeChanged && <Typography>{j.next}</Typography>}
-        {!j.scopeChanged &&
-          recent &&
-          ['decision', 'apply', 'proof', 'finding'].includes(recent.kind) &&
-          decisionResult(recent) && (
-            <Typography variant="body2">{decisionResult(recent)}</Typography>
-          )}
-        <div style={{ flex: 1 }} />
-        <Button
-          component={NextLink}
-          href={href}
-          variant={primary ? 'contained' : 'outlined'}
-          sx={{ alignSelf: 'flex-start', minHeight: 44 }}
-        >
-          {verify
-            ? 'Check outstanding work'
-            : j.scopeChanged
+      <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+        {check && (
+          <Row
+            icon={<IconClipboardCheck size={20} />}
+            href={check.href + '&from=product'}
+            title={check.title}
+            before={
+              <Typography component="span" variant="body2" color="text.secondary">
+                Verify work{check.count > 1 ? ' · ' + check.count + ' tasks to check' : ''}
+              </Typography>
+            }
+          />
+        )}
+        <Row
+          icon={<IconNotes size={20} />}
+          href={j.scopeChanged && !j.closed ? target + '?step=decision' : target}
+          title={
+            j.scopeChanged && !j.closed
               ? 'Review decision'
               : product
-                ? 'Continue review'
-                : 'Continue my idea'}
-        </Button>
-        {verify && (
-          <Button component={NextLink} href={target} sx={{ alignSelf: 'flex-start' }}>
-            Continue review
-          </Button>
-        )}
-      </Stack>
+                ? 'Notes and decisions'
+                : 'Continue my idea'
+          }
+          hint={[note, j.scopeChanged ? j.next : result].filter(Boolean).join(' · ')}
+        />
+      </Box>
     );
   }
   if (summary && product)
     return (
-      <>
-        <Typography color="text.secondary">
-          Who needs this product, and why would they switch?
-        </Typography>
-        <div style={{ flex: 1 }} />
-        <Button
-          component={NextLink}
-          href={target}
-          variant={primary ? 'contained' : 'outlined'}
-          sx={{ alignSelf: 'flex-start', minHeight: 44 }}
-        >
-          Ask a business question
-        </Button>
-      </>
+      <Row
+        icon={<IconNotes size={20} />}
+        href={target}
+        title="Ask a business question"
+        hint="Optional · Customers and competitors"
+      />
     );
   return (
     <Button

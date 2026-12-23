@@ -13,6 +13,7 @@ import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 
 import { getJson } from '../api';
+import { pendingWork } from '../journey/pendingWork';
 import { productWorkspaceRoute } from '../ownerWorkspaceModel';
 import { blocker, reviewsFor } from '../technical/reviews';
 import { useProductRisks } from '../technical/useProductRisks';
@@ -138,6 +139,15 @@ function OnlyProduct({ only, data }: { only: ProductProfile; data: HomeData }) {
   const { solo } = data;
   const summary = usePortfolio(data, [only]);
   const work = usePriority(only, data, summary.data?.[0]);
+  const check = !work.urgent && solo?.product === only.id ? pendingWork(solo) : undefined;
+  const action = work.finding
+    ? {
+        href: reviewsFor(only.id).finding(work.finding) + '&origin=dashboard',
+        label: 'Review blocker',
+      }
+    : check
+      ? { href: check.href + '&from=dashboard', label: 'Verify work' }
+      : undefined;
   const detail = work.urgent ? work.text : nextStep(solo) || work.text || only.summary;
   return (
     <>
@@ -145,9 +155,9 @@ function OnlyProduct({ only, data }: { only: ProductProfile; data: HomeData }) {
         {detail}
       </Heading>
       <div className={css.commands}>
-        {work.finding ? (
+        {action ? (
           <>
-            <MainAction href={reviewsFor(only.id).finding(work.finding)}>Review blocker</MainAction>
+            <MainAction href={action.href}>{action.label}</MainAction>
             <Link prefetch={false} className={css.secondary} href={productWorkspaceRoute(only.id)}>
               Open product
             </Link>

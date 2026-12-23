@@ -11,7 +11,7 @@ import type { Work } from '../delivery/useDelivery';
 
 import { FindingStatus } from './Findings';
 import { ReviewPage, Split, Next } from './ReviewLayout';
-import { filterFor, open, reviewsFor, when, fixed } from './reviews';
+import { findingReturn, open, reviewsFor, when, fixed } from './reviews';
 import { assignFinding } from './serviceScope';
 
 export default function WorkspaceFinding({ w, id, list }: { w: Work; id: string; list: string }) {
@@ -22,16 +22,7 @@ export default function WorkspaceFinding({ w, id, list }: { w: Work; id: string;
   const [note, set] = useState('');
   const router = useRouter();
   const reviews = reviewsFor(w.product.id);
-  const run = p.get('fromRun');
-  const origin =
-    reviews.finding(id, filterFor(p.get('show')), Number(p.get('page')) || 1) +
-    (run
-      ? '&fromRun=' + encodeURIComponent(run)
-      : p.get('origin') === 'home'
-        ? '&origin=home'
-        : p.get('origin') === 'product'
-          ? '&origin=product'
-          : '');
+  const origin = findingReturn(w.product.id, id, p);
   const from = p.get('from');
   const [back, parent] =
     from === 'home'

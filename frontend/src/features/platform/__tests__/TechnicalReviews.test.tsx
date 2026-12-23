@@ -2,7 +2,11 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { postJson, patchJson, putJson } from '../api';
 import { assignFinding } from '../technical/serviceScope';
-import { latestReview, filters, filterFor, rank, partial, reviewsFor } from '../technical/reviews';
+import { latestReview, filters, filterFor, rank, partial, reviewsFor, findingReturn } from '../technical/reviews';
+import { findingSpecialist } from '../journey/journey';
+import ProductDecision from '../technical/ProductDecision';
+import type { OwnerLaunchStatus } from '../ownerWorkspaceModel';
+import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
 import { linkedEvidence } from '../technical/FindingDetails';
 import CheckFix from '../technical/CheckFix';
 import type { ProductScannerSummary, ScanRun, ScannerRiskThread } from '../types';
@@ -39,6 +43,43 @@ const summary = {
 const post = jest.mocked(postJson);
 const patch = jest.mocked(patchJson);
 beforeEach(() => jest.clearAllMocks());
+
+test('consultation returns only to a product-scoped finding and preserves the filter or report', () => {
+  const path = (params: string) => findingReturn('p','r',new URLSearchParams(params));
+  expect(path('returnTo=product')).toBe(reviewsFor('p').finding('r')+'&origin=product');
+  expect(path('origin=dashboard')).toBe(reviewsFor('p').finding('r')+'&origin=dashboard');
+  expect(path('show=Open&page=2')).toBe(reviewsFor('p').finding('r','Open',2));
+  expect(path('show=Blockers&riskPage=3')).toBe(reviewsFor('p').finding('r','Blockers',3));
+  expect(path('fromRun=report&returnTo=home')).toBe(reviewsFor('p').finding('r')+'&fromRun=report');
+  expect(path('returnTo=https://example.org&show=anything&riskPage=-5')).toBe(reviewsFor('p').finding('r'));
+});
+test('keeps the service role when asking for expert help', () => {
+  expect(findingSpecialist('Performance engineer')).toBe('Performance engineer');
+  expect(findingSpecialist(undefined,'Security')).toBe('Security engineer');
+  expect(findingSpecialist('DevOps engineer')).toBe('DevOps engineer');
+  expect(findingSpecialist()).toBe('Software engineer');
+});
+test('product details links the top improvement to the same finding and expert, never a resolved one', () => {
+  const improvement = { ...risk, productProfileId: 'p', severity:'MEDIUM' as const };
+  const show = (value: ScannerRiskThread) => (
+    <ProductDecision
+      productId="p"
+      risks={[]}
+      plan={jest.fn()}
+      launch={{label:'Evidence needed',blockerCount:0} as OwnerLaunchStatus}
+      proof={{currentRisks:[value]} as OwnerScannerProofSummary}
+    />
+  );
+  const screenView = render(show(improvement));
+  const url = reviewsFor('p').finding('risk')+'&origin=product';
+  expect(screen.getByRole('link',{name:'Review finding'})).toHaveAttribute('href',url);
+  expect(screen.getByRole('link',{name:'Get expert help'})).toHaveAttribute('href',url+'&task=help');
+  screenView.rerender(show({...improvement,currentState:'FIXED_BY_LATEST_SCAN'}));
+  expect(screen.queryByText('Get expert help')).toBeNull();
+  screenView.rerender(show({...improvement,productProfileId:'other'}));
+  expect(screen.queryByText('Get expert help')).toBeNull();
+  expect(screen.queryByText('Slow bookings')).toBeNull();
+});
 
 test('blockers are active only; accepted and verified items remain visible', () => {
   const fixed = { ...risk, currentState: 'FIXED_BY_LATEST_SCAN' as const };

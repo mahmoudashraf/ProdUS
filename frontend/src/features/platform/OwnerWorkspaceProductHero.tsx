@@ -110,8 +110,10 @@ export default function OwnerWorkspaceProductHero({
           secondary={
             !!(
               scannerProofSummary.review ||
+              scannerProofSummary.openFindings ||
               launchStatus.blockerCount ||
-              scannerProofSummary.active
+              scannerProofSummary.active ||
+              scannerProofSummary.unavailable
             )
           }
           onViewProof={onViewProof}

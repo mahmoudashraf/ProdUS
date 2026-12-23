@@ -123,16 +123,18 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
           })}
         </Stack>
       )}
-      <Choose
-        choices={choices}
-        value={selected?.id ?? ''}
-        set={id => {
-          setWork(id);
-          setProof('');
-          go(id ? 'proof:' + id : 'proof');
-        }}
-        label="Which task?"
-      />
+      {(choices.length > 1 || !selected) && (
+        <Choose
+          choices={choices}
+          value={selected?.id ?? ''}
+          set={id => {
+            setWork(id);
+            setProof('');
+            go(id ? 'proof:' + id : 'proof');
+          }}
+          label="Which task?"
+        />
+      )}
       {work && !task && (
         <Alert severity="warning">
           This task is unavailable. Choose saved work from this decision.
@@ -177,19 +179,18 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
         <Button onClick={() => go('plan')}>Plan work for the current decision</Button>
       ) : (
         <>
-          <Choose
-            choices={
-              task?.facts.map(e => ({
+          {!!task?.facts.length && (
+            <Choose
+              choices={task.facts.map(e => ({
                 id: String(e.version),
                 name: String(e.data.text),
                 detail: [e.data.date, e.data.source, e.data.direction].join(' · '),
-              })) ?? []
-            }
-            value={fact ? proof : ''}
-            set={setProof}
-            label="Evidence after assignment"
-            disabled={!task?.facts.length}
-          />
+              }))}
+              value={fact ? proof : ''}
+              set={setProof}
+              label="Evidence after assignment"
+            />
+          )}
           {fact && (
             <Stack spacing={0.5}>
               <Typography>{String(fact.data.text)}</Typography>

@@ -41,6 +41,26 @@ export type Filter = keyof typeof filters;
 export function filterFor(value: string | null): Filter {
   return value && Object.hasOwn(filters, value) ? (value as Filter) : 'All';
 }
+// Service and consultation pages have their own pagination, so they rename the finding params.
+export function findingReturn(
+  productId: string,
+  finding: string,
+  params: Pick<URLSearchParams, 'get'>
+) {
+  const links = reviewsFor(productId);
+  const page = Number(params.get('riskPage') || params.get('page') || 1);
+  const href = links.finding(
+    finding,
+    filterFor(params.get('show')),
+    Number.isSafeInteger(page) ? page : 1
+  );
+  const run = params.get('fromRun');
+  if (run) return href + '&fromRun=' + encodeURIComponent(run);
+  const origin = params.get('returnTo') || params.get('origin');
+  return origin && ['product', 'home', 'dashboard'].includes(origin)
+    ? href + '&origin=' + origin
+    : href;
+}
 export const isActive = (r: ScanRun) => ['RUNNING', 'QUEUED'].includes(r.status);
 export const partial = (r: ScanRun) =>
   !isActive(r) && (r.status !== 'COMPLETED' || r.toolRuns.some(t => t.status !== 'COMPLETED'));

@@ -65,6 +65,7 @@ export function useServices(props: OwnerWorkspaceServicesPaneProps) {
     ...(get('risk') ? { risk: get('risk') } : {}),
     ...(get('show') ? { show: get('show') } : {}),
     ...(get('returnTo') ? { returnTo: get('returnTo') } : {}),
+    ...(get('fromRun') ? { fromRun: get('fromRun') } : {}),
     ...(get('riskPage') ? { riskPage: get('riskPage') } : {}),
     ...compact,
   };

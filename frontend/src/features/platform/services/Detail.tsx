@@ -12,7 +12,7 @@ import { useState } from 'react';
 import { route as opportunityUrl } from '../opportunities/model';
 import { useNotes } from '../opportunities/notes';
 import { ReviewPage, Next, Split, Focus, Row } from '../technical/ReviewLayout';
-import { filterFor, reviewsFor } from '../technical/reviews';
+import { findingReturn } from '../technical/reviews';
 import type { ServiceModule } from '../types';
 
 import { outcome, serviceUrl } from './model';
@@ -21,21 +21,9 @@ import type { Flow } from './useServices';
 
 export function parentOf(f: Flow) {
   if (f.source === 'finding' && f.get('risk')) {
-    const href = reviewsFor(f.id).finding(
-      f.get('risk'),
-      filterFor(f.get('show')),
-      Number(f.get('riskPage')) || 1
-    );
+    const href = findingReturn(f.id, f.get('risk'), f);
     return {
-      parent:
-        href +
-        (f.get('returnTo') === 'product'
-          ? '&origin=product'
-          : f.get('returnTo') === 'home'
-            ? '&origin=home'
-            : '') +
-        '&task=service&serviceId=' +
-        encodeURIComponent(f.get('serviceId')),
+      parent: href + '&task=service&serviceId=' + encodeURIComponent(f.get('serviceId')),
       back: 'Finding and service',
     };
   }

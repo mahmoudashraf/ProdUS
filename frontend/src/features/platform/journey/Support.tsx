@@ -147,6 +147,7 @@ export function Support({
   busy,
   origin = 'home',
   question,
+  findingTitle,
   selection,
   select,
   requestedOffer = '',
@@ -154,6 +155,7 @@ export function Support({
   replyId = '',
 }: Context & {
   question: string;
+  findingTitle?: string;
   selection: Selection;
   requestedOffer?: string;
   revision?: string;
@@ -376,6 +378,14 @@ export function Support({
   );
   return (
     <Split aside={side}>
+      {findingTitle && (
+        <Box>
+          <Typography variant="body2" color="text.secondary">
+            Private finding
+          </Typography>
+          <Typography fontWeight={600}>{findingTitle}</Typography>
+        </Box>
+      )}
       {(!requestedOffer || !offer) && filters}
       {offer && (
         <Box display={{ md: 'none' }}>
@@ -426,7 +436,7 @@ export function Support({
                   milestone: 'First customer',
                   constraints: 'Unknown',
                   geography: 'Unknown',
-                  revision: 'Idea',
+                  revision: j.product ? 'Current product' : 'Idea',
                   ...d,
                 },
                 'help'
@@ -448,7 +458,9 @@ export function Support({
                 'question',
                 'Question to share',
                 'notes',
-                origin === 'opportunity' || origin === 'services' ? question : '',
+                origin === 'opportunity' || origin === 'services' || origin === 'technical'
+                  ? question
+                  : '',
               ],
               ['output', 'What do you want back?', 'notes', team ? '' : offer?.deliverable],
               ['due', 'Needed by', 'date'],
@@ -468,7 +480,7 @@ export function Support({
               )
             }
           >
-            {guide && (
+            {guide && origin !== 'technical' && (
               <FormControlLabel
                 control={
                   <Checkbox checked={includeGuide} onChange={(_, on) => setIncludeGuide(on)} />

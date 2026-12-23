@@ -17,7 +17,7 @@ import { useState } from 'react';
 import { deleteJson, getJson, postJson } from '../api';
 import { errorMessageFromUnknown } from '../platformTheme';
 import { useHomeCapabilities } from '../home/useHomeData';
-import { pathFor } from '../journey/journey';
+import { findingSpecialist, pathFor } from '../journey/journey';
 import { serviceUrl } from '../services/model';
 import type { PackageModule, ProjectWorkspace, ServiceModule } from '../types';
 import type { DetailProps } from './FindingDetails';
@@ -59,13 +59,23 @@ export function ExpertHelp({
   const service = modules.find(m => m.id === serviceId) || risk.recommendedModule;
   const caps = useHomeCapabilities();
   const help = new URLSearchParams({ step: 'help', from: 'technical', finding: risk.id });
+  const from = new URLSearchParams(href.split('?')[1]);
+  for (const [source, target] of [
+    ['origin', 'returnTo'],
+    ['page', 'riskPage'],
+    ['show', 'show'],
+    ['fromRun', 'fromRun'],
+  ] as const) {
+    const value = from.get(source);
+    if (value) help.set(target, value);
+  }
   if (service) help.set('serviceId', service.id);
-  if (
-    /security|secrets|credential/i.test(
-      [service?.suggestedTeamRoles, risk.readinessArea, service?.name].join(' ')
-    )
-  )
-    help.set('specialist', 'security');
+  const specialist = findingSpecialist(
+    service?.suggestedTeamRoles,
+    risk.readinessArea,
+    service?.name
+  );
+  help.set('specialist', specialist);
   return (
     <ReviewPage title="Expert help" parent={href} back="Finding" sub={risk.title}>
       <Split
@@ -76,14 +86,21 @@ export function ExpertHelp({
             ) : (
               <Typography>Choose a service to see an estimate.</Typography>
             )}
-            <Button component={Link} href={href + '&task=service'}>
+            <Button
+              component={Link}
+              href={
+                href +
+                '&task=service' +
+                (service ? '&serviceId=' + encodeURIComponent(service.id) : '')
+              }
+            >
               Review service
             </Button>
           </>
         }
       >
         <Focus
-          title={service?.suggestedTeamRoles || 'Find a specialist'}
+          title={specialist}
           kicker={
             <>
               <IconUsers size={18} />
@@ -91,7 +108,10 @@ export function ExpertHelp({
             </>
           }
         >
-          <Typography>{service?.ownerOutcome || risk.businessRisk || risk.description}</Typography>
+          {service?.suggestedTeamRoles && service.suggestedTeamRoles !== specialist && (
+            <Typography variant="body2">Suggested team: {service.suggestedTeamRoles}</Typography>
+          )}
+          <Typography>{risk.businessRisk || risk.description || service?.ownerOutcome}</Typography>
           {caps.data?.enabled && caps.data.help ? (
             <Next href={pathFor(summary.product.id) + '?' + help}>Compare help options</Next>
           ) : (
@@ -293,11 +313,18 @@ export default function ServicePlan({
           />
           {service && <Terms service={service} />}
           {service?.active && service.visible && (
-            <Button component={Link} href={serviceUrl(summary.product.id,'detail',{
-              serviceId:service.id,source:'finding',risk:risk.id,
-              returnTo:from.get('origin')||'',
-              show:from.get('show')||'',riskPage:from.get('page')||'1',
-            })}>
+            <Button
+              component={Link}
+              href={serviceUrl(summary.product.id, 'detail', {
+                serviceId: service.id,
+                source: 'finding',
+                risk: risk.id,
+                returnTo: from.get('origin') || '',
+                ...(from.get('fromRun') ? { fromRun: from.get('fromRun')! } : {}),
+                show: from.get('show') || '',
+                riskPage: from.get('page') || '1',
+              })}
+            >
               View service
             </Button>
           )}

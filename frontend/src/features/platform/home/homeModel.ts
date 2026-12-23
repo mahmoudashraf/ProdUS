@@ -1,6 +1,7 @@
 import { isPlaceholderProduct } from '../displayOrder';
 import { decisionResult } from '../journey/decisionSummary';
 import { last, type Journey } from '../journey/journey';
+import { pendingWork } from '../journey/pendingWork';
 import type {
   ProductizationCart,
   ProjectWorkspace,
@@ -38,6 +39,8 @@ export const goal = (journey?: Journey) =>
 
 export function nextStep(j?: Journey) {
   if (!j?.id) return '';
+  const check = pendingWork(j);
+  if (check) return 'To verify: ' + check.title;
   if (!j.closed && j.outstanding?.length) return 'Check the results of your recent work.';
   const recent = j.entries.at(-1);
   const outcome =

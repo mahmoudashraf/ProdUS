@@ -6,7 +6,7 @@ import type { ComponentProps } from 'react';
 import { Alert, Button, LinearProgress } from '@mui/material';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { Back } from './technical/ReviewLayout';
-import { reviewsFor, filterFor, open } from './technical/reviews';
+import { reviewsFor, filterFor, findingReturn, open } from './technical/reviews';
 import ReviewHistory from './technical/ReviewHistory';
 import Findings from './technical/Findings';
 import { FindingDetails, linkedEvidence } from './technical/FindingDetails';
@@ -197,11 +197,17 @@ export default function OwnerWorkspaceFindingsArea({
   const fromRun = params.get('fromRun');
   const home = params.get('origin') === 'home';
   const productOrigin = params.get('origin') === 'product';
-  const href =
-    links.finding(finding || '', show, page) +
-    (fromRun ? '&fromRun=' + encodeURIComponent(fromRun) : home ? '&origin=home' : productOrigin ? '&origin=product' : '');
-  const parent = fromRun ? links.run(fromRun) : home ? links.home : productOrigin ? links.product : links.list(show, page);
-  const back = fromRun ? 'Review report' : home ? 'Technical reviews' : productOrigin ? 'Product details' : 'Findings';
+  const dashboardOrigin = params.get('origin') === 'dashboard';
+  const href = findingReturn(selectedProduct.id, finding || '', params);
+  const [parent, back] = fromRun
+    ? [links.run(fromRun), 'Review report'] as const
+    : home
+      ? [links.home, 'Technical reviews'] as const
+      : productOrigin
+        ? [links.product, 'Product details'] as const
+        : dashboardOrigin
+          ? ['/dashboard', 'Home'] as const
+          : [links.list(show, page), 'Findings'] as const;
   const retry = (
     <Alert
       severity="warning"
@@ -326,8 +332,8 @@ export default function OwnerWorkspaceFindingsArea({
         initialReport={report}
         initialEvidence={evidence || ''}
         loading={false}
-        onExit={() => router.push(finding ? href : history ? links.history : links.home)}
-        exitLabel={finding ? 'Finding' : history ? 'Review history' : 'Technical reviews'}
+        onExit={() => router.push(finding ? href : history ? links.history : productOrigin ? links.product : links.home)}
+        exitLabel={finding ? 'Finding' : history ? 'Review history' : productOrigin ? 'Product details' : 'Technical reviews'}
       />
     );
   }

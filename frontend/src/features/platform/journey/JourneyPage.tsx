@@ -22,6 +22,8 @@ import {
 import { inventoryOnlyForPlanning } from '../review/sourceFindings';
 import IdeaServices from '../services/Idea';
 import { briefKey, serviceUrl } from '../services/model';
+import { findingReturn, open } from '../technical/reviews';
+import { useProductRisks } from '../technical/useProductRisks';
 import type { ServiceModule } from '../types';
 
 import Assist from './Assist';
@@ -34,6 +36,7 @@ import {
   ownerNotesLabel,
   pathFor,
   apiFor,
+  roles,
   type Context,
   type Entry,
   type Fields,
@@ -75,7 +78,12 @@ function View({ owner, product }: { owner: string; product: string }) {
   const customGoal = briefRef
     ? client.getQueryData<string>(briefKey(owner, product, briefRef))
     : undefined;
-  const serviceId = services ? search?.get('serviceId') : '';
+  const technicalFinding = origin === 'technical' && product ? search?.get('finding') : null;
+  const technicalHref =
+    technicalFinding && search ? findingReturn(product, technicalFinding, search) : '';
+  const risks = useProductRisks(technicalFinding && step === 'help' ? product : undefined);
+  const issue = !risks.isError && risks.data?.find(r => r.id === technicalFinding && open(r));
+  const serviceId = services || technicalFinding ? search?.get('serviceId') : '';
   const catalog = useQuery({
     queryKey: ['catalog-modules'],
     queryFn: () => getJson<ServiceModule[]>('/catalog/modules'),
@@ -84,7 +92,6 @@ function View({ owner, product }: { owner: string; product: string }) {
   const service = catalog.data?.find(m => m.id === serviceId && m.active && m.visible);
   const fromOpportunity = origin === 'opportunity' && !!product;
   const opportunity = fromOpportunity ? search?.get('opportunity') || '' : '';
-  const technicalFinding = origin === 'technical' && product ? search?.get('finding') : null;
   const drafts = useRef(new Map<string, Fields>());
   const [question, setQuestion] = useState(() => {
     if (!fromOpportunity) return '';
@@ -94,13 +101,16 @@ function View({ owner, product }: { owner: string; product: string }) {
       ? 'Would AI help with this task, or is there a simpler option? ' + title(idea)
       : 'What could we simplify before investing in AI?';
   });
+  const requestedRole = search?.get('specialist') || '';
   const [specialist, setSpecialist] = useState({
     role: fromOpportunity
       ? 'Business analyst'
       : technicalFinding
-        ? search?.get('specialist') === 'security'
+        ? requestedRole === 'security'
           ? 'Security engineer'
-          : 'DevOps engineer'
+          : roles.includes(requestedRole)
+            ? requestedRole
+            : 'Software engineer'
         : '',
     style: '',
     selected: '',
@@ -169,6 +179,12 @@ function View({ owner, product }: { owner: string; product: string }) {
     )
       p.set('topic', search.get('topic')!);
     if (to !== 'home') p.set('step', to);
+    if (
+      product &&
+      ['dashboard', 'product'].includes(origin) &&
+      (to.startsWith('proof') || to.startsWith('fact:proof'))
+    )
+      p.set('from', origin);
     const topic = isTopic(step) ? step : isTopic(origin) ? origin : '';
     if (topic && ['entry', 'fact', 'assist', 'suggestion'].includes(to.split(':')[0] || ''))
       p.set('from', topic);
@@ -190,6 +206,7 @@ function View({ owner, product }: { owner: string; product: string }) {
           'show',
           'riskPage',
           'returnTo',
+          'fromRun',
           'directory',
           'family',
           'page',
@@ -205,7 +222,7 @@ function View({ owner, product }: { owner: string; product: string }) {
         }
       if (technicalFinding) {
         p.set('finding', technicalFinding);
-        for (const key of ['specialist', 'serviceId']) {
+        for (const key of ['specialist', 'serviceId', 'returnTo', 'fromRun', 'riskPage', 'show']) {
           const value = search?.get(key);
           if (value) p.set(key, value);
         }
@@ -220,6 +237,10 @@ function View({ owner, product }: { owner: string; product: string }) {
     return pathFor(product) + (params ? '?' + params : '');
   };
   const go = (to: string) => {
+    if (to === 'technical' && technicalHref) {
+      router.push(technicalHref);
+      return;
+    }
     if (to === 'services' && product && !services) {
       router.push(serviceUrl(product));
       return;
@@ -376,57 +397,59 @@ function View({ owner, product }: { owner: string; product: string }) {
         ? origin
         : 'home');
   const homeReturn =
-    help && services
-      ? {
-          href:
-            page === 'responses'
-              ? serviceUrl(product, 'quotes')
-              : serviceUrl(
-                  product,
-                  'team',
-                  Object.fromEntries(
-                    [
-                      'serviceId',
-                      'source',
-                      'search',
-                      'category',
-                      'listPage',
-                      'opportunity',
-                      'risk',
-                      'show',
-                      'riskPage',
-                      'returnTo',
-                      'directory',
-                      'family',
-                      'page',
-                    ]
-                      .map(k => [k, search?.get(k) || ''])
-                      .filter(([, v]) => v)
-                  )
-                ),
-          label:
-            page === 'responses' ? 'Back to requests & quotes' : 'Back to specialists and teams',
-        }
-      : help && fromOpportunity
-        ? { href: aiRoute(product, 'help', opportunity), label: 'Back to expert help' }
-        : help && technicalFinding
-          ? {
-              href:
-                '/products/' +
-                encodeURIComponent(product) +
-                '?tab=findings&view=risks&finding=' +
-                encodeURIComponent(technicalFinding) +
-                '&task=help&serviceId=' +
-                encodeURIComponent(search?.get('serviceId') || ''),
-              label: 'Back to expert help',
-            }
-          : help && origin === 'dashboard'
-            ? { href: '/dashboard', label: 'Back to Home' }
-            : help && origin === 'replies'
-              ? { href: '/dashboard?focus=replies', label: 'Back to replies' }
-              : help && origin === 'find-help'
-                ? { href: '/dashboard?focus=help', label: 'Back to Find help' }
-                : null;
+    page === 'proof' && ['dashboard', 'product'].includes(origin) && product
+      ? origin === 'dashboard'
+        ? { href: '/dashboard', label: 'Back to Home' }
+        : { href: '/products/' + product, label: 'Product details' }
+      : help && services
+        ? {
+            href:
+              page === 'responses'
+                ? serviceUrl(product, 'quotes')
+                : serviceUrl(
+                    product,
+                    'team',
+                    Object.fromEntries(
+                      [
+                        'serviceId',
+                        'source',
+                        'search',
+                        'category',
+                        'listPage',
+                        'opportunity',
+                        'risk',
+                        'show',
+                        'riskPage',
+                        'returnTo',
+                        'fromRun',
+                        'directory',
+                        'family',
+                        'page',
+                      ]
+                        .map(k => [k, search?.get(k) || ''])
+                        .filter(([, v]) => v)
+                    )
+                  ),
+            label:
+              page === 'responses' ? 'Back to requests & quotes' : 'Back to specialists and teams',
+          }
+        : help && fromOpportunity
+          ? { href: aiRoute(product, 'help', opportunity), label: 'Back to expert help' }
+          : help && technicalFinding
+            ? {
+                href:
+                  technicalHref +
+                  '&task=help' +
+                  (serviceId ? '&serviceId=' + encodeURIComponent(serviceId) : ''),
+                label: 'Back to expert help',
+              }
+            : help && origin === 'dashboard'
+              ? { href: '/dashboard', label: 'Back to Home' }
+              : help && origin === 'replies'
+                ? { href: '/dashboard?focus=replies', label: 'Back to replies' }
+                : help && origin === 'find-help'
+                  ? { href: '/dashboard?focus=help', label: 'Back to Find help' }
+                  : null;
   const showHint =
     !help &&
     !ideaServices &&
@@ -630,11 +653,27 @@ function View({ owner, product }: { owner: string; product: string }) {
             ) : source?.kind === 'assistance' &&
               (source.version !== j.version || j.optedOut || !j.flags.assistance) ? (
               <Alert severity="warning">This suggestion is no longer current.</Alert>
+            ) : technicalFinding && page === 'help' && (risks.isLoading || catalog.isLoading) ? (
+              <LinearProgress aria-label="Loading finding" />
+            ) : technicalFinding && page === 'help' && !issue ? (
+              <Alert
+                severity="warning"
+                action={<Button onClick={() => go('technical')}>Open finding</Button>}
+              >
+                {risks.isError
+                  ? 'Could not load this finding.'
+                  : 'This finding is no longer open for this product.'}
+              </Alert>
             ) : help ? (
               <Support
                 {...ctx}
+                {...(issue && { findingTitle: issue.title })}
                 question={
-                  customGoal || (service ? 'Can you help with ' + service.name + '?' : question)
+                  technicalFinding
+                    ? service
+                      ? 'Can you help with ' + service.name + ' and explain how to verify the fix?'
+                      : 'Can you review a technical finding and suggest how to verify the fix?'
+                    : customGoal || (service ? 'Can you help with ' + service.name + '?' : question)
                 }
                 selection={specialist}
                 select={setSpecialist}

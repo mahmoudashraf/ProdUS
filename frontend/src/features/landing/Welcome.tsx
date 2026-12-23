@@ -17,7 +17,7 @@ const help = [
   {
     href: '/solo-experts',
     title: 'Find an expert',
-    copy: 'Compare your idea with existing alternatives with a business analyst.',
+    copy: 'Get a second opinion on a finding or talk through an idea with a specialist.',
   },
   {
     href: '/catalog',
@@ -27,7 +27,7 @@ const help = [
   {
     href: '/teams',
     title: 'Meet teams',
-    copy: 'Find a team to build a small pilot or get your product ready to launch.',
+    copy: 'Find a team to take on a fix or help prepare your product for launch.',
   },
 ];
 
@@ -70,19 +70,20 @@ export default function Welcome() {
             <div className={css.intro}>
               <p className={base.eyebrow}>ProdUS for founders</p>
               <h1>
-                Review your idea.
+                Check your code.
                 <br />
-                Plan your launch<span>.</span>
+                Know what to fix<span>.</span>
               </h1>
               <p className={css.lead}>
-                Find out who might pay for your idea or connect your GitHub repository to review your product.
+                Connect GitHub to see what could hold up your launch. Fix it with your team or get
+                help from an expert.
               </p>
               <div className={css.paths}>
-                <Link href={start('idea')} className={base.primary}>
-                  <IconBulb size={22} />I have an idea
-                </Link>
-                <Link href={start('product')} className={base.secondary}>
+                <Link href={start('product')} className={base.primary}>
                   <IconCube size={21} />I have a product
+                </Link>
+                <Link href={start('idea')} className={base.secondary}>
+                  <IconBulb size={22} />I have an idea
                 </Link>
               </div>
               {!isLoggedIn && (

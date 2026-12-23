@@ -18,6 +18,8 @@ test('visitors get one sign-in link and distinct paths; the example can be revis
   render(<Welcome />);
   const href = (name: string) => screen.getByRole('link', { name }).getAttribute('href');
   expect(href('Sign in')).toBe('/login');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Check your code/);
+  expect(screen.getAllByRole('link', { name: /I have/ })[0]).toHaveTextContent('I have a product');
   expect(href('I have an idea')).toBe(entryPath + '?start=idea');
   expect(href('I have a product')).toBe(entryPath + '?start=product');
   fireEvent.click(screen.getByRole('button', { name: 'See what changed' }));
