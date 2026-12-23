@@ -7,7 +7,8 @@ import { reviewPath, type ReviewOptions, type ReviewRepository } from './reviewM
 export default function useReviewOptions(
   productId: string,
   enabled: boolean,
-  repository?: ReviewRepository
+  repository?: ReviewRepository,
+  followRecent = false
 ) {
   const params = new URLSearchParams({ productId });
   const queryKey = ['review-options', productId];
@@ -19,6 +20,13 @@ export default function useReviewOptions(
     queryKey,
     queryFn: () => getJson<ReviewOptions>(reviewPath + '?' + params),
     enabled,
+    refetchInterval: query =>
+      followRecent &&
+      query.state.data?.recent.some(
+        r => r.started && !r.outcome && !r.archived && r.expiresAt > Date.now()
+      )
+        ? 8000
+        : false,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,

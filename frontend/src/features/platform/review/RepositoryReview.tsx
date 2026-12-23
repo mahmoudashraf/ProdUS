@@ -1,5 +1,7 @@
 'use client';
 
+import Link from 'next/link';
+import { reviewsFor } from '../technical/reviews';
 import AddOutlined from '@mui/icons-material/AddOutlined';
 import ArrowBack from '@mui/icons-material/ArrowBack';
 import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
@@ -8,6 +10,7 @@ import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
 import {
   Alert,
   Button,
+  ButtonBase,
   Divider,
   LinearProgress,
   MenuItem,
@@ -60,7 +63,14 @@ export default function RepositoryReview({
   const [dialog, setDialog] = useState<'connect' | 'refresh' | null>(null);
   const [returned, setReturned] = useState(false);
   useEffect(() => {
-    if (githubSelfService && consumeReturn(productId)) {
+    const url = new URL(window.location.href);
+    const requested = url.searchParams.get('connect');
+    if (requested === 'github' || requested === 'private') {
+      url.searchParams.delete('connect');
+      window.history.replaceState(window.history.state, '', url);
+      setReturned(githubSelfService && requested === 'private');
+      setDialog('connect');
+    } else if (githubSelfService && consumeReturn(productId)) {
       setReturned(true);
       setDialog('connect');
     }
@@ -131,8 +141,56 @@ export default function RepositoryReview({
           )}
         </Stack>
       )}
+      {!repository && repositories.length > 0 && (
+        <Stack spacing={1}>
+          <Typography variant="h4" component="h2">
+            Connected code
+          </Typography>
+          <Stack sx={{ maxHeight: 260, overflowY: 'auto' }}>
+            {repositories.map(repo => (
+              <ButtonBase
+                key={repo.id}
+                disabled={busy}
+                onClick={() => select(repo.id)}
+                sx={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  gap: 1,
+                  textAlign: 'left',
+                  py: 1.5,
+                  px: 1,
+                  minHeight: 56,
+                  flexShrink: 0,
+                  borderBottom: 1,
+                  borderColor: 'divider',
+                  '&:hover,&:focus-visible': { bgcolor: 'action.hover' },
+                }}
+              >
+                <Stack component="span" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  <Typography component="span" variant="h5">
+                    {repo.name}
+                  </Typography>
+                  <Typography component="span" color="text.secondary" variant="body2">
+                    {repo.branch} · {repo.revision.slice(0, 7)}
+                    {repo.privateRepositoryId ? ' · Private' : ''}
+                  </Typography>
+                </Stack>
+                <Stack
+                  component="span"
+                  direction="row"
+                  alignItems="center"
+                  gap={0.75}
+                  sx={{ fontWeight: 600, flexShrink: 0 }}
+                >
+                  Open <ManageSearchOutlined fontSize="small" />
+                </Stack>
+              </ButtonBase>
+            ))}
+          </Stack>
+        </Stack>
+      )}
       <Stack direction="row" flexWrap="wrap" alignItems="center" gap={1}>
-        {repositories.length ? (
+        {repository ? (
           <TextField
             id="review-repository"
             select
@@ -154,11 +212,11 @@ export default function RepositoryReview({
               </MenuItem>
             ))}
           </TextField>
-        ) : (
-          <Typography variant="h5" sx={{ flex: '1 1 200px' }}>
-            GitHub repository
+        ) : !repositories.length ? (
+          <Typography variant="h4" component="h2" sx={{ flex: '1 1 200px' }}>
+            Review code from GitHub
           </Typography>
-        )}
+        ) : null}
         {repository && (
           <Button
             startIcon={<RefreshOutlined />}
@@ -179,7 +237,7 @@ export default function RepositoryReview({
       </Stack>
       {!repository && (
         <Typography variant="body2" color="text.secondary">
-          Run a maintainability scan or choose engineering skills for a read-only AI review.
+          Check maintainability or choose a read-only AI review. Nothing runs until you start it.
         </Typography>
       )}
       {dialog && (
@@ -221,7 +279,17 @@ export default function RepositoryReview({
             </Alert>
           )}
           {result && (
-            <Alert role="status" severity="success">
+            <Alert
+              role="status"
+              severity="success"
+              action={
+                result.findings > 0 ? (
+                  <Button component={Link} href={reviewsFor(productId).list()}>
+                    View findings
+                  </Button>
+                ) : null
+              }
+            >
               Scan complete: {result.files} {result.files === 1 ? 'file' : 'files'} checked,{' '}
               {result.findings} {result.findings === 1 ? 'finding' : 'findings'}.
             </Alert>

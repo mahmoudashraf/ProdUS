@@ -1,245 +1,284 @@
 'use client';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import { IconArrowsExchange, IconLink } from '@tabler/icons-react';
+import { useQuery } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useState } from 'react';
+
 import { demoCapabilities } from '@/config/demoCapabilities';
+import useAuth from '@/hooks/useAuth';
 
-
-import NextLink from 'next/link';
-import { useMemo, useState } from 'react';
-import {
-  VisibilityOutlined,
-} from '@mui/icons-material';
-import {
-  Button,
-  Stack,
-  Typography,
-} from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteJson, getJson, postJson } from './api';
-import {
-  EmptyState,
-  PastelChip,
-  QueryState,
-  Surface,
-  appleColors,
-} from './PlatformComponents';
+import { getJson } from './api';
 import OwnerShareLinkCreatePanel from './OwnerShareLinkCreatePanel';
-import OwnerShareLinksListPanel from './OwnerShareLinksListPanel';
+import { LinkList, LinkDetails } from './OwnerShareLinksListPanel';
 import OwnerSharePreviewRulesPanel from './OwnerSharePreviewRulesPanel';
+import type { ShareJourneyView } from './ownerWorkspaceJourneyConfig';
+import type { WorkspaceTab } from './ownerWorkspaceModel';
+import Decision from './sharing/Decision';
+import { initialDraft, linkState, matches, routes, type Route } from './sharing/model';
+import { Generate, History, ReportPicker } from './sharing/ReportLibrary';
+import { FullReport, ReportSummary } from './sharing/Reports';
+import { ReviewPage } from './technical/ReviewLayout';
 import type {
+  LaunchReadinessReport,
   ProductProfile,
-  ProductShareAudience,
   ProductShareLink,
   ProductShareLinkRequest,
-  ProductShareSection,
+  ProjectWorkspace,
 } from './types';
-import type { ShareJourneyView } from './ownerWorkspaceJourneyConfig';
-import {
-  shareAudienceOptions,
-  shareExpiryOptions,
-  shareSectionOptions,
-  type ShareExpiryMode,
-} from './ownerWorkspaceShareOptions';
-import type { WorkspaceTab } from './ownerWorkspaceModel';
 
-export default function OwnerWorkspaceShareArea({
-  detailOpen,
-  selectedProduct,
-  view,
-  workspaceTab,
-}: {
-  detailOpen: boolean;
-  selectedProduct?: ProductProfile | undefined;
-  view: ShareJourneyView;
+type Props = {
   workspaceTab: WorkspaceTab;
-}) {
-  const queryClient = useQueryClient();
-  const [title, setTitle] = useState('');
-  const [audience, setAudience] = useState<ProductShareAudience>('PUBLIC_SUMMARY');
-  const [ownerNote, setOwnerNote] = useState('');
-  const [viewerActionLabel, setViewerActionLabel] = useState('');
-  const [viewerActionUrl, setViewerActionUrl] = useState('');
-  const [expiryMode, setExpiryMode] = useState<ShareExpiryMode>('none');
-  const [customExpiryDate, setCustomExpiryDate] = useState('');
-  const [visibleSections, setVisibleSections] = useState<ProductShareSection[]>(['PRODUCT_SUMMARY']);
-  const [copiedToken, setCopiedToken] = useState('');
-  const productId = selectedProduct?.id || '';
-
-  const links = useQuery({
-    queryKey: ['product-share-links', productId],
-    enabled: !!productId && workspaceTab === 'share',
-    queryFn: () => getJson<ProductShareLink[]>(`/products/${productId}/share-links`),
-  });
-  const createLink = useMutation({
-    mutationFn: (payload: ProductShareLinkRequest) =>
-      postJson<ProductShareLink, ProductShareLinkRequest>(`/products/${productId}/share-links`, payload),
-    onSuccess: async () => {
-      setTitle('');
-      setAudience('PUBLIC_SUMMARY');
-      setOwnerNote('');
-      setViewerActionLabel('');
-      setViewerActionUrl('');
-      setExpiryMode('none');
-      setCustomExpiryDate('');
-      setVisibleSections(['PRODUCT_SUMMARY']);
-      await queryClient.invalidateQueries({ queryKey: ['product-share-links', productId] });
-    },
-  });
-  const revokeLink = useMutation({
-    mutationFn: (linkId: string) => deleteJson<ProductShareLink>(`/products/${productId}/share-links/${linkId}`),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['product-share-links', productId] });
-    },
-  });
-
-  const activeLinks = (links.data || []).filter((link) => link.active);
-  const shareBaseUrl = typeof window === 'undefined' ? '' : window.location.origin;
-  const latestPublicLink = activeLinks.find((link) => link.audience !== 'INTERNAL_ONLY');
-  const publicPreviewHref = latestPublicLink ? `/share/product/${latestPublicLink.token}` : '';
-  const selectedSectionSet = useMemo(() => new Set(visibleSections), [visibleSections]);
-
-  const toggleSection = (section: ProductShareSection, checked: boolean) => {
-    if (section === 'PRODUCT_SUMMARY') return;
-    setVisibleSections(current => {
-      const next = new Set(current);
-      if (checked) next.add(section);
-      if (!checked) next.delete(section);
-      next.add('PRODUCT_SUMMARY');
-      return Array.from(next);
-    });
-  };
-
-  const buildExpiresAt = () => {
-    if (expiryMode === 'none') return undefined;
-    if (expiryMode === 'custom') {
-      if (!customExpiryDate) return undefined;
-      return `${customExpiryDate}T23:59:59`;
-    }
-    const date = new Date();
-    date.setDate(date.getDate() + Number(expiryMode));
-    return toBackendDateTime(date);
-  };
-
-  if (workspaceTab !== 'share') return null;
-
-  if (!selectedProduct) {
-    return <EmptyState label="Select a product before creating share links." />;
-  }
-
-  if (!demoCapabilities.publicLinks) return (
-    <Surface>
-      <Stack spacing={1.5} alignItems="flex-start">
-        <Typography variant="h3">Share a decision summary</Typography>
-        <Typography>Public links are read-only in this demo. You can review a decision and download its summary when one is ready.</Typography>
-        <Button component={NextLink} variant="contained" href={'/products/' + selectedProduct.id + '/journey'}>Review my decision</Button>
-        <QueryState isLoading={links.isLoading} error={links.error} />
-        {links.data?.map(link => <Typography key={link.id}>{link.title} · {link.active ? 'Active' : 'Inactive'}</Typography>)}
-        {links.data?.length === 0 && <Typography color="text.secondary">No saved links.</Typography>}
-      </Stack>
-    </Surface>
-  );
+  detailOpen: boolean;
+  view: ShareJourneyView;
+  selectedProduct: ProductProfile | undefined;
+  spaces: ProjectWorkspace[];
+  loadingSpaces: boolean;
+  retrySpaces: (() => void) | undefined;
+};
+export default function OwnerWorkspaceShareArea(p: Props) {
+  const search = useSearchParams(),
+    { user } = useAuth();
+  const product = p.selectedProduct;
+  if (p.workspaceTab !== 'share' || !product || !user) return null;
+  const r = routes(product, new URLSearchParams(search?.toString()), p.spaces);
+  if (!['PRODUCT_OWNER', 'ADMIN'].includes(user.role))
+    return (
+      <ReviewPage parent={r.base} back="Product Details" title="Sharing and reports">
+        <Typography>Only the owner can manage these links.</Typography>
+      </ReviewPage>
+    );
+  if (r.spaceId && !r.space)
+    return (
+      <ReviewPage parent={r.home} back="Sharing and reports" title="Workspace report">
+        {p.loadingSpaces ? (
+          'Loading workspace…'
+        ) : p.retrySpaces ? (
+          <Retry run={p.retrySpaces} label="Workspaces" />
+        ) : (
+          <Typography>This workspace is not available for this product.</Typography>
+        )}
+      </ReviewPage>
+    );
   return (
-    <Stack spacing={2.5}>
-      <QueryState isLoading={links.isLoading} error={links.error || createLink.error || revokeLink.error} />
-
-      {!detailOpen && (
-        <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fbff 100%)' }}>
-          <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2} alignItems={{ lg: 'center' }} justifyContent="space-between">
-            <Stack spacing={1} sx={{ minWidth: 0 }}>
-              <PastelChip label="Controlled disclosure" accent={appleColors.purple} />
-              <Typography variant="h3">Share the product without exposing private proof</Typography>
-              <Typography color="text.secondary" sx={{ lineHeight: 1.65, maxWidth: 760 }}>
-                Create product-specific links for advisors, investors, customers, or collaborators. Public viewers get summary context first; findings and evidence remain locked unless the owner explicitly shares safe summaries.
-              </Typography>
-              <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                <PastelChip label={`${activeLinks.length} active links`} accent={activeLinks.length ? appleColors.green : appleColors.purple} bg={activeLinks.length ? '#e7f8ee' : '#f1efff'} />
-                <PastelChip label="Findings locked by default" accent={appleColors.amber} bg="#fff4dc" />
-                <PastelChip label="Evidence locked by default" accent={appleColors.amber} bg="#fff4dc" />
-              </Stack>
-            </Stack>
-            {publicPreviewHref && (
-              <Button component={NextLink} href={publicPreviewHref} variant="outlined" startIcon={<VisibilityOutlined />} sx={{ minHeight: 42, alignSelf: { xs: 'flex-start', lg: 'center' } }}>
-                Open public preview
-              </Button>
-            )}
-          </Stack>
-        </Surface>
-      )}
-
-      {detailOpen && view === 'create' && (
-        <OwnerShareLinkCreatePanel
-          audience={audience}
-          audienceOptions={shareAudienceOptions}
-          customExpiryDate={customExpiryDate}
-          expiryMode={expiryMode}
-          expiryOptions={shareExpiryOptions}
-          isCreating={createLink.isPending}
-          ownerNote={ownerNote}
-          product={selectedProduct}
-          sectionOptions={shareSectionOptions}
-          selectedSections={selectedSectionSet}
-          title={title}
-          viewerActionLabel={viewerActionLabel}
-          viewerActionUrl={viewerActionUrl}
-          onAudienceChange={setAudience}
-          onCreateLink={() => {
-            const expiresAt = buildExpiresAt();
-            const payload: ProductShareLinkRequest = {
-              title: title || `${selectedProduct.name} product summary`,
-              audience,
-              visibleSections,
-              ownerNote,
-              viewerActionLabel,
-              viewerActionUrl,
-            };
-            if (expiresAt) {
-              payload.expiresAt = expiresAt;
-            }
-            createLink.mutate(payload);
-          }}
-          onCustomExpiryDateChange={setCustomExpiryDate}
-          onExpiryModeChange={setExpiryMode}
-          onOwnerNoteChange={setOwnerNote}
-          onTitleChange={setTitle}
-          onToggleSection={toggleSection}
-          onViewerActionLabelChange={setViewerActionLabel}
-          onViewerActionUrlChange={setViewerActionUrl}
-        />
-      )}
-
-      {detailOpen && view === 'links' && (
-        <OwnerShareLinksListPanel
-          activeCount={activeLinks.length}
-          copiedToken={copiedToken}
-          isRevoking={revokeLink.isPending}
-          links={links.data || []}
-          shareBaseUrl={shareBaseUrl}
-          onCopy={async (token, absoluteHref) => {
-            await navigator.clipboard?.writeText(absoluteHref);
-            setCopiedToken(token);
-          }}
-          onRevoke={(linkId) => revokeLink.mutate(linkId)}
-        />
-      )}
-
-      {detailOpen && view === 'preview' && (
-        <OwnerSharePreviewRulesPanel publicPreviewHref={publicPreviewHref} />
-      )}
-    </Stack>
+    <Share
+      key={[user.id, product.id, r.spaceId, r.snapshot].join(':')}
+      {...p}
+      r={r}
+      product={product}
+      owner={user.id}
+    />
   );
 }
+function Retry({ run, label }: { run: () => void; label: string }) {
+  return (
+    <Alert severity="warning" action={<Button onClick={run}>Retry</Button>}>
+      {label === 'Report' ? 'Report unavailable. Your saved reports and links haven’t changed.' : label + ' unavailable'}
+    </Alert>
+  );
+}
+function Share({
+  r,
+  product,
+  owner,
+  spaces,
+  loadingSpaces,
+  retrySpaces,
+  detailOpen,
+  view,
+}: Props & { r: Route; product: ProductProfile; owner: string }) {
+  const router = useRouter();
+  const [created, setCreated] = useState('');
+  const [draft, setDraft] = useState(initialDraft);
+  const [payload, prepare] = useState<ProductShareLinkRequest | null>(null);
+  const screen = detailOpen ? view : 'home';
+  const readOnly = !demoCapabilities.publicLinks;
+  const queryKey = ['product-share-links', product.id, owner];
+  const links = useQuery({
+    queryKey,
+    queryFn: async () => {
+      const items = await getJson<ProductShareLink[]>(r.path);
+      if (!Array.isArray(items) || items.some(x => x.productId !== product.id)) throw Error();
+      return items;
+    },
+    retry: false,
+    gcTime: 0,
+  });
+  const latest = useQuery({
+    queryKey: r.spaceId
+      ? ['productization-engine', 'workspace-launch-readiness-report', r.spaceId]
+      : ['productization-engine', product.id, 'launch-readiness-report'],
+    queryFn: async () =>
+      (await getJson<LaunchReadinessReport | null>(r.reportBase + '/latest')) || null,
+    enabled: !!r.spaceId,
+    retry: false,
+  });
+  const history = useQuery({
+    queryKey: ['share-history', product.id, r.spaceId, owner],
+    queryFn: async () => {
+      const items = await getJson<LaunchReadinessReport[]>(r.history);
+      if (!Array.isArray(items) || items.some(item => !matches(item, product.id, r.spaceId)))
+        throw Error();
+      return items;
+    },
+    enabled: !readOnly && (screen === 'history' || !!r.snapshot),
+    retry: false,
+  });
+  const list = links.data || [];
+  const recent = list.find(x => linkState(x) === 'Active' && x.audience !== 'INTERNAL_ONLY');
+  const retryLinks = links.isError ? (
+    <Retry run={() => void links.refetch()} label="Links" />
+  ) : links.isLoading ? (
+    <Typography>Loading links…</Typography>
+  ) : null;
+  const notice = readOnly ? (
+    <Alert severity="info">
+      Public sharing is read-only in this demo. You can still review reports and download a saved
+      decision.
+    </Alert>
+  ) : null;
+  const parent = { parent: r.home, back: 'Sharing and reports' };
+  if (screen === 'links')
+    return (
+      <ReviewPage {...parent} title="Shared links" sub={product.name}>
+        {notice}
+        {retryLinks || <LinkList links={list} r={r} />}
+      </ReviewPage>
+    );
+  if (['details', 'revoke', 'recipient', 'ready'].includes(screen)) {
+    const link = list.find(x => x.id === r.linkId);
+    return retryLinks || !link ? (
+      <ReviewPage parent={r.to('links')} back="Shared links" title="Link details">
+        {retryLinks || 'Link unavailable'}
+      </ReviewPage>
+    ) : (
+      <LinkDetails
+        key={link.id}
+        r={r}
+        link={link}
+        view={screen === 'ready' && created !== link.id ? 'details' : screen}
+        queryKey={queryKey}
+      />
+    );
+  }
+  if (!readOnly && screen === 'preview' && recent && !r.spaceId && !r.snapshot)
+    return <LinkDetails r={r} key={recent.id} link={recent} view="recipient" queryKey={queryKey} />;
+  if (screen === 'decision') return <Decision r={r} product={product.id} full />;
+  if (screen === 'reports')
+    return <ReportPicker {...{ r, spaces, loading: loadingSpaces, retry: retrySpaces }} />;
+  if (screen === 'generate') return <Generate r={r} productId={product.id} />;
+  if (screen === 'history' || r.snapshot) {
+    if (readOnly || history.isError || !history.data)
+      return (
+        <ReviewPage {...parent} title="Saved snapshots">
+          {readOnly ? (
+            notice
+          ) : history.isError ? (
+            <Retry run={() => void history.refetch()} label="Saved reports" />
+          ) : (
+            'Loading reports…'
+          )}
+        </ReviewPage>
+      );
+    if (screen === 'history') return <History r={r} items={history.data} />;
+  }
+  const report = r.snapshot ? history.data?.find(item => item.id === r.snapshot) : latest.data;
+  const failed = r.snapshot
+    ? !report
+    : latest.isError || (!!report && !matches(report, product.id, r.spaceId));
+  const pending = !r.snapshot && latest.isPending;
+  const problem = failed ? (
+    <Retry run={() => void (r.snapshot ? history.refetch() : latest.refetch())} label="Report" />
+  ) : pending ? (
+    <Typography>Loading report…</Typography>
+  ) : null;
+  const older = !!r.snapshot && history.data?.[0]?.id !== r.snapshot;
+  if (screen === 'report' && !problem)
+    return <FullReport r={r} productId={product.id} item={report || null} older={older} />;
+  if (
+    !problem &&
+    !readOnly &&
+    (!r.spaceId || !!report) &&
+    ['create', 'preview', 'review', 'settings'].includes(screen)
+  ) {
+    if (screen === 'review' && payload && payload.reportId === report?.id)
+      return (
+        <OwnerSharePreviewRulesPanel
+          r={r}
+          payload={payload}
+          queryKey={queryKey}
+          clear={id => {
+            setCreated(id);
+            setDraft(initialDraft);
+            prepare(null);
+          }}
+        />
+      );
+    return (
+      <OwnerShareLinkCreatePanel
+        r={r}
+        draft={draft}
+        update={d => {
+          setDraft(d);
+          prepare(null);
+        }}
+        report={report || null}
+        settings={screen === 'settings'}
+        onPreview={p => {
+          prepare(p);
+          router.push(r.to('review'));
+        }}
+      />
+    );
+  }
 
-function toBackendDateTime(date: Date) {
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return [
-    date.getFullYear(),
-    '-',
-    pad(date.getMonth() + 1),
-    '-',
-    pad(date.getDate()),
-    'T',
-    pad(date.getHours()),
-    ':',
-    pad(date.getMinutes()),
-    ':',
-    pad(date.getSeconds()),
-  ].join('');
+  return (
+    <ReviewPage parent={r.base} back="Product Details" title="Sharing and reports">
+      {notice}
+      <Stack spacing={1.5}>
+        <Stack
+          direction="row"
+          flexWrap="wrap"
+          justifyContent="space-between"
+          alignItems="center"
+          gap={1}
+        >
+          <Typography variant="h4">{r.name}</Typography>
+          <Button
+            component={Link}
+            href={r.to('reports')}
+            startIcon={<IconArrowsExchange size={18} />}
+          >
+            Change report
+          </Button>
+        </Stack>
+        {problem || <ReportSummary r={r} item={report || null} older={older} />}
+      </Stack>
+      <Box>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          gap={1}
+          flexWrap="wrap"
+          mb={1}
+        >
+          <Typography variant="h4">Shared links</Typography>
+          {list.length > 0 && (
+            <Button component={Link} startIcon={<IconLink size={17} />} href={r.to('links')}>
+              Manage links
+            </Button>
+          )}
+        </Stack>
+        {retryLinks ||
+          (recent ? (
+            <LinkList r={r} links={[recent]} />
+          ) : (
+            <Typography color="text.secondary">No active public links.</Typography>
+          ))}
+      </Box>
+      <Decision r={r} product={product.id} />
+    </ReviewPage>
+  );
 }

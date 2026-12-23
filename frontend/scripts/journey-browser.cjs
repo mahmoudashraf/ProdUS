@@ -42,7 +42,7 @@ async function run() {
     write: false,
     bundle: true,
     jsx: 'automatic',
-    define: { 'process.env.NODE_ENV': '"production"' },
+    define: { 'process.env.NODE_ENV': '"production"', 'process.env': '{}' },
     stdin: { contents: shell, resolveDir: process.cwd(), loader: 'jsx' },
     plugins: [
       {
@@ -50,9 +50,9 @@ async function run() {
         setup(b) {
           b.onResolve(
             {
-              filter: /^(next\/(link|navigation)|@\/hooks\/useAuth|@\/lib\/api-client|\.\.\/api)$/,
+              filter: /^(next\/(link|navigation)|@\/hooks\/useAuth|@\/lib\/api-client|\.\.\/(?:platform\/)?api)$/,
             },
-            a => (a.importer.includes('/journey/') ||
+            a => (a.importer.includes('/journey/') || a.importer.includes('/expert-network/') || a.path === 'next/link' || a.path.startsWith('@/') ||
               (a.path === '../api' && a.importer.endsWith('/review/useReviewOptions.ts'))
               ? { path: a.path, namespace: 'shell' } : null)
           );
@@ -78,7 +78,7 @@ async function run() {
     const p = await browser.newPage({ viewport: { width, height: 850 }, serviceWorkers: 'block' });
     p.setDefaultTimeout(6500);
     p.on('pageerror', e => {
-      if (!isolated) console.error(e.message);
+      if (!isolated) console.error(e.stack);
       errors.push(e.message);
     });
     await p.route('**/*', async route => {
@@ -131,16 +131,13 @@ async function run() {
       await p.screenshot({ path: path.join(process.env.JOURNEY_IMAGES, name + '.png') });
   };
   const check = async (p, text) => p.getByText(text).filter({ visible: true }).first().waitFor();
-  const step = async (p, action) => {
-    await click(p, 'Choose another step');
-    await click(p, action);
-  };
+  const visitStep = (p, step) => p.goto(root + '/journey?step=' + step);
   try {
     if (isolated) {
       await isolated.run(await visit('owner', 390), { click, field, choose, check, capture });
     } else if (manual) {
       const peer = await visit('peer', 1240);
-      await click(peer, 'Manage my offer');
+      await peer.getByRole('link', { name: /My consultation offer/ }).click();
       await choose(peer, /Price basis/, 'Hourly');
       await fill(peer, {
         deliverable: 'A buyer profile and three interview questions',
@@ -152,8 +149,9 @@ async function run() {
         terms: 'Excludes tax',
         valid: '2099-02-01',
       });
+      await click(peer, 'Review offer');
       await click(peer, 'Publish offer');
-      await check(peer, 'Saved.');
+      await check(peer, 'Offer published.');
       const p = await visit('owner', 390);
       await check(p, '$60.00 to $90.00 USD');
       await fill(p, { goal: 'Who would pay to collect client files?' });
@@ -162,8 +160,8 @@ async function run() {
       await check(p, /Excludes tax/);
       await click(p, 'Continue independently');
       assert.equal(await field(p, 'goal').inputValue(), 'Who would pay to collect client files?');
-      await click(p, 'Save my decision');
-      await check(p, 'Choose another step');
+      await click(p, 'Save and continue');
+      await check(p, 'More options');
       await p.setViewportSize({ width: 1280, height: 820 });
       await capture(p, 'first-decision');
       await click(p, 'See help options');
@@ -172,9 +170,11 @@ async function run() {
       await check(p, 'Send quote request');
       await capture(p, 'sharing-preview');
       await click(p, 'Send quote request');
+      await click(p, 'Review request');
       await check(p, 'Cancel request');
-      await peer.reload();
-      await click(peer, /Who approves/);
+      await peer.goto(root + '/journey/inbox');
+      await peer.getByRole('link', { name: /Who approves/ }).click();
+      await click(peer, 'Prepare quote');
       assert.equal(await peer.getByText(/collect client files/).count(), 0);
       await fill(peer, {
         scope: 'Three interview questions',
@@ -182,51 +182,24 @@ async function run() {
         due: '2099-01-01',
         valid: '2098-12-20',
       });
+      await click(peer, 'Review quote');
       await click(peer, 'Send quote');
-      await check(peer, /quoted/);
-      await p.reload();
+      await check(peer, 'Edit quote');
+      await visitStep(p, 'responses');
+      await click(p, 'Review quote');
       await check(p, 'Agree to this quote');
       await capture(p, 'quote');
       await click(p, 'Decline quote');
-      await check(p, /declined/);
-      await p.getByRole('link', { name: 'Back to decision' }).click();
-      await step(p, 'Add evidence');
-      await fill(p, { text: 'Private alternative', source: 'Interview', limits: 'Single studio' });
+      await check(p, /declined/i);
+      await visitStep(p, 'alternative');
+      await click(p, 'Add evidence');
+      await fill(p, { text: 'Studio uses a shared folder', source: 'Interview', limits: 'Single studio' });
       await click(p, 'Save evidence');
-      await step(p, 'Design a test');
-      await fill(p, {
-        buyer: 'Studio owner',
-        offer: 'File collection',
-        channel: 'Direct',
-        metric: 'Payment',
-        denominator: 8,
-        threshold: 2,
-        days: 14,
-        effort: 'Two hours',
-        fallback: 'Revise',
-        guide: 'Who paid?',
-      });
-      await click(p, 'Review test');
-      await click(p, 'Start today with these criteria');
-      await click(p, 'Record results');
-      await fill(p, { reached: 8, converted: 2, notes: 'Two trials' });
-      await click(p, 'Compare results');
-      await check(p, /Try a small pilot/);
+      await check(p, 'View source');
       await p.reload();
-      await check(p, /Try a small pilot/);
+      await check(p, 'Studio uses a shared folder');
       assert.equal(await p.getByText('Ask LoomAI').count(), 0);
-      await click(p, 'Check a customer task');
-      await fill(p, {
-        task: 'Send a handoff',
-        attempts: 8,
-        completed: 6,
-        assisted: 2,
-        source: 'Handoff log',
-        notes: 'Two needed help opening the link',
-      });
-      await click(p, 'Save task results');
-      await check(p, /4 of 8 finished without help/);
-      await step(p, 'Time and cost');
+      await visitStep(p, 'costs');
       await p.getByText('Support time and capacity', {exact:true}).click();
       await p.getByText('Busy month · forecast only', {exact:true}).click();
       await fill(p, {
@@ -245,8 +218,8 @@ async function run() {
         exclusions: 'Tax',
       });
       await click(p, 'Calculate and save');
-      await check(p, /420.00 after/);
-      await check(p, '34 h needed · 22 h over capacity');
+      await check(p, /420\.00/);
+      await check(p, /22 hours over capacity/);
       await capture(p, 'capacity');
       await p.setViewportSize({ width: 390, height: 844 });
       await click(p, 'Review launch decision');
@@ -262,7 +235,7 @@ async function run() {
       await check(p, /Latest recovery check/);
       await choose(p, /Decision/, 'Limited pilot');
       await fill(p, {
-        reason: 'Two customers paid',
+        reason: 'Test an alternative to shared folders',
         limits: 'Two studios only',
         responder: 'Founder',
         exceptions: 'Not enough time for twenty studios',
@@ -273,14 +246,14 @@ async function run() {
       await check(p, /Decision: Limited pilot/);
       await p.reload();
       await check(p, /Decision: Limited pilot/);
-      await check(p, 'Review pilot results');
+      await check(p, 'More options');
     } else {
       const p = await visit('owner', 390);
+      await visitStep(p, 'alternative');
       await click(p, 'Ask LoomAI');
-      await choose(p, /What would help/, 'Interpret this demand test');
-      await p.getByRole('checkbox', { name: /result/ }).check();
+      await p.getByRole('checkbox', { name: /Studio uses a shared folder/ }).check();
       await click(p, 'Send selected context to LoomAI');
-      await check(p, 'Measure a second file collection');
+      await check(p, 'A shared folder is the current workaround');
       await capture(p, 'suggestion-phone');
       await click(p, 'Dismiss suggestion');
       await click(p, 'Continue without AI');

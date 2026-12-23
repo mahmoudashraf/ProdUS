@@ -1,11 +1,15 @@
 'use client';
 
 import { type ComponentProps } from 'react';
-import { Box, Stack, Typography } from '@mui/material';
-import { OwnerWorkspaceJourneyNav, WorkspaceBreadcrumbs, type JourneyStepItem } from './OwnerWorkspaceJourneyNav';
+import { Box, Stack, Button, Typography } from '@mui/material';
+import Link from 'next/link';
+import { ReviewPage, Row, Split, Next } from './technical/ReviewLayout';
+import { purpose } from './technical/purposes';
+import { reviewsFor, when } from './technical/reviews';
+import { IconClipboardCheck, IconBriefcase, IconArchive, IconSettings } from '@tabler/icons-react';
 import OwnerScannerProofCompanionPanel from './OwnerScannerProofCompanionPanel';
 import OwnerScannerProofOperationsPanel from './OwnerScannerProofOperationsPanel';
-import { PastelChip, Surface, appleColors } from './PlatformComponents';
+
 import ScannerCoverageGrid from './ScannerCoverageGrid';
 import ScannerFixPathPanel from './ScannerFixPathPanel';
 import ScannerProofRunway from './ScannerProofRunway';
@@ -32,89 +36,87 @@ export default function OwnerTechnicalProofJourneyPanel({
   technical,
   view,
   detailOpen,
-  onOpenHub,
-  onViewChange,
 }: {
   technical: OwnerTechnicalProofProps;
   view: TechnicalProofView;
   detailOpen: boolean;
-  onOpenHub: () => void;
-  onViewChange: (view: TechnicalProofView) => void;
 }) {
-  const openFindingCount = technical.runway.openFindingCount;
-  const completedTools = technical.coverage.latestCoveredTools;
-  const totalTools = technical.coverage.totalTools;
-  const storedProofCount = technical.runway.evidenceCount;
-  const mappedServiceCount = technical.fixPath.mappedServiceNames.length;
-
-  const items: JourneyStepItem<TechnicalProofView>[] = [
-    {
-      value: 'run',
-      label: 'Run scanners',
-      detail: 'Prepare the source and queue the scanner suite.',
-      accent: completedTools === totalTools ? appleColors.green : appleColors.blue,
-      meta: (
-        <PastelChip
-          label={`${completedTools}/${totalTools}`}
-          accent={completedTools === totalTools ? appleColors.green : appleColors.blue}
-          bg={completedTools === totalTools ? '#e7f8ee' : '#eaf3ff'}
-        />
-      ),
-    },
-    {
-      value: 'result',
-      label: 'Scan result',
-      detail: 'Confirm scanner coverage, source health, and recent runs.',
-      accent: openFindingCount ? appleColors.amber : appleColors.green,
-      meta: (
-        <PastelChip
-          label={`${openFindingCount} open`}
-          accent={openFindingCount ? appleColors.amber : appleColors.green}
-          bg={openFindingCount ? '#fff4dc' : '#e7f8ee'}
-        />
-      ),
-    },
-    {
-      value: 'fix',
-      label: 'Fix Path',
-      detail: 'Convert blockers into services and owner decisions.',
-      accent: mappedServiceCount ? appleColors.purple : appleColors.amber,
-      meta: (
-        <PastelChip
-          label={`${mappedServiceCount} services`}
-          accent={mappedServiceCount ? appleColors.purple : appleColors.amber}
-          bg={mappedServiceCount ? '#f1efff' : '#fff4dc'}
-        />
-      ),
-    },
-    {
-      value: 'stored',
-      label: 'Saved proof',
-      detail: 'Open, export, and filter saved proof.',
-      accent: storedProofCount ? appleColors.cyan : appleColors.muted,
-      meta: (
-        <PastelChip
-          label={`${storedProofCount} proof`}
-          accent={storedProofCount ? appleColors.cyan : appleColors.muted}
-          bg={storedProofCount ? '#e4f9fd' : '#f8fafc'}
-        />
-      ),
-    },
-  ];
-  const selectedItem = items.find((item) => item.value === view) ?? items[0]!;
-  const proofContent = (
-    <>
+  const product = technical.operations.selectedProduct;
+  if (!product) return null;
+  const links = reviewsFor(product.id);
+  if (!detailOpen)
+    return (
+      <ReviewPage title="Review tools" parent={links.home} back="Technical reviews">
+        <Box>
+          <Row
+            href={links.settings}
+            icon={<IconSettings />}
+            title="Review settings"
+            hint="Sources, reports, checks and schedules"
+          />
+          <Row
+            href={links.coverage}
+            icon={<IconClipboardCheck />}
+            title="Check coverage"
+            hint="See which checks completed"
+          />
+          <Row
+            href={links.mapping}
+            icon={<IconBriefcase />}
+            title="Service recommendations"
+            hint="Review the full set of suggested services and past decisions"
+          />
+          <Row href={links.tools + '&proof=stored'} icon={<IconArchive />} title="Saved evidence" />
+        </Box>
+      </ReviewPage>
+    );
+  const op = view === 'run' ? technical.operations.operationView : null;
+  const title = op
+    ? {
+        run: 'New review',
+        source: 'Connect a source',
+        attach: 'Import a report',
+        fresh: 'Schedules & updates',
+      }[op]
+    : {
+        run: 'Review settings',
+        result: 'Check coverage',
+        fix: 'Service recommendations',
+        stored: 'Saved evidence',
+      }[view];
+  const settings = op && op !== 'run';
+  return (
+    <ReviewPage
+      title={title}
+      parent={settings ? links.settings : links.home}
+      back={settings ? 'Review settings' : 'Technical reviews'}
+      action={
+        view === 'run' && !op ? (
+          <Button component={Link} href={links.tools}>
+            All review tools
+          </Button>
+        ) : op === 'run' && technical.companion.scannerSummary?.ownerReviewEnabled ? (
+          <Button component={Link} href={links.ai}>
+            Code & AI reviews
+          </Button>
+        ) : null
+      }
+    >
       {view === 'run' && (
         <Stack spacing={2}>
-          <ScannerProofRunway {...technical.runway} />
           <OwnerScannerProofOperationsPanel {...technical.operations} />
+          {!op && (
+            <details>
+              <summary>Review readiness</summary>
+              <ScannerProofRunway {...technical.runway} />
+            </details>
+          )}
         </Stack>
       )}
 
       {view === 'result' && (
         <Stack spacing={2}>
-          <ScannerCoverageGrid {...technical.coverage} />
-          <OwnerScannerProofCompanionPanel {...technical.companion} view="result" />
+          <Coverage technical={technical} />
         </Stack>
       )}
 
@@ -131,56 +133,98 @@ export default function OwnerTechnicalProofJourneyPanel({
       {view === 'stored' && (
         <OwnerScannerProofCompanionPanel {...technical.companion} view="stored" />
       )}
-    </>
+    </ReviewPage>
   );
-
-  if (!detailOpen) {
-    return (
-      <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f6fffb 100%)' }}>
-        <Stack spacing={2}>
-          <Box>
-            <PastelChip label="Scanner tools" accent={appleColors.green} bg="#e7f8ee" />
-            <Typography variant="h3" sx={{ mt: 1 }}>
-              Choose the scanner task to work on
-            </Typography>
-            <Typography color="text.secondary" sx={{ mt: 0.5, maxWidth: 780, lineHeight: 1.65 }}>
-              Start with the scanner run, review the latest result, convert blockers into a fix path, or open saved proof. Each task opens as its own internal scanner view.
-            </Typography>
-          </Box>
-          <OwnerWorkspaceJourneyNav
-            label="Scanner tools journey"
-            value={null}
-            items={items}
-            maxColumns={4}
-            onChange={onViewChange}
-          />
-        </Stack>
-      </Surface>
-    );
-  }
-
+}
+function Coverage({ technical }: { technical: OwnerTechnicalProofProps }) {
+  const summary = technical.companion.scannerSummary;
+  if (!summary) return null;
+  const links = reviewsFor(summary.product.id);
+  const latest = summary.recentRuns[0];
+  const finished = latest?.toolRuns.filter(t => t.status === 'COMPLETED') || [];
+  const missed = latest?.toolRuns.filter(t => t.status !== 'COMPLETED') || [];
+  const source = summary.sources.find(s => s.id === latest?.scanSourceId);
   return (
-    <Stack spacing={2}>
-      <WorkspaceBreadcrumbs
-        items={[
-          { label: 'Scanner tools', onClick: onOpenHub },
-          { label: selectedItem.label },
-        ]}
-        backLabel="Scanner choices"
-        onBack={onOpenHub}
-      />
-      <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f6fffb 100%)' }}>
-        <Stack spacing={2}>
-          <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="h3">{selectedItem.label}</Typography>
-            {selectedItem.meta}
-          </Stack>
-          <Typography color="text.secondary" sx={{ lineHeight: 1.6 }}>
-            {selectedItem.detail}
-          </Typography>
-          {proofContent}
-        </Stack>
-      </Surface>
-    </Stack>
+    <>
+      <Split
+        aside={
+          <>
+            <Typography component="h2" variant="h4">
+              Review scope
+            </Typography>
+            <Typography>{source?.displayName || summary.product.name}</Typography>
+            <Typography variant="body2" color="text.secondary">
+              {latest
+                ? [
+                    latest.branchRef,
+                    latest.containerImageRef,
+                    latest.runtimeTargetUrl,
+                    when(latest.completedAt || latest.createdAt),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : 'No checks recorded yet.'}
+            </Typography>
+            <Typography>
+              Only the checks listed as complete contribute evidence for this run.
+            </Typography>
+            <Button component={Link} href={links.setup}>
+              Choose checks
+            </Button>
+            <Button component={Link} href={links.evidence}>
+              Evidence library
+            </Button>
+          </>
+        }
+      >
+        <Typography component="h2" variant="h4">
+          Latest completed checks
+        </Typography>
+        <Box>
+          {finished.length ? (
+            finished.map(t => (
+              <Row
+                key={t.id}
+                icon={<IconClipboardCheck />}
+                href={links.run(latest!.id)}
+                title={purpose[t.toolKey || ''] || t.toolName}
+                hint={t.toolName + ' · ' + t.normalizedCount + ' results'}
+              />
+            ))
+          ) : (
+            <Typography>No completed checks in this review.</Typography>
+          )}
+        </Box>
+        {missed.length > 0 && (
+          <>
+            <Typography component="h2" variant="h4">
+              Not completed
+            </Typography>
+            <Box>
+              {missed.map(t => (
+                <Row
+                  key={t.id}
+                  href={links.run(latest!.id)}
+                  icon={<IconSettings />}
+                  title={t.toolName}
+                  hint={t.errorSummary || t.status.toLowerCase()}
+                />
+              ))}
+            </Box>
+          </>
+        )}
+        <Next href={links.list()}>View all findings</Next>
+      </Split>
+      {!!technical.coverage.tools.length && (
+        <details>
+          <summary>All scanner results and coverage gaps</summary>
+          <ScannerCoverageGrid {...technical.coverage} />
+        </details>
+      )}
+      <details>
+        <summary>Manage sources, imports, schedules and repeat runs</summary>
+        <OwnerScannerProofCompanionPanel {...technical.companion} view="result" />
+      </details>
+    </>
   );
 }

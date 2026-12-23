@@ -25,7 +25,7 @@ const paths = {
   experts: '/solo-experts',
 };
 const labels = {
-  idea: 'Explore your idea',
+  idea: 'Your private idea',
   product: 'Add your product',
   services: 'Browse services',
   teams: 'Meet teams',
@@ -51,16 +51,33 @@ export function rememberStart() {
   }
 }
 
-export function startDestination(role?: string) {
-  let choice = startChoice(window.location.search);
-  if (window.location.pathname === '/auth/callback') {
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
-      sessionStorage.removeItem(key);
-      if (saved?.until > Date.now() && Object.hasOwn(paths, saved.choice)) choice = saved.choice;
-    } catch {
-      /* Use the ordinary account home. */
+export function callbackChoice() {
+  const direct = startChoice(window.location.search);
+  if (direct) return direct;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) || 'null');
+    if (
+      saved?.until > Date.now() &&
+      typeof saved.choice === 'string' &&
+      Object.hasOwn(paths, saved.choice)
+    ) {
+      return saved.choice as keyof typeof paths;
     }
+  } catch {
+    // Private browsing can disable storage.
+  }
+  return null;
+}
+
+export function startDestination(role?: string) {
+  const choice =
+    window.location.pathname === '/auth/callback'
+      ? callbackChoice()
+      : startChoice(window.location.search);
+  try {
+    sessionStorage.removeItem(key);
+  } catch {
+    // Direct links work without storage.
   }
   return role === 'PRODUCT_OWNER' && choice ? paths[choice] : DASHBOARD_PATH;
 }

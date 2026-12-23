@@ -59,9 +59,11 @@ export default function OwnerWorkspaceActionsArea({
 
   return (
     <OwnerWorkspaceActionsPane
-      view={view}
-      detailOpen={detailOpen}
+      view={detailOpen?view:'plan'}
+      detailOpen
       actionPlan={{
+        productId: selectedProduct.id,
+        modules:catalogModules,
         ownerActionGroups,
         onOpenServicesRecommend,
       }}

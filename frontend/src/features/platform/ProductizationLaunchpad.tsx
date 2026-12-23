@@ -1,128 +1,74 @@
 'use client';
 
-import JourneyEntry from './journey/JourneyEntry';
-import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Stack } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteJson, getJson } from './api';
-import { isPlaceholderProduct, isPlaceholderWorkspace, sortPackagesForOwner, sortProductsForOwner, sortWorkspacesForOwner } from './displayOrder';
-import {
-  PageHeader,
-  QueryState,
-} from './PlatformComponents';
-import {
-  LaunchpadActiveWorkspacesPanel,
-  LaunchpadDetailNavigation,
-  LaunchpadDetailView,
-  LaunchpadHeroPanel,
-  LaunchpadProductsPanel,
-} from './ProductizationLaunchpadPanels';
-import { projectStartPlanTitle } from './projectStartPlanModel';
-import type { PackageInstance, ProductProfile, ProductizationCart, ProjectWorkspace, RequirementIntake } from './types';
+import { Alert, Button, Skeleton, Stack } from '@mui/material';
+import { useSearchParams } from 'next/navigation';
 
-const isLaunchpadDetailView = (value: string | null): value is LaunchpadDetailView =>
-  value === 'products' || value === 'workspaces';
+import css from './home/home.module.css';
+import { BackHome } from './home/HomeElements';
+import { HelpHome, Records, WorkHistory } from './home/HomeLibrary';
+import HomeOverview from './home/HomeOverview';
+import { AllProducts } from './home/HomeProducts';
+import { HomeReplies } from './home/HomeReplies';
+import { useHomeData } from './home/useHomeData';
 
-export default function ProductizationLaunchpad() {
-  const queryClient = useQueryClient();
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const searchParamString = searchParams?.toString() || '';
-  const focusParam = searchParams?.get('focus') || null;
-  const detailView = isLaunchpadDetailView(focusParam) ? focusParam : null;
-
-  const products = useQuery({ queryKey: ['products'], queryFn: () => getJson<ProductProfile[]>('/products') });
-  const requirements = useQuery({ queryKey: ['requirements'], queryFn: () => getJson<RequirementIntake[]>('/requirements') });
-  const packages = useQuery({ queryKey: ['packages'], queryFn: () => getJson<PackageInstance[]>('/packages') });
-  const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: () => getJson<ProjectWorkspace[]>('/workspaces') });
-  const cart = useQuery({ queryKey: ['productization-cart'], queryFn: () => getJson<ProductizationCart>('/productization-cart/current') });
-  const deleteDraftMutation = useMutation({
-    mutationFn: () => deleteJson<ProductizationCart>('/productization-cart/current'),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
-    },
-  });
-  const packageList = sortPackagesForOwner(packages.data || []);
-  const productList = sortProductsForOwner(products.data || [], packageList);
-  const ownerProductList = productList.filter((product) => !isPlaceholderProduct(product));
-  const workspaceList = sortWorkspacesForOwner(workspaces.data || []);
-  const ownerWorkspaceList = workspaceList.filter((workspace) => !isPlaceholderWorkspace(workspace));
-  const activeWorkspaces = ownerWorkspaceList.filter((workspace) => workspace.status !== 'CLOSED' && workspace.status !== 'DELIVERED');
-  const draftServices = cart.data?.serviceItems.length || 0;
-  const draftTalent = cart.data?.talentItems.length || 0;
-  const cartProduct = cart.data?.productProfile;
-  const cartHasPlaceholderProduct = cartProduct ? isPlaceholderProduct(cartProduct) : false;
-  const selectedProduct = cartProduct && !isPlaceholderProduct(cartProduct) ? cartProduct : undefined;
-  const nextProduct = ownerProductList[0];
-  const hasMeaningfulDraft = Boolean(
-    cart.data?.status === 'DRAFT' && !cartHasPlaceholderProduct && (
-      draftServices > 0 ||
-      draftTalent > 0 ||
-      cart.data?.businessGoal?.trim()
-    )
-  );
-  const currentDraftTitle = cartProduct && !isPlaceholderProduct(cartProduct)
-    ? projectStartPlanTitle(cart.data?.title, cartProduct.name)
-    : 'Draft plan';
-
-  const openHub = () => {
-    const next = new URLSearchParams(searchParamString);
-    next.delete('focus');
-    next.delete('clearSelectedProduct');
-    const suffix = next.toString();
-    router.push(suffix ? `${pathname || '/dashboard'}?${suffix}` : pathname || '/dashboard', { scroll: false });
-  };
-
+export default function ProductizationLaunchpad({ directory = false }: { directory?: boolean }) {
+  const params = useSearchParams();
+  const focus = directory ? 'products' : params?.get('focus') || '';
+  const view = ['products', 'replies', 'help', 'records', 'workspaces'].includes(focus)
+    ? focus
+    : '';
+  const data = useHomeData(view);
   return (
-    <>
-      <PageHeader
-        title="Home"
-        description=""
-        action={<JourneyEntry inbox />}
-      />
-      <QueryState
-        isLoading={[products, requirements, packages, workspaces, cart].some((query) => query.isLoading)}
-        error={[products, requirements, packages, workspaces, cart, deleteDraftMutation].find((query) => query.error)?.error}
-      />
-
-      {!products.isLoading && !products.isError && !cart.isLoading && <Stack spacing={2.5}>
-        {detailView ? (
-          <>
-            <LaunchpadDetailNavigation
-              currentLabel={detailView === 'products' ? 'Products' : 'Workspaces'}
-              onOpenHub={openHub}
-            />
-            {detailView === 'products' ? (
-              <LaunchpadProductsPanel productList={ownerProductList} packageList={packageList} />
+    <div className={css.home} key={view}>
+      {view && <BackHome />}
+      {data.loading ? (
+        <Stack aria-label="Loading Home" role="status" spacing={2}>
+          <Skeleton width="40%" height={48} />
+          <Skeleton variant="rounded" height={144} />
+        </Stack>
+      ) : (
+        <>
+          {data.errors.length > 0 && (
+            <Alert
+              severity="warning"
+              sx={{ mb: 3 }}
+              action={
+                <Button
+                  color="inherit"
+                  onClick={() => data.errors.forEach(e => void e.query.refetch())}
+                >
+                  Retry
+                </Button>
+              }
+            >
+              {data.productsFailed && data.errors.length === 1
+                ? 'Your product list is unavailable.'
+                : 'Could not load ' + data.errors.map(e => e.label).join(', ') + '.'}
+            </Alert>
+          )}
+          {view === 'help' ? (
+            <HelpHome data={data} />
+          ) : view === 'records' ? (
+            <Records data={data} />
+          ) : view === 'workspaces' ? (
+            <WorkHistory data={data} />
+          ) : view === 'products' ? (
+            data.productsFailed ? (
+              <h1>All products</h1>
             ) : (
-              <LaunchpadActiveWorkspacesPanel activeWorkspaces={activeWorkspaces} />
-            )}
-          </>
-        ) : (
-          <>
-            <LaunchpadHeroPanel
-              nextProduct={nextProduct}
-              draftProduct={selectedProduct}
-              productCount={ownerProductList.length}
-              currentDraftTitle={currentDraftTitle}
-              draftServices={draftServices}
-              draftTalent={draftTalent}
-              draftBusinessGoal={cart.data?.businessGoal}
-              hasMeaningfulDraft={hasMeaningfulDraft}
-              requirementCount={requirements.data?.length || 0}
-              activeWorkspaceCount={activeWorkspaces.length}
-              workspaceCount={ownerWorkspaceList.length}
-              isDeletingDraft={deleteDraftMutation.isPending}
-              onDeleteDraft={async () => {
-                await deleteDraftMutation.mutateAsync();
-              }}
-              planCount={packageList.length}
-            />
-
-          </>
-        )}
-      </Stack>}
-    </>
+              <AllProducts data={data} />
+            )
+          ) : view === 'replies' ? (
+            data.flags?.help ? (
+              <HomeReplies data={data} />
+            ) : (
+              <h1>Specialist replies are unavailable.</h1>
+            )
+          ) : (
+            <HomeOverview data={data} />
+          )}
+        </>
+      )}
+    </div>
   );
 }

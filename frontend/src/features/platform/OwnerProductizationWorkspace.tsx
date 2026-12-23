@@ -1,6 +1,7 @@
 'use client';
 
-import { Box, Stack } from '@mui/material';
+import Link from 'next/link';
+import { Alert, Box, Button, Stack } from '@mui/material';
 import OwnerWorkspaceActionsArea from './OwnerWorkspaceActionsArea';
 import OwnerWorkspaceAiArea from './OwnerWorkspaceAiArea';
 import OwnerWorkspaceFindingsArea from './OwnerWorkspaceFindingsArea';
@@ -29,6 +30,7 @@ import { useOwnerWorkspaceInteractionHandlers } from './useOwnerWorkspaceInterac
 import { useOwnerWorkspaceFindingReviewState } from './useOwnerWorkspaceFindingReviewState';
 import { useOwnerProductizationWorkspaceUiState } from './useOwnerProductizationWorkspaceUiState';
 import { buildOwnerProductizationWorkspaceJourneyContext } from './ownerProductizationWorkspaceJourneyContext';
+import { useProductRisks } from './technical/useProductRisks';
 import { buildOwnerWorkspaceViewModel } from './ownerWorkspaceViewModel';
 
 export default function OwnerProductizationWorkspace({
@@ -80,13 +82,9 @@ export default function OwnerProductizationWorkspace({
     openFindingsView,
     openServicesView,
     openAiView,
-    openRiskGroupHub,
     openRiskGroupView,
     openEvidenceLibraryHub,
     openEvidenceLibraryView,
-    openTechnicalProofHub,
-    openTechnicalProofView,
-    openScannerProofOperationHub,
     openScannerProofOperationView,
   } = useOwnerWorkspaceNavigationState();
   const {
@@ -130,16 +128,17 @@ export default function OwnerProductizationWorkspace({
   const productWorkspaces = (workspaces.data || []).filter(
     (workspace) => workspace.packageInstance?.productProfile?.id === selectedProduct?.id
   );
-  const activeProductWorkspaceCount = productWorkspaces.filter(
+  const activeSpaces = productWorkspaces.filter(
     (workspace) => workspace.status !== 'CLOSED' && workspace.status !== 'DELIVERED'
-  ).length;
+  );
+  const focusWorkspace = activeSpaces.find(w=>w.status==='BLOCKED') || activeSpaces.find(w=>w.status==='MILESTONE_REVIEW') || activeSpaces[0];
   const scannerOperations = useOwnerWorkspaceScannerOperations({
     connectorPermissions: connectorPermissions.data || [],
     evidenceFilter,
     scannerConnectors: scannerConnectors.data || [],
     scannerSummary: scannerSummary.data,
     selectedProduct,
-    selectedWorkspace,
+    selectedWorkspace: workspaceTab === 'findings' ? undefined : selectedWorkspace,
     setCartNotice,
   });
   const {
@@ -184,6 +183,7 @@ export default function OwnerProductizationWorkspace({
     removeTalentFromCart,
     upsertShortlist,
   } = productActions;
+  const currentRisks = useProductRisks(workspaceTab === 'overview' ? selectedProduct?.id : undefined);
   const {
     canStartProjectWorkspace,
     cartBlockers,
@@ -231,6 +231,9 @@ export default function OwnerProductizationWorkspace({
     verdictRisks,
     workspaceTimeline,
   } = buildOwnerWorkspaceViewModel({
+    currentRisks: currentRisks.isError ? undefined : currentRisks.data,
+    reviewUnavailable: scannerSummary.isError || currentRisks.isError,
+    reviewLoading: scannerSummary.isLoading || currentRisks.isLoading,
     cart: productCart,
     diagnoses: diagnoses.data || [],
     experts: experts.data || [],
@@ -376,6 +379,13 @@ export default function OwnerProductizationWorkspace({
     workspaceTab,
   });
 
+  if (productId && !loading && !selectedProduct) {
+    return <Alert severity="warning" action={<Button component={Link} href="/dashboard">Home</Button>}>
+      This product is unavailable. Choose another product from Home.
+    </Alert>;
+  }
+
+  const compactContext = ['findings','ai','services','actions','share'].includes(workspaceTab);
   return (
     <>
       <OwnerProductizationWorkspaceHeader
@@ -397,7 +407,7 @@ export default function OwnerProductizationWorkspace({
           display: 'grid',
           gridTemplateColumns: {
             xs: 'minmax(0, 1fr)',
-            lg: isProductHome || workspaceTab === 'workspaces' ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 340px',
+            lg: isProductHome || workspaceTab === 'workspaces' || compactContext ? 'minmax(0, 1fr)' : 'minmax(0, 1fr) 340px',
           },
           gap: 2.5,
           minWidth: 0,
@@ -406,12 +416,14 @@ export default function OwnerProductizationWorkspace({
       >
         <Stack spacing={2.5} sx={{ minWidth: 0 }}>
           <OwnerProductizationWorkspaceLead
+            reviewEnabled={!!scannerSummary.data?.ownerReviewEnabled}
             currentAreaLabel={currentAreaLabel}
             currentDetailLabel={currentDetailLabel}
             currentJourneyItems={currentJourneyItems}
             currentJourneyValue={currentJourneyValue}
             evidenceSummaryItems={evidenceSummaryItems}
-            activeWorkspaceCount={activeProductWorkspaceCount}
+            activeWorkspaceCount={activeSpaces.length}
+            focusWorkspace={focusWorkspace}
             isExporting={createEvidenceExport.isPending}
             isProductHome={isProductHome}
             launchStatus={launchStatus}
@@ -456,13 +468,14 @@ export default function OwnerProductizationWorkspace({
             shipConfidenceLoading={shipConfidence.isFetching}
             topOwnerRisks={topOwnerRisks}
             topRecommendedServiceName={topRecommendedServiceName}
-            totalScanTools={scanToolOptions.length}
+            totalScanTools={scannerProofSummary.hasCoverage ? scanToolOptions.length : 0}
             view={overviewView}
             workspaceTab={workspaceTab}
           />
 
           <OwnerProductWorkspacesArea
-            isLoading={workspaces.isFetching}
+            isLoading={workspaces.isLoading}
+            retry={workspaces.isError ? () => void workspaces.refetch() : undefined}
             selectedProduct={selectedProduct}
             workspaceTab={workspaceTab}
             workspaces={productWorkspaces}
@@ -492,6 +505,10 @@ export default function OwnerProductizationWorkspace({
           />
 
           <OwnerWorkspaceFindingsArea
+            key={selectedProduct?.id}
+            workspaces={productWorkspaces}
+            summaryError={scannerSummary.isError}
+            onRetrySummary={() => void scannerSummary.refetch()}
             assistantActionProps={assistantActionProps}
             assistantContext={assistantContext}
             cartServiceIds={cartServiceIds}
@@ -516,7 +533,6 @@ export default function OwnerProductizationWorkspace({
             onReviewFinding={openFindingReview}
             onToggleFindingGroup={setFindingGroupOpen}
             openFindingGroups={openFindingGroups}
-            packageModules={packageModules.data || []}
             productActions={productActions}
             repoSignalsData={repoSignals.data}
             repoSignalsFetching={repoSignals.isFetching}
@@ -538,21 +554,28 @@ export default function OwnerProductizationWorkspace({
             scannerProofOperationView={scannerProofOperationView}
             technicalProofDetailOpen={technicalProofDetailOpen}
             technicalProofView={technicalProofView}
-            totalScanTools={scanToolOptions.length}
             unavailableScannerTools={unavailableScannerTools}
             view={findingsView}
             workspaceTab={workspaceTab}
-            onOpenRiskGroupHub={openRiskGroupHub}
             onOpenRiskGroupView={openRiskGroupView}
             onOpenEvidenceLibraryHub={openEvidenceLibraryHub}
             onOpenEvidenceLibraryView={openEvidenceLibraryView}
-            onOpenScannerProofOperationHub={openScannerProofOperationHub}
             onOpenScannerProofOperationView={openScannerProofOperationView}
-            onOpenTechnicalProofHub={openTechnicalProofHub}
-            onOpenTechnicalProofView={openTechnicalProofView}
           />
 
           <OwnerWorkspaceServicesArea
+            context={{
+              cart:cart.data, spaces:activeSpaces, diagnosis:diagnoses.data?.[0],
+              savedBrief:createRequirement.data,
+              teams:teams.data||[], experts:experts.data||[],
+              notice:cartNotice, resetNotice:()=>setCartNotice(''),
+              catalogLoading:catalogModules.isLoading, catalogError:catalogModules.isError,
+              retryCatalog:()=>void catalogModules.refetch(), peopleError:teams.isError||experts.isError,
+              loadingPeople:teams.isLoading||experts.isLoading,
+              converting:convertCart.isPending, convert:()=>convertCart.mutate(),
+              canStart:canStartProjectWorkspace, name:projectName, changeName:setProjectName,
+              addingGap:(m,notes)=>addServiceToCart.mutate({serviceModuleId:m.id,notes})
+            }}
             activeShortlists={activeShortlists}
             assistantActions={assistantActionProps}
             blockerCount={launchStatus.blockerCount}
@@ -610,12 +633,16 @@ export default function OwnerProductizationWorkspace({
           />
 
           <OwnerWorkspaceAiArea
+            modules={catalogModules.data || []}
             selectedProduct={selectedProduct}
             view={aiView}
             workspaceTab={workspaceTab}
           />
 
           <OwnerWorkspaceShareArea
+            spaces={productWorkspaces}
+            loadingSpaces={workspaces.isLoading}
+            retrySpaces={workspaces.isError ? () => void workspaces.refetch() : undefined}
             detailOpen={workspaceDetailOpen}
             selectedProduct={selectedProduct}
             view={shareView}
@@ -624,6 +651,8 @@ export default function OwnerProductizationWorkspace({
         </Stack>
 
         {!isProductHome && workspaceTab !== 'workspaces' && (
+          <Box component={compactContext?'details':'div'} sx={{ minWidth:0 }}>
+          {compactContext && <summary style={{cursor:'pointer',fontWeight:600}}>Launch status, timeline and service plan</summary>}
           <OwnerWorkspaceSideRailHost
             activeSuggestions={assistantSuggestions.data?.suggestions || []}
             assistantActions={assistantActionProps}
@@ -675,6 +704,7 @@ export default function OwnerProductizationWorkspace({
             onRemoveService={(itemId) => removeServiceFromCart.mutate(itemId)}
             onRemoveTalent={(itemId) => removeTalentFromCart.mutate(itemId)}
           />
+          </Box>
         )}
       </Box>
       <OwnerProductizationWorkspaceOverlays
@@ -708,6 +738,7 @@ export default function OwnerProductizationWorkspace({
         }}
       />
       <OwnerWorkspaceAiChatDock
+        key={selectedProduct?.id}
         completedChecks={latestCompletedTools}
         currentAreaLabel={currentAreaLabel}
         currentDetailLabel={currentDetailLabel}

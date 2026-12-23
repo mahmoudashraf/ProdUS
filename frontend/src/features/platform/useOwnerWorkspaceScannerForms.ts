@@ -41,7 +41,7 @@ export function useOwnerWorkspaceScannerForms(scannerSummary: ProductScannerSumm
     containerImageRef: '',
     authorizationConfirmed: false,
     runtimeAuthorizationConfirmed: false,
-    reason: 'Owner authorized scanner execution for product readiness.',
+    reason: 'Check launch readiness.',
   });
   const [scannerUploadForm, setScannerUploadForm] = useState<ScannerUploadForm>({
     sourceId: '',
@@ -78,13 +78,18 @@ export function useOwnerWorkspaceScannerForms(scannerSummary: ProductScannerSumm
     if (!scannerUploadForm.sourceId && scannerSummary?.sources[0]?.id) {
       setScannerUploadForm((current) => ({ ...current, sourceId: scannerSummary?.sources[0]?.id || '' }));
     }
-    if (!hostedScanForm.sourceId && scannerSummary?.sources[0]?.id) {
-      setHostedScanForm((current) => ({ ...current, sourceId: scannerSummary?.sources[0]?.id || '' }));
-    }
     if (!externalImportForm.sourceId && scannerSummary?.sources[0]?.id) {
       setExternalImportForm((current) => ({ ...current, sourceId: scannerSummary?.sources[0]?.id || '' }));
     }
-  }, [scannerSummary?.sources, scannerUploadForm.sourceId, hostedScanForm.sourceId, externalImportForm.sourceId]);
+  }, [scannerSummary?.sources, scannerUploadForm.sourceId, externalImportForm.sourceId]);
+
+  useEffect(() => {
+    const repo = scannerSummary?.sources.find(source =>
+      ['GITHUB','GITLAB'].includes(source.providerType) && source.authorizationStatus === 'AUTHORIZED'
+    );
+    setHostedScanForm(current=>({...current, sourceId:repo?.id || '', branchRef:repo?.defaultBranch || 'main',
+      runtimeTargetUrl:'',containerImageRef:'',authorizationConfirmed:false,runtimeAuthorizationConfirmed:false}));
+  },[scannerSummary?.product?.id]);
 
   return {
     ciTemplate,

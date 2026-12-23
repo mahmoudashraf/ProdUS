@@ -33,7 +33,8 @@ class JourneyRuntime {
                         Arrays.asList(reviews.getBackendApiKey(),reviews.getAssertionSigningKey()));
     }
     HttpRequest request(String code,ObjectNode input,UUID trigger) throws Exception {
-        allow(ready()&&Set.of("journey-next","journey-plan","journey-experiment","journey-interpret").contains(code));
+        allow(ready()&&Set.of("journey-next","journey-plan","journey-assess","journey-experiment","journey-interpret").contains(code));
+        allow(!code.equals("journey-assess")||config.isAssessment());
         var claims=obj("sub",config.getSubject(),"subjectType","TRUSTED_BACKEND","callerType","TRUSTED_BACKEND",
                 "authMode","PRIVATE_RUNTIME_BACKEND_MEDIATED","tenantId",config.getTenantId(),"deploymentId",config.getDeploymentId(),
                 "customerId",config.getCustomerId(),"iss",config.getIssuer(),"aud",config.getAudience(),

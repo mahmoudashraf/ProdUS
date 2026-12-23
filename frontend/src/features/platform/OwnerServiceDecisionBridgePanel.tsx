@@ -50,16 +50,16 @@ export default function OwnerServiceDecisionBridgePanel({
 }: OwnerServiceDecisionBridgePanelProps) {
   const topRisk = ownerRisks[0];
   const decisionLabel = blockerCount
-    ? `Not ready - ${blockerCount} blocker${blockerCount === 1 ? '' : 's'} need a fix path`
+    ? `${blockerCount} launch blocker${blockerCount===1?'':'s'}`
     : improvementCount
-      ? `Launchable with ${improvementCount} improvement${improvementCount === 1 ? '' : 's'} to schedule`
-      : 'Clear enough to keep moving';
+      ? `${improvementCount} improvement${improvementCount===1?'':'s'} to consider`
+      : primaryServiceName ? 'Service to consider' : 'No service recommendation yet';
   const primaryActionLabel = primaryServiceInPlan ? 'Already in Planning' : 'Add to Planning';
 
   return (
     <>
       <SectionTitle
-        title="Recommended Work Path"
+        title="Services for this product"
         action={<PastelChip label={`${categoriesCount} service families`} accent={appleColors.purple} />}
       />
 
@@ -69,8 +69,8 @@ export default function OwnerServiceDecisionBridgePanel({
           p: { xs: 1.5, md: 2 },
           borderRadius: 1,
           border: '1px solid',
-          borderColor: blockerCount ? '#fecdd3' : '#bbf7d0',
-          bgcolor: blockerCount ? '#fff7f8' : '#f6fff9',
+          borderColor: blockerCount ? '#fecdd3' : appleColors.line,
+          bgcolor: blockerCount ? '#fff7f8' : 'background.paper',
         }}
       >
         <Stack direction={{ xs: 'column', lg: 'row' }} spacing={1.5} justifyContent="space-between" alignItems={{ lg: 'center' }}>
@@ -80,8 +80,8 @@ export default function OwnerServiceDecisionBridgePanel({
                 width: 46,
                 height: 46,
                 borderRadius: 1,
-                bgcolor: blockerCount ? '#ffe9ec' : '#e7f8ee',
-                color: blockerCount ? appleColors.red : appleColors.green,
+                bgcolor: blockerCount ? '#ffe9ec' : 'action.hover',
+                color: blockerCount ? appleColors.red : appleColors.blue,
                 display: 'grid',
                 placeItems: 'center',
                 flexShrink: 0,
@@ -92,15 +92,15 @@ export default function OwnerServiceDecisionBridgePanel({
             <Box sx={{ minWidth: 0 }}>
               <Typography variant="h4">{decisionLabel}</Typography>
               <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.6 }}>
-                Start with {primaryServiceName}. {topRisk ? `It connects the top risk, "${topRisk.title}", to owner-visible delivery proof.` : 'It keeps the service plan tied to the launch verdict instead of browsing a catalog.'}
+                {primaryServiceName || 'Browse the catalog or review your product to find relevant services.'}
               </Typography>
               {topRisk && (
                 <Box sx={{ mt: 1, p: 1.25, borderRadius: 1, bgcolor: '#fff', border: '1px solid', borderColor: appleColors.line }}>
                   <Typography variant="caption" color="text.secondary" sx={{ display: 'block', fontWeight: 800 }}>
-                    Top blocker to service
+                    Finding
                   </Typography>
                   <Typography sx={{ mt: 0.35, fontWeight: 950, lineHeight: 1.35 }}>
-                    {topRisk.title} {'->'} {topRisk.service || primaryServiceName}
+                    {topRisk.title}{topRisk.service && ' → ' + topRisk.service}
                   </Typography>
                   <Typography variant="body2" color="text.secondary" sx={{ mt: 0.55, lineHeight: 1.5 }}>
                     {topRisk.impact}
@@ -116,11 +116,6 @@ export default function OwnerServiceDecisionBridgePanel({
             <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
               <PastelChip label={`${cartServiceCount} in Planning`} accent={appleColors.purple} />
               <PastelChip label={`${mappedServiceCount} from proof`} accent={appleColors.cyan} bg="#e4f9fd" />
-              <PastelChip
-                label={blockerCount ? `${blockerCount} blockers` : 'No blockers'}
-                accent={blockerCount ? appleColors.red : appleColors.green}
-                bg={blockerCount ? '#fff1f2' : '#e7f8ee'}
-              />
             </Stack>
             {primaryService && (
               <Button

@@ -62,7 +62,13 @@ class ConnectedGitHub {
         return resolve(target, null);
     }
 
+    record Details(Head head, String description, String language, String homepage) {}
+
     Head resolve(Target target, PrivateGitHubAccess.Access access) {
+        return details(target, access).head();
+    }
+
+    Details details(Target target, PrivateGitHubAccess.Access access) {
         if (access != null && !target.name().equalsIgnoreCase(access.name)) throw denied();
         String base = API + target.name();
         var repository = get(base, access);
@@ -81,7 +87,12 @@ class ConnectedGitHub {
         if (!("refs/heads/" + branch).equals(ref.get("ref")) || !(ref.get("object") instanceof Map<?, ?> commit)
                 || !"commit".equals(commit.get("type")) || !(commit.get("sha") instanceof String sha)
                 || !sha.matches("[0-9a-f]{40}")) throw unavailable();
-        return new Head(name, branch, sha);
+        return new Details(new Head(name, branch, sha), field(repository,"description",1000),
+                field(repository,"language",80), field(repository,"homepage",250));
+    }
+
+    private String field(Map<String,Object> repository, String key, int limit) {
+        return repository.get(key) instanceof String value && value.length() <= limit ? value.trim() : "";
     }
 
     private Map<String, Object> get(String url, PrivateGitHubAccess.Access access) {

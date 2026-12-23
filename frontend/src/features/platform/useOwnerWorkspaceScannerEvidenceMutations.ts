@@ -45,6 +45,7 @@ export function useOwnerWorkspaceScannerEvidenceMutations({
         selectedWorkspace,
       })),
     onSuccess: async () => {
+      void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProduct?.id]});
       await queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProduct?.id] });
       await queryClient.invalidateQueries({ queryKey: ['productization-engine', selectedProduct?.id, 'diagnoses'] });
       await queryClient.invalidateQueries({ queryKey: ['productization-engine', selectedProduct?.id, 'ship-confidence'] });
@@ -60,6 +61,7 @@ export function useOwnerWorkspaceScannerEvidenceMutations({
       })),
     onSuccess: async () => {
       setExternalImportForm((current) => ({ ...current, artifactPayload: '', externalReference: '' }));
+      void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProduct?.id]});
       await queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProduct?.id] });
       await queryClient.invalidateQueries({ queryKey: ['productization-engine', selectedProduct?.id, 'diagnoses'] });
       await queryClient.invalidateQueries({ queryKey: ['productization-engine', selectedProduct?.id, 'ship-confidence'] });
@@ -69,7 +71,9 @@ export function useOwnerWorkspaceScannerEvidenceMutations({
   const updateFindingStatus = useMutation({
     mutationFn: ({ findingId, payload }: { findingId: string; payload: FindingStatusPayload }) =>
       patchJson<NormalizedFinding, FindingStatusPayload>(`/scanner/findings/${findingId}/status`, payload),
-    onSuccess: async () => {
+    onSuccess: async updated => {
+      queryClient.setQueryData(['saved-finding',selectedProduct?.id,updated.id],updated);
+      void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProduct?.id]});
       await queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProduct?.id] });
     },
   });

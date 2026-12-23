@@ -1,41 +1,35 @@
 'use client';
 
-import type { FormEvent } from 'react';
-import { Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
-import {
-  PastelChip,
-  SectionTitle,
-  StatusChip,
-  Surface,
-  appleColors,
-} from './PlatformComponents';
-import {
-  ownerServiceCompactIntakeFieldSx,
-  ownerServiceIntakeActionButtonSx,
-} from './ownerServicePlanPresentation';
+import { Alert, Box, Button, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import Link from 'next/link';
+import { useEffect, useRef, type FormEvent } from 'react';
+
 import type { OwnerRequirementFormValues } from './ownerServicePlanTypes';
-import type {
-  ProductProfile,
-  RequirementIntake,
-  ServiceModule,
-} from './types';
+import { serviceUrl } from './services/model';
+import type { ProductProfile, RequirementIntake, ServiceModule } from './types';
 
 type OwnerServiceBriefIntakePanelProps = {
   selectedProduct?: ProductProfile | undefined;
+  savedBrief?: RequirementIntake | undefined;
+  initialService?: string | undefined;
   values: OwnerRequirementFormValues;
   requirements: RequirementIntake[];
   catalogModules: ServiceModule[];
   isCreatingRequirement: boolean;
   isBuildingPackage: boolean;
-  onValueChange: <K extends keyof OwnerRequirementFormValues>(key: K, value: OwnerRequirementFormValues[K]) => void;
+  onValueChange: <K extends keyof OwnerRequirementFormValues>(
+    key: K,
+    value: OwnerRequirementFormValues[K]
+  ) => void;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
   onBuildPackage: (requirementId: string) => void;
 };
 
 export default function OwnerServiceBriefIntakePanel({
   selectedProduct,
+  savedBrief,
+  initialService,
   values,
-  requirements,
   catalogModules,
   isCreatingRequirement,
   isBuildingPackage,
@@ -43,96 +37,76 @@ export default function OwnerServiceBriefIntakePanel({
   onSubmit,
   onBuildPackage,
 }: OwnerServiceBriefIntakePanelProps) {
-  return (
-    <Surface>
-      <SectionTitle
-        title="Product Brief to Service Plan"
-        action={<PastelChip label={`${requirements.length} intakes`} accent={appleColors.blue} />}
-      />
-      <Box component="form" onSubmit={onSubmit} sx={{ mb: 2 }}>
-        <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(210px, 1fr) minmax(240px, 1fr) 132px' }, gap: 1.25, alignItems: 'start' }}>
-          <TextField
-            select
-            size="small"
-            label="Requested service"
-            value={values.requestedServiceModuleId || ''}
-            onChange={event => onValueChange('requestedServiceModuleId', event.target.value || null)}
-            sx={ownerServiceCompactIntakeFieldSx}
-          >
-            <MenuItem value="">General diagnosis</MenuItem>
-            {catalogModules.map(module => (
-              <MenuItem key={module.id} value={module.id}>{module.name}</MenuItem>
-            ))}
-          </TextField>
-          <TextField
-            size="small"
-            label="Business goal"
-            value={values.businessGoal}
-            onChange={event => onValueChange('businessGoal', event.target.value)}
-            sx={ownerServiceCompactIntakeFieldSx}
-          />
-          <Button
-            type="submit"
-            variant="outlined"
-            disabled={!selectedProduct || !values.businessGoal || isCreatingRequirement}
-            sx={{
-              ...ownerServiceIntakeActionButtonSx,
-              borderColor: '#dbe4f0',
-              color: appleColors.purple,
-              bgcolor: '#fff',
-              boxShadow: 'none',
-              '&:hover': {
-                borderColor: appleColors.purple,
-                bgcolor: '#f8f7ff',
-                boxShadow: '0 10px 22px rgba(98, 92, 255, 0.12)',
-              },
-            }}
-          >
-            Submit intake
-          </Button>
-        </Box>
-      </Box>
-
-      <Stack spacing={1.25}>
-        {requirements.length ? (
-          requirements.slice(0, 4).map(requirement => (
-            <Box
-              key={requirement.id}
-              sx={{
-                display: 'grid',
-                gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) auto' },
-                gap: { xs: 1.25, md: 2 },
-                alignItems: 'center',
-                p: 1.5,
-                border: '1px solid',
-                borderColor: '#e5edf7',
-                borderRadius: 1,
-                background: 'linear-gradient(180deg, #ffffff 0%, #fbfdff 100%)',
-                boxShadow: '0 10px 28px rgba(15, 23, 42, 0.045)',
-              }}
-            >
-              <Box sx={{ minWidth: 0 }}>
-                <Typography sx={{ fontWeight: 900, color: appleColors.ink, lineHeight: 1.25 }}>
-                  {requirement.requestedServiceModule?.name || 'Product diagnosis'}
-                </Typography>
-                <Typography variant="body2" color="text.secondary" sx={{ mt: 0.35, lineHeight: 1.55 }}>
-                  {requirement.businessGoal}
-                </Typography>
-              </Box>
-              <Stack direction="row" spacing={1} alignItems="center" justifyContent={{ xs: 'flex-start', md: 'flex-end' }} sx={{ minWidth: { md: 282 } }}>
-                <StatusChip label={requirement.status} />
-                <Button size="small" variant="contained" onClick={() => onBuildPackage(requirement.id)} disabled={isBuildingPackage} sx={ownerServiceIntakeActionButtonSx}>
-                  Create Plan
-                </Button>
-              </Stack>
-            </Box>
-          ))
-        ) : (
-          <Typography variant="body2" color="text.secondary">
-            Choose services in Planning, then submit a product brief or create the product workspace directly.
-          </Typography>
-        )}
+  const submitted = useRef(false);
+  const started = useRef(false);
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    if (initialService !== values.requestedServiceModuleId)
+      onValueChange('requestedServiceModuleId', initialService || null);
+  }, [initialService, onValueChange, values.requestedServiceModuleId]);
+  const saved =
+    submitted.current && savedBrief && savedBrief.productProfile?.id === selectedProduct?.id
+      ? savedBrief
+      : undefined;
+  if (saved && selectedProduct)
+    return (
+      <Stack spacing={2}>
+        <Alert severity="success">
+          Brief saved for {selectedProduct.name}. No one has been contacted.
+        </Alert>
+        <Typography>{saved.businessGoal}</Typography>
+        <Button variant="contained" component={Link} href={serviceUrl(selectedProduct.id, 'plan')}>
+          Review service plans
+        </Button>
+        <Button disabled={isBuildingPackage} onClick={() => onBuildPackage(saved.id)}>
+          Create plan from this brief
+        </Button>
       </Stack>
-    </Surface>
+    );
+  return (
+    <Box
+      component="form"
+      onSubmit={e => {
+        submitted.current = true;
+        onSubmit(e);
+      }}
+    >
+      <Stack spacing={2}>
+        <Typography variant="h4">What do you need?</Typography>
+        <TextField
+          select
+          label="Requested service"
+          value={values.requestedServiceModuleId || ''}
+          onChange={e => onValueChange('requestedServiceModuleId', e.target.value || null)}
+        >
+          <MenuItem value="">Custom work or general assessment</MenuItem>
+          {catalogModules.map(m => (
+            <MenuItem key={m.id} value={m.id}>
+              {m.name}
+            </MenuItem>
+          ))}
+        </TextField>
+        <TextField
+          label="What outcome do you want?"
+          value={values.businessGoal}
+          multiline
+          minRows={4}
+          onChange={e => onValueChange('businessGoal', e.target.value)}
+        />
+        <Typography color="text.secondary">
+          This saves a brief for your product. It doesn’t send a request to anyone or start
+          delivery.
+        </Typography>
+        <Button
+          type="submit"
+          variant="contained"
+          disabled={!selectedProduct || !values.businessGoal.trim() || isCreatingRequirement}
+          sx={{ alignSelf: 'flex-start' }}
+        >
+          {isCreatingRequirement ? 'Saving…' : 'Save brief'}
+        </Button>
+      </Stack>
+    </Box>
   );
 }

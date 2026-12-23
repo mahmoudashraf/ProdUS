@@ -5,10 +5,10 @@ import ChevronRight from '@mui/icons-material/ChevronRight';
 import CodeOutlined from '@mui/icons-material/CodeOutlined';
 import FactCheckOutlined from '@mui/icons-material/FactCheckOutlined';
 import { Alert, Box, Button, ButtonBase, LinearProgress, Stack, Typography } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
-import { getJson, postJson } from '../api';
+import { postJson } from '../api';
 import { Surface } from '../PlatformComponents';
 
 import RepositoryReview from './RepositoryReview';
@@ -17,42 +17,45 @@ import {
   dateLabel,
   hasPlanningWindow,
   planningDeadline,
-  repositoriesPath,
   reviewPath,
   reviewPlan,
   type ReviewReport,
-  type ReviewRepositories,
   type ReviewSelection,
 } from './reviewModel';
 import ReviewResult from './ReviewResult';
 import ReviewSelectionForm from './ReviewSelectionForm';
 import SourceReviewForm from './SourceReviewForm';
+import useReviewRepositories from './useReviewRepositories';
 import useReviewOptions from './useReviewOptions';
 
 export default function OwnerEvidenceReview({
   productId,
   enabled,
   loading,
+  initialReport = '',
+  initialEvidence = '',
+  onExit,
+  exitLabel,
+  related,
 }: {
+  related?: Map<string, string>;
+  initialReport?: string;
+  initialEvidence?: string;
+  onExit?: () => void;
+  exitLabel?: string;
   productId: string;
   enabled: boolean;
   loading: boolean;
 }) {
   const client = useQueryClient();
-  const [ref, setRef] = useState('');
-  const [mode, setMode] = useState<'source' | 'evidence' | null>(null);
+  const [ref, setRef] = useState(initialReport);
+  const [mode, setMode] = useState<'source' | 'evidence' | null>(
+    initialEvidence ? 'evidence' : null
+  );
   const [repositoryId, setRepositoryId] = useState('');
   const [scanId, setScanId] = useState('');
   const options = useReviewOptions(productId, enabled);
-  const repositories = useQuery({
-    queryKey: ['review-repositories', productId],
-    queryFn: () =>
-      getJson<ReviewRepositories>(repositoriesPath + '?' + new URLSearchParams({ productId })),
-    enabled,
-    retry: false,
-    refetchOnWindowFocus: false,
-    gcTime: 0,
-  });
+  const repositories = useReviewRepositories(productId, enabled);
   const start = useMutation({
     mutationFn: (selection: ReviewSelection) =>
       postJson<ReviewReport, ReviewSelection & { productId: string }>(reviewPath, {
@@ -70,22 +73,62 @@ export default function OwnerEvidenceReview({
   });
 
   if (loading || options.isLoading) return <LinearProgress aria-label="Loading review options" />;
-  if (!enabled) return <Alert severity="info">AI reviews are not enabled for this product.</Alert>;
+  const exit = onExit && (
+    <Button
+      startIcon={<ArrowBack />}
+      sx={{ alignSelf: 'flex-start' }}
+      disabled={start.isPending}
+      onClick={onExit}
+    >
+      {exitLabel}
+    </Button>
+  );
+  if (!enabled)
+    return (
+      <>
+        {exit}
+        <Alert severity="info">AI reviews are not enabled for this product.</Alert>
+      </>
+    );
   if (!options.data)
     return (
-      <Alert severity="warning" action={<Button onClick={() => options.refetch()}>Retry</Button>}>
-        We couldn&apos;t load your reviews.
-      </Alert>
+      <>
+        {exit}
+        <Alert severity="warning" action={<Button onClick={() => options.refetch()}>Retry</Button>}>
+          We couldn&apos;t load your reviews.
+        </Alert>
+      </>
     );
   const { choices, available, source, codexSnapshot, admissionNote } = options.data;
   const recent = options.data.recent.filter(item => item.archived || item.expiresAt > Date.now());
-  const reservationChanged = (start.error as { response?: { status?: number } } | null)?.response?.status === 412;
+  const choice = choices.find(c => c.evidenceId === initialEvidence);
+  if (
+    !ref &&
+    initialEvidence &&
+    (!choice || (!options.data.ownerEvidence && (source || codexSnapshot)))
+  )
+    return (
+      <>
+        {exit}
+        <Alert severity="info">This finding is not eligible for an AI review.</Alert>
+      </>
+    );
+  if (ref === initialReport && ref && !recent.some(r => r.ref === ref))
+    return (
+      <>
+        {exit}
+        <Alert severity="info">This review is unavailable.</Alert>
+      </>
+    );
+  const reservationChanged =
+    (start.error as { response?: { status?: number } } | null)?.response?.status === 412;
   const connections = repositories.data?.enabled
     ? repositories.data.repositories.filter(item => item.provider === 'GITHUB')
     : [];
   const repository = connections.find(item => item.id === repositoryId);
   const combined = !!(source && options.data.ownerEvidence);
-  const choose = combined && !mode;
+  const evidenceOnly = !source && !codexSnapshot && connections.length > 0;
+  const choose = (combined || evidenceOnly) && !mode;
   const showCode = !!source && (!combined || mode === 'source');
   const documents = !!codexSnapshot && !source && !options.data.ownerEvidence;
   const ready = showCode
@@ -103,9 +146,12 @@ export default function OwnerEvidenceReview({
         key={ref}
         productId={productId}
         reviewRef={ref}
+        related={related}
+        backLabel={initialEvidence || initialReport ? exitLabel : undefined}
         archived={!!options.data.recent.find(item => item.ref === ref)?.archived}
         choices={choices}
         onBack={() => {
+          if (onExit && (initialEvidence || initialReport)) return onExit();
           back();
           setRef('');
           void options.refetch();
@@ -116,7 +162,8 @@ export default function OwnerEvidenceReview({
   return (
     <Surface>
       <Stack spacing={2} sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-        {mode && (
+        {!repository && (!mode || initialEvidence) && exit}
+        {mode && !initialEvidence && (
           <Button
             startIcon={<ArrowBack />}
             onClick={back}
@@ -160,7 +207,7 @@ export default function OwnerEvidenceReview({
         )}
         {repository ? null : choose ? (
           <Stack spacing={1}>
-            <Typography variant="h3">What would you like to review?</Typography>
+            {combined && <Typography variant="h3">What would you like to review?</Typography>}
             {(
               [
                 [
@@ -175,33 +222,40 @@ export default function OwnerEvidenceReview({
                   'evidence',
                   FactCheckOutlined,
                   'Review saved findings',
-                  'Decide what to check first, without sharing code.',
+                  choices.length
+                    ? choices.length +
+                      ' eligible ' +
+                      (choices.length === 1 ? 'finding' : 'findings') +
+                      ' across saved scans.'
+                    : 'Check which scan results are available for a second opinion.',
                 ],
               ] as const
-            ).map(([value, Icon, title, detail]) => (
-              <ButtonBase
-                key={value}
-                onClick={() => setMode(value)}
-                sx={{
-                  gap: 2,
-                  px: 1,
-                  py: 2,
-                  textAlign: 'left',
-                  borderBottom: 1,
-                  borderColor: 'divider',
-                  '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
-                }}
-              >
-                <Icon color="primary" />
-                <Box flex={1}>
-                  <Typography fontWeight={600}>{title}</Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    {detail}
-                  </Typography>
-                </Box>
-                <ChevronRight color="primary" />
-              </ButtonBase>
-            ))}
+            )
+              .filter(([value]) => value === 'evidence' || combined)
+              .map(([value, Icon, title, detail]) => (
+                <ButtonBase
+                  key={value}
+                  onClick={() => setMode(value)}
+                  sx={{
+                    gap: 2,
+                    px: 1,
+                    py: 2,
+                    textAlign: 'left',
+                    borderBottom: 1,
+                    borderColor: 'divider',
+                    '&:hover, &:focus-visible': { bgcolor: 'action.hover' },
+                  }}
+                >
+                  <Icon color="primary" />
+                  <Box flex={1}>
+                    <Typography fontWeight={600}>{title}</Typography>
+                    <Typography variant="body2" color="text.secondary">
+                      {detail}
+                    </Typography>
+                  </Box>
+                  <ChevronRight color="primary" />
+                </ButtonBase>
+              ))}
           </Stack>
         ) : (
           <Box>
@@ -210,7 +264,7 @@ export default function OwnerEvidenceReview({
                 ? 'Code readiness review'
                 : documents
                   ? 'Release documentation review'
-                  : 'AI evidence review'}
+                  : 'Review saved findings'}
             </Typography>
             <Typography color="text.secondary" mt={0.5}>
               {showCode
@@ -219,7 +273,7 @@ export default function OwnerEvidenceReview({
                   : 'Check how your code handles real use, from busy periods to unexpected failures.'
                 : documents
                   ? 'Review release steps, rollback plans and testing instructions with Codex and LoomAI.'
-                  : 'Get a second opinion on saved findings without running a new scan.'}
+                  : 'Get a second opinion without running a new scan.'}
             </Typography>
           </Box>
         )}
@@ -305,7 +359,8 @@ export default function OwnerEvidenceReview({
             codexSnapshot={documents ? codexSnapshot : null}
             syntheticReview={!!options.data.syntheticReview}
             choices={choices}
-            initialScanId={scanId}
+            initialScanId={choice?.scanId || scanId}
+            initialEvidence={initialEvidence}
             pending={start.isPending}
             onStart={selection => start.mutate(selection)}
           />

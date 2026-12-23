@@ -133,7 +133,7 @@ test('an explicit old snapshot can be edited without mutating it; busy disables 
   expect(screen.getByLabelText('Price per customer')).toHaveValue(25);
 });
 
-test('monthly log never relabels forecast costs or stress as observed and supports a separate trial', () => {
+test('monthly log never relabels forecast costs or stress as observed and leaves out the retired task log', () => {
   const ctx = context(costs(2));
   const memory = { drafts: new Map<string, Fields>(), step: 'costs', question: jest.fn() };
   const form = (
@@ -155,8 +155,7 @@ test('monthly log never relabels forecast costs or stress as observed and suppor
   expect(screen.getByLabelText('Fixed costs')).toHaveValue(100);
   select(/Basis/, /Actual/);
   expect(screen.getByLabelText('Fixed costs')).toHaveValue(null);
-  fireEvent.click(screen.getByText('Log a customer task'));
-  expect(ctx.go).toHaveBeenCalledWith('trial');
+  expect(screen.queryByText('Log a customer task')).toBeNull();
   expect(ctx.save).not.toHaveBeenCalled();
   view.unmount();
   render(form);

@@ -54,6 +54,23 @@ function choose(option: string) {
   fireEvent.mouseDown(screen.getByRole('combobox', { name: /Decision/ }));
   fireEvent.click(screen.getByRole('option', { name: option }));
 }
+test('open blockers keep the limited pilot choice but rule out proceeding', () => {
+  const ctx = view('decision', decision);
+  ctx.j.scopeChanged = true;
+  ctx.j.next = 'Review this decision again.';
+  ctx.j.releaseScope = { version: 'new', code: 'local', blockers: 1, revisions: ['1234567890'] };
+  render(<Validation {...ctx} />);
+  expect(screen.getByText(ctx.j.next)).toBeVisible();
+  expect(screen.getByText(/Connected code: 12345678$/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Review findings' })).toHaveAttribute(
+    'href',
+    '/products/product?tab=findings&view=risks'
+  );
+  fireEvent.mouseDown(screen.getByRole('combobox', { name: /Decision/ }));
+  expect(screen.queryByRole('option', { name: 'Proceed' })).toBeNull();
+  expect(screen.getByRole('option', { name: 'Limited pilot' })).toBeVisible();
+});
+
 function fill(values: Record<string, string>) {
   for (const [name, value] of Object.entries(values))
     fireEvent.change(document.querySelector('[name="' + name + '"]')!, { target: { value } });
@@ -75,8 +92,7 @@ test('a current task sample is not release proof; choosing a scoped pilot requir
   ctx.j.outstanding = ['2:s1'];
   render(<Validation {...ctx} />);
   expect(screen.getByRole('combobox', { name: /Decision/ })).toHaveTextContent('Hold');
-  expect(screen.getByText(/Task sample: Upload/)).toHaveTextContent('3 of 5');
-  expect(screen.getByText(/Not production verification/)).toBeVisible();
+  expect(screen.queryByText(/Task sample: Upload/)).toBeNull();
   fireEvent.mouseDown(screen.getByRole('combobox', { name: /Decision/ }));
   expect(screen.queryByRole('option', { name: 'Proceed' })).toBeNull();
   fireEvent.click(screen.getByRole('option', { name: 'Limited pilot' }));
@@ -173,13 +189,8 @@ test('manual observations bind to the original currency; blanks and explicit zer
     notes: 'Costs rose',
     cost: '123.45',
     revenue: '0',
-    attempts: '1',
-    failed: '2',
   });
-  fireEvent.click(screen.getByText('Compare with my decision'));
-  expect(ctx.save).not.toHaveBeenCalled();
-  expect(screen.getByText(/cannot exceed total/)).toBeVisible();
-  fill({ failed: '1' });
+  expect(screen.queryByText('Customer task attempts')).toBeNull();
   fireEvent.click(screen.getByText('Compare with my decision'));
   expect(ctx.save).toHaveBeenCalledWith(
     'followup',
@@ -189,8 +200,6 @@ test('manual observations bind to the original currency; blanks and explicit zer
       currency: 'GBP',
       cost: 12345,
       revenue: 0,
-      attempts: 1,
-      failed: 1,
       minutes: null,
       incidents: null,
       repeated: null,
@@ -256,7 +265,7 @@ test('a return visit exposes every cause, the budget comparison and unmeasured i
   expect(screen.getByText(/Not measured: revenue/)).toBeVisible();
   for (const [label, route] of [
     ['Check customer impact', 'fact:incident'],
-    ['Repeat the failed task', 'trial'],
+    ['Review the delivery issue', 'fact:delivery'],
     ['Review support capacity', 'costs'],
     ['Review costs and revenue', 'costs'],
     ['Investigate lost customers', 'guide'],

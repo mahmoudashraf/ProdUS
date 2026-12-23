@@ -10,6 +10,7 @@ import useAuth from '@/hooks/useAuth';
 import apiClient from '@/lib/api-client';
 
 import { getJson } from '../api';
+import { findItem, route as aiRoute, savedItems, title, type Saved } from '../opportunities/model';
 import {
   hasPlanningWindow,
   planningDeadline,
@@ -19,8 +20,12 @@ import {
   type ReviewRepositories,
 } from '../review/reviewModel';
 import { inventoryOnlyForPlanning } from '../review/sourceFindings';
+import IdeaServices from '../services/Idea';
+import { briefKey, serviceUrl } from '../services/model';
+import type { ServiceModule } from '../types';
 
 import Assist from './Assist';
+import BusinessAssessment from './BusinessAssessment';
 import { FormMemory } from './Controls';
 import {
   last,
@@ -34,12 +39,12 @@ import {
   type Fields,
   type Journey,
 } from './journey';
+import { DecisionSummary } from './Outcomes';
 import { Overview, History } from './Overview';
 import { ReviewPlanning } from './ReviewPlanning';
 import { Support, SupportHint } from './Support';
 import { Validation } from './Validation';
 import { Work } from './Work';
-import { CustomerTrial, DecisionSummary } from './Outcomes';
 
 // Saved work and proof belong to the journal, even after a repository refresh retires its report.
 const journalOnly = (step: string) =>
@@ -58,16 +63,53 @@ function View({ owner, product }: { owner: string; product: string }) {
   const router = useRouter();
   const client = useQueryClient();
   const step = search?.get('step') || 'home';
+  const currentStep = useRef(step);
+  currentStep.current = step;
   const ref = journalOnly(step) ? '' : search?.get('review') || '';
   const ownerNotes = ['findings', 'goal'].includes(step) && search?.get('basis') === 'owner';
   const origin = search?.get('from') || 'home';
+  const isTopic = (value: string) => value === 'demand' || value === 'alternative';
+  const services = origin === 'services' && !!product;
+  const ideaServices = !product && step === 'services';
+  const briefRef = services ? search?.get('briefRef') : null;
+  const customGoal = briefRef
+    ? client.getQueryData<string>(briefKey(owner, product, briefRef))
+    : undefined;
+  const serviceId = services ? search?.get('serviceId') : '';
+  const catalog = useQuery({
+    queryKey: ['catalog-modules'],
+    queryFn: () => getJson<ServiceModule[]>('/catalog/modules'),
+    enabled: !!serviceId,
+  });
+  const service = catalog.data?.find(m => m.id === serviceId && m.active && m.visible);
+  const fromOpportunity = origin === 'opportunity' && !!product;
+  const opportunity = fromOpportunity ? search?.get('opportunity') || '' : '';
+  const technicalFinding = origin === 'technical' && product ? search?.get('finding') : null;
   const drafts = useRef(new Map<string, Fields>());
-  const [question, setQuestion] = useState('');
-  const [specialist, setSpecialist] = useState({ role: '', style: '', selected: '' });
+  const [question, setQuestion] = useState(() => {
+    if (!fromOpportunity) return '';
+    const context = client.getQueryData<Saved>(['product-ai-opportunities', product]);
+    const idea = context && findItem(savedItems(context), opportunity);
+    return idea
+      ? 'Would AI help with this task, or is there a simpler option? ' + title(idea)
+      : 'What could we simplify before investing in AI?';
+  });
+  const [specialist, setSpecialist] = useState({
+    role: fromOpportunity
+      ? 'Business analyst'
+      : technicalFinding
+        ? search?.get('specialist') === 'security'
+          ? 'Security engineer'
+          : 'DevOps engineer'
+        : '',
+    style: '',
+    selected: '',
+  });
   const key = ['journey', owner, product];
   const query = useQuery({
     queryKey: key,
     queryFn: () => getJson<Journey>(apiFor(product)),
+    refetchInterval: q => (q.state.data?.activity?.[0]?.status === 'pending' ? 2500 : false),
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: false,
@@ -120,9 +162,61 @@ function View({ owner, product }: { owner: string; product: string }) {
   }, []);
   const path = (to: string) => {
     const p = new URLSearchParams();
+    if (
+      !product &&
+      (to === 'services' || origin === 'services' || step === 'services') &&
+      search?.get('topic')
+    )
+      p.set('topic', search.get('topic')!);
     if (to !== 'home') p.set('step', to);
+    const topic =
+      step === 'calculated' || origin === 'calculated'
+        ? 'calculated'
+        : isTopic(step)
+          ? step
+          : isTopic(origin)
+            ? origin
+            : '';
+    if (topic && ['entry', 'fact', 'assist', 'suggestion'].includes(to.split(':')[0] || ''))
+      p.set('from', topic);
     if (['help', 'brief', 'responses'].includes(to)) {
-      const from = ['help', 'brief', 'responses'].includes(step) ? origin : step;
+      const from = ['help', 'brief', 'responses'].includes(step) ? origin : topic || step;
+      if (opportunity) p.set('opportunity', opportunity);
+      if (services)
+        for (const key of [
+          'serviceId',
+          'source',
+          'search',
+          'category',
+          'listPage',
+          'recipient',
+          'revision',
+          'briefRef',
+          'opportunity',
+          'risk',
+          'show',
+          'riskPage',
+          'returnTo',
+          'directory',
+          'family',
+          'page',
+        ]) {
+          if (
+            to === 'help' &&
+            step === 'responses' &&
+            ['recipient', 'revision', 'briefRef'].includes(key)
+          )
+            continue;
+          const val = search?.get(key);
+          if (val) p.set(key, val);
+        }
+      if (technicalFinding) {
+        p.set('finding', technicalFinding);
+        for (const key of ['specialist', 'serviceId']) {
+          const value = search?.get(key);
+          if (value) p.set(key, value);
+        }
+      }
       if (from !== 'home') p.set('from', from);
     }
     if (ref && !journalOnly(to) && (!ownerNotes || ['findings', 'goal'].includes(to))) {
@@ -133,19 +227,50 @@ function View({ owner, product }: { owner: string; product: string }) {
     return pathFor(product) + (params ? '?' + params : '');
   };
   const go = (to: string) => {
-    if (to === 'help' && !['brief', 'responses'].includes(step))
-      setSpecialist({ role: '', style: '', selected: '' });
+    if (to === 'services' && product && !services) {
+      router.push(serviceUrl(product));
+      return;
+    }
+    if (services && to === 'services') {
+      router.push(serviceId ? serviceUrl(product, 'detail', { serviceId }) : serviceUrl(product));
+      return;
+    }
+    if (fromOpportunity && to === 'opportunity') {
+      router.push(aiRoute(product, 'help', opportunity));
+      return;
+    }
+    if (to === 'product' && !product) {
+      router.push('/products/new?from=idea');
+      return;
+    }
+    if (to === 'help' && step !== 'brief') setSpecialist({ role: '', style: '', selected: '' });
     router.push(path(to));
   };
   const mutation = useMutation({
     retry: false,
     mutationFn: async ({ kind, data }: { kind: string; data: Fields; after: string }) => {
-      const body = { command: crypto.randomUUID(), version: j?.version ?? 0, kind, data };
+      const scoped =
+        kind === 'fact' && data.topic === 'recovery' && j?.releaseScope
+          ? { ...data, code: j.releaseScope.code }
+          : data;
+      const body = { command: crypto.randomUUID(), version: j?.version ?? 0, kind, data: scoped };
       const url = j?.id
         ? '/journeys/' + j.id + (kind === 'assistance' ? '/assist' : '')
         : apiFor(product);
       try {
-        return (await apiClient.post<Entry>(url, body, { timeout: 145000 })).data;
+        const response = (
+          await apiClient.post<Entry | { entry: Entry } | Fields>(url, body, { timeout: 145000 })
+        ).data;
+        if (kind !== 'assistance')
+          return ('entry' in response ? response.entry : response) as Entry;
+        // The task endpoint returns a status, not a journal entry. Only open this command's receipt.
+        const current = await getJson<Journey>(apiFor(product));
+        const saved = current.entries.find(
+          e => e.command === body.command && e.kind === kind && e.version === body.version + 1
+        );
+        if (!j || current.id !== j.id || current.product !== j.product || !saved)
+          throw Error('No matching recommendation');
+        return saved;
       } catch (error) {
         // Recover a committed journal write. Never replay an effect or charge on timeout.
         if (!j?.id || kind === 'product') throw error;
@@ -166,9 +291,18 @@ function View({ owner, product }: { owner: string; product: string }) {
       if (kind === 'goal') setQuestion('');
       await client.invalidateQueries({ queryKey: key });
       if (!active.current) return;
+      if (kind === 'assistance') {
+        if (currentStep.current !== step) return;
+        const latest = client.getQueryData<Journey>(key);
+        if (
+          latest?.version !== entry.version ||
+          last(latest, 'assistance')?.command !== entry.command
+        )
+          return;
+      }
       if (kind === 'product') {
         await client.invalidateQueries({ queryKey: ['products'] });
-        router.replace(pathFor(String(entry.data.product)));
+        router.replace('/products/' + encodeURIComponent(String(entry.data.product)));
         return;
       }
       if (kind === 'apply') await client.invalidateQueries({ queryKey: ['workspaces'] });
@@ -188,7 +322,14 @@ function View({ owner, product }: { owner: string; product: string }) {
     );
   const [requested, version] = step.split(':');
   const proofReturn = /^fact:proof(?::[0-9]+:[a-zA-Z0-9-]+)?$/.test(step) ? step.slice(5) : '';
-  const page = !j.id && requested !== 'help' ? 'goal' : requested || 'home';
+  // Old bookmarks still lead to the owner's saved records, never to a new test.
+  const retired = ['experiment', 'start', 'result', 'trial'].includes(requested || '');
+  const page =
+    !j.id && requested !== 'help' && requested !== 'responses'
+      ? 'goal'
+      : retired
+        ? 'history'
+        : requested || 'home';
   const source = j.entries.find(
     e =>
       e.version === Number(version) &&
@@ -196,15 +337,11 @@ function View({ owner, product }: { owner: string; product: string }) {
         e.kind === page ||
         (e.kind === 'assistance' &&
           e.data.status === 'draft' &&
-          ((page === 'experiment' &&
-            e.data.task === 'journey-experiment' &&
-            (e.data.output as Fields | undefined)?.nextAction === 'prepare-test' &&
-            !!(e.data.output as Fields)?.experiment) ||
-            (page === 'plan' &&
-              e.data.task === 'journey-plan' &&
-              ((e.data.output as Fields | undefined)?.nextAction === 'request-evidence' ||
-                ((e.data.output as Fields | undefined)?.nextAction === 'prepare-plan' &&
-                  !!((e.data.output as Fields)?.steps as Fields[] | undefined)?.length))))))
+          page === 'plan' &&
+          e.data.task === 'journey-plan' &&
+          ((e.data.output as Fields | undefined)?.nextAction === 'request-evidence' ||
+            ((e.data.output as Fields | undefined)?.nextAction === 'prepare-plan' &&
+              !!((e.data.output as Fields)?.steps as Fields[] | undefined)?.length))))
   );
   const goal = last(j, 'goal');
   const ctx: Context = {
@@ -218,10 +355,15 @@ function View({ owner, product }: { owner: string; product: string }) {
         ? 'decision'
         : step === 'fact:incident'
           ? 'incident'
-          : proofReturn || origin,
+          : page === 'fact' &&
+              ['alternative', 'demand', 'operations', 'delivery'].includes(version || '')
+            ? version
+            : proofReturn ||
+              (['find-help', 'replies', 'dashboard'].includes(origin) ? 'home' : origin),
     proofTarget: page === 'proof' && step.startsWith('proof:') ? step.slice(6) : undefined,
     busy: mutation.isPending || !j.flags.drafts,
     save: (kind, data, after = 'home') => {
+      if (kind === 'fact' && data.topic === origin && isTopic(origin)) after = origin;
       if (!mutation.isPending && j.flags.drafts) mutation.mutate({ kind, data, after });
     },
   };
@@ -231,35 +373,124 @@ function View({ owner, product }: { owner: string; product: string }) {
   const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
   const back =
     proofReturn ||
+    ((isTopic(origin) || origin === 'calculated') &&
+    ['entry', 'fact', 'assist', 'suggestion'].includes(page)
+      ? origin
+      : '') ||
     (page === 'entry' ? 'history' : '') ||
     (step === 'fact:recovery'
       ? 'decision'
       : help && origin !== 'home' && !!names[origin.split(':')[0] || '']
         ? origin
         : 'home');
+  const homeReturn =
+    help && services
+      ? {
+          href:
+            page === 'responses'
+              ? serviceUrl(product, 'quotes')
+              : serviceUrl(
+                  product,
+                  'team',
+                  Object.fromEntries(
+                    [
+                      'serviceId',
+                      'source',
+                      'search',
+                      'category',
+                      'listPage',
+                      'opportunity',
+                      'risk',
+                      'show',
+                      'riskPage',
+                      'returnTo',
+                      'directory',
+                      'family',
+                      'page',
+                    ]
+                      .map(k => [k, search?.get(k) || ''])
+                      .filter(([, v]) => v)
+                  )
+                ),
+          label:
+            page === 'responses' ? 'Back to requests & quotes' : 'Back to specialists and teams',
+        }
+      : help && fromOpportunity
+        ? { href: aiRoute(product, 'help', opportunity), label: 'Back to expert help' }
+        : help && technicalFinding
+          ? {
+              href:
+                '/products/' +
+                encodeURIComponent(product) +
+                '?tab=findings&view=risks&finding=' +
+                encodeURIComponent(technicalFinding) +
+                '&task=help&serviceId=' +
+                encodeURIComponent(search?.get('serviceId') || ''),
+              label: 'Back to expert help',
+            }
+          : help && origin === 'dashboard'
+            ? { href: '/dashboard', label: 'Back to Home' }
+            : help && origin === 'replies'
+              ? { href: '/dashboard?focus=replies', label: 'Back to replies' }
+              : help && origin === 'find-help'
+                ? { href: '/dashboard?focus=help', label: 'Back to Find help' }
+                : null;
   const showHint =
-    !help && !secondary && !j.closed && !['summary', 'findings'].includes(page) && j.flags.help;
+    !help &&
+    !ideaServices &&
+    !secondary &&
+    !j.closed &&
+    !['summary', 'findings'].includes(page) &&
+    j.flags.help;
   const hint = (
     <SupportHint {...ctx} page={step === 'fact:recovery' ? 'decision' : page} question={question} />
   );
   return (
     <FormMemory.Provider value={{ drafts: drafts.current, step, question: setQuestion }}>
-      <Box sx={{ maxWidth: 1050, mx: 'auto', pb: 18, overflowWrap: 'anywhere' }}>
+      <Box
+        sx={{
+          maxWidth: 1050,
+          mx: 'auto',
+          pb: 18,
+          overflowWrap: 'anywhere',
+          ...(help || ideaServices
+            ? {
+                bgcolor: 'background.paper',
+                p: { xs: 2, md: 3 },
+                mb: 16,
+                border: 1,
+                borderColor: 'divider',
+                borderRadius: 1,
+                '& button,& input,& textarea': { scrollMarginBottom: 115 },
+              }
+            : {}),
+        }}
+      >
         <Stack direction="row" alignItems="center" gap={2} flexWrap="wrap" mb={3}>
           <Button
             startIcon={<ArrowBack />}
             component={Link}
-            href={atRoot ? (product ? '/products/' + product : '/dashboard') : path(back)}
+            href={
+              homeReturn
+                ? homeReturn.href
+                : atRoot
+                  ? product
+                    ? '/products/' + product
+                    : '/dashboard'
+                  : path(back)
+            }
           >
-            {atRoot
-              ? product
-                ? 'Product details'
-                : 'Home'
-              : back === 'home'
-                ? 'Back to decision'
-                : 'Back to ' + names[back.split(':')[0]!]}
+            {homeReturn
+              ? homeReturn.label
+              : atRoot
+                ? product
+                  ? 'Product details'
+                  : 'Home'
+                : back === 'home'
+                  ? 'Back to review'
+                  : 'Back to ' + names[back.split(':')[0]!]}
           </Button>
-          <Typography variant="subtitle1" fontWeight={600}>
+          <Typography variant="subtitle1" fontWeight={600} display={services ? 'none' : 'block'}>
             {j.name || 'Private idea'}
           </Typography>
         </Stack>
@@ -268,7 +499,12 @@ function View({ owner, product }: { owner: string; product: string }) {
             display: 'grid',
             gridTemplateColumns: {
               xs: 'minmax(0,1fr)',
-              md: !showHint ? 'minmax(0,720px)' : 'minmax(0,1fr) 315px',
+              md:
+                help || ideaServices
+                  ? 'minmax(0,1fr)'
+                  : !showHint
+                    ? 'minmax(0,720px)'
+                    : 'minmax(0,1fr) 315px',
             },
             gap: 3,
             alignItems: 'start',
@@ -280,13 +516,21 @@ function View({ owner, product }: { owner: string; product: string }) {
               variant="h2"
               sx={{ fontSize: { xs: '1.6rem', md: '2rem' }, fontWeight: 700, lineHeight: 1.2 }}
             >
-              {ownerNotes && page === 'findings'
-                ? ownerNotesLabel
-                : page === 'home'
-                  ? String(goal?.data.goal)
-                  : page === 'goal' && !j.id && !product
-                    ? 'Start with a question'
-                    : names[page] || names[source?.kind || ''] || 'Your decision'}
+              {services && page === 'help'
+                ? 'Request a consultation'
+                : ownerNotes && page === 'findings'
+                  ? ownerNotesLabel
+                  : page === 'home'
+                    ? String(goal?.data.goal || 'Your review')
+                    : page === 'fact' && step === 'fact:alternative'
+                      ? 'Compare alternatives'
+                      : page === 'fact' && step === 'fact:demand'
+                        ? 'Customers and market fit'
+                        : page === 'goal' && !review
+                          ? product
+                            ? 'Review your business'
+                            : 'Explore your idea'
+                          : names[page] || names[source?.kind || ''] || 'Your decision'}
             </Typography>
             {!j.flags.drafts && (
               <Alert severity="info">Saving is paused. You can still read past decisions.</Alert>
@@ -303,6 +547,11 @@ function View({ owner, product }: { owner: string; product: string }) {
                   before it becomes read-only. Existing work will stay available.
                 </Alert>
               )}
+            {!mutation.isPending && j.activity?.[0]?.status === 'pending' && (
+              <Alert role="status" severity="info">
+                Preparing your recommendation
+              </Alert>
+            )}
             {mutation.isPending && (
               <>
                 <LinearProgress />
@@ -356,12 +605,21 @@ function View({ owner, product }: { owner: string; product: string }) {
               >
                 This decision is closed.
               </Alert>
+            ) : isTopic(page) ? (
+              <BusinessAssessment {...ctx} />
             ) : page === 'summary' ? (
               <DecisionSummary {...ctx} />
-            ) : page === 'trial' ? (
-              <CustomerTrial {...ctx} />
             ) : page === 'findings' || (ownerNotes && page === 'goal') ? (
               <ReviewPlanning {...ctx} {...(ownerNotes && { ownerAreas })} />
+            ) : ideaServices && page === 'services' ? (
+              <IdeaServices
+                j={j}
+                go={go}
+                ask={role => {
+                  setSpecialist({ role, style: '', selected: '' });
+                  router.push(path('help'));
+                }}
+              />
             ) : page === 'home' || page === 'steps' ? (
               <Overview {...ctx} />
             ) : page === 'history' || page === 'entry' ? (
@@ -380,11 +638,21 @@ function View({ owner, product }: { owner: string; product: string }) {
               (source.version !== j.version || j.optedOut || !j.flags.assistance) ? (
               <Alert severity="warning">This suggestion is no longer current.</Alert>
             ) : help ? (
-              <Support {...ctx} question={question} selection={specialist} select={setSpecialist} />
+              <Support
+                {...ctx}
+                question={
+                  customGoal || (service ? 'Can you help with ' + service.name + '?' : question)
+                }
+                selection={specialist}
+                select={setSpecialist}
+                requestedOffer={services ? search?.get('recipient') || '' : ''}
+                revision={search?.get('revision') || ''}
+                replyId={search?.get('reply') || ''}
+              />
             ) : work ? (
               <Work {...ctx} />
             ) : secondary ? (
-              <Assist {...ctx} />
+              <Assist key={[step, origin, j.version].join(':')} {...ctx} />
             ) : (
               <Validation {...ctx} />
             )}

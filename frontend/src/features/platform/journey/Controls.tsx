@@ -138,6 +138,14 @@ export function Details({ data, currency }: { data: unknown; currency?: string |
     <Stack spacing={1.2}>
       {Object.entries(data)
         .filter(([k, v]) => !hidden.includes(k) && v != null && (!Array.isArray(v) || v.length))
+        .filter(
+          ([key, value]) =>
+            !(
+              ['code', 'version'].includes(key) &&
+              typeof value === 'string' &&
+              /^[a-f0-9]{64}$/.test(value)
+            )
+        )
         .map(([k, v]) => (
           <Box key={k}>
             <Typography variant="body2" color="text.secondary">

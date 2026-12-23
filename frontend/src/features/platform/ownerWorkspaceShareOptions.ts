@@ -15,28 +15,28 @@ export const shareSectionOptions: Array<{
   {
     value: 'LAUNCH_STATUS',
     label: 'Launch status',
-    detail: 'Latest shared readiness label and summary when available.',
+    detail: 'Status and summary recorded in this report.',
   },
   {
     value: 'SELECTED_SERVICES',
-    label: 'Selected services',
-    detail: 'Public service path selected for product work.',
+    label: 'Services in the report',
+    detail: 'Service names, including recommendations.',
   },
   {
     value: 'TEAM_STATUS',
     label: 'Team status',
-    detail: 'High-level delivery and team status only.',
+    detail: 'Participant count, without names or contact details.',
   },
   {
     value: 'FINDINGS_SUMMARY',
     label: 'Findings summary',
-    detail: 'Summary only; detailed findings stay private.',
+    detail: 'Number of risks listed, without individual findings.',
     sensitive: true,
   },
   {
     value: 'EVIDENCE_SUMMARY',
     label: 'Evidence summary',
-    detail: 'Summary only; artifacts stay private.',
+    detail: 'Counts only, without files or private evidence.',
     sensitive: true,
   },
 ];
@@ -56,13 +56,13 @@ export const shareAudienceOptions: Array<{
   {
     value: 'REGISTERED_VIEWERS',
     label: 'Registered viewers',
-    detail: 'The public page stays summary-first and asks viewers to sign in for deeper access.',
+    detail: 'A label only. This does not require sign-in.',
     accent: appleColors.cyan,
   },
   {
     value: 'INVITED_VIEWERS',
     label: 'Invited viewers',
-    detail: 'Use when the link is meant for known advisors, customers, or collaborators.',
+    detail: 'A label only. Anyone with the link can still read it.',
     accent: appleColors.purple,
   },
   {

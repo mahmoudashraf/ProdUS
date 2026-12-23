@@ -1,387 +1,167 @@
 'use client';
 
-import { AddOutlined, KeyboardBackspaceOutlined, WorkspacesOutlined } from '@mui/icons-material';
-import { Alert, Box, Button, Stack, TextField, Typography } from '@mui/material';
+import { Alert, Box, Button, LinearProgress, Stack, TextField, Typography } from '@mui/material';
+import { IconPlus } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import NextLink from 'next/link';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
 
+import useAuth from '@/hooks/useAuth';
+import { UserRole } from '@/types/auth';
+
 import { postJson } from './api';
-import WorkspaceScope from './WorkspaceScope';
 import OwnerProductDeliveryWorkspace from './OwnerProductDeliveryWorkspace';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
-import {
-  EmptyState,
-  PastelChip,
-  SectionTitle,
-  StatusChip,
-  Surface,
-  appleColors,
-  formatLabel,
-} from './PlatformComponents';
+import { errorMessageFromUnknown } from './platformTheme';
+import { ReviewPage, Focus } from './technical/ReviewLayout';
 import type { ProductProfile, ProjectWorkspace } from './types';
+import WorkspaceScope from './WorkspaceScope';
 
 export default function OwnerProductWorkspacesArea({
   isLoading,
-  selectedProduct,
+  retry,
+  selectedProduct: product,
   workspaceTab,
   workspaces,
 }: {
-  isLoading?: boolean | undefined;
+  isLoading?: boolean;
+  retry: (() => void) | undefined;
   selectedProduct?: ProductProfile | undefined;
   workspaceTab: WorkspaceTab;
   workspaces: ProjectWorkspace[];
 }) {
-  const searchParams = useSearchParams();
-  const router = useRouter();
-  const queryClient = useQueryClient();
-  const [workspaceName, setWorkspaceName] = useState('');
-  const [showCreateWorkspace, setShowCreateWorkspace] = useState(false);
-  const createWorkspace = useMutation({
-    mutationFn: () =>
-      postJson<
-        ProjectWorkspace,
-        { productProfileId: string; name: string; status: ProjectWorkspace['status'] }
-      >('/workspaces', {
-        productProfileId: selectedProduct?.id || '',
-        name: workspaceName.trim(),
-        status: 'ACTIVE_DELIVERY',
-      }),
-    onSuccess: async workspace => {
-      setWorkspaceName('');
-      setShowCreateWorkspace(false);
-      await queryClient.invalidateQueries({ queryKey: ['workspaces'] });
-      if (selectedProduct?.id) {
-        router.push(`/products/${selectedProduct.id}?tab=workspaces&workspace=${workspace.id}`, {
-          scroll: false,
-        });
-      }
-    },
-  });
-  const canCreateWorkspace = !!workspaceName.trim() && !createWorkspace.isPending;
-
-  if (workspaceTab !== 'workspaces' || !selectedProduct) return null;
-
-  const selectedWorkspaceId = searchParams?.get('workspace') || '';
-  const selectedWorkspace = selectedWorkspaceId
-    ? workspaces.find(workspace => workspace.id === selectedWorkspaceId)
-    : undefined;
-  const listHref = `/products/${selectedProduct.id}?tab=workspaces`;
-  const productHomeHref = `/products/${selectedProduct.id}`;
-  const openCreateWorkspace = () => {
-    setShowCreateWorkspace(true);
-    window.requestAnimationFrame(() => {
-      document
-        .getElementById('create-product-workspace')
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    });
-  };
-  const closeCreateWorkspace = () => {
-    setShowCreateWorkspace(false);
-    setWorkspaceName('');
-    createWorkspace.reset();
-  };
-
-  if (selectedWorkspaceId) {
-    return (
-      <ProductWorkspaceDetail
-        listHref={listHref}
-        product={selectedProduct}
-        workspace={selectedWorkspace}
-      />
-    );
+  const params = useSearchParams();
+  const { hasRole } = useAuth();
+  if (workspaceTab !== 'workspaces' || !product) return null;
+  const current = params?.get('workspace');
+  const root = '/products/' + encodeURIComponent(product.id);
+  const list = root + '?tab=workspaces';
+  const create = list + '&create=workspace';
+  const canCreate = hasRole([UserRole.ADMIN, UserRole.PRODUCT_OWNER]);
+  const workspace = workspaces.find(
+    item => item.id === current && item.packageInstance?.productProfile?.id === product.id
+  );
+  if (!retry && !isLoading) {
+    if (workspace)
+      return (
+        <OwnerProductDeliveryWorkspace
+          key={workspace.id}
+          listHref={list}
+          product={product}
+          workspace={workspace}
+        />
+      );
+    if (!current && canCreate && params?.get('create') === 'workspace')
+      return <Create key={product.id} product={product} list={list} />;
   }
-
   return (
-    <Stack spacing={2.5}>
-      <Button
-        component={NextLink}
-        href={productHomeHref}
-        variant="text"
-        startIcon={<KeyboardBackspaceOutlined />}
-        sx={{ alignSelf: 'flex-start', minHeight: 40 }}
-      >
-        Back to Product Details
-      </Button>
-
-      <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fbff 100%)' }}>
-        <Stack
-          direction={{ xs: 'column', md: 'row' }}
-          spacing={2}
-          alignItems={{ md: 'center' }}
-          justifyContent="space-between"
-        >
-          <Stack spacing={1} sx={{ minWidth: 0, maxWidth: 820 }}>
-            <Typography variant="h2">
-              {workspaces.length === 1 ? 'Product workspace' : 'Product workspaces'}
-            </Typography>
-            <Typography color="text.secondary" sx={{ lineHeight: 1.65 }}>
-              Choose a workspace for {selectedProduct.name} or start one with a name.
-            </Typography>
-
-          </Stack>
+    <ReviewPage
+      title="Workspaces"
+      back={current ? 'Workspaces' : 'Product Details'}
+      parent={current ? list : root}
+      action={
+        canCreate && !current && !retry && !isLoading ? (
           <Button
-            onClick={openCreateWorkspace}
+            component={Link}
+            href={create}
+            startIcon={<IconPlus size={18} />}
             variant="contained"
-            startIcon={<AddOutlined />}
-            sx={{
-              minHeight: 44,
-              minWidth: { md: 164 },
-              alignSelf: { xs: 'stretch', md: 'center' },
-              whiteSpace: 'nowrap',
-            }}
+            sx={{ minHeight: 44 }}
           >
             Create workspace
           </Button>
-        </Stack>
-      </Surface>
-
-      {showCreateWorkspace && (
-        <Surface
-          id="create-product-workspace"
-          sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #fff8f5 100%)' }}
-        >
-          <Stack
-            direction={{ xs: 'column', md: 'row' }}
-            spacing={1.5}
-            alignItems={{ md: 'center' }}
-            justifyContent="space-between"
-          >
-            <Box sx={{ minWidth: 0, maxWidth: 680 }}>
-              <PastelChip label="Start empty" accent={appleColors.amber} bg="#fff4dc" />
-              <Typography variant="h4" sx={{ mt: 0.75 }}>
-                Create a workspace for this product
-              </Typography>
-              <Typography color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.6 }}>
-                Name the workspace now. Add services, team members, findings, and proof inside it as
-                the work becomes clear.
-              </Typography>
-            </Box>
-            <Box
-              component="form"
-              onSubmit={event => {
-                event.preventDefault();
-                if (canCreateWorkspace) createWorkspace.mutate();
-              }}
-              sx={{ width: { xs: '100%', md: 520 }, flex: '0 0 auto' }}
-            >
-              <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-                <TextField
-                  fullWidth
-                  label="Workspace name"
-                  value={workspaceName}
-                  onChange={event => setWorkspaceName(event.target.value)}
-                  placeholder={`${selectedProduct.name} launch fixes`}
-                />
-                <Button
-                  type="submit"
-                  variant="contained"
-                  disabled={!canCreateWorkspace}
-                  sx={{ minHeight: 52, px: 2.2, whiteSpace: 'nowrap' }}
-                >
-                  Create
-                </Button>
-                <Button
-                  type="button"
-                  variant="outlined"
-                  disabled={createWorkspace.isPending}
-                  onClick={closeCreateWorkspace}
-                  sx={{ minHeight: 52, px: 2.2, whiteSpace: 'nowrap' }}
-                >
-                  Cancel
-                </Button>
-              </Stack>
-              {createWorkspace.error && (
-                <Alert severity="error" sx={{ mt: 1, borderRadius: 1 }}>
-                  {createWorkspace.error instanceof Error
-                    ? createWorkspace.error.message
-                    : 'Workspace could not be created.'}
-                </Alert>
-              )}
-            </Box>
-          </Stack>
-        </Surface>
-      )}
-
-      <Surface>
-        <SectionTitle
-          title="Your workspaces"
-          action={
-            <PastelChip
-              label={isLoading ? 'Loading' : `${workspaces.length} found`}
-              accent={workspaces.length ? appleColors.green : appleColors.muted}
-              bg={workspaces.length ? '#e7f8ee' : '#f8fafc'}
-            />
-          }
-        />
-        {workspaces.length ? (
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', lg: 'repeat(2, minmax(0, 1fr))' },
-              gap: 1.5,
-            }}
-          >
-            {workspaces.map(workspace => (
-              <WorkspaceCard
-                key={workspace.id}
-                productId={selectedProduct.id}
-                workspace={workspace}
-              />
-            ))}
-          </Box>
-        ) : (
-          <EmptyState label="No workspaces yet. Start one now and add services or people when you need them." />
-        )}
-      </Surface>
-    </Stack>
-  );
-}
-
-function WorkspaceCard({
-  productId,
-  workspace,
-}: {
-  productId: string;
-  workspace: ProjectWorkspace;
-}) {
-  const planName = workspace.packageInstance?.name || 'Workspace plan';
-  const showPlanName = planName && planName.trim() !== workspace.name.trim();
-  const planStatus = workspace.packageInstance?.status;
-  const productStage = workspace.packageInstance?.productProfile?.businessStage;
-  const workspaceHref = `/products/${productId}?tab=workspaces&workspace=${workspace.id}`;
-  const accent = workspaceStatusAccent(workspace.status);
-
-  return (
-    <Box
-      component={NextLink}
-      href={workspaceHref}
-      sx={{
-        display: 'block',
-        p: 1.6,
-        border: '1px solid',
-        borderColor: `${accent}36`,
-        borderRadius: 1,
-        bgcolor: '#fff',
-        color: 'inherit',
-        minWidth: 0,
-        textDecoration: 'none',
-        transition: 'border-color 160ms ease, box-shadow 160ms ease, transform 160ms ease',
-        '&:hover': {
-          borderColor: '#93c5fd',
-          boxShadow: '0 16px 36px rgba(37, 99, 235, 0.1)',
-          transform: 'translateY(-1px)',
-        },
-      }}
+        ) : null
+      }
     >
-      <Stack spacing={1.5}>
-        <Stack
-          direction="row"
-          spacing={1.25}
-          alignItems="flex-start"
-          justifyContent="space-between"
+      {retry ? (
+        <Alert severity="warning" action={<Button onClick={retry}>Retry</Button>}>
+          Workspaces are unavailable.
+        </Alert>
+      ) : isLoading ? (
+        <LinearProgress aria-label="Loading workspaces" />
+      ) : current ? (
+        <Alert severity="info">This workspace is no longer available for {product.name}.</Alert>
+      ) : workspaces.length ? (
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2,minmax(0,1fr))' },
+            gap: 2,
+          }}
         >
-          <Stack direction="row" spacing={1.25} alignItems="flex-start" sx={{ minWidth: 0 }}>
-            <Box
-              sx={{
-                width: 44,
-                height: 44,
-                borderRadius: 1,
-                bgcolor: `${accent}12`,
-                color: accent,
-                display: 'grid',
-                flexShrink: 0,
-                placeItems: 'center',
-              }}
-            >
-              <WorkspacesOutlined />
-            </Box>
-            <Box sx={{ minWidth: 0 }}>
-              <Typography sx={{ fontWeight: 950, overflowWrap: 'anywhere' }}>
-                {workspace.name}
-              </Typography>
-              {showPlanName && (
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ mt: 0.35, lineHeight: 1.55, overflowWrap: 'anywhere' }}
-                >
-                  {planName}
-                </Typography>
-              )}
-            </Box>
-          </Stack>
-        </Stack>
-
-        <WorkspaceScope workspaceId={workspace.id} />
-
-        <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-          <StatusChip label={workspace.status} />
-          {planStatus && (
-            <PastelChip
-              label={`Plan ${formatLabel(planStatus)}`}
-              accent={appleColors.green}
-              bg="#e7f8ee"
-            />
-          )}
-          {productStage && (
-            <PastelChip
-              label={formatLabel(productStage)}
-              accent={appleColors.purple}
-              bg="#f1efff"
-            />
-          )}
-        </Stack>
-      </Stack>
-    </Box>
+          {workspaces.map(item => (
+            <WorkspaceScope key={item.id} workspace={item} list={list} />
+          ))}
+        </Box>
+      ) : (
+        <Focus kicker={product.name} title="No workspaces yet">
+          <Typography>
+            Start with a name. Add services, findings and people as the work takes shape.
+          </Typography>
+        </Focus>
+      )}
+    </ReviewPage>
   );
 }
 
-function workspaceStatusAccent(status: ProjectWorkspace['status']) {
-  if (status === 'BLOCKED') return appleColors.red;
-  if (
-    status === 'AWAITING_TEAM_PROPOSAL' ||
-    status === 'SCOPE_NEGOTIATION' ||
-    status === 'MILESTONE_REVIEW'
-  )
-    return appleColors.amber;
-  if (status === 'DELIVERED' || status === 'SUPPORT_HANDOFF' || status === 'CLOSED')
-    return appleColors.green;
-  if (status === 'ACTIVE_DELIVERY') return appleColors.blue;
-  return appleColors.purple;
-}
-
-function ProductWorkspaceDetail({
-  listHref,
-  product,
-  workspace,
-}: {
-  listHref: string;
-  product: ProductProfile;
-  workspace?: ProjectWorkspace | undefined;
-}) {
-  if (!workspace) {
-    return (
-      <Stack spacing={2.5}>
-        <Button
-          component={NextLink}
-          href={listHref}
-          variant="text"
-          startIcon={<KeyboardBackspaceOutlined />}
-          sx={{ alignSelf: 'flex-start', minHeight: 40 }}
-        >
-          Back to workspace list
-        </Button>
-        <Surface>
-          <EmptyState label="This workspace is not assigned to this product anymore. Go back to the workspace list to choose the current product workspace." />
-        </Surface>
-      </Stack>
-    );
-  }
+function Create({ product, list }: { product: ProductProfile; list: string }) {
+  const [name, set] = useState('');
+  const client = useQueryClient();
+  const router = useRouter();
+  const create = useMutation({
+    retry: false,
+    mutationFn: async () => {
+      const w = await postJson<ProjectWorkspace, object>('/workspaces', {
+        name: name.trim(),
+        productProfileId: product.id,
+        status: 'ACTIVE_DELIVERY',
+      });
+      if (!w?.id || w.packageInstance?.productProfile?.id !== product.id)
+        throw Error('Creation not confirmed. Check your workspaces before retrying.');
+      return w;
+    },
+    onSuccess: async w => {
+      await client.invalidateQueries({ queryKey: ['workspaces'] });
+      router.replace(list + '&workspace=' + encodeURIComponent(w.id));
+    },
+  });
   return (
-    <Stack spacing={2.5}>
-      <OwnerProductDeliveryWorkspace key={workspace.id} listHref={listHref} product={product} workspace={workspace} />
-    </Stack>
+    <ReviewPage title="Create workspace" parent={list} back="Workspaces" sub={product.name}>
+      <Stack
+        component="form"
+        spacing={2}
+        maxWidth={565}
+        onSubmit={e => {
+          e.preventDefault();
+          if (name.trim() && !create.isPending && !create.isSuccess) create.mutate();
+        }}
+      >
+        <TextField
+          autoFocus
+          label="Workspace name"
+          placeholder="e.g. Booking pilot"
+          value={name}
+          onChange={e => set(e.target.value)}
+          required
+        />
+        <Typography color="text.secondary">
+          Start empty. You can add services and invite people later.
+        </Typography>
+        {create.error && <Alert severity="error">{errorMessageFromUnknown(create.error)}</Alert>}
+        <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button
+            type="submit"
+            variant="contained"
+            disabled={!name.trim() || create.isPending || create.isSuccess}
+          >
+            Create workspace
+          </Button>
+          <Button component={Link} href={list} disabled={create.isPending}>
+            Cancel
+          </Button>
+        </Stack>
+      </Stack>
+    </ReviewPage>
   );
 }

@@ -17,6 +17,7 @@ export function Reply({
   busy,
 }: Pick<Context, 'save' | 'busy' | 'j'> & { brief: Brief }) {
   const [selected, setSelected] = useState<string[]>([]);
+  const [confirmed, confirm] = useState(false);
   const guide = last(j, 'guide');
   const respond = (action: string) =>
     save(
@@ -26,15 +27,29 @@ export function Reply({
     );
   const active = !['cancelled', 'declined', 'reviewed'].includes(b.state);
   const problem =
-    Number(b.quote?.total) > Number(b.brief.ceiling)
-      ? 'Above your budget. Request a revision before agreeing.'
-      : String(b.quote?.valid) < today() || String(b.quote?.due) < today()
-        ? 'Quote expired. Request new dates.'
-        : !j.offers?.some(
-              o => o.recipient === b.recipient && o.revision === b.brief.offer?.revision
-            )
-          ? 'Offer changed or unavailable. Review a new request.'
-          : '';
+    !b.quote ||
+    !b.brief.offer ||
+    b.quote.currency !== b.brief.offer.currency ||
+    !b.quote.due ||
+    !b.quote.valid ||
+    !Number.isFinite(b.quote.total) ||
+    b.quote.total < 0 ||
+    !b.quote.scope?.trim() ||
+    !Number.isFinite(b.brief.ceiling)
+      ? 'Quote details are incomplete or the currency changed. Request a revision.'
+      : Number(b.quote?.total) > Number(b.brief.ceiling)
+        ? 'Above your budget. Request a revision before agreeing.'
+        : String(b.quote?.valid) < today() || String(b.quote?.due) < today()
+          ? 'Quote expired. Request new dates.'
+          : !j.offers?.some(
+                o =>
+                  o.recipient === b.recipient &&
+                  o.revision === b.brief.offer?.revision &&
+                  o.valid >= today() &&
+                  ['AVAILABLE', 'LIMITED'].includes(o.availability)
+              )
+            ? 'Offer changed or unavailable. Review a new request.'
+            : '';
   return (
     <Stack spacing={1.25} alignItems="flex-start">
       <Typography variant="h4">
@@ -43,17 +58,33 @@ export function Reply({
       <Typography>{b.brief.question}</Typography>
       {b.quote && (
         <>
-          <Typography>
-            Quote: {money(b.quote.total, b.quote.currency)} · Valid through {b.quote.valid}
-          </Typography>
-          <Typography>
-            {b.quote.scope} · Due {b.quote.due}
-          </Typography>
-          {b.brief.offer && (
-            <Typography>
-              Original estimate: {estimate(b.brief.offer)} · Limit:{' '}
-              {money(b.brief.ceiling, b.quote.currency)}
+          <Stack gap={0.8} sx={{ borderBlock: 1, borderColor: 'divider', py: 2, width: '100%' }}>
+            <Typography variant="body2" color="text.secondary">
+              Specialist consultation
             </Typography>
+            <Typography variant="h3">
+              Quote: {money(b.quote.total, b.quote.currency)} {b.quote.currency}
+            </Typography>
+            <Typography>{b.quote.scope}</Typography>
+            <Typography color="text.secondary">
+              Due {b.quote.due} · Valid through {b.quote.valid}
+            </Typography>
+          </Stack>
+          {b.brief.offer && (
+            <Stack gap={0.75}>
+              <Typography>
+                Original estimate: {estimate(b.brief.offer)} · Limit:{' '}
+                {money(b.brief.ceiling, b.brief.offer.currency)}
+              </Typography>
+              <Typography color="text.secondary" variant="body2">
+                Only the work in this quote is included. The full service is separate.
+              </Typography>
+              {b.brief.offer.terms && (
+                <Typography color="text.secondary" variant="body2">
+                  Original terms: {b.brief.offer.terms}
+                </Typography>
+              )}
+            </Stack>
           )}
         </>
       )}
@@ -62,8 +93,14 @@ export function Reply({
           <Alert severity={problem ? 'warning' : 'info'}>
             {problem || 'Agreeing records the scope only. No booking or payment.'}
           </Alert>
+          {!problem && (
+            <FormControlLabel
+              control={<Checkbox checked={confirmed} onChange={(_, v) => confirm(v)} />}
+              label="I agree to this scope and price"
+            />
+          )}
           <Button
-            disabled={busy || !!problem}
+            disabled={busy || !!problem || !confirmed}
             variant="contained"
             onClick={() => respond('accept-quote')}
           >

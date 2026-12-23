@@ -56,9 +56,9 @@ const produs: NavItemType = {
     },
     {
       id: 'team-delivery',
-      title: 'Delivery Control',
+      title: 'Delivery tools',
       type: 'item',
-      url: '/dashboard',
+      url: '/dashboard?tools=delivery',
       icon: icons.IconDashboard,
       roles: [UserRole.TEAM_MANAGER, UserRole.SPECIALIST, UserRole.ADVISOR],
       breadcrumbs: true,
@@ -101,7 +101,7 @@ const produs: NavItemType = {
     },
     {
       id: 'expert-network',
-      title: 'ProdUS Network',
+      title: 'Network home',
       type: 'item',
       url: '/expert-network',
       icon: icons.IconSparkles,

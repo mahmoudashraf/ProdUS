@@ -41,6 +41,24 @@ public class ProductShareLinkController {
         return productShareLinkService.create(owner, productId, request);
     }
 
+    @PostMapping("/api/products/{productId}/share-links/preview")
+    public ProductShareDtos.Preview preview(@AuthenticationPrincipal User owner,
+            @PathVariable UUID productId, @RequestBody ProductShareLinkRequest request) {
+        return productShareLinkService.preview(owner, productId, request);
+    }
+
+    @PostMapping("/api/products/{productId}/share-links/snapshots")
+    public ProductShareLinkResponse snapshot(@AuthenticationPrincipal User owner,
+            @PathVariable UUID productId, @RequestBody ProductShareLinkRequest request) {
+        return productShareLinkService.snapshot(owner, productId, request);
+    }
+
+    @GetMapping("/api/products/{productId}/share-links/{linkId}/preview")
+    public PublicProductShareResponse existingPreview(@AuthenticationPrincipal User owner,
+            @PathVariable UUID productId, @PathVariable UUID linkId) {
+        return productShareLinkService.existingPreview(owner, productId, linkId);
+    }
+
     @DeleteMapping("/api/products/{productId}/share-links/{linkId}")
     public ProductShareLinkResponse revoke(
             @AuthenticationPrincipal User owner,

@@ -327,7 +327,7 @@ test.each([
   ['CI_DEFINITION', 'Configured CI step'],
   ['CI_ATTESTATION', 'Recorded CI attestation'],
   ['TEST_DEFINITION', 'Test definition'],
-  ['TEST_RESULT', 'Recorded test result'],
+  ['TEST_RESULT', 'Recorded software test result'],
 ] as const)(
   'archive retains the evidence kind %s without treating it as a verified result',
   async (evidenceKind, label) => {

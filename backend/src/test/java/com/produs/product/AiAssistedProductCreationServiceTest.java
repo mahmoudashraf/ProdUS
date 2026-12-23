@@ -6,7 +6,6 @@ import com.produs.cart.ProductizationCartService;
 import com.produs.catalog.ServiceCategory;
 import com.produs.catalog.ServiceModule;
 import com.produs.catalog.ServiceModuleRepository;
-import com.produs.scanner.ScanSourceRepository;
 import com.produs.service.AuditService;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -806,7 +805,8 @@ class AiAssistedProductCreationServiceTest {
                 mock(LoomAIIntegrationService.class),
                 serviceModuleRepository,
                 mock(ProductizationCartService.class),
-                mock(ScanSourceRepository.class),
+                mock(com.produs.review.ProductRepositorySetup.class),
+                mock(com.produs.journey.IdeaPromotion.class),
                 mock(AuditService.class),
                 new ObjectMapper(),
                 mock(TransactionTemplate.class)

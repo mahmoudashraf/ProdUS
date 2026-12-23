@@ -70,12 +70,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ProductizationWorkflowIntegrationTest {
+    // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
+    @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
 
     @Autowired
     private MockMvc mockMvc;
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private com.produs.product.ProductProfileRepository profiles;
 
     @Autowired
     private UserRepository userRepository;
@@ -1412,6 +1417,8 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.workspaceId").doesNotExist());
 
+        assertShareSnapshots(productId, workspaceId, owner, anotherOwner);
+
         mockMvc.perform(get("/api/admin/audit-events").with(auth(admin)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[?(@.action == 'CREATE_DIAGNOSIS')]", hasSize(greaterThan(0))))
@@ -1500,6 +1507,70 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(jsonPath("$[0].title").value("Launch readiness evidence pack"));
 
         assertTeamVisibility(workspaceId, catalog, owner, admin, teamManager, anotherOwner);
+    }
+
+    private void assertShareSnapshots(UUID product, UUID workspace, User owner, User outsider) throws Exception {
+        String path = "/api/products/" + product + "/share-links";
+        String reports = "/api/productization-engine/products/" + product + "/launch-readiness-report/history";
+        mockMvc.perform(get(reports).with(auth(owner))).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1))).andExpect(jsonPath("$[0].workspaceId").doesNotExist());
+        var history = mockMvc.perform(get(reports).param("workspaceId", workspace.toString()).with(auth(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].workspaceId").value(workspace.toString())).andReturn();
+        mockMvc.perform(get(reports).with(auth(outsider))).andExpect(status().isForbidden());
+        String report = objectMapper.readTree(history.getResponse().getContentAsString()).get(0).get("id").asText();
+        var request = objectMapper.createObjectNode().put("reportId", report).put("ownerNote", "For review only");
+        request.putArray("visibleSections").add("EVIDENCE_SUMMARY").add("SELECTED_SERVICES")
+                .add("TEAM_STATUS").add("FINDINGS_SUMMARY").add("LAUNCH_STATUS");
+        mockMvc.perform(post(path + "/preview").with(auth(outsider)).contentType(MediaType.APPLICATION_JSON)
+                .content(request.toString())).andExpect(status().isForbidden());
+        var result = mockMvc.perform(post(path + "/preview").with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(request.toString())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.page.source.id").value(report))
+                .andExpect(jsonPath("$.page.findingsSummary.items", hasSize(0)))
+                .andExpect(jsonPath("$.page.evidenceSummary.items", hasSize(0)))
+                .andExpect(jsonPath("$.page.launchStatus.score").doesNotExist()).andReturn();
+        var preview = objectMapper.readTree(result.getResponse().getContentAsString());
+        mockMvc.perform(get(path).with(auth(owner))).andExpect(jsonPath("$", hasSize(0)));
+        request.put("previewVersion", preview.get("version").asText());
+        mockMvc.perform(post(path + "/snapshots").with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(request.deepCopy().put("ownerNote","Changed").toString())).andExpect(status().isConflict());
+        var created = mockMvc.perform(post(path + "/snapshots").with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(request.toString())).andExpect(status().isOk()).andReturn();
+        var data = objectMapper.readTree(created.getResponse().getContentAsString());
+        String id = data.get("id").asText();
+        String url = "/api/public/product-shares/" + data.get("token").asText();
+        mockMvc.perform(get(path + "/" + id + "/preview").with(auth(owner))).andExpect(status().isOk());
+        mockMvc.perform(get(path).with(auth(owner))).andExpect(jsonPath("$[0].accessCount").value(0));
+        var original = profiles.findById(product).orElseThrow();
+        String summary = original.getSummary();
+        original.setSummary("New summary after sharing");
+        profiles.save(original);
+        mockMvc.perform(post(path + "/snapshots").with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(request.toString())).andExpect(status().isConflict());
+        var actual = mockMvc.perform(get(url)).andExpect(status().isOk()).andReturn();
+        original.setSummary(summary);
+        profiles.save(original);
+        org.junit.jupiter.api.Assertions.assertEquals(preview.get("page"),
+                objectMapper.readTree(actual.getResponse().getContentAsString()));
+        mockMvc.perform(get(path).with(auth(owner))).andExpect(jsonPath("$[0].accessCount").value(1));
+        mockMvc.perform(delete(path + "/" + id).with(auth(owner))).andExpect(status().isOk());
+        mockMvc.perform(get(url)).andExpect(status().isNotFound());
+        var internal = objectMapper.createObjectNode().put("audience", "INTERNAL_ONLY");
+        var privatePreview = mockMvc.perform(post(path + "/preview").with(auth(owner))
+                .contentType(MediaType.APPLICATION_JSON).content(internal.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.page.source").doesNotExist())
+                .andExpect(jsonPath("$.page.launchStatus").doesNotExist()).andReturn();
+        internal.put("previewVersion", objectMapper.readTree(privatePreview.getResponse().getContentAsString()).get("version").asText());
+        var saved = mockMvc.perform(post(path + "/snapshots").with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(internal.toString())).andExpect(status().isOk()).andReturn();
+        var record = objectMapper.readTree(saved.getResponse().getContentAsString());
+        mockMvc.perform(get("/api/public/product-shares/" + record.get("token").asText())).andExpect(status().isNotFound());
+        mockMvc.perform(get(path + "/" + record.get("id").asText() + "/preview").with(auth(owner))).andExpect(status().isOk());
+        var legacy = mockMvc.perform(post(path).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content("{}")).andExpect(status().isOk()).andReturn();
+        mockMvc.perform(get("/api/public/product-shares/" + objectMapper.readTree(legacy.getResponse().getContentAsString())
+                .get("token").asText())).andExpect(status().isOk()).andExpect(jsonPath("$.frozen").value(false));
     }
 
     private void assertTeamVisibility(UUID workspaceId, PlatformCatalog catalog, User owner, User admin,

@@ -52,6 +52,7 @@ export default function LaunchReadinessReportPanel({
   unavailable,
   isGenerating = false,
   onGenerate,
+  canGenerate=true,
   title = 'Launch snapshot',
   subtitle = 'Generate a practical report for a pilot, paid beta, customer demo, or public launch decision.',
 }: {
@@ -60,6 +61,7 @@ export default function LaunchReadinessReportPanel({
   unavailable?: boolean | undefined;
   isGenerating?: boolean;
   onGenerate: () => void;
+  canGenerate?:boolean;
   title?: string;
   subtitle?: string;
 }) {
@@ -74,7 +76,7 @@ export default function LaunchReadinessReportPanel({
     <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fcff 50%, #fffaf3 100%)' }}>
       <SectionTitle
         title={title}
-        action={
+        action={canGenerate &&
           <Button
             variant={report ? 'outlined' : 'contained'}
             startIcon={<ArticleOutlined />}

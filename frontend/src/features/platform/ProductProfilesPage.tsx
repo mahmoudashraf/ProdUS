@@ -1,5 +1,7 @@
 'use client';
 
+import useAuth from '@/hooks/useAuth';
+import ProductizationLaunchpad from './ProductizationLaunchpad';
 import { Box } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import { getJson } from './api';
@@ -19,6 +21,11 @@ import { productPortfolioStats } from './productProfilesModel';
 import type { PackageInstance, ProductProfile } from './types';
 
 export default function ProductProfilesPage() {
+  const {user}=useAuth();
+  return user?.role==='PRODUCT_OWNER'? <ProductizationLaunchpad directory/> : <Portfolio/>;
+}
+
+function Portfolio() {
   const profiles = useQuery({ queryKey: ['products'], queryFn: () => getJson<ProductProfile[]>('/products') });
   const packages = useQuery({ queryKey: ['packages'], queryFn: () => getJson<PackageInstance[]>('/packages') });
   const packageList = packages.data || [];

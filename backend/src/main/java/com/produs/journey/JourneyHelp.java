@@ -24,10 +24,29 @@ class JourneyHelp {
             """;
     private UUID actor(User u){allow(store.flags.isHelp());return store.actor(u);}
 
+    ObjectNode mine(User user){
+        UUID provider=actor(user);
+        return db.query("select body,revision,updated_ms from journey_offers where provider=?",
+                (r,i)->read(r.getString(1)).put("revision",r.getInt(2)).put("updated",r.getLong(3)),provider)
+                .stream().findFirst().orElseGet(()->obj("revision",0));
+    }
+
     @Transactional
     public ObjectNode publish(User u,ObjectNode d){
         var provider=actor(u);
         allow(!db.queryForList("select id from expert_profiles where user_id=? and active for update",UUID.class,provider).isEmpty());
+        var existing=mine(u);
+        int revision=existing.path("revision").intValue();
+        current((!d.has("revision") && revision==0) ||
+                d.has("revision") && num(d,"revision",0,Integer.MAX_VALUE)==revision);
+        if(d.path("paused").asBoolean()){
+            current(revision>0);
+            existing.remove(List.of("revision","updated"));
+            existing.put("paused",true);
+            db.update("update journey_offers set revision=revision+1,body=?,updated_ms=? where provider=?",
+                    existing.toString(),now(),provider);
+            return mine(u);
+        }
         String basis=one(d,"basis","fixed","hourly","quote");
         var offer=obj("role",one(d,"role",ROLES),"deliverable",text(d,"deliverable",400),"language",text(d,"language",80),
                 "mode",one(d,"mode","review","lead"),"currency",one(d,"currency","USD","EUR","GBP"),
@@ -43,7 +62,7 @@ class JourneyHelp {
         }
         if(db.update("update journey_offers set revision=revision+1,body=?,updated_ms=? where provider=?",offer.toString(),now(),provider)==0)
             db.update("insert into journey_offers(provider,revision,body,updated_ms) values(?,1,?,?)",provider,offer.toString(),now());
-        return offer;
+        return mine(u);
     }
 
     private String future(JsonNode n,String key){
@@ -54,7 +73,7 @@ class JourneyHelp {
         return db.query(OFFER+" and o.provider<>? order by o.updated_ms desc",(r,i)->read(r.getString(3))
             .put("recipient",r.getString(1)).put("revision",r.getInt(2)).put("updated",r.getLong(4))
             .put("name",r.getString(5)).put("availability",r.getString(6)).put("timezone",r.getString(7)),owner)
-            .stream().filter(n->!day(n,"valid").isBefore(LocalDate.now())).toList();
+            .stream().filter(n->!n.path("paused").asBoolean()&&!day(n,"valid").isBefore(LocalDate.now())).toList();
     }
     private ObjectNode preview(User u,Journal j,JsonNode d){
         var owner=actor(u);
@@ -109,6 +128,7 @@ class JourneyHelp {
             case "accept-quote" -> {
                 current("quoted".equals(state));
                 var quote=b.path("quote");future(quote,"valid");future(quote,"due");
+                db.queryForList("select provider from journey_offers where provider=? for update",UUID.class,id(b,"recipient"));
                 current(offers(u).contains(b.path("brief").path("offer")));
                 check(quote.path("total").asLong()<=b.path("brief").path("ceiling").asLong());
                 result.set("quote",quote);
@@ -176,6 +196,7 @@ class JourneyHelp {
             check(brief.has("offer")&&!state.equals("agreed"));
             var quote=obj("scope",text(d,"scope",400),"total",num(d,"total",0,1000000000),
                     "currency",brief.path("offer").path("currency"),"valid",future(d,"valid"),"due",future(d,"due"));
+            check(!day(quote,"valid").isAfter(day(quote,"due")));
             db.update("update journey_briefs set proposal=? where id=?",quote.toString(),id);
             after="quoted";
         }else if(action.equals("reply")){

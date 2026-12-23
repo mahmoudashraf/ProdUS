@@ -54,6 +54,9 @@ public class ProductShareLink extends BaseEntity {
     @Column(name = "viewer_action_url")
     private String viewerActionUrl;
 
+    @Column(name = "public_snapshot_json", columnDefinition = "TEXT")
+    private String publicSnapshotJson;
+
     @Column(name = "expires_at")
     private LocalDateTime expiresAt;
 

@@ -136,14 +136,14 @@ export function useOwnerWorkspaceProductActions({
       return postJson<ProductizationCart, CartServicePayload>('/productization-cart/services', payload);
     },
     onSuccess: async () => {
-      setCartNotice('Service added to Planning.');
+      setCartNotice('Service saved to your draft. No work has started.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const removeServiceFromCart = useMutation({
     mutationFn: (itemId: string) => deleteJson<ProductizationCart>(`/productization-cart/services/${itemId}`),
     onSuccess: async () => {
-      setCartNotice('Service removed from Planning.');
+      setCartNotice('Service removed from your draft.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
@@ -153,14 +153,14 @@ export function useOwnerWorkspaceProductActions({
       return postJson<ProductizationCart, CartTalentPayload>('/productization-cart/talent', payload);
     },
     onSuccess: async () => {
-      setCartNotice('Delivery talent added to Planning.');
+      setCartNotice('Saved to your draft. No one has been contacted.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const removeTalentFromCart = useMutation({
     mutationFn: (itemId: string) => deleteJson<ProductizationCart>(`/productization-cart/talent/${itemId}`),
     onSuccess: async () => {
-      setCartNotice('Delivery talent removed from Planning.');
+      setCartNotice('Removed from your draft.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });

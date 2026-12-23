@@ -30,7 +30,7 @@ final class PrivateGitHubAccess {
         final long repositoryId;
         final String token;
 
-        private Access(String name, long repositoryId, String token) {
+        Access(String name, long repositoryId, String token) {
             this.name = name;
             this.repositoryId = repositoryId;
             this.token = token;

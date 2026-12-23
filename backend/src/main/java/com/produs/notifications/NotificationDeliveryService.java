@@ -49,6 +49,9 @@ public class NotificationDeliveryService {
         return deliveryRepository.findTop100ByStatusOrderByCreatedAtDesc(status);
     }
 
+    private int batchSize() { return Math.clamp(properties.getBatchSize(), 1, 100); }
+    private int attempts() { return Math.clamp(properties.getMaxAttempts(), 1, 10); }
+
     @Transactional
     public DeliveryDispatchResult dispatchPending() {
         if (!properties.isEnabled()) {
@@ -59,7 +62,7 @@ public class NotificationDeliveryService {
         List<NotificationDelivery> pending = deliveryRepository.findReadyForDispatch(
                 NotificationDelivery.DeliveryStatus.PENDING,
                 now,
-                PageRequest.of(0, Math.max(1, properties.getBatchSize()))
+                PageRequest.of(0, batchSize())
         );
 
         int sent = 0;
@@ -117,7 +120,7 @@ public class NotificationDeliveryService {
             return DispatchOutcome.SENT;
         } catch (NotificationDeliveryException ex) {
             delivery.setLastError(truncate(ex.getMessage()));
-            if (!ex.isRetryable() || delivery.getAttemptCount() >= Math.max(1, properties.getMaxAttempts())) {
+            if (!ex.isRetryable() || delivery.getAttemptCount() >= attempts()) {
                 delivery.setStatus(NotificationDelivery.DeliveryStatus.FAILED);
                 return DispatchOutcome.FAILED;
             }
@@ -125,7 +128,7 @@ public class NotificationDeliveryService {
             return DispatchOutcome.SKIPPED;
         } catch (RuntimeException ex) {
             delivery.setLastError(truncate(ex.getMessage()));
-            if (delivery.getAttemptCount() >= Math.max(1, properties.getMaxAttempts())) {
+            if (delivery.getAttemptCount() >= attempts()) {
                 delivery.setStatus(NotificationDelivery.DeliveryStatus.FAILED);
                 return DispatchOutcome.FAILED;
             }
@@ -145,8 +148,8 @@ public class NotificationDeliveryService {
                 properties.providerFor(NotificationDelivery.DeliveryChannel.PUSH).providerName(),
                 providerConfigured(NotificationDelivery.DeliveryChannel.EMAIL),
                 providerConfigured(NotificationDelivery.DeliveryChannel.PUSH),
-                properties.getBatchSize(),
-                properties.getMaxAttempts(),
+                batchSize(),
+                attempts(),
                 properties.getRetryDelaySeconds(),
                 properties.getWebhookTimeoutMs()
         );

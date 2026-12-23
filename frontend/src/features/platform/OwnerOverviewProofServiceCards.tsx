@@ -24,8 +24,8 @@ export function OwnerOverviewEvidenceChecksCard({
   return (
     <Surface>
       <SectionTitle
-        title="Proof checks"
-        action={<PastelChip label={`${latestCompletedTools}/${totalScanTools} completed`} accent={latestCompletedTools === totalScanTools ? appleColors.green : appleColors.amber} bg={latestCompletedTools === totalScanTools ? '#e7f8ee' : '#fff4dc'} />}
+        title="Overall coverage"
+        action={<PastelChip label={totalScanTools ? `${latestCompletedTools}/${totalScanTools} completed` : "Unavailable"} accent={totalScanTools > 0 && latestCompletedTools === totalScanTools ? appleColors.green : appleColors.amber} bg={totalScanTools > 0 && latestCompletedTools === totalScanTools ? '#e7f8ee' : '#fff4dc'} />}
       />
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(2, minmax(0, 1fr))' }, gap: 1 }}>
         {scannerCoverageGroups.map((group) => (
@@ -40,7 +40,7 @@ export function OwnerOverviewEvidenceChecksCard({
               <PastelChip label={group.status} accent={group.accent} bg={`${group.accent}12`} />
             </Stack>
             <Typography variant="body2" sx={{ mt: 1, fontWeight: 850 }}>
-              {group.normalizedCount ? `${group.normalizedCount} findings` : 'No findings'}
+              {group.normalizedCount ? `${group.normalizedCount} findings` : !group.tools.length ? 'No report' : 'No findings'}
               {group.mappedFindingCount ? ` · ${group.mappedFindingCount} mapped` : ''}
             </Typography>
           </Box>

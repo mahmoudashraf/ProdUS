@@ -14,10 +14,12 @@ import { drawerWidth } from 'constants/index';
 // Using Context API
 import { useMenuState, useMenuActions } from 'contexts/MenuContext';
 
+import AdminShell from './AdminShell';
+import OwnerShell from './Owner/OwnerShell';
+import useAuth from '@/hooks/useAuth';
 import Header from './Header';
 import HorizontalBar from './HorizontalBar';
 import Sidebar from './Sidebar';
-import Customization from '../Customization';
 
 interface MainStyleProps {
   $open: boolean;
@@ -76,8 +78,14 @@ interface Props {
 // ==============================|| MAIN LAYOUT ||============================== //
 
 const MainLayout: FC<Props> = ({ children }) => {
+  const {user}=useAuth();
+  const path = usePathname();
+  if (user?.role === 'ADMIN' && (path === '/dashboard' || path?.startsWith('/admin/'))) return <AdminShell>{children}</AdminShell>;
+  return user?.role==='PRODUCT_OWNER'?<OwnerShell>{children}</OwnerShell>:<StandardLayout>{children}</StandardLayout>;
+};
+
+const StandardLayout: FC<Props> = ({children}) => {
   const theme = useTheme();
-  const journey = usePathname()?.replace(/\/$/, '').endsWith('/journey');
   const matchDownMd = useMediaQuery(theme.breakpoints.down('md'));
 
   // Using Context API
@@ -141,11 +149,9 @@ const MainLayout: FC<Props> = ({ children }) => {
           maxWidth={container ? 'lg' : false}
           {...(!container && { sx: { px: { xs: 0 } } })}
         >
-          {journey && <Customization inline />}
           {children}
         </Container>
       </Main>
-      {!journey && <Customization />}
     </Box>
   );
 };

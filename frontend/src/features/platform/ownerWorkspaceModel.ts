@@ -6,7 +6,7 @@ export const workspaceTabs: { value: WorkspaceTab; label: string }[] = [
   { value: 'overview', label: 'Product Details' },
   { value: 'workspaces', label: 'Workspace' },
   { value: 'actions', label: 'Plan Work' },
-  { value: 'findings', label: 'Scanners' },
+  { value: 'findings', label: 'Technical reviews' },
   { value: 'ai', label: 'AI Opportunities' },
   { value: 'services', label: 'Services' },
   { value: 'share', label: 'Share' },
@@ -16,7 +16,6 @@ export const workspaceDefaultViewByTab: Partial<Record<WorkspaceTab, string>> = 
   actions: 'plan',
   services: 'recommend',
   ai: 'opportunities',
-  share: 'create',
 };
 
 export function productWorkspaceRoute(productId: string, tab: WorkspaceTab = 'overview') {
@@ -72,7 +71,8 @@ export const severityWeight = (severity?: string) => {
 
 export const ownerCategoryFromSignal = (tool?: string, area?: string, title?: string) => {
   const text = `${tool || ''} ${area || ''} ${title || ''}`.toLowerCase();
-  if (text.includes('zap') || text.includes('lighthouse') || text.includes('header') || text.includes('runtime') || text.includes('browser')) return 'Runtime baseline';
+  if (text.includes('lighthouse') || text.includes('web vitals')) return 'Page experience';
+  if (text.includes('zap') || text.includes('header') || text.includes('runtime') || text.includes('browser')) return 'Runtime baseline';
   if (text.includes('gitleaks') || text.includes('secret') || text.includes('credential') || text.includes('token') || text.includes('key')) return 'Secrets';
   if (text.includes('checkov') || text.includes('trivy-fs') || text.includes('workflow') || text.includes('terraform') || text.includes('github action')) return 'Infrastructure and workflows';
   if (text.includes('osv') || text.includes('grype') || text.includes('trivy-image') || text.includes('dependency') || text.includes('container') || text.includes('vulnerab')) return 'Dependencies';
@@ -82,6 +82,7 @@ export const ownerCategoryFromSignal = (tool?: string, area?: string, title?: st
 };
 
 export const ownerImpactForCategory = (category: string) => {
+  if (category === 'Page experience') return 'Visitors may struggle to load or use this page.';
   if (category === 'Runtime baseline') return 'Customer-facing protection may be weaker than expected.';
   if (category === 'Secrets') return 'Private credentials or tokens could be exposed before launch.';
   if (category === 'Infrastructure and workflows') return 'Delivery or deployment controls may allow avoidable production risk.';
@@ -92,6 +93,7 @@ export const ownerImpactForCategory = (category: string) => {
 };
 
 export const ownerActionForCategory = (category: string) => {
+  if (category === 'Page experience') return 'Check the affected page and compare it again after the change.';
   if (category === 'Runtime baseline') return 'Ask engineering to harden the runtime baseline and rerun the public app check.';
   if (category === 'Secrets') return 'Ask engineering to verify exposure, rotate if needed, and prove the secret is removed.';
   if (category === 'Infrastructure and workflows') return 'Ask engineering to tighten workflow or infrastructure policy and attach proof.';
@@ -103,7 +105,8 @@ export const ownerActionForCategory = (category: string) => {
 
 export const ownerProofSourceLabel = (tool?: string, category?: string) => {
   const text = `${tool || ''} ${category || ''}`.toLowerCase();
-  if (text.includes('zap') || text.includes('lighthouse') || text.includes('runtime')) return 'Web security baseline';
+  if (text.includes('lighthouse') || text.includes('page experience')) return 'Page experience review';
+  if (text.includes('zap') || text.includes('runtime')) return 'Web security baseline';
   if (text.includes('gitleaks') || text.includes('secret')) return 'Secret exposure check';
   if (text.includes('checkov') || text.includes('workflow') || text.includes('infrastructure')) return 'Infrastructure and workflow policy check';
   if (text.includes('osv') || text.includes('grype') || text.includes('trivy') || text.includes('dependenc')) return 'Dependency and container check';

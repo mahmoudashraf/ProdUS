@@ -152,7 +152,9 @@ test('ineligible legacy notes stay outside plan and assistance even without a re
   const { rerender } = render(<Work {...ctx} page="plan" />);
   expect(screen.queryByText(/Link finding/)).toBeNull();
   rerender(<Assist {...ctx} page="assist" />);
-  fireEvent.mouseDown(screen.getByRole('combobox', { name: /What would help/ }));
+  expect(screen.getByRole('heading', { name: 'What should I consider next?' })).toBeVisible();
+  expect(screen.queryByRole('combobox', { name: /What would help/ })).toBeNull();
+  expect(screen.queryByRole('checkbox', { name: /Inventory/ })).toBeNull();
   expect(screen.queryByText('Plan work for accepted findings')).toBeNull();
 });
 

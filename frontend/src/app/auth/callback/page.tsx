@@ -1,19 +1,27 @@
 'use client';
 
-import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
-import { startDestination } from '@/utils/founderStart';
+import {
+  AccessProgress,
+  AccessResult,
+  LoginLink,
+} from '@/components/authentication/auth-forms/AccessLayout';
 import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import { callbackChoice, startDestination } from '@/utils/founderStart';
 
 export default function AuthCallback() {
   const router = useRouter();
   const { isAuthenticated, isLoading, user } = useSupabaseAuth();
   const [failed, setFailed] = useState(false);
 
+  const [suffix, setSuffix] = useState('');
+  const redirected = useRef(false);
   useEffect(() => {
+    if (redirected.current || failed) return;
+    const choice = callbackChoice();
+    if (choice) setSuffix('?start=' + choice);
     const rejected = [window.location.search, window.location.hash].some(part => {
       const params = new URLSearchParams(part.slice(1));
       return params.has('error') || params.has('error_code') || params.has('error_description');
@@ -24,35 +32,22 @@ export default function AuthCallback() {
     }
     // Wait for the app profile, not just an OAuth redirect or a cached session.
     if (!isLoading && isAuthenticated) {
+      redirected.current = true;
       router.replace(startDestination(user?.role));
       return;
     }
     const timer = window.setTimeout(() => setFailed(true), 15000);
     return () => window.clearTimeout(timer);
-  }, [isAuthenticated, isLoading, router, user?.role]);
+  }, [isAuthenticated, isLoading, router, user?.role, failed]);
 
+  if (!failed) return <AccessProgress>Finishing sign-in…</AccessProgress>;
   return (
-    <Stack
-      spacing={2}
-      justifyContent="center"
-      alignItems="center"
-      sx={{ minHeight: '100vh', p: 3 }}
+    <AccessResult
+      status="issue"
+      title="Sign-in didn’t finish"
+      description="Try again with email or an available sign-in provider."
     >
-      {failed ? (
-        <>
-          <Alert severity="error">
-            We could not finish signing you in. Try again or use email.
-          </Alert>
-          <Button component={Link} href="/login" replace variant="contained">
-            Back to sign in
-          </Button>
-        </>
-      ) : (
-        <>
-          <CircularProgress />
-          <Typography>Finishing sign-in...</Typography>
-        </>
-      )}
-    </Stack>
+      <LoginLink suffix={suffix} primary />
+    </AccessResult>
   );
 }

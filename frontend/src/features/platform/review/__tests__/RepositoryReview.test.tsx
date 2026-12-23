@@ -93,7 +93,12 @@ function show(
 }
 
 async function select(repo: ReviewRepository) {
-  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /GitHub repository/ }));
+  const picker=screen.queryByRole('combobox', { name: /GitHub repository/ });
+  if (!picker) {
+    fireEvent.click(await screen.findByRole('button',{name:new RegExp(repo.name)}));
+    return;
+  }
+  fireEvent.mouseDown(picker);
   fireEvent.click(await screen.findByRole('option', { name: new RegExp(repo.name) }));
 }
 
@@ -179,6 +184,18 @@ test('connecting GitHub selects the returned commit but requires separate review
     approvedSourceRevision: second.revision,
     approvedCodexSnapshot: snapshot,
   });
+});
+
+test('connected code and saved findings have separate review paths and neither starts automatically', async () => {
+  show([github, second]);
+  expect(await screen.findByRole('button', {name:/example\/orders/})).toBeEnabled();
+  expect(screen.getByRole('button', {name:/example\/invoices/})).toBeEnabled();
+  expect(screen.queryByRole('checkbox')).toBeNull();
+  fireEvent.click(screen.getByRole('button', {name:/Review saved findings/}));
+  expect(await screen.findByText('Earlier finding')).toBeVisible();
+  fireEvent.click(button('All reviews'));
+  expect(screen.queryByText('Earlier finding')).toBeNull();
+  expect(post).not.toHaveBeenCalled();
 });
 
 test('only a granted private repository can be connected and approval is separate', async () => {
@@ -519,10 +536,8 @@ test('only GitHub can be connected or selected, while legacy GitLab snapshots re
   expect(screen.getByText(/Codex sends the selected code to OpenAI/)).toBeVisible();
   expect(screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)).not.toBeInTheDocument();
   expect(button('Review selected code')).toBeDisabled();
-  fireEvent.mouseDown(await screen.findByRole('combobox', { name: /GitHub repository/ }));
-  const option = await screen.findByRole('option');
-  expect(option).toHaveTextContent(github.name);
-  fireEvent.click(option);
+  expect(screen.queryByRole('button',{name:new RegExp(legacy.name)})).toBeNull();
+  await select(github);
   fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
   fireEvent.change(screen.getByLabelText(/Public GitHub URL/), {
     target: { value: 'https://gitlab.com/example/legacy' },

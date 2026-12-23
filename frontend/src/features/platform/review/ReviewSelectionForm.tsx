@@ -22,6 +22,7 @@ export default function ReviewSelectionForm({
   codexSnapshot,
   choices,
   initialScanId,
+  initialEvidence = '',
   pending,
   onStart,
 }: {
@@ -30,15 +31,18 @@ export default function ReviewSelectionForm({
   codexSnapshot: string | null;
   choices: EvidenceChoice[];
   initialScanId: string;
+  initialEvidence?: string;
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
 }) {
   const [scan, setScan] = useState(() =>
-    choices.some(item => item.scanId === initialScanId)
-      ? initialScanId
-      : choices[0]?.scanId ?? ''
+    choices.some(item => item.scanId === initialScanId) ? initialScanId : (choices[0]?.scanId ?? '')
   );
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState<string[]>(() =>
+    initialEvidence && choices.some(c => c.scanId === scan && c.evidenceId === initialEvidence)
+      ? [initialEvidence]
+      : []
+  );
   const [approved, setApproved] = useState(false);
   const [requestId, setRequestId] = useState('');
   const scans = [...new Map(choices.map(item => [item.scanId, item.scanDate])).entries()];

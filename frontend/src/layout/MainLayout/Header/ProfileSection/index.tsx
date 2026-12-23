@@ -27,7 +27,7 @@ import {
   Typography,
 } from '@mui/material';
 import { useTheme } from '@mui/material/styles';
-import { IconHome, IconLogout, IconSearch, IconSettings } from '@tabler/icons-react';
+import { IconColorSwatch, IconHome, IconLogout, IconSearch, IconSettings } from '@tabler/icons-react';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { FormattedMessage } from 'react-intl';
@@ -40,13 +40,15 @@ import useConfig from 'hooks/useConfig';
 import MainCard from 'ui-component/cards/MainCard';
 import Transitions from 'ui-component/extended/Transitions';
 
+import Customization from '../../../Customization';
+import OwnerAccount from '../../Owner/OwnerAccount';
 import UpgradePlanCard from './UpgradePlanCard';
 
 const User1 = '/assets/images/users/user-round.svg';
 
 // ==============================|| PROFILE MENU ||============================== //
 
-const ProfileSection = () => {
+const ProfileSection = ({compact=false}:{compact?:boolean}) => {
   const theme = useTheme();
   const router = useRouter();
   const { borderRadius } = useConfig();
@@ -58,6 +60,7 @@ const ProfileSection = () => {
   const [selectedIndex, setSelectedIndex] = useState(-1);
   const { logout, user, refreshUser } = useAuth();
   const [open, setOpen] = useState(false);
+  const [appearance, setAppearance] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [profileValues, setProfileValues] = useState({ firstName: '', lastName: '' });
   const [profileSaving, setProfileSaving] = useState(false);
@@ -147,6 +150,7 @@ const ProfileSection = () => {
 
   return (
     <>
+      {compact?<OwnerAccount onEdit={()=>{setProfileError('');setSettingsOpen(true)}} onLogout={handleLogout}/>:<>
       <Chip
         sx={{
           height: '48px',
@@ -187,6 +191,7 @@ const ProfileSection = () => {
             alt="user images"
           />
         }
+        aria-label="Account menu"
         label={<IconSettings stroke={1.5} size="24px" color={theme.palette.primary.main} />}
         variant="outlined"
         ref={anchorRef}
@@ -343,6 +348,18 @@ const ProfileSection = () => {
                           </ListItemButton>
                           <ListItemButton
                             sx={{ borderRadius: `${borderRadius}px` }}
+                            onClick={() => {
+                              setOpen(false);
+                              setAppearance(true);
+                            }}
+                          >
+                            <ListItemIcon>
+                              <IconColorSwatch stroke={1.5} size="20px" />
+                            </ListItemIcon>
+                            <ListItemText primary="Display settings" />
+                          </ListItemButton>
+                          <ListItemButton
+                            sx={{ borderRadius: `${borderRadius}px` }}
                             selected={selectedIndex === 1}
                             onClick={(event: React.MouseEvent<HTMLDivElement>) =>
                               handleListItemClick(
@@ -399,6 +416,8 @@ const ProfileSection = () => {
           </ClickAwayListener>
         )}
       </Popper>
+      </>}
+      {!compact && <Customization controlled={{ open: appearance, close: () => setAppearance(false) }} />}
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} fullWidth maxWidth="sm">
         <DialogTitle>Account settings</DialogTitle>
         <DialogContent>

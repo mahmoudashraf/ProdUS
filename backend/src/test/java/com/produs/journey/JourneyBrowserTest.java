@@ -26,7 +26,7 @@ import static com.produs.journey.JourneyData.*;
     "spring.datasource.url=jdbc:h2:mem:journeyBrowser;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
     "produs.journey.enabled=true","produs.journey.drafts=true","produs.journey.execution=true",
     "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=offline",
-    "produs.journey.task-hash=offline","produs.journey.reassessment=true"})
+    "produs.journey.task-hash=offline","produs.journey.assessment=true"})
 @ActiveProfiles("test")
 @Sql("/db/changelog/V048__owner_journey.sql")
 class JourneyBrowserTest {
@@ -47,10 +47,10 @@ class JourneyBrowserTest {
         browser(owner,peer,"manual");
         verify(runtime,never()).execute(any(),any(),any());
         when(runtime.ready()).thenReturn(true);
-        when(runtime.execute(eq("journey-interpret"),any(),any())).thenAnswer(a->{
-            assertThat(a.getArgument(1).toString()).contains("limited-trial","Studio owner").doesNotContain("Private alternative");
-            return obj("status","draft","output",obj("nextAction","request-evidence","why","Two pilot customers, no repeat usage yet",
-                    "suggestedOutcome","Measure a second file collection","unknowns",List.of("Repeat use"),"evidenceRefs",a.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).at("/facts").findValuesAsText("ref")));
+        when(runtime.execute(eq("journey-assess"),any(),any())).thenAnswer(a->{
+            assertThat(a.getArgument(1).toString()).contains("alternative","Studio uses a shared folder").doesNotContain("Restored one sample file");
+            return obj("status","draft","output",obj("topic","alternative","nextAction","request-evidence","why","A shared folder is the current workaround",
+                    "suggestedOutcome","Ask what would make a studio switch","unknowns",List.of("Repeat use"),"evidenceRefs",a.<com.fasterxml.jackson.databind.node.ObjectNode>getArgument(1).at("/facts").findValuesAsText("ref")));
         });
         browser(owner,peer,"assisted");
         verify(runtime,times(1)).execute(any(),any(),any());

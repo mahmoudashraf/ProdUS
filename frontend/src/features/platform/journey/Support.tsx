@@ -1,5 +1,6 @@
 import {
   Alert,
+  Box,
   Button,
   Checkbox,
   FormControlLabel,
@@ -10,7 +11,8 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 
-import { ConsultationTotals } from './ConsultationTotals';
+import { Split } from '../technical/ReviewLayout';
+
 import { Form } from './Controls';
 import {
   last,
@@ -25,11 +27,14 @@ import {
   type Offer,
   type Brief,
 } from './journey';
-import { Reply } from './Reply';
-export function OfferSummary({ offer: o }: { offer: Offer }) {
+import { Replies } from './Replies';
+export function OfferSummary({ offer: o, showName = true }: { offer: Offer; showName?: boolean }) {
   return (
-    <Stack spacing={0.5}>
-      <Typography variant="h4">{o.name}</Typography>
+    <Stack spacing={0.8}>
+      <Typography variant="body2" color="text.secondary">
+        Specialist consultation
+      </Typography>
+      {showName && <Typography variant="h4">{o.name}</Typography>}
       <Typography color="text.secondary">
         {o.role} · {o.language} · {o.timezone} · {o.availability.toLowerCase()}
       </Typography>
@@ -53,7 +58,7 @@ export function OfferSummary({ offer: o }: { offer: Offer }) {
     </Stack>
   );
 }
-function matching(offers: Offer[] | undefined, role: string) {
+export function matching(offers: Offer[] | undefined, role: string) {
   const rank: Record<string, number> = { fixed: 0, hourly: 1, quote: 2 };
   return (
     offers
@@ -144,13 +149,32 @@ export function Support({
   question,
   selection,
   select,
-}: Context & { question: string; selection: Selection; select: (s: Selection) => void }) {
+  requestedOffer = '',
+  revision = '',
+  replyId = '',
+}: Context & {
+  question: string;
+  selection: Selection;
+  requestedOffer?: string;
+  revision?: string;
+  replyId?: string;
+  select: (s: Selection) => void;
+}) {
   const step = stepForHelp(origin === 'fact:recovery' ? origin : origin.split(':')[0] || 'home');
+  const chosen =
+    requestedOffer && !selection.role
+      ? j.offers?.find(o => o.recipient === requestedOffer && String(o.revision) === revision)
+      : undefined;
   const role =
     selection.role ||
-    roleFor(j, origin === 'trial' || origin === 'followup' ? origin : step, question || undefined);
-  const style = selection.style || matching(j.offers, role)[0]?.mode || 'review';
-  const { selected } = selection;
+    chosen?.role ||
+    roleFor(
+      j,
+      ['trial', 'followup', 'alternative', 'demand'].includes(origin) ? origin : step,
+      question || undefined
+    );
+  const style = selection.style || chosen?.mode || matching(j.offers, role)[0]?.mode || 'review';
+  const selected = selection.selected || chosen?.recipient;
   const [language, setLanguage] = useState('');
   const [budget, setBudget] = useState('');
   const [currency, setCurrency] = useState('USD');
@@ -161,11 +185,13 @@ export function Support({
       (!budget ||
         (o.currency === currency && o.max != null && o.max <= Math.round(Number(budget) * 100)))
   );
-  const offer = matches.find(o => o.recipient === selected) || matches[0];
+  const offer = selected ? matches.find(o => o.recipient === selected) : matches[0];
   const team = style === 'colleague';
   const guide = last(j, 'guide');
   const [includeGuide, setIncludeGuide] = useState(false);
   const draft = last(j, 'brief');
+  if (page === 'brief' && !draft)
+    return <Alert severity="info">No request preview is available.</Alert>;
   if (page === 'brief' && draft) {
     const shared = draft.data.shared as Brief['brief'];
     return (
@@ -184,6 +210,9 @@ export function Support({
           <>
             <OfferSummary offer={shared.offer} />
             <Typography>Maximum: {money(shared.ceiling, shared.offer.currency)}</Typography>
+            <Typography color="text.secondary">
+              This limit is for the consultation, not the full service.
+            </Typography>
           </>
         ) : (
           <Typography>No expert fee.</Typography>
@@ -193,7 +222,7 @@ export function Support({
         </Alert>
         <Button
           variant="contained"
-          disabled={busy || j.version !== draft.version}
+          disabled={busy || !j.flags.help || j.version !== draft.version}
           onClick={() => save('send', { brief: draft.version }, 'responses')}
         >
           {shared.offer ? 'Send quote request' : 'Send brief'}
@@ -202,18 +231,27 @@ export function Support({
       </>
     );
   }
-  if (page === 'responses')
+  if (page === 'responses') return <Replies {...{ j, busy, save, go, replyId }} />;
+  if (!j.flags.help) return <Alert severity="info">Consultations are unavailable.</Alert>;
+  if (
+    requestedOffer &&
+    !selection.role &&
+    (!chosen || !options.some(o => o.recipient === requestedOffer))
+  )
     return (
-      <>
-        <ConsultationTotals briefs={j.briefs || []} />
-        {j.briefs?.map(b => (
-          <Reply key={b.id + b.version} brief={b} j={j} save={save} busy={busy} />
-        ))}
-        <Button onClick={() => go('help')}>Ask someone else</Button>
-      </>
+      <Alert
+        severity="warning"
+        action={
+          <Button onClick={() => select({ role, style: '', selected: '' })}>
+            Compare other offers
+          </Button>
+        }
+      >
+        This offer changed or expired. No replacement has been selected.
+      </Alert>
     );
-  return (
-    <>
+  const filters = (
+    <Stack gap={1.75}>
       <TextField
         select
         label="How would you like to work?"
@@ -286,6 +324,17 @@ export function Support({
               </Stack>
             </Stack>
           )}
+          {selected && !offer && (
+            <Button
+              onClick={() => {
+                setLanguage('');
+                setBudget('');
+                select({ role, style, selected: '' });
+              }}
+            >
+              Reset specialist selection
+            </Button>
+          )}
           {matches.length > 1 && (
             <TextField
               select
@@ -303,31 +352,62 @@ export function Support({
               ))}
             </TextField>
           )}
-          {offer ? (
-            <OfferSummary offer={offer} />
-          ) : (
-            <Stack spacing={1}>
-              <Alert severity="info">
-                No matching offer yet. Ask a colleague or continue independently.
-              </Alert>
-              <TextField
-                multiline
-                fullWidth
-                label="Brief to copy"
-                slotProps={{ input: { readOnly: true } }}
-                value={[
-                  role,
-                  question || last(j, 'goal')?.data.goal,
-                  outcomes[role],
-                  'Please send your price and availability before starting.',
-                ]
-                  .filter(Boolean)
-                  .join('\n')}
-                onFocus={event => event.target.select()}
-              />
-            </Stack>
-          )}
         </>
+      )}
+    </Stack>
+  );
+  const side = (
+    <>
+      {offer ? (
+        <OfferSummary offer={offer} />
+      ) : team ? (
+        <Typography>Share your question with a colleague. No expert fee.</Typography>
+      ) : null}
+      {requestedOffer && offer ? (
+        <Box component="details">
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+            Change specialist or type of help
+          </summary>
+          <Box mt={2}>{filters}</Box>
+        </Box>
+      ) : null}
+      <Button onClick={() => go(origin)}>Continue independently</Button>
+    </>
+  );
+  return (
+    <Split aside={side}>
+      {(!requestedOffer || !offer) && filters}
+      {offer && (
+        <Box display={{ md: 'none' }}>
+          <Typography fontWeight={600}>
+            {offer.name} · {offer.role}
+          </Typography>
+          <Typography>
+            {estimate(offer)} · {offer.window}
+          </Typography>
+        </Box>
+      )}
+      {!offer && !team && (
+        <Stack spacing={1}>
+          <Alert severity="info">
+            No matching offer yet. Ask a colleague or continue independently.
+          </Alert>
+          <TextField
+            multiline
+            fullWidth
+            label="Brief to copy"
+            slotProps={{ input: { readOnly: true } }}
+            value={[
+              role,
+              question || last(j, 'goal')?.data.goal,
+              outcomes[role],
+              'Please send your price and availability before starting.',
+            ]
+              .filter(Boolean)
+              .join('\n')}
+            onFocus={event => event.target.select()}
+          />
+        </Stack>
       )}
       {!j.id ? (
         <>
@@ -364,7 +444,12 @@ export function Support({
               team
                 ? ['email', 'Colleague’s ProdUS email', 'email']
                 : ['ceiling', 'Maximum total (' + offer?.currency + ')', 'price'],
-              ['question', 'Question to share', 'notes'],
+              [
+                'question',
+                'Question to share',
+                'notes',
+                origin === 'opportunity' || origin === 'services' ? question : '',
+              ],
               ['output', 'What do you want back?', 'notes', team ? '' : offer?.deliverable],
               ['due', 'Needed by', 'date'],
             ]}
@@ -394,7 +479,6 @@ export function Support({
           </Form>
         )
       )}
-      <Button onClick={() => go(origin)}>Continue independently</Button>
-    </>
+    </Split>
   );
 }

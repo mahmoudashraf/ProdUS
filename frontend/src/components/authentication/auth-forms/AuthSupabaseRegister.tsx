@@ -1,245 +1,138 @@
 'use client';
 
-import React, { useState } from 'react';
-import { useEffect } from 'react';
-import { startDestination } from '@/utils/founderStart';
-import { useRouter } from 'next/navigation';
-import {
-  Box,
-  Button,
-  Checkbox,
-  FormControl,
-  FormControlLabel,
-  FormHelperText,
-  IconButton,
-  InputAdornment,
-  InputLabel,
-  OutlinedInput,
-  Stack,
-  Typography,
-  Alert,
-  Grid,
-} from '@mui/material';
-import { Visibility, VisibilityOff } from '@mui/icons-material';
-import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import Link from 'next/link';
+import { FormEvent, useState } from 'react';
+
 import { authConfig } from '@/config/authConfig';
-import { termsUrl, privacyUrl, inviteOnly } from '@/utils/founderStart';
+import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import base from '@/features/landing/public.module.css';
+import { inviteOnly, privacyUrl, registrationOpen, termsUrl } from '@/utils/founderStart';
+
+import css from './access.module.css';
+import { accessError, EmailField, PasswordField, Submit } from './AccessFields';
+import { AccessLayout, AccessResult, LoginLink, useIntent } from './AccessLayout';
 import SocialLoginButtons from './SocialLoginButtons';
 
-const AuthSupabaseRegister = () => {
-  const router = useRouter();
-  const { signUp, user, isLoading } = useSupabaseAuth();
-  const [submitted, setSubmitted] = useState(false);
-  useEffect(() => {
-    if (!isLoading && user) router.replace(startDestination(user.role));
-  },[router, isLoading, user]);
-  const shouldUseMockAuth = authConfig.shouldUseMockAuth();
-  
-  const [formData, setFormData] = useState({
-    firstName: '',
-    lastName: '',
-    email: '',
-    password: '',
-  });
-  const [showPassword, setShowPassword] = useState(false);
-  const [agreeTerms, setAgreeTerms] = useState(false);
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
+export default function AuthSupabaseRegister() {
+  const intent = useIntent();
+  const { signUp } = useSupabaseAuth();
+  const [email, setEmail] = useState('');
+  const [agreed, setAgreed] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [sent, setSent] = useState(false);
+  if (!registrationOpen || authConfig.shouldUseMockAuth())
+    return (
+      <AccessLayout intent={intent} back={{ href: '/', label: 'Welcome' }}>
+        <h1>{inviteOnly ? 'Access by invitation' : 'Registration is closed'}</h1>
+        <p className={css.description}>
+          {inviteOnly
+            ? 'Use the email on your invitation to sign in.'
+            : 'You can still sign in with an existing account.'}
+        </p>
+        <div className={css.actions}>
+          <Link className={base.primary} href={'/login' + intent.suffix}>
+            Sign in
+          </Link>
+        </div>
+      </AccessLayout>
+    );
+  if (sent)
+    return (
+      <AccessResult
+        status="mail"
+        title="Confirm your email"
+        description={
+          <>
+            Open the link sent to <strong>{email}</strong> to finish creating your account.
+          </>
+        }
+      >
+        <LoginLink suffix={intent.suffix} primary />
+        <button
+          type="button"
+          className={base.link}
+          onClick={() => {
+            setSent(false);
+            setAgreed(false);
+          }}
+        >
+          Change email
+        </button>
+      </AccessResult>
+    );
 
-  const validateForm = (): boolean => {
-    const newErrors: Record<string, string> = {};
-
-    if (!formData.firstName.trim()) {
-      newErrors.firstName = 'First name is required';
-    }
-
-    if (!formData.lastName.trim()) {
-      newErrors.lastName = 'Last name is required';
-    }
-
-    if (!formData.email) {
-      newErrors.email = 'Email is required';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(formData.email)) {
-      newErrors.email = 'Please enter a valid email address';
-    } else if (formData.email.length > 254) {
-      newErrors.email = 'Email address is too long';
-    }
-
-    if (!formData.password) {
-      newErrors.password = 'Password is required';
-    } else if (formData.password.length < 6) {
-      newErrors.password = 'Password must be at least 6 characters';
-    }
-
-    if (!agreeTerms) {
-      newErrors.terms = 'You must agree to the terms and conditions';
-    }
-
-    setErrors(newErrors);
-    return Object.keys(newErrors).length === 0;
-  };
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrors({});
-
-    if (!validateForm()) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || !agreed) return;
+    const data = new FormData(event.currentTarget);
+    const firstName = String(data.get('firstName')).trim();
+    const lastName = String(data.get('lastName')).trim();
+    if (!firstName || !lastName) {
+      setError('Enter your first and last name.');
       return;
     }
-
-    setIsSubmitting(true);
-
+    setBusy(true);
+    setError('');
     try {
-      await signUp(formData.email, formData.password);
-      setSubmitted(true);
-    } catch (error: any) {
-      setErrors({
-        general: error.message || 'Failed to create account. Please try again.',
-      });
+      await signUp(email.trim(), String(data.get('password')), { firstName, lastName });
+      setSent(true);
+    } catch (err) {
+      setError(accessError(err));
     } finally {
-      setIsSubmitting(false);
+      setBusy(false);
     }
-  };
-
-  const handleChange = (field: keyof typeof formData) => (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData((prev) => ({
-      ...prev,
-      [field]: e.target.value,
-    }));
-    // Clear error for this field
-    if (errors[field]) {
-      setErrors((prev) => {
-        const newErrors = { ...prev };
-        delete newErrors[field];
-        return newErrors;
-      });
-    }
-  };
-
-  if (inviteOnly || !termsUrl || !privacyUrl) {
-    return <Alert severity="info">New registrations are unavailable right now. Existing members can still sign in.</Alert>;
   }
-  if (submitted) return <Alert severity="info">Check your email to confirm your account, then sign in to continue.</Alert>;
+
   return (
-    <form onSubmit={handleSubmit}>
-      <Stack spacing={3}>
-        {errors.general && (
-          <Alert severity="error">{errors.general}</Alert>
+    <AccessLayout intent={intent} back={{ href: '/', label: 'Welcome' }}>
+      <h1>Create your account</h1>
+      <p className={css.description}>{intent.description}</p>
+      <form className={css.fields} onSubmit={submit}>
+        <div className={css.names}>
+          <label className={css.field}>
+            First name
+            <input name="firstName" autoComplete="given-name" required maxLength={100} />
+          </label>
+          <label className={css.field}>
+            Last name
+            <input name="lastName" autoComplete="family-name" required maxLength={100} />
+          </label>
+        </div>
+        <EmailField email={email} onChange={setEmail} />
+        <PasswordField create />
+        <label className={css.consent}>
+          <input
+            required
+            type="checkbox"
+            checked={agreed}
+            onChange={e => setAgreed(e.target.checked)}
+          />
+          <span>
+            I agree to the{' '}
+            <a href={termsUrl} target="_blank" rel="noopener noreferrer">
+              Terms
+            </a>{' '}
+            and{' '}
+            <a href={privacyUrl} target="_blank" rel="noopener noreferrer">
+              Privacy Policy
+            </a>
+            .
+          </span>
+        </label>
+        {error && (
+          <p role="alert" className={css.issue}>
+            {error}
+          </p>
         )}
-
-        <Grid container spacing={2}>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <FormControl fullWidth error={!!errors.firstName}>
-              <InputLabel htmlFor="first-name-register">First Name</InputLabel>
-              <OutlinedInput
-                id="first-name-register"
-                type="text"
-                value={formData.firstName}
-                onChange={handleChange('firstName')}
-                label="First Name"
-              />
-              {errors.firstName && <FormHelperText>{errors.firstName}</FormHelperText>}
-            </FormControl>
-          </Grid>
-          <Grid size={{ xs: 12, sm: 6 }}>
-            <FormControl fullWidth error={!!errors.lastName}>
-              <InputLabel htmlFor="last-name-register">Last Name</InputLabel>
-              <OutlinedInput
-                id="last-name-register"
-                type="text"
-                value={formData.lastName}
-                onChange={handleChange('lastName')}
-                label="Last Name"
-              />
-              {errors.lastName && <FormHelperText>{errors.lastName}</FormHelperText>}
-            </FormControl>
-          </Grid>
-        </Grid>
-
-        <FormControl fullWidth error={!!errors.email}>
-          <InputLabel htmlFor="email-register">Email Address</InputLabel>
-          <OutlinedInput
-            id="email-register"
-            type="email"
-            value={formData.email}
-            onChange={handleChange('email')}
-            label="Email Address"
-          />
-          {errors.email && <FormHelperText>{errors.email}</FormHelperText>}
-        </FormControl>
-
-        <FormControl fullWidth error={!!errors.password}>
-          <InputLabel htmlFor="password-register">Password</InputLabel>
-          <OutlinedInput
-            id="password-register"
-            type={showPassword ? 'text' : 'password'}
-            value={formData.password}
-            onChange={handleChange('password')}
-            endAdornment={
-              <InputAdornment position="end">
-                <IconButton
-                  aria-label="toggle password visibility"
-                  onClick={() => setShowPassword(!showPassword)}
-                  edge="end"
-                  size="large"
-                >
-                  {showPassword ? <Visibility /> : <VisibilityOff />}
-                </IconButton>
-              </InputAdornment>
-            }
-            label="Password"
-          />
-          {errors.password && <FormHelperText>{errors.password}</FormHelperText>}
-        </FormControl>
-
-        <FormControl error={!!errors.terms}>
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={agreeTerms}
-                onChange={(e) => {
-                  setAgreeTerms(e.target.checked);
-                  if (errors.terms) {
-                    setErrors((prev) => {
-                      const newErrors = { ...prev };
-                      delete newErrors.terms;
-                      return newErrors;
-                    });
-                  }
-                }}
-                name="agreeTerms"
-                color="primary"
-              />
-            }
-            label={
-              <Typography variant="subtitle1">
-                I agree to the{' '}
-                <a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>{' '}
-                and have read the <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-              </Typography>
-            }
-          />
-          {errors.terms && <FormHelperText>{errors.terms}</FormHelperText>}
-        </FormControl>
-
-        <Box>
-          <Button
-            disableElevation
-            disabled={isSubmitting}
-            fullWidth
-            size="large"
-            type="submit"
-            variant="contained"
-            color="secondary"
-          >
-            {isSubmitting ? 'Creating Account...' : 'Sign Up'}
-          </Button>
-        </Box>
-
-        {!shouldUseMockAuth && <SocialLoginButtons registration />}
-      </Stack>
-    </form>
+        <Submit busy={busy} label="Create account" pending="Creating account…" />
+      </form>
+      <SocialLoginButtons registration consent={agreed} />
+      <div className={css.alternatives}>
+        <Link className={base.link} href={'/login' + intent.suffix}>
+          <span>Already registered?</span> Sign in
+        </Link>
+      </div>
+    </AccessLayout>
   );
-};
-
-export default AuthSupabaseRegister;
+}

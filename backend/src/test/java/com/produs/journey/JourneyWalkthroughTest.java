@@ -42,6 +42,8 @@ import static org.mockito.Mockito.*;
 @ActiveProfiles("test")
 @Sql("/db/changelog/V048__owner_journey.sql")
 class JourneyWalkthroughTest {
+    // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
+    @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
     private static final List<String> TASKS=List.of("journey-next","journey-experiment","journey-interpret","journey-plan");
     private static final List<String> REFS=List.of("e3","e3","e6","e7");
     @LocalServerPort int port;

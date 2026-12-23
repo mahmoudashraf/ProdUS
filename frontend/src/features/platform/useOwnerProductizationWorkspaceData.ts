@@ -85,7 +85,6 @@ export function useOwnerProductizationWorkspaceData({
 }: OwnerProductizationWorkspaceDataInput) {
   const queryClient = useQueryClient();
   const [lastDiagnosisRefreshRunId, setLastDiagnosisRefreshRunId] = useState('');
-  const [lastRepoSignalAutoRefreshProductId, setLastRepoSignalAutoRefreshProductId] = useState('');
 
   const needsPeople = ['services', 'share', 'actions'].includes(workspaceTab);
   const products = useQuery({ queryKey: ['products'], queryFn: () => getJson<ProductProfile[]>('/products') });
@@ -143,7 +142,7 @@ export function useOwnerProductizationWorkspaceData({
   const productList = products.data || [];
   const packageList = packages.data || [];
   const selectedProduct = useMemo(
-    () => productList.find((product) => product.id === selectedProductId) || productList[0],
+    () => selectedProductId ? productList.find(product => product.id === selectedProductId) : productList[0],
     [productList, selectedProductId]
   );
   const selectedProductPackages = useMemo(
@@ -217,6 +216,13 @@ export function useOwnerProductizationWorkspaceData({
   });
 
   const latestCompletedScannerRunId = scannerSummary.data?.recentRuns.find((run) => run.status === 'COMPLETED')?.id || '';
+  const latestResults = scannerSummary.data?.recentRuns.map(run=>run.id+run.status).join(':');
+  useEffect(() => {
+    if (latestResults && selectedProductId) {
+      void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProductId]});
+      void queryClient.invalidateQueries({queryKey:['review-options',selectedProductId]});
+    }
+  }, [latestResults, selectedProductId, queryClient]);
   useEffect(() => {
     if (!selectedProductId || !latestCompletedScannerRunId || latestCompletedScannerRunId === lastDiagnosisRefreshRunId) return;
     setLastDiagnosisRefreshRunId(latestCompletedScannerRunId);
@@ -225,43 +231,6 @@ export function useOwnerProductizationWorkspaceData({
     queryClient.invalidateQueries({ queryKey: ['ai-recommendations'] });
     queryClient.invalidateQueries({ queryKey: ['repo-signals', selectedProductId] });
   }, [latestCompletedScannerRunId, lastDiagnosisRefreshRunId, queryClient, selectedProductId]);
-
-  useEffect(() => {
-    const productId = selectedProduct?.id;
-    const hasRepoContext = Boolean(
-      selectedProduct?.repositoryUrl
-      || selectedProduct?.techStack
-      || scannerSummary.data?.sources.length
-      || scannerSummary.data?.recentRuns.length
-    );
-    if (
-      !productId
-      || repoSignals.data?.sourceStatus !== 'NOT_REFRESHED'
-      || !hasRepoContext
-      || repoSignals.isFetching
-      || lastRepoSignalAutoRefreshProductId === productId
-    ) {
-      return;
-    }
-    setLastRepoSignalAutoRefreshProductId(productId);
-    void postJson<RepoSignalSummary, Record<string, never>>(`/products/${productId}/repo-signals/refresh`, {})
-      .then((summary) => {
-        queryClient.setQueryData(['repo-signals', productId], summary);
-      })
-      .catch(() => {
-        queryClient.invalidateQueries({ queryKey: ['repo-signals', productId] });
-      });
-  }, [
-    lastRepoSignalAutoRefreshProductId,
-    queryClient,
-    repoSignals.data?.sourceStatus,
-    repoSignals.isFetching,
-    scannerSummary.data?.recentRuns.length,
-    scannerSummary.data?.sources.length,
-    selectedProduct?.id,
-    selectedProduct?.repositoryUrl,
-    selectedProduct?.techStack,
-  ]);
 
   const primaryQueries = [
     products,
@@ -317,6 +286,9 @@ export function useOwnerProductizationWorkspaceData({
     selectedProductRequirements,
     selectedWorkspace,
     queriesLoading: primaryQueries.some((query) => query.isLoading),
-    queryError: [...primaryQueries, ...dependentQueries, connectorPermissions].find((query) => query.error)?.error,
+    // Sharing owns its report and workspace retries; keep unrelated errors visible elsewhere.
+    queryError: [...primaryQueries, ...dependentQueries, connectorPermissions].find(
+      (query) => query.error && (workspaceTab !== 'share' || (query !== launchReadinessReport && query !== workspaces))
+    )?.error,
   };
 }

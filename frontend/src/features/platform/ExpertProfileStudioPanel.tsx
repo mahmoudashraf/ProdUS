@@ -1,7 +1,7 @@
 'use client';
 
 import { RocketLaunchOutlined } from '@mui/icons-material';
-import { Box, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
+import { Box, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '@mui/material';
 import ProfileHeroPanel from './ProfileHeroPanel';
 import {
   SaveButton,
@@ -66,7 +66,11 @@ export default function ExpertProfileStudioPanel({
           </Box>
           <Switch checked={expertForm.soloMode} onChange={(event) => onExpertValueChange('soloMode', event.target.checked)} />
         </Stack>
-        <SaveButton disabled={!expertForm.displayName || saveExpertPending} label="Save expert profile" onClick={onSaveExpertProfile} />
+        <FormControlLabel
+          label="List my profile in the specialist directory"
+          control={<Switch checked={!!expertForm.active} onChange={event => onExpertValueChange('active', event.target.checked)} />}
+        />
+        <SaveButton disabled={!expertForm.displayName.trim() || saveExpertPending} label={expertForm.active ? 'Save public profile' : 'Save private profile'} onClick={onSaveExpertProfile} />
       </Box>
     </Surface>
   );

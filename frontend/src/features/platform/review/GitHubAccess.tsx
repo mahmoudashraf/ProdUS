@@ -3,12 +3,21 @@
 import GitHub from '@mui/icons-material/GitHub';
 import OpenInNew from '@mui/icons-material/OpenInNew';
 import Refresh from '@mui/icons-material/Refresh';
-import { Alert, Autocomplete, Button, Stack, TextField, type TextFieldProps, Typography } from '@mui/material';
+import {
+  Alert,
+  Autocomplete,
+  Button,
+  Stack,
+  TextField,
+  type TextFieldProps,
+  Typography,
+} from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 
 import { getJson, postJson } from '../api';
-import { authorize, githubPath } from './githubAuthorization';
+
+import { authorize, githubTarget } from './githubAuthorization';
 
 type Status = {
   enabled: boolean;
@@ -19,9 +28,11 @@ type Status = {
 };
 
 export function useGitHubAccess(productId: string, enabled: boolean) {
+  const github = githubTarget(productId);
   return useQuery({
     queryKey: ['review-github', productId],
-    queryFn: () => getJson<Status>(githubPath + '/status?' + new URLSearchParams({ productId })),
+    queryFn: () =>
+      getJson<Status>(github.path + '/status?' + new URLSearchParams({ productId: github.id })),
     enabled,
     gcTime: 0,
     retry: false,
@@ -45,12 +56,13 @@ export default function GitHubAccess({
   disabled: boolean;
 }) {
   const client = useQueryClient();
+  const github = githubTarget(productId);
   const [confirm, setConfirm] = useState(false);
   const connect = useMutation({ mutationFn: () => authorize(productId), retry: false });
   const disconnect = useMutation({
     mutationFn: () =>
-      postJson<{ revoked: boolean }, { productId: string }>(githubPath + '/disconnect', {
-        productId,
+      postJson<{ revoked: boolean }, { productId: string }>(github.path + '/disconnect', {
+        productId: github.id,
       }),
     retry: false,
     onSuccess: async () => {
@@ -75,10 +87,14 @@ export default function GitHubAccess({
   if (confirm)
     return (
       <Stack spacing={1}>
-        <Typography fontWeight={600}>Disconnect @{data.login} from this product?</Typography>
+        <Typography fontWeight={600}>
+          Disconnect @{data.login} from {github.id === productId ? 'this product' : 'setup'}?
+        </Typography>
         <Typography variant="body2">
-          New private checks will stop. Saved reports stay available. Other products keep their own
-          connections.
+          {github.id === productId
+            ? 'New private checks will stop. Saved reports stay available.'
+            : 'The selected repository will be cleared.'}{' '}
+          Other products keep their connections.
         </Typography>
         <Stack direction="row" spacing={1}>
           <Button

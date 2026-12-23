@@ -42,6 +42,8 @@ import static com.produs.dto.PlatformDtos.toProductProfileResponse;
 public class ProductProfileController {
 
     private final ProductProfileRepository productProfileRepository;
+    private final com.produs.review.ProductRepositorySetup repositorySetup;
+    private final com.produs.journey.IdeaPromotion ideas;
     private final AiAssistedProductCreationService aiAssistedProductCreationService;
 
     @Value("${app.public-api-base-url:}")
@@ -69,13 +71,17 @@ public class ProductProfileController {
     }
 
     @PostMapping
+    @org.springframework.transaction.annotation.Transactional
     public ProductProfileResponse create(@AuthenticationPrincipal User owner, @Valid @RequestBody ProductProfileRequest request) {
         ProductProfile profile = new ProductProfile();
         profile.setOwner(owner);
         apply(profile, request);
         profile.setCreationMode(ProductProfile.CreationMode.MANUAL);
         profile.setCreatedByAi(false);
-        return toProductProfileResponse(productProfileRepository.save(profile));
+        productProfileRepository.saveAndFlush(profile);
+        repositorySetup.attach(profile,request.verification());
+        ideas.attach(owner,profile.getId(),request.idea(),request.ideaVersion(),request.verification());
+        return toProductProfileResponse(profile);
     }
 
     @PostMapping(value = "/ai-assisted/analyze", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
@@ -141,7 +147,7 @@ public class ProductProfileController {
                         profile.getProductUrl(),
                         profile.getRepositoryUrl(),
                         profile.getRiskProfile(),
-                        AnalysisMode.from(analysisMode)
+                        AnalysisMode.from(analysisMode), profile.getUpdatedAt()
                 ),
                 files,
                 selectedDocumentIndexes,
@@ -193,7 +199,7 @@ public class ProductProfileController {
                 request.aiOpportunityReport(),
                 request.loomaiIntegrationOverview(),
                 request.sourceAttachmentIds(),
-                request.aiAccessibleAttachmentIds()
+                request.aiAccessibleAttachmentIds(), request.verification(), request.idea(), request.ideaVersion()
         );
         return aiAssistedProductCreationService.createFromActionForOwner(owner, actionRequest);
     }
@@ -216,16 +222,22 @@ public class ProductProfileController {
     }
 
     @PutMapping("/{id}")
+    @org.springframework.transaction.annotation.Transactional
     public ProductProfileResponse update(
             @AuthenticationPrincipal User owner,
             @PathVariable UUID id,
-            @Valid @RequestBody ProductProfileRequest request
+            @Valid @RequestBody ProductProfileRequest request,
+            @RequestParam(required=false) java.time.LocalDateTime expectedUpdatedAt
     ) {
-        ProductProfile profile = productProfileRepository.findById(id)
+        ProductProfile profile = productProfileRepository.lockForUpdate(id)
                 .orElseThrow(() -> new IllegalArgumentException("Product profile not found"));
         requireOwnerOrAdmin(owner, profile);
+        if (expectedUpdatedAt != null && !expectedUpdatedAt.equals(profile.getUpdatedAt())) {
+            throw new org.springframework.web.server.ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT,
+                    "Product details changed. Review the latest version before saving.");
+        }
         apply(profile, request);
-        return toProductProfileResponse(productProfileRepository.save(profile));
+        return toProductProfileResponse(productProfileRepository.saveAndFlush(profile));
     }
 
     private void apply(ProductProfile profile, ProductProfileRequest request) {
@@ -340,6 +352,9 @@ public class ProductProfileController {
             String techStack,
             String productUrl,
             String repositoryUrl,
-            String riskProfile
+            String riskProfile,
+            UUID verification,
+            UUID idea,
+            Integer ideaVersion
     ) {}
 }

@@ -1,5 +1,7 @@
 'use client';
 
+import {useRouter} from 'next/navigation';
+import {reviewsFor} from './technical/reviews';
 import { appleColors } from './PlatformComponents';
 import OwnerTechnicalProofJourneyPanel, {
   type OwnerTechnicalProofProps,
@@ -59,10 +61,7 @@ interface OwnerWorkspaceTechnicalProofAreaProps {
   technicalProofView: TechnicalProofView;
   technicalProofDetailOpen: boolean;
   onReviewBlockers: OwnerTechnicalProofProps['runway']['onReviewBlockers'];
-  onOpenScannerProofOperationHub: () => void;
   onOpenScannerProofOperationView: (view: ScannerProofOperationView) => void;
-  onOpenTechnicalProofHub: () => void;
-  onOpenTechnicalProofView: (view: TechnicalProofView) => void;
   onEvidenceFilterChange: OwnerTechnicalProofProps['companion']['onEvidenceFilterChange'];
   onSelectFinding: OwnerTechnicalProofProps['companion']['onSelectFinding'];
   onFindingReasonChange: OwnerTechnicalProofProps['companion']['onFindingReasonChange'];
@@ -103,10 +102,7 @@ export default function OwnerWorkspaceTechnicalProofArea({
   technicalProofView,
   technicalProofDetailOpen,
   onReviewBlockers,
-  onOpenScannerProofOperationHub,
   onOpenScannerProofOperationView,
-  onOpenTechnicalProofHub,
-  onOpenTechnicalProofView,
   onEvidenceFilterChange,
   onSelectFinding,
   onFindingReasonChange,
@@ -163,7 +159,9 @@ export default function OwnerWorkspaceTechnicalProofArea({
     createScannerReadinessDiagnosis,
   } = productActions;
 
+  const router=useRouter();
   if (!selectedProduct) return null;
+  const links=reviewsFor(selectedProduct.id);
 
   return (
     <OwnerTechnicalProofJourneyPanel
@@ -184,7 +182,7 @@ export default function OwnerWorkspaceTechnicalProofArea({
           isStartingFullSuite: startFullHostedScan.isPending,
           isExporting: createEvidenceExport.isPending,
           onConnectSource: () => onOpenScannerProofOperationView('source'),
-          onRunFullSuite: () => startFullHostedScan.mutate(),
+          onRunFullSuite: () => startFullHostedScan.mutate(undefined,{onSuccess:()=>router.push(links.history)}),
           onReviewBlockers,
           onExportProof: () => createEvidenceExport.mutate(),
         },
@@ -268,7 +266,7 @@ export default function OwnerWorkspaceTechnicalProofArea({
           onCreateScanSource: () => createScanSource.mutate(),
           onRequestConnectorInstall: (provider) => requestConnectorInstall.mutate(provider),
           onCreateProviderSource: () => createProviderSource.mutate(),
-          onStartHostedScan: () => startHostedScan.mutate(),
+          onStartHostedScan: () => startHostedScan.mutate(undefined,{onSuccess:run=>router.push(links.run(run.id))}),
           onStartFullHostedScan: () => startFullHostedScan.mutate(),
           onCancelScan: (runId) => cancelScannerRun.mutate(runId),
           onCreateSchedule: () => createScannerSchedule.mutate(),
@@ -277,7 +275,6 @@ export default function OwnerWorkspaceTechnicalProofArea({
           onFetchCiTemplate: () => fetchCiTemplate.mutate(),
           defaultToolsForDepth,
           operationView: scannerProofOperationView,
-          onOpenOperationHub: onOpenScannerProofOperationHub,
           onOpenOperationView: onOpenScannerProofOperationView,
         },
         companion: {
@@ -317,8 +314,6 @@ export default function OwnerWorkspaceTechnicalProofArea({
         },
       }}
       view={technicalProofView}
-      onOpenHub={onOpenTechnicalProofHub}
-      onViewChange={onOpenTechnicalProofView}
     />
   );
 }

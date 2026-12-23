@@ -1,9 +1,18 @@
 'use client';
 
+import type { ScannerRiskThread } from './types';
+import type { latestReview } from './technical/reviews';
 import { Box, Stack, Typography } from '@mui/material';
 import { PastelChip, appleColors } from './PlatformComponents';
 
 export interface OwnerScannerProofSummary {
+  review?: ReturnType<typeof latestReview>;
+  firstBlocker?: ScannerRiskThread | undefined;
+  currentRisks?: ScannerRiskThread[] | undefined;
+  loading?: boolean | undefined;
+  unavailable?: boolean | undefined;
+  active?: boolean | undefined;
+  hasCoverage?: boolean;
   lastScanLabel: string;
   completedChecks: number;
   totalChecks: number;
@@ -18,7 +27,7 @@ export default function OwnerWorkspaceScannerProofAction({
 }: {
   summary: OwnerScannerProofSummary;
 }) {
-  const checkLabel = `${summary.completedChecks}/${summary.totalChecks} checks completed`;
+  const checkLabel = summary.hasCoverage === false ? 'Overall coverage unavailable' : `Overall coverage: ${summary.completedChecks}/${summary.totalChecks}`;
   const findingLabel = summary.openFindings
     ? `${summary.openFindings} open findings`
     : summary.hasCompletedRun
@@ -43,7 +52,7 @@ export default function OwnerWorkspaceScannerProofAction({
         Latest scan proof
       </Typography>
       <Typography variant="body2" sx={{ mt: 0.35, fontWeight: 900, color: appleColors.ink }}>
-        {summary.hasCompletedRun ? `Last scan ${summary.lastScanLabel}` : 'Run scanners before making a launch call'}
+        {summary.review ? summary.review.context + ' · ' + summary.review.label : summary.hasCompletedRun ? `Last scan ${summary.lastScanLabel}` : 'No recorded review yet'}
       </Typography>
       <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap" sx={{ mt: 0.8 }}>
         <PastelChip

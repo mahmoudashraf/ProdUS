@@ -99,3 +99,9 @@ databaseChangeLog:
       file: db/changelog/V049__engineering_review_areas.sql
   - include:
       file: db/changelog/V050__repository_verification.sql
+  - include:
+      file: db/changelog/V051__product_repository_setup.sql
+  - include:
+      file: db/changelog/V052__share_snapshots.sql
+  - include:
+      file: db/changelog/V053__analysis_scope.sql

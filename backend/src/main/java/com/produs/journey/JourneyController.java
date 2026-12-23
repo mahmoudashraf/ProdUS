@@ -20,6 +20,7 @@ import static com.produs.journey.JourneyStore.*;
 public class JourneyController {
     private final JourneyStore store;
     private final JourneyWork work;
+    private final ReleaseScope release;
     private final JourneyHelp help;
     private final JourneyTasks tasks;
     private final JourneyRuntime runtime;
@@ -32,9 +33,9 @@ public class JourneyController {
         var f=store.flags;
         boolean enabled=user!=null&&user.getId()!=null&&f.isEnabled();
         boolean drafts=enabled&&user.getRole()==User.UserRole.PRODUCT_OWNER&&f.isDrafts();
-        return obj("enabled",enabled,"drafts",drafts,"help",enabled&&f.isHelp(),
+        return obj("assignments",user!=null,"portfolio",user!=null&&user.getRole()==User.UserRole.PRODUCT_OWNER,"enabled",enabled,"drafts",drafts,"help",enabled&&f.isHelp(),
                 "execution",drafts&&f.isExecution(),"assistance",drafts&&runtime.ready(),
-                "reassessment",drafts&&f.isReassessment());
+                "assessment",drafts&&runtime.ready()&&f.isAssessment(),"reassessment",drafts&&f.isReassessment());
     }
     @GetMapping @Transactional
     public ObjectNode home(@AuthenticationPrincipal User u,@RequestParam(required=false) UUID product){
@@ -51,7 +52,8 @@ public class JourneyController {
         for(var e:j.entries()){
             var row=(ObjectNode)JSON.valueToTree(e);
             if(e.kind().equals("finding"))((ObjectNode)row.get("data")).put("planningEligible",findings.eligible(e));
-            if(e.kind().equals("assistance")&&(!response.at("/flags/assistance").asBoolean()||
+            if(e.kind().equals("assistance")&&(
+                    ("journey-assess".equals(e.data().path("task").asText())&&!store.flags.isAssessment())||!response.at("/flags/assistance").asBoolean()||
                     j.changedSince(e.version(),"preference")||JourneyTasks.optedOut(j)||
                     !Objects.equals(store.flags.getRelease(),e.data().path("release").textValue())||
                     !Objects.equals(store.flags.getTaskHash(),e.data().path("taskHash").textValue()))){
@@ -68,6 +70,7 @@ public class JourneyController {
         response.set("choices",work.choices(j));
         response.set("milestones",work.linkedMilestones(j));
         JourneyOutcomes.summarize(j,response);
+        release.describe(j,response);
         return response;
     }
     @PostMapping @Transactional
@@ -93,7 +96,7 @@ public class JourneyController {
                 check(d.path("optedOut").isBoolean());yield obj("optedOut",d.get("optedOut"));
             }
             case "goal" -> ValidationRules.goal(d);
-            case "fact" -> ValidationRules.fact(d);
+            case "fact" -> release.fact(j,d);
             case "trial" -> JourneyOutcomes.trial(j,d);
             case "guide" -> {
                 var questions=strings(d,"guide",12,300);check(!questions.isEmpty());yield obj("guide",questions);
@@ -112,7 +115,7 @@ public class JourneyController {
             }
             case "result" -> ValidationRules.result(j,d);
             case "costs" -> ValidationRules.costs(d);
-            case "decision" -> ValidationRules.decision(j,d);
+            case "decision" -> release.decide(j,d);
             case "followup" -> ValidationRules.followUp(j,d);
             case "reminder" -> {
                 var decision=j.latest("decision");
@@ -130,12 +133,22 @@ public class JourneyController {
             case "product" -> {
                 check(j.product()==null);
                 var product=products.create(u,new ProductProfileController.ProductProfileRequest(
-                        text(d,"name",120),j.latest("goal").data().path("goal").asText(),ProductProfile.BusinessStage.IDEA,
-                        null,null,null,null));
+                        text(d,"name",120),j.latest("goal").data().path("goal").asText(),ProductProfile.BusinessStage.PROTOTYPE,
+                        null,null,d.path("repositoryUrl").textValue(),null,
+                        d.hasNonNull("verification") ? id(d,"verification") : null,null,null));
                 em.flush();store.attach(j,product.id());
                 yield obj("product",product.id());
             }
             case "brief","send","response" -> help.execute(u,j,c);
+            case "keep" -> {
+                var e=j.at(num(d,"version",1,j.version()),"assistance");
+                current(e.version()==j.version() && "draft".equals(e.data().path("status").asText())
+                        && "journey-assess".equals(e.data().path("task").asText()) && !JourneyTasks.optedOut(j)
+                        && store.flags.isAssessment() && runtime.ready()
+                        && Objects.equals(store.flags.getRelease(),e.data().path("release").asText())
+                        && Objects.equals(store.flags.getTaskHash(),e.data().path("taskHash").asText()));
+                yield obj("version",e.version(),"topic",e.data().path("topic"),"nextStep",text(d,"nextStep",1600));
+            }
             case "dismiss" -> {
                 var e=j.at(num(d,"version",1,j.version()),"assistance");
                 yield obj("version",e.version());
@@ -152,6 +165,8 @@ public class JourneyController {
     public List<ObjectNode> inbox(@AuthenticationPrincipal User u){return help.inbox(u);}
     @PostMapping("/inbox/{id}")
     public ObjectNode reply(@AuthenticationPrincipal User u,@PathVariable UUID id,@RequestBody ObjectNode d){return help.reply(u,id,d);}
+    @GetMapping("/offers/me")
+    public ObjectNode ownOffer(@AuthenticationPrincipal User u){return help.mine(u);}
     @PostMapping("/offers")
     public ObjectNode publish(@AuthenticationPrincipal User u,@RequestBody ObjectNode d){return help.publish(u,d);}
 }

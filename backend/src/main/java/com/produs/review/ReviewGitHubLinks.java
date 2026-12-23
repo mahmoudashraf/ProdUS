@@ -19,8 +19,8 @@ class ReviewGitHubLinks {
     private final JdbcTemplate db;
     private final TransactionTemplate tx;
     private final ReviewProperties config;
-    private final ReviewGitHubApp app;
-    private final ReviewGitHubClient github;
+    final ReviewGitHubApp app;
+    final ReviewGitHubClient github;
 
     @Autowired
     ReviewGitHubLinks(JdbcTemplate db, TransactionTemplate tx, ReviewProperties config) {
@@ -61,14 +61,20 @@ class ReviewGitHubLinks {
 
     Start start(UUID owner, UUID product, String challenge) {
         check(owner,product);
+        Start request = authorization(challenge);
+        long now = System.currentTimeMillis();
+        db.update("delete from review_github_attempts where expires_at<=?",now);
+        db.update("insert into review_github_attempts(state_hash,owner_id,product_id,challenge,expires_at) values(?,?,?,?,?)",
+                hash(request.state()),owner,product,challenge,now + 600_000);
+        return request;
+    }
+
+    Start authorization(String challenge) {
+        if (!enabled()) throw denied();
         if (challenge == null || !challenge.matches("[A-Za-z0-9_-]{43}")) throw invalid();
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
         String state = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        long now = System.currentTimeMillis();
-        db.update("delete from review_github_attempts where expires_at<=?",now);
-        db.update("insert into review_github_attempts(state_hash,owner_id,product_id,challenge,expires_at) values(?,?,?,?,?)",
-                hash(state),owner,product,challenge,now + 600_000);
         return new Start("https://github.com/login/oauth/authorize?client_id=" + app.client
                 + "&redirect_uri=" + URLEncoder.encode(app.callback, UTF_8)
                 + "&scope=offline_access&state=" + state + "&code_challenge=" + challenge + "&code_challenge_method=S256",state);
@@ -76,14 +82,22 @@ class ReviewGitHubLinks {
 
     void finish(UUID owner, UUID product, String code, String state, String verifier) {
         check(owner,product);
-        if (code == null || !code.matches("[a-zA-Z0-9_-]{10,256}") || state == null || !state.matches("[a-zA-Z0-9_-]{43}")
-                || verifier == null || !verifier.matches("[a-zA-Z0-9_-]{43,128}")) throw invalid();
-        String challenge = Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(hash(verifier)));
+        String challenge = callbackChallenge(code,state,verifier);
         // Mark in flight before network I/O. Disconnect invalidates even a callback in progress.
         if (db.update("""
                 update review_github_attempts set challenge='used' where state_hash=? and owner_id=? and product_id=?
                 and challenge=? and expires_at>?
                 """,hash(state),owner,product,challenge,System.currentTimeMillis()) != 1) throw denied();
+        complete(owner,product,code,state,verifier);
+    }
+
+    static String callbackChallenge(String code, String state, String verifier) {
+        if (code == null || !code.matches("[a-zA-Z0-9_-]{10,256}") || state == null || !state.matches("[a-zA-Z0-9_-]{43}")
+                || verifier == null || !verifier.matches("[a-zA-Z0-9_-]{43,128}")) throw invalid();
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(HexFormat.of().parseHex(hash(verifier)));
+    }
+
+    private void complete(UUID owner,UUID product,String code,String state,String verifier) {
         String payload = github.authorize(code,verifier);
         String access = text(object(payload),"access",4096);
         try {

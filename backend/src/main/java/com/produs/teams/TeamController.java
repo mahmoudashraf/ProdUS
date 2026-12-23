@@ -326,22 +326,32 @@ public class TeamController {
     }
 
     @PutMapping("/join-requests/{requestId}")
-    @PreAuthorize("hasAnyRole('TEAM_MANAGER','SPECIALIST','ADMIN')")
+    @PreAuthorize("hasAnyRole('TEAM_MANAGER','SPECIALIST','ADVISOR','ADMIN')")
+    @org.springframework.transaction.annotation.Transactional
     public TeamJoinRequestResponse reviewJoinRequest(
             @AuthenticationPrincipal User user,
             @PathVariable UUID requestId,
             @Valid @RequestBody TeamJoinRequestReviewRequest request
     ) {
-        TeamJoinRequest joinRequest = teamJoinRequestRepository.findById(requestId)
+        TeamJoinRequest joinRequest = teamJoinRequestRepository.findForReview(requestId)
                 .orElseThrow(() -> new IllegalArgumentException("Join request not found"));
         if (request.status() == TeamJoinRequest.RequestStatus.CANCELLED
                 && joinRequest.getRequester().getId().equals(user.getId())) {
+            if (joinRequest.getStatus() != TeamJoinRequest.RequestStatus.PENDING) {
+                throw new IllegalArgumentException("Only pending requests can be withdrawn");
+            }
             joinRequest.setStatus(TeamJoinRequest.RequestStatus.CANCELLED);
             joinRequest.setReviewedBy(null);
             joinRequest.setReviewNote(request.reviewNote());
             return toTeamJoinRequestResponse(teamJoinRequestRepository.save(joinRequest));
         }
+        if (user.getRole() == User.UserRole.ADVISOR) {
+            throw new org.springframework.security.access.AccessDeniedException("Only your own pending application can be withdrawn");
+        }
         requireManagerOrAdmin(user, joinRequest.getTeam());
+        if (joinRequest.getStatus() != TeamJoinRequest.RequestStatus.PENDING) {
+            throw new IllegalArgumentException("This request has already been reviewed");
+        }
         joinRequest.setStatus(request.status());
         joinRequest.setReviewedBy(user);
         joinRequest.setReviewNote(request.reviewNote());

@@ -42,13 +42,13 @@ public class ExpertProfileController {
     @GetMapping("/me")
     @PreAuthorize("hasAnyRole('SPECIALIST','TEAM_MANAGER','ADVISOR','ADMIN')")
     public ExpertProfileResponse me(@AuthenticationPrincipal User user) {
-        return toExpertProfileResponse(findOrCreate(user));
+        return toExpertProfileResponse(profileOrDraft(user));
     }
 
     @PutMapping("/me")
     @PreAuthorize("hasAnyRole('SPECIALIST','TEAM_MANAGER','ADVISOR','ADMIN')")
     public ExpertProfileResponse update(@AuthenticationPrincipal User user, @Valid @RequestBody ExpertProfileRequest request) {
-        ExpertProfile profile = findOrCreate(user);
+        ExpertProfile profile = profileOrDraft(user);
         profile.setDisplayName(request.displayName());
         profile.setHeadline(request.headline());
         profile.setBio(request.bio());
@@ -62,19 +62,18 @@ public class ExpertProfileController {
         profile.setPreferredProjectSize(request.preferredProjectSize());
         profile.setAvailability(request.availability() == null ? ExpertProfile.Availability.AVAILABLE : request.availability());
         profile.setSoloMode(request.soloMode() == null || request.soloMode());
-        profile.setActive(request.active() == null || request.active());
+        if (request.active() != null) profile.setActive(request.active());
         return toExpertProfileResponse(expertProfileRepository.save(profile));
     }
 
-    private ExpertProfile findOrCreate(User user) {
+    private ExpertProfile profileOrDraft(User user) {
         return expertProfileRepository.findByUserId(user.getId()).orElseGet(() -> {
             ExpertProfile profile = new ExpertProfile();
             profile.setUser(user);
             profile.setDisplayName(defaultDisplayName(user));
-            profile.setHeadline(user.getRole() == User.UserRole.TEAM_MANAGER ? "Team leader" : "Independent product expert");
-            profile.setBio("Add a short expert bio, proof, preferred work, and availability.");
+            profile.setActive(false);
             profile.setSoloMode(user.getRole() == User.UserRole.SPECIALIST || user.getRole() == User.UserRole.ADVISOR);
-            return expertProfileRepository.save(profile);
+            return profile;
         });
     }
 

@@ -1,15 +1,17 @@
 'use client';
-import { privacyUrl, rememberStart, termsUrl } from '@/utils/founderStart';
 
 import Apple from '@mui/icons-material/Apple';
 import Facebook from '@mui/icons-material/Facebook';
 import Google from '@mui/icons-material/Google';
 import LinkedIn from '@mui/icons-material/LinkedIn';
-import { Alert, Button, CircularProgress, Stack, Typography } from '@mui/material';
 import { useEffect, useState } from 'react';
 
 import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import base from '@/features/landing/public.module.css';
 import type { SocialProvider as Provider } from '@/types/auth';
+import { privacyUrl, rememberStart, termsUrl } from '@/utils/founderStart';
+
+import css from './access.module.css';
 
 const options = [
   { provider: 'google', name: 'Google', Icon: Google },
@@ -42,11 +44,18 @@ async function providers(registration: boolean, signal: AbortSignal): Promise<Pr
     .map(({ provider }) => provider);
 }
 
-export default function SocialLoginButtons({ registration = false }: { registration?: boolean }) {
+export default function SocialLoginButtons({
+  registration = false,
+  consent = false,
+}: {
+  registration?: boolean;
+  consent?: boolean;
+}) {
   const { signInWithOAuth } = useSupabaseAuth();
   const [available, setAvailable] = useState<Provider[]>([]);
   const [loading, setLoading] = useState<Provider | null>(null);
   const [error, setError] = useState(false);
+  const [needsConsent, setNeedsConsent] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -67,6 +76,10 @@ export default function SocialLoginButtons({ registration = false }: { registrat
   }, [registration]);
 
   async function signIn(provider: Provider) {
+    if (registration && !consent) {
+      setNeedsConsent(true);
+      return;
+    }
     setLoading(provider);
     setError(false);
     try {
@@ -82,32 +95,44 @@ export default function SocialLoginButtons({ registration = false }: { registrat
 
   if (!available.length) return null;
   return (
-    <Stack spacing={2}>
-      <Typography variant="body2" color="text.secondary" align="center">
-        Or continue with
-      </Typography>
+    <div className={css.providers}>
+      <div className={css.divider}>or</div>
       {error && (
-        <Alert severity="error">Could not start sign-in. Please try again or use email.</Alert>
+        <p className={css.issue} role="alert">
+          Could not start sign-in. Please try again or use email.
+        </p>
+      )}
+      {needsConsent && !consent && (
+        <p className={css.issue} role="alert">
+          Agree to the Terms and Privacy Policy above to continue.
+        </p>
       )}
       {options
         .filter(o => available.includes(o.provider))
         .map(({ provider, name, Icon }) => (
-          <Button
+          <button
             key={provider}
-            fullWidth
-            variant="outlined"
-            size="large"
+            type="button"
+            className={base.secondary}
             onClick={() => void signIn(provider)}
             disabled={!!loading}
-            startIcon={loading === provider ? <CircularProgress size={20} /> : <Icon />}
           >
-            Continue with {name}
-          </Button>
+            <Icon fontSize="small" />
+            {loading === provider ? 'Connecting to ' : 'Continue with '}
+            {name}
+          </button>
         ))}
-      {termsUrl && privacyUrl && <Typography variant="body2" align="center" color="text.secondary">
-        <a href={termsUrl} target="_blank" rel="noopener noreferrer">Terms of Service</a> and{' '}
-        <a href={privacyUrl} target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-      </Typography>}
-    </Stack>
+      {!registration && termsUrl && privacyUrl && (
+        <p className={css.legal}>
+          <a href={termsUrl} target="_blank" rel="noopener noreferrer">
+            Terms of Service
+          </a>{' '}
+          and{' '}
+          <a href={privacyUrl} target="_blank" rel="noopener noreferrer">
+            Privacy Policy
+          </a>
+        </p>
+      )}
+    </div>
   );
 }

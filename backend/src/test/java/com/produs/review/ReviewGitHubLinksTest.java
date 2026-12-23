@@ -66,6 +66,44 @@ class ReviewGitHubLinksTest {
         links.finish(owner,product,CODE,links.start(owner,product,CHALLENGE).state(),VERIFIER);
     }
 
+    @Test void privateSetupBindsTheNewProductAndStillRenews() {
+        new ResourceDatabasePopulator(new ClassPathResource("db/changelog/V051__product_repository_setup.sql")).execute(database);
+        config.setOwnerEnabled(true);config.setEnabled(true);
+        var resolver=mock(ConnectedGitHub.class);
+        var pins=mock(ConnectedRepositories.class);
+        var setup=new ProductRepositorySetup(db,resolver,links,pins,config);
+        UUID id=setup.begin(owner).id();
+        var auth=setup.start(owner,id,CHALLENGE);
+        assertThatThrownBy(()->setup.finish(owner,id,CODE,auth.state(),"b".repeat(43)))
+                .isInstanceOf(ResponseStatusException.class);
+        setup.finish(owner,id,CODE,auth.state(),VERIFIER);
+        assertThatThrownBy(()->setup.finish(owner,id,CODE,auth.state(),VERIFIER))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThat(setup.status(owner,id).repositories()).containsExactly(REPO);
+        var head=new ConnectedGitHub.Head(REPO,"main","a".repeat(40));
+        when(resolver.details(any(),any())).thenReturn(new ConnectedGitHub.Details(head,"Studio","Java",""));
+        var grant=new ReviewGitHubClient.Grant("ghs_"+"1".repeat(30),27,Instant.now().plusSeconds(3000));
+        when(github.issue("first",REPO,null)).thenReturn(grant);
+        String url="https://github.com/"+REPO;
+        var checked=setup.verify(owner,id,url,null,true,true);
+        verify(github).revokeGrant(grant.token);
+        assertThat(config.githubAccess(owner,product).names()).isEmpty();
+        var pin=new ConnectedRepositories.Repository(UUID.randomUUID(),"GITHUB",REPO,"main",head.revision(),1,27L);
+        when(pins.insert(eq(owner),eq(product),eq(head),anyLong(),eq(27L))).thenReturn(pin);
+        var profile=new com.produs.product.ProductProfile();
+        var user=new com.produs.entity.User();
+        user.setId(owner);
+        profile.setId(product);profile.setOwner(user);profile.setRepositoryUrl(url);
+        assertThat(setup.attach(profile,checked.verification())).isEqualTo(pin.id());
+        assertThatThrownBy(()->setup.status(owner,id)).isInstanceOf(ResponseStatusException.class);
+        assertThat(links.status(owner,product).login()).isEqualTo("test");
+        assertThat(links.status(owner,second).login()).isNull();
+        var renewed=new ReviewGitHubClient.Grant("ghs_"+"2".repeat(30),27,Instant.now().plusSeconds(3000));
+        when(github.issue("first",REPO,27L)).thenReturn(renewed);
+        links.renew(owner,product,REPO,27L);
+        assertThat(config.githubAccess(owner,product).require(REPO,27L).token).isEqualTo(renewed.token);
+    }
+
     @Test void callbackBindsOwnerProductAndProofAndRunsOnce() {
         var flow = links.start(owner,product,CHALLENGE);
         assertThat(flow.url()).contains("code_challenge_method=S256","scope=offline_access",CHALLENGE).doesNotContain(VERIFIER);

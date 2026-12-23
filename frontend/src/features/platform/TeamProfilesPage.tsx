@@ -1,5 +1,6 @@
 'use client';
 
+import {useRouter} from 'next/navigation';
 import type { FormEvent } from 'react';
 import { Stack } from '@mui/material';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -20,19 +21,24 @@ import {
 import { ExpertProfile, Team, TeamInvitation, TeamJoinRequest, TeamMember } from './types';
 import type { ExpertProfilePayload, TeamInvitationPayload, TeamProfilePayload } from './teamProfileStudioTypes';
 
-export default function TeamProfilesPage() {
+export default function TeamProfilesPage({
+  network = false,
+  teamId,
+  create = false,
+}: { network?: boolean; teamId?: string | undefined; create?: boolean } = {}) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const { user, hasRole } = useAuth();
   const canLeadTeams = hasRole([UserRole.TEAM_MANAGER, UserRole.SPECIALIST, UserRole.ADMIN]);
   const { activeView, hasActiveView, openHub, setActiveView } = useTeamProfileStudioNavigation();
 
-  const allTeams = useQuery({ queryKey: ['teams'], queryFn: () => getJson<Team[]>('/teams') });
+  const allTeams = useQuery({ queryKey: ['teams'], enabled: !network, queryFn: () => getJson<Team[]>('/teams') });
   const myTeams = useQuery({ queryKey: ['teams', 'mine'], queryFn: () => getJson<Team[]>('/teams/mine') });
-  const expertProfile = useQuery({ queryKey: ['expert-profile', 'me'], queryFn: () => getJson<ExpertProfile>('/expert-profiles/me') });
-  const myJoinRequests = useQuery({ queryKey: ['team-join-requests', 'mine'], queryFn: () => getJson<TeamJoinRequest[]>('/teams/join-requests/mine') });
-  const myInvitations = useQuery({ queryKey: ['team-invitations', 'mine'], queryFn: () => getJson<TeamInvitation[]>('/teams/invitations/mine') });
+  const expertProfile = useQuery({ queryKey: ['expert-profile', 'me'], enabled: !network || activeView === 'expert', queryFn: () => getJson<ExpertProfile>('/expert-profiles/me') });
+  const myJoinRequests = useQuery({ queryKey: ['team-join-requests', 'mine'], enabled: !network, queryFn: () => getJson<TeamJoinRequest[]>('/teams/join-requests/mine') });
+  const myInvitations = useQuery({ queryKey: ['team-invitations', 'mine'], enabled: !network, queryFn: () => getJson<TeamInvitation[]>('/teams/invitations/mine') });
 
-  const managedTeams = myTeams.data || [];
+  const managedTeams = network ? (myTeams.data || []).filter(t => t.id === teamId && !create) : myTeams.data || [];
   const directoryTeams = allTeams.data || [];
   const {
     expertForm,
@@ -56,7 +62,7 @@ export default function TeamProfilesPage() {
     managedTeams,
   });
   const canManageSelectedTeam = !!selectedTeam && (hasRole(UserRole.ADMIN) || selectedTeam.manager?.id === user?.id);
-  const canSaveTeam = canLeadTeams && (!selectedTeam || canManageSelectedTeam);
+  const canSaveTeam = canLeadTeams && (network ? (create || canManageSelectedTeam) : (!selectedTeam || canManageSelectedTeam));
   const joinableTeams = directoryTeams.filter((team) => !managedTeams.some((mine) => mine.id === team.id));
 
   const members = useQuery({
@@ -78,10 +84,15 @@ export default function TeamProfilesPage() {
   const createTeam = useMutation({
     mutationFn: () => postJson<Team, TeamProfilePayload>('/teams', teamForm),
     onSuccess: async (team) => {
+      if (network) {
+        await queryClient.invalidateQueries({ queryKey: ['network'] });
+        router.replace('/expert-network?team=' + team.id);
+      }
       setIsCreatingTeam(false);
       setSelectedTeamId(team.id);
       await queryClient.invalidateQueries({ queryKey: ['teams'] });
       await queryClient.invalidateQueries({ queryKey: ['teams', 'mine'] });
+      if (network) await queryClient.invalidateQueries({ queryKey: ['network'] });
     },
   });
 
@@ -91,6 +102,7 @@ export default function TeamProfilesPage() {
       setSelectedTeamId(team.id);
       await queryClient.invalidateQueries({ queryKey: ['teams'] });
       await queryClient.invalidateQueries({ queryKey: ['teams', 'mine'] });
+      if (network) await queryClient.invalidateQueries({ queryKey: ['network'] });
     },
   });
 
@@ -113,6 +125,7 @@ export default function TeamProfilesPage() {
           ? `${invitation.email} is now an active team member.`
           : `Invitation sent to ${invitation.email}.`,
       });
+      if (network) await queryClient.invalidateQueries({ queryKey: ['network', 'team-invitations', selectedTeam?.id] });
       await queryClient.invalidateQueries({ queryKey: ['teams', selectedTeam?.id, 'invitations'] });
       await queryClient.invalidateQueries({ queryKey: ['teams', selectedTeam?.id, 'members'] });
       await queryClient.invalidateQueries({ queryKey: ['team-invitations', 'mine'] });
@@ -129,6 +142,7 @@ export default function TeamProfilesPage() {
       await queryClient.invalidateQueries({ queryKey: ['team-invitations', 'mine'] });
       await queryClient.invalidateQueries({ queryKey: ['teams'] });
       await queryClient.invalidateQueries({ queryKey: ['teams', 'mine'] });
+      if (network) await queryClient.invalidateQueries({ queryKey: ['network'] });
       if (invitation.team?.id) {
         await queryClient.invalidateQueries({ queryKey: ['teams', invitation.team.id, 'members'] });
         await queryClient.invalidateQueries({ queryKey: ['teams', invitation.team.id, 'invitations'] });
@@ -189,17 +203,17 @@ export default function TeamProfilesPage() {
 
   return (
     <>
-      <PageHeader
+      {!network && <PageHeader
         title={hasRole([UserRole.SPECIALIST, UserRole.ADVISOR]) ? 'Expert Profile Studio' : 'Team Profile Studio'}
         description="Maintain team identity, solo expert proof, invitations, and join requests from one governed profile surface."
-      />
+      />}
       <QueryState
         isLoading={allTeams.isLoading || myTeams.isLoading || expertProfile.isLoading || myJoinRequests.isLoading || myInvitations.isLoading}
         error={allTeams.error || myTeams.error || expertProfile.error || myJoinRequests.error || myInvitations.error || members.error || (canManageSelectedTeam ? invitations.error : null) || (canManageSelectedTeam ? joinRequests.error : null) || createTeam.error || updateTeam.error || saveExpert.error || inviteMember.error || respondInvitation.error || requestJoin.error || reviewJoin.error}
       />
       {!hasActiveView && <TeamProfileStudioFocusNav activeView={null} counts={viewCounts} onChange={setActiveView} />}
 
-      {hasActiveView && <TeamProfileStudioInternalHeader activeView={activeView} onOpenHub={openHub} />}
+      {!network && hasActiveView && <TeamProfileStudioInternalHeader activeView={activeView} onOpenHub={openHub} />}
 
       <Stack spacing={2.5}>
         {hasActiveView && activeView === 'profile' && (
@@ -208,7 +222,7 @@ export default function TeamProfilesPage() {
             managedTeams={managedTeams}
             teamForm={teamForm}
             isCreatingTeam={isCreatingTeam}
-            canLeadTeams={canLeadTeams}
+            canLeadTeams={canLeadTeams && !network}
             canSaveTeam={canSaveTeam}
             canManageSelectedTeam={canManageSelectedTeam}
             createTeamPending={createTeam.isPending}
@@ -231,10 +245,11 @@ export default function TeamProfilesPage() {
             reviewJoinPending={reviewJoin.isPending}
             members={members.data || []}
             invitations={invitations.data || []}
-            joinRequests={joinRequests.data || []}
+            joinRequests={network ? [] : joinRequests.data || []}
             onInviteFormChange={(patch) => setInviteForm((current) => ({ ...current, ...patch }))}
             onSubmitInvitation={submitInvitation}
             onCancelInvitation={(id) => respondInvitation.mutate({ id, status: 'CANCELLED' })}
+            {...(network ? { membershipHref: '/expert-network/join-requests?team=' + teamId } : {})}
             onReviewJoinRequest={(id, status) => reviewJoin.mutate({ id, status })}
           />
         )}

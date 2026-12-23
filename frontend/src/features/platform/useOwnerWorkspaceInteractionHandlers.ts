@@ -118,9 +118,6 @@ export function useOwnerWorkspaceInteractionHandlers({
 
   const addLifecycleService = (serviceModule: ServiceModule, categoryName?: string) => {
     if (!selectedProduct?.id) return;
-    const businessGoal = `Add ${serviceModule.name} to ${selectedProduct.name} so the product can move toward production-ready delivery.`;
-    requirementForm.setValue('requestedServiceModuleId', serviceModule.id);
-    requirementForm.setValue('businessGoal', businessGoal);
     addServiceToCart.mutate({
       serviceModuleId: serviceModule.id,
       notes: categoryName ? `Owner selected from ${categoryName}.` : 'Owner selected from lifecycle services.',

@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -23,7 +24,7 @@ import static org.mockito.Mockito.mock;
 /** Invoked in two stages by LoomAI's offline mixed-Brain qualification. No network or real identities. */
 @EnabledIfSystemProperty(named = "produs.wire", matches = "request|response")
 class JourneyWireContractTest {
-    @Test void fourTasksUseThePublishedContract() throws Exception {
+    @Test void publishedTasksUseTheReviewedContract() throws Exception {
         var dir = Path.of(System.getProperty("produs.exchange"));
         var publication = read(Files.readString(dir.resolve("reviewed.json")));
         var manifest = publication.required("manifest");
@@ -44,11 +45,16 @@ class JourneyWireContractTest {
         settings.setRelease(manifest.required("versionId").asText());
         settings.setTaskHash(manifest.at("/behaviorConfig/managedTasks/contentHash").asText());
         var client = new JourneyRuntime(settings, mock(ReviewProperties.class));
-        var codes = List.of("journey-next", "journey-experiment", "journey-interpret", "journey-plan");
+        var codes = new ArrayList<>(List.of("journey-next", "journey-experiment", "journey-interpret", "journey-plan"));
+        if (fixture.path("inputs").has("journey-assess")) {
+            settings.setAssessment(true);
+            codes.add("journey-assess");
+        }
         if ("request".equals(System.getProperty("produs.wire"))) {
             var requests = obj();
             for (String code : codes) {
-                var call = client.request(code, read(fixture.required("input").toString()), UUID.randomUUID());
+                var input = code.equals("journey-assess") ? fixture.at("/inputs/journey-assess") : fixture.required("input");
+                var call = client.request(code, read(input.toString()), UUID.randomUUID());
                 assertThat(call.method()).isEqualTo("POST");
                 assertThat(call.uri().getHost()).isEqualTo("offline.invalid");
                 requests.set(code, obj("path", call.uri().getPath(), "headers", call.headers().map(), "body", body(call)));
@@ -61,6 +67,8 @@ class JourneyWireContractTest {
                 var answer = client.parse(code, response);
                 assertThat(answer.path("status").asText()).isEqualTo("draft");
                 var output = JourneyTasks.validate(code, read(answer.required("output").toString()), List.of("e1", "e2"));
+                if (code.equals("journey-assess"))
+                    assertThat(output.required("topic")).isEqualTo(fixture.at("/inputs/journey-assess/topic"));
                 assertThat(output).isEqualTo(fixture.path("outputs").required(code));
                 response.put("taskConfigurationHash", "not-the-published-bundle");
                 assertThatThrownBy(() -> client.parse(code, response))

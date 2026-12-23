@@ -60,6 +60,7 @@ public class ExpertNetworkController {
     private final ConversationMessageRepository messageRepository;
     private final TrialCollaborationRepository trialRepository;
     private final NotificationService notificationService;
+    private final com.produs.workspace.ProjectWorkspaceRepository workspaces;
 
     @GetMapping("/home")
     public NetworkHomeResponse home(@AuthenticationPrincipal User user) {
@@ -69,6 +70,7 @@ public class ExpertNetworkController {
                 .map(request -> toTeamJoinRequestResponse(request))
                 .toList();
         List<ConversationThreadResponse> threads = threadRepository.findVisibleThreads(user.getId()).stream()
+                .filter(thread -> canReadScope(user, thread))
                 .limit(5)
                 .map(thread -> toThreadResponse(thread, false))
                 .toList();
@@ -86,8 +88,7 @@ public class ExpertNetworkController {
                         .map(this::toChannelResponse)
                         .toList(),
                 threads,
-                trialRepository.findAllByOrderByCreatedAtDesc().stream()
-                        .limit(5)
+                trialRepository.visibleTo(user.getId(), user.getRole() == User.UserRole.ADMIN, org.springframework.data.domain.PageRequest.of(0, 5)).stream()
                         .map(this::toTrialResponse)
                         .toList()
         );
@@ -317,6 +318,7 @@ public class ExpertNetworkController {
     @GetMapping("/conversations")
     public List<ConversationThreadResponse> conversations(@AuthenticationPrincipal User user) {
         return threadRepository.findVisibleThreads(user.getId()).stream()
+                .filter(thread -> canReadScope(user, thread))
                 .map(thread -> toThreadResponse(thread, false))
                 .toList();
     }
@@ -334,6 +336,9 @@ public class ExpertNetworkController {
             @AuthenticationPrincipal User user,
             @Valid @RequestBody ConversationCreateRequest request
     ) {
+        if (request.scopeType() == ConversationThread.ScopeType.WORKSPACE) {
+            throw new AccessDeniedException("Start the conversation inside the workspace");
+        }
         ConversationThread thread = threadRepository
                 .findByScopeTypeAndScopeIdAndCreatedById(request.scopeType(), request.scopeId(), user.getId())
                 .orElseGet(ConversationThread::new);
@@ -375,6 +380,7 @@ public class ExpertNetworkController {
     public ConversationThreadResponse markRead(@AuthenticationPrincipal User user, @PathVariable UUID id) {
         ConversationThread thread = threadRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found"));
+        requireParticipant(user, thread);
         ConversationParticipant participant = participantRepository.findByThreadIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new AccessDeniedException("Conversation is private"));
         participant.setLastReadAt(LocalDateTime.now());
@@ -386,6 +392,7 @@ public class ExpertNetworkController {
     public ConversationThreadResponse mute(@AuthenticationPrincipal User user, @PathVariable UUID id) {
         ConversationThread thread = threadRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found"));
+        requireParticipant(user, thread);
         ConversationParticipant participant = participantRepository.findByThreadIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new AccessDeniedException("Conversation is private"));
         participant.setMuted(!participant.isMuted());
@@ -394,8 +401,8 @@ public class ExpertNetworkController {
     }
 
     @GetMapping("/trials")
-    public List<TrialCollaborationResponse> trials() {
-        return trialRepository.findAllByOrderByCreatedAtDesc().stream()
+    public List<TrialCollaborationResponse> trials(@AuthenticationPrincipal User user) {
+        return trialRepository.visibleTo(user.getId(), user.getRole() == User.UserRole.ADMIN, org.springframework.data.domain.Pageable.unpaged()).stream()
                 .map(this::toTrialResponse)
                 .toList();
     }
@@ -610,6 +617,7 @@ public class ExpertNetworkController {
     private void notifyConversationParticipants(ConversationThread thread, User actor, String title, String body) {
         participantRepository.findByThreadIdOrderByCreatedAtAsc(thread.getId()).stream()
                 .map(ConversationParticipant::getUser)
+                .filter(participant -> canReadScope(participant, thread))
                 .forEach(participant -> notificationService.notify(
                         participant,
                         actor,
@@ -711,7 +719,14 @@ public class ExpertNetworkController {
         return value != null && query != null && value.toLowerCase().contains(query.toLowerCase());
     }
 
+    private boolean canReadScope(User user, ConversationThread thread) {
+        return thread.getScopeType() != ConversationThread.ScopeType.WORKSPACE
+                || user.getRole() == User.UserRole.ADMIN
+                || thread.getScopeId() != null && workspaces.canRead(thread.getScopeId(), user.getId());
+    }
+
     private void requireParticipant(User user, ConversationThread thread) {
+        if (!canReadScope(user, thread)) throw new AccessDeniedException("Workspace is no longer available");
         if (user.getRole() == User.UserRole.ADMIN || participantRepository.existsByThreadIdAndUserId(thread.getId(), user.getId())) {
             return;
         }
@@ -812,6 +827,7 @@ public class ExpertNetworkController {
 
     private ConversationThreadResponse toThreadResponse(ConversationThread thread, boolean includeMessages) {
         List<ConversationParticipantResponse> participants = participantRepository.findByThreadIdOrderByCreatedAtAsc(thread.getId()).stream()
+                .filter(participant -> canReadScope(participant.getUser(), thread))
                 .map(participant -> new ConversationParticipantResponse(
                         participant.getId(),
                         toCurrentUserSummary(participant.getUser()),

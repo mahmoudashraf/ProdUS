@@ -1,10 +1,4 @@
 'use client';
-
-import {
-  CancelOutlined,
-  PlayArrowOutlined,
-  ShieldOutlined,
-} from '@mui/icons-material';
 import {
   Alert,
   Box,
@@ -14,13 +8,15 @@ import {
   MenuItem,
   Stack,
   TextField,
-  Tooltip,
   Typography,
 } from '@mui/material';
-import { StatusChip, formatLabel } from './PlatformComponents';
-import { ScannerProofRunPanelProps } from './scannerProofOperationsTypes';
-import { ScanRun } from './types';
-
+import { useState } from 'react';
+import Link from 'next/link';
+import { Split, Focus, Next } from './technical/ReviewLayout';
+import { reviewsFor } from './technical/reviews';
+import type { ScannerProofRunPanelProps } from './scannerProofOperationsTypes';
+import type { ScanRun } from './types';
+import { purpose } from './technical/purposes';
 export default function ScannerProofRunPanel({
   selectedProduct,
   scannerSources,
@@ -38,158 +34,258 @@ export default function ScannerProofRunPanel({
   onCancelScan,
   defaultToolsForDepth,
 }: ScannerProofRunPanelProps) {
+  const [full, setFull] = useState(false);
+  const form = hostedScanForm;
+  const links = reviewsFor(selectedProduct?.id || '');
+  const checks = scanToolOptions.filter(tool => full || tool.depths.includes(form.depth));
+  const source = scannerSources.find(s => s.id === form.sourceId);
+  const reason = full ? fullHostedScanBlockedReason : hostedScanBlockedReason;
+  const busy = isStartingHostedScan || isStartingFullHostedScan;
+  const runtime = full || form.depth === 'RUNTIME_BASELINE';
+  const image = full || form.depth === 'DEPENDENCY_CONTAINER';
+  const target =
+    form.runtimeTargetUrl ||
+    (source?.providerType === 'RUNTIME_URL' ? source.externalReference : '') ||
+    selectedProduct?.productUrl ||
+    '';
+  const change = (patch: Partial<typeof form>) =>
+    setHostedScanForm(current => ({
+      ...current,
+      ...patch,
+      authorizationConfirmed: false,
+      runtimeAuthorizationConfirmed: false,
+    }));
+  const toggle = (key: string) =>
+    change({
+      toolKeys: form.toolKeys.includes(key)
+        ? form.toolKeys.filter(k => k !== key)
+        : [...form.toolKeys, key],
+    });
+  const submit = () => {
+    if (!activeScanRun && !busy && !reason) (full ? onStartFullHostedScan : onStartHostedScan)();
+  };
+  if (activeScanRun)
+    return (
+      <Focus kicker="Review in progress" title="A check is already running">
+        <Next href={links.run(activeScanRun.id)}>Follow progress</Next>
+        <Button
+          color="error"
+          disabled={isCancelingScan || activeScanRun.cancelRequested}
+          onClick={() => onCancelScan(activeScanRun.id)}
+        >
+          Cancel review
+        </Button>
+      </Focus>
+    );
   return (
-    <Box component="form" onSubmit={(event) => {
-      event.preventDefault();
-      if (!hostedScanBlockedReason && !activeScanRun) onStartHostedScan();
-    }}>
-      <Stack spacing={1.25}>
-        <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
-          <Typography sx={{ fontWeight: 900 }}>Run scanner check</Typography>
-          {activeScanRun && <StatusChip label={activeScanRun.status} color={activeScanRun.status === 'RUNNING' ? 'warning' : 'default'} />}
-        </Stack>
+    <Box
+      component="form"
+      onSubmit={event => {
+        event.preventDefault();
+        submit();
+      }}
+    >
+      <Split
+        aside={
+          <>
+            <Focus
+              kicker="Before you start"
+              title={
+                full
+                  ? 'Full review'
+                  : form.toolKeys.length +
+                    (form.toolKeys.length === 1 ? ' check' : ' checks') +
+                    ' selected'
+              }
+            >
+              <Typography>
+                {[
+                  source?.displayName ||
+                    (!runtime || full ? selectedProduct?.repositoryUrl : undefined) ||
+                    selectedProduct?.name,
+                  (full || form.depth === 'SAFE_STATIC') && form.branchRef,
+                  runtime && target,
+                  image && form.containerImageRef,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Typography>
+              <TextField
+                label="Reason"
+                size="small"
+                value={form.reason}
+                onChange={e => setHostedScanForm(c => ({ ...c, reason: e.target.value }))}
+              />
+              <FormControlLabel
+                control={
+                  <Checkbox
+                    checked={form.authorizationConfirmed}
+                    onChange={e =>
+                      setHostedScanForm(c => ({ ...c, authorizationConfirmed: e.target.checked }))
+                    }
+                  />
+                }
+                label="I’m authorized to run these checks."
+              />
+              {runtime && (
+                <FormControlLabel
+                  control={
+                    <Checkbox
+                      checked={form.runtimeAuthorizationConfirmed}
+                      onChange={e =>
+                        setHostedScanForm(c => ({
+                          ...c,
+                          runtimeAuthorizationConfirmed: e.target.checked,
+                        }))
+                      }
+                    />
+                  }
+                  label="I have permission to check this website."
+                />
+              )}
+              {reason && !reason.startsWith('Confirm') && <Alert severity="info">{reason}</Alert>}
+              <Button
+                variant="contained"
+                type="submit"
+                sx={{ minHeight: 44 }}
+                disabled={!!reason || busy}
+              >
+                {busy ? 'Starting...' : full ? 'Start full review' : 'Start review'}
+              </Button>
+            </Focus>
+            <Button component={Link} href={links.settings + '&setup=source'}>
+              Connect another source
+            </Button>
+          </>
+        }
+      >
         <TextField
           select
-          size="small"
-          label="Source to check"
-          value={hostedScanForm.sourceId}
-          onChange={(event) => setHostedScanForm((current) => ({ ...current, sourceId: event.target.value }))}
+          label="What do you want to check?"
+          value={full ? 'FULL' : form.depth}
+          onChange={e => {
+            const all = e.target.value === 'FULL';
+            setFull(all);
+            const depth = all ? 'SAFE_STATIC' : (e.target.value as ScanRun['depth']);
+            const preferred = scannerSources.find(
+              s =>
+                s.authorizationStatus === 'AUTHORIZED' &&
+                (depth === 'SAFE_STATIC'
+                  ? ['GITHUB', 'GITLAB'].includes(s.providerType)
+                  : depth === 'RUNTIME_BASELINE'
+                    ? s.providerType === 'RUNTIME_URL'
+                    : s.providerType === 'EXTERNAL_TOOL')
+            );
+            change({
+              sourceId: preferred?.id || '',
+              depth,
+              toolKeys: defaultToolsForDepth(depth),
+              branchRef: preferred?.defaultBranch || 'main',
+              runtimeTargetUrl: '',
+              containerImageRef: '',
+            });
+          }}
         >
-          <MenuItem value="">Use product repository / target</MenuItem>
-          {scannerSources.map((source) => (
-            <MenuItem key={source.id} value={source.id}>
-              {source.displayName} · {formatLabel(source.authorizationStatus)}
-            </MenuItem>
-          ))}
+          <MenuItem value="SAFE_STATIC">Repository</MenuItem>
+          <MenuItem value="RUNTIME_BASELINE">Website</MenuItem>
+          <MenuItem value="DEPENDENCY_CONTAINER">Dependencies & container</MenuItem>
+          <MenuItem value="FULL">All three</MenuItem>
         </TextField>
         <TextField
           select
+          label="Source"
           size="small"
-          label="Check type"
-          value={hostedScanForm.depth}
-          onChange={(event) => {
-            const depth = event.target.value as ScanRun['depth'];
-            setHostedScanForm((current) => ({ ...current, depth, toolKeys: defaultToolsForDepth(depth) }));
-          }}
+          value={form.sourceId}
+          SelectProps={{ displayEmpty: true }}
+          InputLabelProps={{ shrink: true }}
+          onChange={e =>
+            change({
+              sourceId: e.target.value,
+              branchRef: scannerSources.find(s => s.id === e.target.value)?.defaultBranch || 'main',
+              runtimeTargetUrl: '',
+              containerImageRef: '',
+            })
+          }
         >
-          <MenuItem value="SAFE_STATIC">Repository safety check</MenuItem>
-          <MenuItem value="DEPENDENCY_CONTAINER">Dependency and container check</MenuItem>
-          <MenuItem value="RUNTIME_BASELINE">Live app baseline check</MenuItem>
-        </TextField>
-        <TextField
-          select
-          size="small"
-          label="Checks to run"
-          value={hostedScanForm.toolKeys}
-          SelectProps={{ multiple: true }}
-          onChange={(event) => {
-            const value = event.target.value;
-            setHostedScanForm((current) => ({
-              ...current,
-              toolKeys: typeof value === 'string' ? value.split(',') : value as string[],
-            }));
-          }}
-        >
-          {scanToolOptions
-            .filter((tool) => tool.depths.includes(hostedScanForm.depth))
-            .map((tool) => (
-              <MenuItem key={tool.key} value={tool.key}>{tool.label}</MenuItem>
+          <MenuItem value="">Product defaults</MenuItem>
+          {scannerSources
+            .filter(
+              s =>
+                s.id === form.sourceId ||
+                (form.depth === 'SAFE_STATIC'
+                  ? ['GITHUB', 'GITLAB'].includes(s.providerType)
+                  : form.depth === 'RUNTIME_BASELINE'
+                    ? s.providerType === 'RUNTIME_URL'
+                    : s.providerType === 'EXTERNAL_TOOL')
+            )
+            .map(s => (
+              <MenuItem disabled={s.authorizationStatus !== 'AUTHORIZED'} key={s.id} value={s.id}>
+                {s.displayName}
+                {s.authorizationStatus !== 'AUTHORIZED' ? ' (not authorized)' : ''}
+              </MenuItem>
             ))}
         </TextField>
-        {hostedScanForm.depth === 'SAFE_STATIC' && (
+        {(full || form.depth === 'SAFE_STATIC') && (
           <TextField
             size="small"
             label="Branch"
-            value={hostedScanForm.branchRef}
-            onChange={(event) => setHostedScanForm((current) => ({ ...current, branchRef: event.target.value }))}
+            value={form.branchRef}
+            onChange={e => change({ branchRef: e.target.value })}
           />
         )}
-        {hostedScanForm.depth === 'DEPENDENCY_CONTAINER' && (
+        {runtime && (
+          <TextField
+            size="small"
+            label="Website URL"
+            value={form.runtimeTargetUrl}
+            placeholder={target || 'https://'}
+            onChange={e => change({ runtimeTargetUrl: e.target.value })}
+          />
+        )}
+        {image && (
           <TextField
             size="small"
             label="Container image"
-            placeholder="registry.example.com/app:sha"
-            value={hostedScanForm.containerImageRef}
-            onChange={(event) => setHostedScanForm((current) => ({ ...current, containerImageRef: event.target.value }))}
+            value={form.containerImageRef}
+            onChange={e => change({ containerImageRef: e.target.value })}
           />
         )}
-        {hostedScanForm.depth === 'RUNTIME_BASELINE' && (
-          <TextField
-            size="small"
-            label="Live app URL"
-            placeholder={selectedProduct?.productUrl || 'https://staging.example.com'}
-            value={hostedScanForm.runtimeTargetUrl}
-            onChange={(event) => setHostedScanForm((current) => ({ ...current, runtimeTargetUrl: event.target.value }))}
-          />
-        )}
-        <TextField
-          size="small"
-          label="Why run this now?"
-          value={hostedScanForm.reason}
-          onChange={(event) => setHostedScanForm((current) => ({ ...current, reason: event.target.value }))}
-        />
-        <FormControlLabel
-          control={
-            <Checkbox
-              checked={hostedScanForm.authorizationConfirmed}
-              onChange={(event) => setHostedScanForm((current) => ({ ...current, authorizationConfirmed: event.target.checked }))}
-            />
-          }
-          label={<Typography variant="body2" color="text.secondary">I am allowed to run these checks on this source.</Typography>}
-        />
-        {hostedScanForm.depth === 'RUNTIME_BASELINE' && (
-          <FormControlLabel
-            control={
-              <Checkbox
-                checked={hostedScanForm.runtimeAuthorizationConfirmed}
-                onChange={(event) => setHostedScanForm((current) => ({ ...current, runtimeAuthorizationConfirmed: event.target.checked }))}
-              />
-            }
-            label={<Typography variant="body2" color="text.secondary">I confirm this live app URL is allowed to be checked.</Typography>}
-          />
-        )}
-        {hostedScanBlockedReason && <Alert severity="info" sx={{ borderRadius: 1 }}>{hostedScanBlockedReason}</Alert>}
-        {fullHostedScanBlockedReason && fullHostedScanBlockedReason !== hostedScanBlockedReason && (
-          <Alert severity="info" sx={{ borderRadius: 1 }}>Full scan suite: {fullHostedScanBlockedReason}</Alert>
-        )}
-        <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
-          <Button
-            type="submit"
-            variant="contained"
-            startIcon={<PlayArrowOutlined />}
-            disabled={!!hostedScanBlockedReason || !!activeScanRun || isStartingHostedScan}
-            sx={{ minHeight: 44, flex: 1 }}
-          >
-            Start scan
-          </Button>
-          <Tooltip title={fullHostedScanBlockedReason || 'Run every configured check across the repository, container image, and live app.'}>
-            <span style={{ flex: 1 }}>
-              <Button
-                type="button"
-                variant="outlined"
-                startIcon={<ShieldOutlined />}
-                disabled={!!fullHostedScanBlockedReason || !!activeScanRun || isStartingFullHostedScan}
-                onClick={onStartFullHostedScan}
-                sx={{ minHeight: 44, width: '100%' }}
-              >
-                Run full suite
-              </Button>
-            </span>
-          </Tooltip>
-          {activeScanRun && (
-            <Button
-              variant="outlined"
-              color="error"
-              startIcon={<CancelOutlined />}
-              disabled={isCancelingScan}
-              onClick={() => onCancelScan(activeScanRun.id)}
-              sx={{ minHeight: 44, flex: 1 }}
+        <Typography variant="h4" component="h2">
+          {full ? 'Included checks' : 'Choose checks'}
+        </Typography>
+        <Box
+          sx={{
+            display: 'grid',
+            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' },
+            gap: 1.25,
+          }}
+        >
+          {checks.map(t => (
+            <Stack
+              direction="row"
+              key={t.key}
+              alignItems="center"
+              component="label"
+              sx={{
+                borderTop: 1,
+                borderColor: 'divider',
+                py: 0.75,
+                cursor: full ? 'default' : 'pointer',
+              }}
             >
-              Cancel
-            </Button>
-          )}
-        </Stack>
-      </Stack>
+              {!full && (
+                <Checkbox checked={form.toolKeys.includes(t.key)} onChange={() => toggle(t.key)} />
+              )}
+              <Box>
+                <Typography fontWeight={600}>{purpose[t.key] || t.label}</Typography>
+                <Typography variant="body2" color="text.secondary">
+                  {t.label}
+                </Typography>
+              </Box>
+            </Stack>
+          ))}
+        </Box>
+      </Split>
     </Box>
   );
 }

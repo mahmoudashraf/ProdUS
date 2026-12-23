@@ -1,290 +1,216 @@
 'use client';
-import { demoCapabilities } from '@/config/demoCapabilities';
 
-import { useEffect } from 'react';
+import {
+  ArrowBack,
+  ArrowForward,
+  GitHub,
+  EditOutlined,
+  FactCheckOutlined,
+} from '@mui/icons-material';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
+import NextLink from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { Box, Button, Stack } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { deleteJson, getJson } from './api';
-import ProductCreationReviewPanel from './ProductCreationReviewPanel';
-import { ProductAnalysisProgress } from './ProductAnalysisProgress';
-import { ProductIntakeFrontDoor } from './ProductIntakeFrontDoor';
-import { PageHeader, QueryState } from './PlatformComponents';
-import {
-  ProductCreationAiReviewEmpty,
-  ProductCreationAnalyzeNotice,
-  ProductCreationCartSnapshot,
-  ProductCreationInternalHeader,
-  ProductCreationManualIntro,
-  ProductCreationStartingPointPanel,
-  isProductCreationStep,
-  type ProductCreationStep,
-} from './ProductOnboardingJourneyShell';
-import ProductOnboardingAnalysisResultPanel from './ProductOnboardingAnalysisResultPanel';
-import ProductOnboardingManualProfilePanel from './ProductOnboardingManualProfilePanel';
-import JourneyEntry from './journey/JourneyEntry';
-import type { ProductizationCart } from './types';
-import {
-  analysisModeOptions,
-  useProductOnboardingWizardState,
-} from './useProductOnboardingWizardState';
+import { useEffect, useState } from 'react';
+
+import { useDecisions } from './home/useHomeData';
+import { last } from './journey/journey';
+import ConnectRepository, { type VerifiedRepository } from './onboarding/ConnectRepository';
+import ProductDetailsStep from './onboarding/ProductDetailsStep';
 
 export default function ProductOnboardingWizard() {
-  const queryClient = useQueryClient();
-  const routeRouter = useRouter();
+  const params = useSearchParams();
+  const from = params?.get('from') || '';
+  const fromIdea = from === 'idea';
+  const { decisions, queries } = useDecisions([''], fromIdea);
+  const idea = decisions[0];
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const searchParamString = searchParams?.toString() || '';
-  const stepParam = searchParams?.get('step') || null;
-  const fromCatalog = searchParams?.get('from') === 'service-catalog';
-  const fromAiCatalog = fromCatalog && searchParams?.get('ai') === '1';
-  const {
-    addAiDocumentFiles,
-    aiAnalysis,
-    aiBrief,
-    aiBusy,
-    aiDocumentFiles,
-    analysisChatContext,
-    analysisMode,
-    analyzeProductWithAI,
-    createProduct,
-    createProductFromAIAction,
-    form,
-    fullAnalysisMode,
-    moveServiceRecommendation,
-    removeAiDocumentFile,
-    resetAiAnalysis,
-    reviewedServiceRecommendations,
-    router,
-    selectedAiDocumentCount,
-    selectedServiceCodes,
-    setAiBrief,
-    setAnalysisMode,
-    toggleServiceRecommendation,
-    updateAiDocumentShare,
-  } = useProductOnboardingWizardState();
-  const currentCart = useQuery({
-    queryKey: ['productization-cart'],
-    queryFn: () => getJson<ProductizationCart>('/productization-cart/current'),
-  });
-  const removeSelectedService = useMutation({
-    mutationFn: (itemId: string) =>
-      deleteJson<ProductizationCart>(`/productization-cart/services/${itemId}`),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
-    },
-  });
-  const currentStep: ProductCreationStep = stepParam === 'ai-review' && !demoCapabilities.productAnalysis
-    ? 'setup' : isProductCreationStep(stepParam)
-    ? stepParam
-    : aiAnalysis
-      ? 'ai-review'
-      : 'setup';
-  const availableDraft = currentCart.data?.productProfile ? undefined : currentCart.data;
-  const selectedServiceCount = availableDraft?.serviceItems.length || 0;
-  const isSetupStep = currentStep === 'setup';
-
-  const openStep = (step: ProductCreationStep) => {
-    const next = new URLSearchParams(searchParamString);
-    next.set('step', step);
-    routeRouter.push(`${pathname || '/products/new'}?${next.toString()}`, { scroll: false });
+  const router = useRouter();
+  const [checked, setChecked] = useState<{
+    repository: VerifiedRepository;
+    origin: string;
+    ideaVersion?: number;
+    idea?: string;
+  }>();
+  const [expired, setExpired] = useState(false);
+  const step = params?.get('step') || 'setup';
+  const callback = params?.get('setup') || '';
+  const go = (to: string, replace = false) => {
+    const next = new URLSearchParams(params?.toString());
+    next.delete('setup');
+    next.set('step', to);
+    const route = (pathname || '/products/new') + '?' + next;
+    if (replace) router.replace(route);
+    else router.push(route);
   };
-  const openSetup = () => {
-    if (currentStep === 'review') return openStep('manual');
-    if (currentStep === 'manual') setAiBrief(form.values.summary);
-    openStep('setup');
-  };
-  const openServicesCatalog = () => {
-    routeRouter.push('/services?view=templates');
-  };
-  const reviewManualProfile = form.handleSubmit(() => openStep('review'));
-  const createFromReview = form.handleSubmit(() => createProduct.mutate());
-
   useEffect(() => {
-    if (!aiAnalysis || currentStep === 'ai-review') return;
-    const next = new URLSearchParams(searchParamString);
-    next.set('step', 'ai-review');
-    routeRouter.replace(`${pathname || '/products/new'}?${next.toString()}`, { scroll: false });
-  }, [aiAnalysis, currentStep, pathname, routeRouter, searchParamString]);
-
+    if (!checked) return;
+    const timer = setTimeout(
+      () => {
+        setChecked(undefined);
+        setExpired(true);
+      },
+      Math.max(0, checked.repository.expiresAt - Date.now())
+    );
+    return () => clearTimeout(timer);
+  }, [checked]);
+  const unavailable =
+    fromIdea &&
+    (!idea?.id ||
+      idea.closed ||
+      !idea.flags.drafts ||
+      (checked && (idea.id !== checked.idea || idea.version !== checked.ideaVersion)));
+  const details =
+    checked &&
+    checked.origin === from &&
+    !callback &&
+    ['details', 'review', 'analyze', 'ai-review'].includes(step);
   return (
-    <>
-      <PageHeader
-        title="Create Product"
-        description=""
-        action={isSetupStep &&
-          <Button
-            variant="text"
-            onClick={() => router.push('/products')}
-            sx={{ minHeight: 42 }}
-          >
-            Back to products
-          </Button>
-        }
-      />
-      <QueryState
-        isLoading={createProduct.isPending || aiBusy || currentCart.isLoading}
-        error={
-          createProduct.error ||
-          analyzeProductWithAI.error ||
-          currentCart.error ||
-          removeSelectedService.error
-        }
-      />
-
-      <Box
-        sx={{
-          display: 'grid',
-          gridTemplateColumns: { xs: '1fr', xl: 'minmax(0,1fr)' },
-          gap: 2.5,
-        }}
-      >
-        <Stack spacing={2.5}>
-          <ProductCreationInternalHeader step={currentStep} onBackToSetup={openSetup} />
-          {isSetupStep && demoCapabilities.productAnalysis && (
-            <ProductCreationStartingPointPanel
-              cart={availableDraft}
-              fromAiCatalog={fromAiCatalog}
-              fromCatalog={fromCatalog}
-              onManualProfile={() => openStep('manual')}
-            />
-          )}
-
-          {currentStep === 'setup' && (
-            <ProductIntakeFrontDoor
-              brief={aiBrief}
-              productName={form.values.name}
-              productUrl={form.values.productUrl}
-              repositoryUrl={form.values.repositoryUrl}
-              analysisMode={analysisMode}
-              analysisModeOptions={analysisModeOptions}
-              documents={aiDocumentFiles.map(item => ({
-                name: item.file.name,
-                size: item.file.size,
-                shareWithAi: item.shareWithAi,
-              }))}
-              selectedDocumentCount={selectedAiDocumentCount}
-              isBusy={aiBusy}
-              onBriefChange={value => {
-                setAiBrief(value);
-                resetAiAnalysis();
-              }}
-              onProductNameChange={name => {
-                form.setValue('name', name);
-                resetAiAnalysis();
-              }}
-              onProductUrlChange={productUrl => form.setValue('productUrl', productUrl)}
-              onRepositoryUrlChange={repositoryUrl => form.setValue('repositoryUrl', repositoryUrl)}
-              onAnalysisModeChange={mode => {
-                setAnalysisMode(mode);
-                resetAiAnalysis();
-              }}
-              onFileInput={event => {
-                addAiDocumentFiles(Array.from(event.target.files || []));
-                event.target.value = '';
-              }}
-              onToggleDocument={updateAiDocumentShare}
-              onRemoveDocument={removeAiDocumentFile}
-              onAnalyze={() => analyzeProductWithAI.mutate()}
-              onManualSetup={() => {
-                if (aiBrief.trim()) form.setValue('summary', aiBrief.trim());
-                openStep('manual');
-              }}
-            />
-          )}
-
-          {currentStep === 'setup' && <JourneyEntry />}
-          {analyzeProductWithAI.isPending && (
-            <>
-              <ProductCreationAnalyzeNotice />
-              <ProductAnalysisProgress
-                modeLabel={
-                  fullAnalysisMode
-                    ? 'Full analysis with AI opportunities'
-                    : 'AI opportunity analysis'
-                }
-              />
-            </>
-          )}
-
-          {currentStep === 'ai-review' && aiAnalysis && (
-            <ProductOnboardingAnalysisResultPanel
-              actionError={createProductFromAIAction.error}
-              aiBusy={aiBusy}
-              analysis={aiAnalysis}
-              analysisMode={analysisMode}
-              analysisModeOptions={analysisModeOptions}
-              brief={aiBrief}
-              documents={aiDocumentFiles}
-              isAnalyzing={analyzeProductWithAI.isPending}
-              isCreatingFromAi={createProductFromAIAction.isPending}
-              profile={form.values}
-              requestContext={analysisChatContext()}
-              reviewedServiceRecommendations={reviewedServiceRecommendations}
-              selectedServiceCodes={selectedServiceCodes}
-              onAddFiles={addAiDocumentFiles}
-              onAnalysisModeChange={mode => {
-                setAnalysisMode(mode);
-                resetAiAnalysis();
-              }}
-              onBriefChange={value => {
-                setAiBrief(value);
-                resetAiAnalysis();
-              }}
-              onProductNameChange={name => form.setValue('name', name)}
-              onCreateWithAiAction={() => createProductFromAIAction.mutate()}
-              onMoveServiceRecommendation={moveServiceRecommendation}
-              onProductUrlChange={productUrl => form.setValue('productUrl', productUrl)}
-              onRemoveDocument={removeAiDocumentFile}
-              onRepositoryUrlChange={repositoryUrl => form.setValue('repositoryUrl', repositoryUrl)}
-              onRunAnalysis={() => analyzeProductWithAI.mutate()}
-              onToggleDocument={updateAiDocumentShare}
-              onToggleServiceRecommendation={toggleServiceRecommendation}
-            />
-          )}
-
-          {currentStep === 'ai-review' && !aiAnalysis && (
-            <ProductCreationAiReviewEmpty onBackToSetup={openSetup} />
-          )}
-
-          {currentStep === 'manual' && (
-            <>
-              {demoCapabilities.productAnalysis && <ProductCreationManualIntro selectedServiceCount={selectedServiceCount} />}
-              <ProductOnboardingManualProfilePanel
-                values={form.values}
-                isCreating={createProduct.isPending}
-                onValueChange={form.setValue}
-                onSubmit={reviewManualProfile}
-              />
-            </>
-          )}
-
-          {currentStep === 'review' && (
-            <ProductCreationReviewPanel
-              cart={availableDraft}
-              isCreating={createProduct.isPending}
-              isRemovingService={removeSelectedService.isPending}
-              values={form.values}
-              onBackToProfile={() => openStep('manual')}
-              onChangeServices={openServicesCatalog}
-              onCreate={() => createFromReview()}
-              onRemoveService={itemId => removeSelectedService.mutate(itemId)}
-            />
-          )}
-        </Stack>
-
-        {isSetupStep && !!availableDraft?.serviceItems.length && (
-          <Stack spacing={2.5}>
-            <ProductCreationCartSnapshot
-              cart={availableDraft}
-              isRemovingService={removeSelectedService.isPending}
-              onChangeServices={openServicesCatalog}
-              onRemoveService={itemId => removeSelectedService.mutate(itemId)}
-            />
-
+    <Box sx={{ pb: 14, maxWidth: 1150, mx: 'auto', pt: { xs: 0, md: 2 } }}>
+      {fromIdea && queries[0]?.isLoading ? (
+        <Typography role="status">Loading your idea...</Typography>
+      ) : unavailable ? (
+        <Alert severity="warning" action={<Button href="/journey">Return to idea</Button>}>
+          Your idea changed or could not be loaded. Check the latest version before connecting a
+          product.
+        </Alert>
+      ) : details && checked ? (
+        <ProductDetailsStep
+          key={checked.repository.verification}
+          repository={checked.repository}
+          idea={
+            checked.idea && checked.ideaVersion !== undefined
+              ? { idea: checked.idea, ideaVersion: checked.ideaVersion }
+              : undefined
+          }
+          step={step}
+          go={go}
+        />
+      ) : (
+        <Stack spacing={{ xs: 2, sm: 3.5 }} sx={{ maxWidth: 965, mx: 'auto' }}>
+          <Box>
+            <Button
+              component={NextLink}
+              href={
+                fromIdea
+                  ? '/journey'
+                  : from === 'service-catalog'
+                    ? '/services?view=templates'
+                    : '/dashboard'
+              }
+              startIcon={<ArrowBack />}
+            >
+              {fromIdea
+                ? 'Back to my idea'
+                : from === 'service-catalog'
+                  ? 'Back to services'
+                  : 'Back to Home'}
+            </Button>
+          </Box>
+          <Stack spacing={1}>
+            <Typography variant="body2" color="text.secondary">
+              Step 1 of 3
+            </Typography>
+            <Typography component="h1" variant="h2">
+              {fromIdea ? 'Turn your idea into a product' : 'Connect your repository'}
+            </Typography>
+            <Typography color="text.secondary">
+              {fromIdea
+                ? 'Keep your business review and notes together with your code.'
+                : 'Start with the GitHub repository for your prototype, MVP or live app.'}
+            </Typography>
           </Stack>
-        )}
-      </Box>
-    </>
+          {expired && (
+            <Alert severity="info">
+              The connection check expired. Verify the repository again to continue.
+            </Alert>
+          )}
+          <Box
+            sx={{
+              display: 'grid',
+              gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.55fr) minmax(0,1fr)' },
+              gap: { xs: 3, md: 6 },
+              alignItems: 'start',
+            }}
+          >
+            <Box
+              sx={{
+                bgcolor: 'background.paper',
+                p: { xs: 2.25, sm: 3.5 },
+                border: '1px solid',
+                borderColor: 'divider',
+                borderRadius: '8px',
+              }}
+            >
+              <ConnectRepository
+                returned={callback}
+                from={from}
+                onVerified={repository => {
+                  setExpired(false);
+                  setChecked({
+                    repository,
+                    origin: from,
+                    ...(idea?.id ? { idea: idea.id, ideaVersion: idea.version } : {}),
+                  });
+                  go(
+                    from === 'service-catalog' && params?.get('ai') === '1' ? 'analyze' : 'details'
+                  );
+                }}
+              />
+            </Box>
+            <Stack spacing={2.5} sx={{ pt: { md: 2 }, overflowWrap: 'anywhere' }}>
+              {fromIdea && idea && (
+                <Box>
+                  <Typography variant="subtitle2">Your idea</Typography>
+                  <Typography>
+                    {String(last(idea, 'goal')?.data.goal || 'Saved business review')}
+                  </Typography>
+                </Box>
+              )}
+              {(
+                [
+                  [
+                    GitHub,
+                    'Read-only access',
+                    'Check the branch and latest commit. Your code stays unchanged.',
+                  ],
+                  [
+                    EditOutlined,
+                    'Confirm your details',
+                    'Edit the name and description before creating your product.',
+                  ],
+                  [
+                    FactCheckOutlined,
+                    'Choose your reviews',
+                    'Review your code, explore the business or do both. Nothing starts automatically.',
+                  ],
+                ] as const
+              ).map(([Icon, title, detail]) => (
+                <Stack key={title} direction="row" spacing={1.75}>
+                  <Icon sx={{ mt: 0.2 }} />
+                  <Box>
+                    <Typography variant="h5" component="h2">
+                      {title}
+                    </Typography>
+                    <Typography color="text.secondary" sx={{ mt: 0.5 }}>
+                      {detail}
+                    </Typography>
+                  </Box>
+                </Stack>
+              ))}
+              {!fromIdea && (
+                <Button
+                  component={NextLink}
+                  href="/journey"
+                  endIcon={<ArrowForward />}
+                  sx={{ alignSelf: 'flex-start' }}
+                >
+                  No code yet? Explore an idea
+                </Button>
+              )}
+            </Stack>
+          </Box>
+        </Stack>
+      )}
+    </Box>
   );
 }

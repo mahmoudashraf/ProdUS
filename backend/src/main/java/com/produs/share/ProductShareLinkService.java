@@ -69,6 +69,7 @@ public class ProductShareLinkService {
     private final ProductizationCartServiceItemRepository productizationCartServiceItemRepository;
     private final ProductizationCartTalentItemRepository productizationCartTalentItemRepository;
     private final ObjectMapper objectMapper;
+    private final ShareSnapshots snapshots;
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Transactional(readOnly = true)
@@ -88,10 +89,68 @@ public class ProductShareLinkService {
                 .orElseThrow(() -> new IllegalArgumentException("Product profile not found"));
         requireProductOwner(owner, product);
 
+        ProductShareLink link = draft(owner, product, request);
+        link.setShareToken(uniqueToken());
+        return toResponse(shareLinkRepository.save(link));
+    }
+
+    @Transactional(readOnly = true)
+    public ProductShareDtos.Preview preview(User owner, UUID productId, ProductShareLinkRequest request) {
+        var link = prepare(owner, productId, request);
+        return snapshots.preview(link, readSections(link.getVisibleSectionsJson()), request.reportId());
+    }
+
+    @Transactional
+    public ProductShareLinkResponse snapshot(User owner, UUID productId, ProductShareLinkRequest request) {
+        var link = prepare(owner, productId, request);
+        var preview = snapshots.preview(link, readSections(link.getVisibleSectionsJson()), request.reportId());
+        if (!preview.version().equals(request.previewVersion())) {
+            throw new ResponseStatusException(org.springframework.http.HttpStatus.CONFLICT, "Preview changed; review again.");
+        }
+        link.setPublicSnapshotJson(snapshots.encode(preview.page()));
+        link.setShareToken(uniqueToken());
+        return toResponse(shareLinkRepository.save(link));
+    }
+
+    private ProductShareLink prepare(User owner, UUID productId, ProductShareLinkRequest request) {
+        var product = productProfileRepository.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
+        requireProductOwner(owner, product);
+        var link = draft(owner, product, request);
+        if (link.getExpiresAt() != null && !link.getExpiresAt().isAfter(LocalDateTime.now())) {
+            throw new IllegalArgumentException("Choose a future expiry.");
+        }
+        if (link.getTitle().length() > 255 || link.getOwnerNote() != null && link.getOwnerNote().length() > 2000) {
+            throw new IllegalArgumentException("Shorten the title or note.");
+        }
+        String url = link.getViewerActionUrl();
+        String label = link.getViewerActionLabel();
+        boolean action = request.viewerActionUrl() != null && !request.viewerActionUrl().isBlank()
+                || label != null && !label.isBlank();
+        if (action && (url == null || url.startsWith("//") || url.contains("\\") || url.length() > 255
+                || label == null || label.isBlank() || label.length() > 255)) {
+            throw new IllegalArgumentException("Provide a valid action and destination.");
+        }
+        if (link.getAudience() == ProductShareLink.ShareAudience.INTERNAL_ONLY) {
+            link.setViewerActionUrl(null);
+            link.setViewerActionLabel(null);
+        }
+        return link;
+    }
+
+    @Transactional(readOnly = true)
+    public PublicProductShareResponse existingPreview(User owner, UUID productId, UUID linkId) {
+        var link = shareLinkRepository.findByIdAndProductProfileIdAndOwnerId(linkId, productId, owner.getId())
+                .orElseThrow(() -> new ResponseStatusException(NOT_FOUND));
+        requireProductOwner(owner, link.getProductProfile());
+        if (!link.activeAt(LocalDateTime.now())) throw new ResponseStatusException(NOT_FOUND);
+        return page(link);
+    }
+
+    private ProductShareLink draft(User owner, ProductProfile product, ProductShareLinkRequest request) {
         ProductShareLink link = new ProductShareLink();
         link.setProductProfile(product);
         link.setOwner(owner);
-        link.setShareToken(uniqueToken());
         link.setTitle(firstNonBlank(request == null ? null : request.title(), product.getName() + " product summary"));
         link.setAudience(request == null || request.audience() == null
                 ? ProductShareLink.ShareAudience.PUBLIC_SUMMARY
@@ -101,13 +160,14 @@ public class ProductShareLinkService {
         link.setViewerActionLabel(request == null ? null : clean(request.viewerActionLabel()));
         link.setViewerActionUrl(request == null ? null : cleanViewerActionUrl(request.viewerActionUrl()));
         link.setExpiresAt(request == null ? null : request.expiresAt());
-        return toResponse(shareLinkRepository.save(link));
+        return link;
     }
 
     @Transactional
     public ProductShareLinkResponse revoke(User owner, UUID productId, UUID linkId) {
-        ProductShareLink link = shareLinkRepository.findByIdAndProductProfileIdAndOwnerId(linkId, productId, owner.getId())
+        ProductShareLink link = shareLinkRepository.findForUpdateByIdAndProductProfileIdAndOwnerId(linkId, productId, owner.getId())
                 .orElseThrow(() -> new IllegalArgumentException("Share link not found"));
+        requireProductOwner(owner, link.getProductProfile());
         link.setRevokedAt(LocalDateTime.now());
         return toResponse(shareLinkRepository.save(link));
     }
@@ -124,6 +184,11 @@ public class ProductShareLinkService {
         link.setAccessCount(link.getAccessCount() + 1);
         shareLinkRepository.save(link);
 
+        return page(link);
+    }
+
+    private PublicProductShareResponse page(ProductShareLink link) {
+        if (link.getPublicSnapshotJson() != null) return snapshots.decode(link.getPublicSnapshotJson());
         List<String> sections = readSections(link.getVisibleSectionsJson());
         ProductProfile product = link.getProductProfile();
         boolean showLaunchStatus = sections.contains("LAUNCH_STATUS");
@@ -146,7 +211,7 @@ public class ProductShareLinkService {
                 showEvidenceSummary ? evidenceSummary(product.getId()) : null,
                 showTeamSummary ? teamSummary(product.getId()) : null,
                 lockedSections(sections),
-                viewerAction(link),
+                viewerAction(link), false, null,
                 link.getExpiresAt()
         );
     }
@@ -167,7 +232,8 @@ public class ProductShareLinkService {
                 link.getCreatedAt(),
                 link.getLastAccessedAt(),
                 link.getAccessCount(),
-                link.activeAt(LocalDateTime.now())
+                link.activeAt(LocalDateTime.now()), link.getPublicSnapshotJson() != null,
+                link.getPublicSnapshotJson() == null ? null : snapshots.decode(link.getPublicSnapshotJson()).source()
         );
     }
 

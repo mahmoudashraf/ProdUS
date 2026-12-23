@@ -1,4 +1,8 @@
-import { reviewAreaLabels, type ReviewReport, type ReviewRepositories } from '../review/reviewModel';
+import {
+  reviewAreaLabels,
+  type ReviewReport,
+  type ReviewRepositories,
+} from '../review/reviewModel';
 import {
   citationLabel,
   groupSourceFindings,
@@ -11,6 +15,9 @@ export type Flags = {
   drafts: boolean;
   execution: boolean;
   assistance: boolean;
+  assignments?: boolean;
+  portfolio?: boolean;
+  assessment?: boolean;
   reassessment: boolean;
 };
 export type Fields = Record<string, unknown>;
@@ -74,8 +81,10 @@ export type Journey = {
   choices?: { risks: Option[]; services: Option[]; workspaces: Option[] };
   offers?: Offer[];
   briefs?: Brief[];
-  activity?: { time: number; status: string }[];
+  activity?: { command?: string; time: number; status: string }[];
   outstanding?: string[];
+  releaseScope?: { version: string; code: string; blockers: number; revisions: string[] };
+  scopeChanged?: boolean;
   recovery?: { version: number; confirmed: boolean };
   closed?: boolean;
   milestones?: Record<string, { title: string; status: string; changed: boolean }>;
@@ -131,17 +140,29 @@ export function ownerNoteAreas(review: ReviewReport, connections?: ReviewReposit
   const final = timeline.at(-1);
   // The report's repositoryId identifies evidence, not the connection's source id.
   if (
-    !review.productId || !review.ref || review.scanId !== null ||
-    review.outcome !== 'completed' || review.jobState !== 'completed' ||
-    review.awaitingFinal || review.verification || review.verificationReview ||
-    final?.type !== 'final' || final.status !== 'completed' ||
-    !source?.repositoryId || source.provider !== 'GITHUB' ||
+    !review.productId ||
+    !review.ref ||
+    review.scanId !== null ||
+    review.outcome !== 'completed' ||
+    review.jobState !== 'completed' ||
+    review.awaitingFinal ||
+    review.verification ||
+    review.verificationReview ||
+    final?.type !== 'final' ||
+    final.status !== 'completed' ||
+    !source?.repositoryId ||
+    source.provider !== 'GITHUB' ||
     !/^[a-f0-9]{40}$/.test(source.revision) ||
-    !connections?.enabled || !connections.repositories.some(pin =>
-      pin.provider === source.provider && pin.name === source.repository &&
-      pin.revision === source.revision && pin.privateRepositoryId == null
+    !connections?.enabled ||
+    !connections.repositories.some(
+      pin =>
+        pin.provider === source.provider &&
+        pin.name === source.repository &&
+        pin.revision === source.revision &&
+        pin.privateRepositoryId == null
     )
-  ) return [];
+  )
+    return [];
   return (review.reviewAreas ?? []).filter(
     area => area !== 'CONTROLS' && Object.hasOwn(reviewAreaLabels, area)
   );
@@ -177,7 +198,9 @@ function planningItems(review: ReviewReport): PlanningItem[] {
     return groupSourceFindings(review.sourceUpdates).map(({ id, finding, citations }) => ({
       id,
       name: finding.title,
-      summary: [finding.title, finding.impact, finding.recommendation, finding.verify].filter(Boolean).join(' '),
+      summary: [finding.title, finding.impact, finding.recommendation, finding.verify]
+        .filter(Boolean)
+        .join(' '),
       proof: finding.verify,
       citations,
       detail: citationLabel(citations),
@@ -233,8 +256,8 @@ export const roles = [
   'DevOps engineer',
 ];
 export const outcomes: Record<string, string> = {
-  'Business analyst': 'A clear buyer, problem and first test.',
-  'Business developer': 'A target buyer, pilot offer and outreach draft.',
+  'Business analyst': 'A customer profile, the problem and the biggest market risk.',
+  'Business developer': 'A target buyer, pricing options and a sales approach.',
   'Market researcher': 'A sourced comparison of alternatives and reasons to switch.',
   'Product designer': 'A customer flow to try and features to defer.',
   'Operations specialist': 'A monthly cost and time estimate with a realistic customer limit.',
@@ -249,7 +272,8 @@ export function roleFor(j: Journey, page: string, question?: string) {
   if (page === 'plan' && last(j, 'finding')) return 'DevOps engineer';
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';
   if (['experiment', 'start', 'result'].includes(page)) return 'Business developer';
-  if (page === 'fact') return 'Market researcher';
+  if (page === 'demand') return 'Business analyst';
+  if (page === 'fact' || page === 'alternative') return 'Market researcher';
   if (page === 'guide') return 'Business analyst';
   if (/security|sensitive|personal data|privacy|customer data/i.test(goal))
     return 'Security engineer';
@@ -261,27 +285,23 @@ export function roleFor(j: Journey, page: string, question?: string) {
     return 'Operations specialist';
   if (/recovery|reliability|deployment|release/i.test(goal)) return 'DevOps engineer';
   if (/competitor|alternative|switch/i.test(goal)) return 'Market researcher';
-  if (last(j, 'start') || /sales|paying|pilot offer/i.test(goal)) return 'Business developer';
+  if (/sales|paying|pilot offer/i.test(goal)) return 'Business developer';
   return 'Business analyst';
 }
 export const stepForHelp = (step: string) =>
   (
     ({
+      demand: 'fact',
+      alternative: 'fact',
       calculated: 'costs',
-      trial: 'experiment',
       followup: 'decision',
       'fact:recovery': 'decision',
-      start: 'experiment',
       preview: 'plan',
       approve: 'plan',
       apply: 'proof',
     }) as Record<string, string>
   )[step] ||
-  (['goal', 'fact', 'guide', 'experiment', 'result', 'costs', 'plan', 'proof', 'decision'].includes(
-    step
-  )
-    ? step
-    : 'home');
+  (['goal', 'fact', 'guide', 'costs', 'plan', 'proof', 'decision'].includes(step) ? step : 'home');
 export const pathFor = (product?: string | null) =>
   product ? '/products/' + product + '/journey' : '/journey';
 export const apiFor = (product?: string | null) =>
@@ -298,25 +318,28 @@ export const title = (key: string) =>
     .replaceAll('-', ' ')
     .replace(/^./, s => s.toUpperCase());
 export const names: Record<string, string> = {
+  services: 'Services',
   findings: 'Plan from your review',
   finding: 'Accepted observation',
   steps: 'Choose another step',
-  goal: 'Your next decision',
+  goal: 'Review question',
+  demand: 'Customers and market fit',
+  alternative: 'Competitors',
   fact: 'Add evidence',
-  guide: 'Interview questions',
-  experiment: 'Design a test',
-  start: 'Confirm the test',
-  result: 'Record results',
+  guide: 'Questions for a specialist',
+  experiment: 'Previous test',
+  start: 'Saved criteria',
+  result: 'Past results',
   costs: 'Time and cost',
   calculated: 'Monthly capacity',
-  trial: 'Check a customer task',
+  trial: 'Past task notes',
   summary: 'Decision summary',
   plan: 'Plan the work',
   preview: 'Review changes',
   approve: 'Confirm work',
   proof: 'Check the result',
   decision: 'Record your decision',
-  followup: 'Review pilot results',
+  followup: 'Review operations',
   reminder: 'Review reminder',
   history: 'Decision history',
   assist: 'Ask LoomAI',
@@ -324,9 +347,10 @@ export const names: Record<string, string> = {
   help: 'Who can help?',
   brief: 'Review the brief',
   responses: 'Replies and quotes',
-  product: 'Create product',
+  product: 'Connect my repository',
   apply: 'Work saved',
   response: 'Feedback',
+  keep: 'Saved next step',
   assistance: 'LoomAI suggestion',
   send: 'Request sent',
 };

@@ -1,3 +1,5 @@
+import { blocker, latestReview, open, isActive } from './technical/reviews';
+import type { ScannerRiskThread } from './types';
 import { formatLabel } from './PlatformComponents';
 import {
   productHealth,
@@ -37,6 +39,9 @@ import type {
 } from './types';
 
 interface OwnerWorkspaceViewModelInput {
+  currentRisks?: ScannerRiskThread[] | undefined;
+  reviewUnavailable?: boolean;
+  reviewLoading?: boolean;
   cart: ProductizationCart | undefined;
   diagnoses: ProductDiagnosis[];
   experts: ExpertProfile[];
@@ -67,6 +72,7 @@ interface OwnerWorkspaceViewModelInput {
 }
 
 export function buildOwnerWorkspaceViewModel({
+  currentRisks, reviewUnavailable, reviewLoading,
   cart,
   diagnoses,
   experts,
@@ -127,6 +133,7 @@ export function buildOwnerWorkspaceViewModel({
   const scannerMappedServices = Array.from(
     new Set(
       scannerMappedFindings
+        .filter(finding=>finding.status==='OPEN'||finding.status==='SERVICE_SELECTED')
         .map(finding => finding.recommendedModuleName)
         .filter((name): name is string => Boolean(name))
     )
@@ -167,12 +174,21 @@ export function buildOwnerWorkspaceViewModel({
     run => run.status === 'COMPLETED'
   );
   const latestScannerRun = scannerSummary?.recentRuns[0];
+  const outstanding = currentRisks?.filter(open);
+  const blockers = outstanding?.filter(blocker);
   const scannerProofSummary = {
+    review: scannerSummary && latestReview(scannerSummary),
+    active: scannerSummary?.recentRuns.some(isActive),
+    unavailable: reviewUnavailable,
+    loading: reviewLoading,
+    hasCoverage: scannerToolCoverage.length > 0,
+    currentRisks,
+    firstBlocker: blockers?.[0],
     lastScanLabel: shortDateTime(latestScannerRun?.completedAt || latestScannerRun?.startedAt),
     completedChecks: latestCompletedTools,
     totalChecks: scanToolOptions.length,
-    openFindings: scannerCounts?.open ?? scannerOpenFindings.length,
-    highRiskFindings: (scannerCounts?.critical || 0) + (scannerCounts?.high || 0),
+    openFindings: outstanding?.length ?? scannerCounts?.open ?? scannerOpenFindings.length,
+    highRiskFindings: blockers?.length ?? ((scannerCounts?.critical || 0) + (scannerCounts?.high || 0)),
     mappedFindings: latestMappedToolFindings,
     hasCompletedRun: Boolean(latestCompletedScannerRun),
   };
@@ -186,7 +202,7 @@ export function buildOwnerWorkspaceViewModel({
   );
   const buildTargetRequirementId = pendingRequirementId || submittedRequirement?.id || '';
   const topOwnerRisks = buildTopOwnerRisks({ scannerMappedFindings, scannerOpenFindings });
-  const launchBlockerCount = Math.max(
+  const launchBlockerCount = blockers?.length ?? Math.max(
     latestScannerDiagnosis?.topBlockerCount ?? 0,
     (scannerCounts?.critical || 0) + (scannerCounts?.high || 0),
     scannerOpenFindings.filter(
@@ -194,7 +210,7 @@ export function buildOwnerWorkspaceViewModel({
     ).length);
   const launchImprovementCount = Math.max(
     0,
-    (scannerCounts?.open ?? scannerOpenFindings.length) -
+    (outstanding?.length ?? scannerCounts?.open ?? scannerOpenFindings.length) -
       launchBlockerCount
   );
   const hasLaunchEvidenceContext =
@@ -210,9 +226,9 @@ export function buildOwnerWorkspaceViewModel({
     scannerReadinessScore: scannerReadiness,
     blockerCount: launchBlockerCount,
     improvementCount: launchImprovementCount,
-    criticalCount: scannerCounts?.critical || 0,
-    openFindingCount: scannerCounts?.open ?? scannerOpenFindings.length,
-    mappedFindingCount: scannerMappedFindings.filter(f => ['OPEN','SERVICE_SELECTED'].includes(f.status)).length,
+    criticalCount: outstanding?.filter(r => r.severity === 'CRITICAL').length ?? scannerCounts?.critical ?? 0,
+    openFindingCount: outstanding?.length ?? scannerCounts?.open ?? scannerOpenFindings.length,
+    mappedFindingCount: outstanding?.length ?? scannerMappedFindings.filter(f => ['OPEN','SERVICE_SELECTED'].includes(f.status)).length,
     completedTools: latestCompletedTools,
     totalTools: scanToolOptions.length,
   });
@@ -231,7 +247,7 @@ export function buildOwnerWorkspaceViewModel({
   });
   const topRecommendedServiceName =
     scannerMappedServices[0] ||
-    selectedPackage?.name ||
+    scannerOpenFindings.find(f=>f.recommendedModule)?.recommendedModule?.name ||
     startPlan.cartServiceItems[0]?.serviceModule.name ||
     '';
   const serviceRiskItems = buildServiceRiskItems({ topOwnerRisks, topRecommendedServiceName });
@@ -240,7 +256,6 @@ export function buildOwnerWorkspaceViewModel({
     weekItems: scannerMappedServices.length
       ? scannerMappedServices
       : startPlan.cartStartGaps.map(gap => gap.title),
-    topRecommendedServiceName,
     latestCompletedTools,
     totalTools: scanToolOptions.length,
     evidenceCount: filteredScannerEvidence.length,
@@ -251,6 +266,7 @@ export function buildOwnerWorkspaceViewModel({
     launchStatus,
   });
   const workspaceTimeline = buildWorkspaceTimeline({
+    hasCoverage: scannerToolCoverage.length > 0,
     selectedProduct,
     primarySource,
     evidenceReadme,

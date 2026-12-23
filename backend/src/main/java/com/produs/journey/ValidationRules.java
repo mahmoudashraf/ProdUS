@@ -204,7 +204,7 @@ final class ValidationRules {
         if(decision!=null&&decision.version()==since)
             return "The evidence has changed. Revisit your decision before expanding.";
         var start=j.last("start");var result=j.last("result");
-        if(start==null||j.changedSince(start.version(),"goal"))return "Choose the most important assumption to test.";
+        if(start==null||j.changedSince(start.version(),"goal"))return "Review your assumptions about customers and what they use today.";
         if(result==null||result.version()<start.version())return "Record what happened by "+start.data().path("end").asText()+".";
         return switch(result.data().path("status").asText()){
             case "incomplete" -> "The test is incomplete. Reach the remaining buyers.";

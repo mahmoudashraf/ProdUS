@@ -32,6 +32,15 @@ public class ProductCreationIntent extends BaseEntity {
     @JoinColumn(name = "product_profile_id")
     private ProductProfile productProfile;
 
+    @Column(name = "refresh_product_id")
+    private java.util.UUID refreshProductId;
+
+    @Column(name = "refresh_version")
+    private LocalDateTime refreshVersion;
+
+    @Column(name = "opportunity_available", nullable = false)
+    private boolean opportunityAvailable;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private Status status = Status.ANALYZING;

@@ -13,7 +13,7 @@ import { useState } from 'react';
 import { Capacity, duration } from './Capacity';
 import { Form, type Input } from './Controls';
 import { type Context, type Entry, type Fields, last, title, today } from './journey';
-import { inScope, trialSummary } from './Outcomes';
+import { inScope } from './Outcomes';
 import { FollowUp, Observations } from './ReleaseReview';
 
 const releases = ['limited-pilot', 'proceed'];
@@ -56,11 +56,12 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   const base = costs?.data.base as Fields | undefined;
   const over = Number(base?.over);
   const release = releases.includes(outcome);
+  const blockers = j.releaseScope?.blockers ?? 0;
   const close = outcome === 'stop' || outcome === 'withdraw';
   const options = ['hold', 'narrow', 'stop'];
   if (recovery) {
     options.push('limited-pilot');
-    if (j.outstanding?.length === 0) options.push('proceed');
+    if (j.outstanding?.length === 0 && !j.releaseScope?.blockers) options.push('proceed');
   }
   if (releases.includes(String(previous?.data.outcome))) options.push('withdraw');
 
@@ -101,6 +102,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
     save('decision', {
       ...details,
       scope: scope.version,
+      scopeVersion: j.releaseScope?.version,
       target: scope.data.revision,
       outcome,
       ...(outcome === 'withdraw' && { decision: previous?.version }),
@@ -111,35 +113,71 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   };
   return (
     <>
-      <Alert severity={!recovery || over > 0 || Number(base?.overBudget) > 0 ? 'warning' : 'info'}>
-        {!recovery
-          ? 'Hold for now. There is no confirmed recovery check for this version.'
-          : over > 0
-            ? 'Narrow the pilot. The expected workload is ' + duration(over) + ' above capacity.'
-            : Number(base?.overBudget) > 0
-              ? 'Narrow the pilot. Expected costs exceed the budget.'
-              : j.outstanding?.length
-                ? 'Check outstanding tasks before expanding beyond a limited pilot.'
-                : 'Review the evidence and set customer limits before committing to a pilot.'}
-      </Alert>
-      <Stack alignItems="flex-start">
-        <Typography>This records your decision. It does not release the product.</Typography>
-        {scope && (
-          <Typography fontWeight={600}>
-            {String(scope.data.revision)} · {String(scope.data.audience)}
-          </Typography>
+      <Alert
+        severity={
+          blockers || j.scopeChanged || !recovery || over > 0 || Number(base?.overBudget) > 0
+            ? 'warning'
+            : 'info'
+        }
+      >
+        {j.scopeChanged && <Typography fontWeight={600}>{j.next}</Typography>}
+        {blockers > 0 ? (
+          <Stack alignItems="flex-start" spacing={0.5}>
+            <Typography fontWeight={600}>
+              {blockers === 1
+                ? 'One launch blocker is still open.'
+                : blockers + ' launch blockers are still open.'}
+            </Typography>
+            <Typography>
+              {recovery
+                ? 'Resolve before launch, or record the risk for a limited pilot.'
+                : 'Resolve before launch. A pilot also needs a recovery check.'}
+            </Typography>
+            <Button href={'/products/' + j.product + '?tab=findings&view=risks'} sx={{ ml: -1 }}>
+              Review findings
+            </Button>
+          </Stack>
+        ) : !recovery ? (
+          'Hold for now. There is no confirmed recovery check for this version.'
+        ) : over > 0 ? (
+          'Narrow the pilot. The expected workload is ' + duration(over) + ' above capacity.'
+        ) : Number(base?.overBudget) > 0 ? (
+          'Narrow the pilot. Expected costs exceed the budget.'
+        ) : j.outstanding?.length ? (
+          'Check outstanding tasks before expanding beyond a limited pilot.'
+        ) : (
+          'Review the evidence and set customer limits before committing to a pilot.'
         )}
+      </Alert>
+      <Stack spacing={1}>
         {previous && (
-          <Typography>
+          <Typography fontWeight={600}>
             Last decision: {title(String(previous.data.outcome))}
             {previous.data.limits != null && ' · ' + String(previous.data.limits)}
           </Typography>
         )}
-        <Button onClick={() => go('goal')}>Change scope</Button>
+        <Stack
+          direction="row"
+          alignItems="center"
+          justifyContent="space-between"
+          gap={1}
+          flexWrap="wrap"
+        >
+          {scope && (
+            <Typography variant="body2" color="text.secondary" sx={{ overflowWrap: 'anywhere' }}>
+              {String(scope.data.audience)} · {String(scope.data.revision)}
+              {!!j.releaseScope?.revisions.length &&
+                ' · Connected code: ' +
+                  j.releaseScope.revisions.map(rev => rev.slice(0, 8)).join(', ')}
+            </Typography>
+          )}
+          <Button onClick={() => go('goal')}>Change scope</Button>
+        </Stack>
       </Stack>
       <TextField
         select
-        label="Decision"
+        label={previous ? 'Decision for this review' : 'Decision'}
+        helperText="This records your decision. It does not release the product."
         name="outcome"
         value={outcome}
         onChange={e => {
@@ -222,37 +260,9 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
 }
 
 function Evidence({ j, go }: Pick<Context, 'j' | 'go'>) {
-  const result = inScope(j, 'result');
-  const trial = inScope(j, 'trial');
-  const sample = trial?.data.revision === last(j, 'goal')?.data.revision ? trial?.data : undefined;
   return (
     <>
       <Observations j={j} go={go} />
-      <Stack spacing={0.5} alignItems="flex-start">
-        <Typography>
-          Demand:{' '}
-          {result && result.version > (last(j, 'start')?.version ?? 0)
-            ? String(result.data.converted) +
-              ' of ' +
-              String(result.data.reached) +
-              ' met the target. ' +
-              title(String(result.data.status)) +
-              '.'
-            : 'No test result for this scope.'}
-        </Typography>
-        <Typography>
-          {sample
-            ? 'Task sample: ' +
-              String(sample.task) +
-              ' (' +
-              String(sample.date) +
-              '). ' +
-              trialSummary(sample) +
-              ' Not production verification.'
-            : 'No customer task sample for this version.'}
-        </Typography>
-        <Button onClick={() => go('trial')}>Check a customer task</Button>
-      </Stack>
       <Capacity j={j} go={go} page="decision" />
     </>
   );

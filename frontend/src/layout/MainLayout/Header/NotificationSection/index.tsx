@@ -1,6 +1,7 @@
 'use client';
 
 import {
+  Alert,
   Avatar,
   Box,
   Button,
@@ -48,14 +49,14 @@ const fetchNotifications = async (status: string) => {
   return response.data;
 };
 
-const NotificationSection = () => {
+const NotificationSection = ({compact=false}:{compact?:boolean}) => {
   const theme = useTheme();
   const matchesXs = useMediaQuery(theme.breakpoints.down('md'));
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
   const [status, setStatus] = useState('');
-  const anchorRef = useRef<HTMLDivElement | null>(null);
+  const anchorRef = useRef<HTMLButtonElement | null>(null);
 
   const summary = useQuery({
     queryKey: ['notification-summary'],
@@ -116,14 +117,17 @@ const NotificationSection = () => {
     <>
       <Box
         sx={{
-          ml: 2,
+          ml: compact?0:2,
           [theme.breakpoints.down('lg')]: {
-            mr: 2,
+            mr: compact?0:2,
           },
         }}
       >
         <Avatar
-          component="div"
+          component="button"
+          type="button"
+          aria-label="Notifications"
+          aria-expanded={open}
           variant="rounded"
           sx={{
             ...theme.typography.commonAvatar,
@@ -131,14 +135,15 @@ const NotificationSection = () => {
             transition: 'all .2s ease-in-out',
             background: theme.palette.mode === 'dark' ? theme.palette.dark.main : theme.palette.secondary.light,
             color: theme.palette.mode === 'dark' ? theme.palette.warning.dark : theme.palette.secondary.dark,
-            position: 'relative',
+            position: 'relative',border:0,cursor:'pointer',
+            ...(compact && {background:'transparent',color:'inherit',width:44,height:44}),
             '&[aria-controls="menu-list-grow"],&:hover': {
               background: theme.palette.mode === 'dark' ? theme.palette.warning.dark : theme.palette.secondary.dark,
               color: theme.palette.mode === 'dark' ? theme.palette.grey[800] : theme.palette.secondary.light,
             },
           } as any}
           ref={anchorRef}
-          aria-controls={open ? 'menu-list-grow' : undefined}
+          aria-controls={open ? 'owner-alerts' : undefined}
           aria-haspopup="true"
           onClick={handleToggle}
           color="inherit"
@@ -162,10 +167,12 @@ const NotificationSection = () => {
       </Box>
 
       <Popper
+        id="owner-alerts" onKeyDown={e=>{if(e.key==='Escape')setOpen(false)}}
         placement={matchesXs ? 'bottom' : 'bottom-end'}
         open={open}
         anchorEl={anchorRef.current}
         role={undefined}
+        sx={{zIndex:1300}}
         transition
         disablePortal
         modifiers={[
@@ -180,7 +187,7 @@ const NotificationSection = () => {
         {({ TransitionProps }) => (
           <ClickAwayListener onClickAway={handleClose}>
             <Transitions position={matchesXs ? 'top' : 'top-right'} in={open} {...TransitionProps}>
-              <Paper>
+              <Paper sx={{maxWidth:'calc(100vw - 24px)', width:360, overflowWrap:'anywhere'}}>
                 {open && (
                   <MainCard border={false} elevation={16} content={false} boxShadow shadow={theme.shadows[16]}>
                     <Grid container direction="column" spacing={2}>
@@ -216,7 +223,7 @@ const NotificationSection = () => {
                           <Grid container direction="column" spacing={2}>
                             <Grid size={{ xs: 12 }}>
                               <Box sx={{ px: 2, pt: 0.25 }}>
-                                <TextField select fullWidth value={status} onChange={(event) => setStatus(event.target.value)} SelectProps={{ native: true }}>
+                                <TextField select fullWidth inputProps={{'aria-label':'Notification status'}} value={status} onChange={(event) => setStatus(event.target.value)} SelectProps={{ native: true }}>
                                   {statusOptions.map((option) => (
                                     <option key={option.value || 'all'} value={option.value}>
                                       {option.label}
@@ -229,22 +236,22 @@ const NotificationSection = () => {
                               <Divider sx={{ my: 0 }} />
                             </Grid>
                           </Grid>
-                          {notifications.isLoading ? (
-                            <Box sx={{ width: 330, px: 2, py: 3 }}>
+                          {notifications.isError ? <Alert severity="warning" action={<Button onClick={()=>void notifications.refetch()}>Retry</Button>}>Notifications unavailable</Alert>:notifications.isLoading ? (
+                            <Box sx={{ width: '100%', px: 2, py: 3 }}>
                               <Typography variant="body2" color="text.secondary">
                                 Loading notifications...
                               </Typography>
                             </Box>
                           ) : (
-                            <NotificationList notifications={list} onMarkRead={(notification) => markRead.mutate(notification)} />
+                            <NotificationList onOpen={()=>setOpen(false)} notifications={list} onMarkRead={(notification) => markRead.mutate(notification)} />
                           )}
                         </PerfectScrollbar>
                       </Grid>
                     </Grid>
                     <Divider />
                     <CardActions sx={{ p: 1.25, justifyContent: 'center' }}>
-                      <Button component={Link} href="/dashboard" size="small" disableElevation>
-                        View dashboard
+                      <Button component={Link} href="/dashboard" onClick={()=>setOpen(false)} size="small" disableElevation>
+                        Home
                       </Button>
                     </CardActions>
                   </MainCard>

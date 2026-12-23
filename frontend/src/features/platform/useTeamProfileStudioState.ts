@@ -33,7 +33,7 @@ const emptyExpertForm: ExpertProfilePayload = {
   preferredProjectSize: '',
   availability: 'AVAILABLE',
   soloMode: true,
-  active: true,
+  active: false,
 };
 
 const teamToForm = (team?: Team): TeamProfilePayload => ({
@@ -67,7 +67,7 @@ const expertToForm = (profile?: ExpertProfile): ExpertProfilePayload => ({
   preferredProjectSize: profile?.preferredProjectSize || '',
   availability: profile?.availability || 'AVAILABLE',
   soloMode: profile?.soloMode ?? true,
-  active: profile?.active ?? true,
+  active: profile?.active ?? false,
 });
 
 export function useTeamProfileStudioState({
@@ -83,7 +83,7 @@ export function useTeamProfileStudioState({
   const [expertForm, setExpertForm] = useState<ExpertProfilePayload>(emptyExpertForm);
   const [inviteForm, setInviteForm] = useState({ email: '', role: 'SPECIALIST' as TeamMember['role'], message: '' });
   const [inviteNotice, setInviteNotice] = useState<{ severity: 'success' | 'error'; message: string } | null>(null);
-  const [joinMessage, setJoinMessage] = useState('I can help with backend, security, and launch evidence for this team.');
+  const [joinMessage, setJoinMessage] = useState('');
 
   const selectedTeam = useMemo(
     () => isCreatingTeam ? undefined : managedTeams.find((team) => team.id === selectedTeamId) || managedTeams[0],

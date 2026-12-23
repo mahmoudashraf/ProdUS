@@ -208,6 +208,7 @@ public class WorkspaceController {
         Milestone milestone = milestoneRepository.findById(milestoneId)
                 .orElseThrow(() -> new IllegalArgumentException("Milestone not found"));
         requireWorkspaceDeliverableContributor(user, milestone.getWorkspace());
+        if (reviewed(request.status())) requireWorkspaceCoordinator(user, milestone.getWorkspace());
 
         Deliverable deliverable = new Deliverable();
         deliverable.setMilestone(milestone);
@@ -228,6 +229,9 @@ public class WorkspaceController {
         Deliverable deliverable = deliverableRepository.findById(deliverableId)
                 .orElseThrow(() -> new IllegalArgumentException("Deliverable not found"));
         requireWorkspaceDeliverableContributor(user, deliverable.getMilestone().getWorkspace());
+        if (reviewed(request.status()) || reviewed(deliverable.getStatus())) {
+            requireWorkspaceCoordinator(user, deliverable.getMilestone().getWorkspace());
+        }
         deliverable.setTitle(request.title());
         deliverable.setEvidence(request.evidence());
         if (request.status() != null) {
@@ -272,6 +276,57 @@ public class WorkspaceController {
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
         requireWorkspaceViewer(user, workspace);
         return serviceFindingImpact(workspace);
+    }
+
+    public record FindingAssignment(@NotNull UUID serviceModuleId, @NotNull LocalDateTime expectedUpdatedAt,
+                                    boolean addService, String note) {}
+
+    // One transaction covers service enrollment, milestone, mapping and the selected finding.
+    @PutMapping("/{workspaceId}/findings/{findingId}/assignment")
+    @Transactional
+    public ScannerRiskThreadResponse assignService(@AuthenticationPrincipal User actor,
+            @PathVariable UUID workspaceId, @PathVariable UUID findingId,
+            @Valid @RequestBody FindingAssignment request) {
+        var workspace = workspaceRepository.lockForAssignment(workspaceId)
+                .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
+        requireWorkspaceCoordinator(actor, workspace);
+        var risk = riskThreadRepository.lockForAssignment(findingId)
+                .orElseThrow(() -> new IllegalArgumentException("Finding not found"));
+        if (!workspaceProduct(workspace).getId().equals(risk.getProductProfile().getId())
+                || risk.getWorkspace() != null && !workspaceId.equals(risk.getWorkspace().getId())) {
+            throw new IllegalArgumentException("Finding is not available for this workspace");
+        }
+        UUID target = request.serviceModuleId();
+        boolean mapped = risk.getRecommendedModule() != null && target.equals(risk.getRecommendedModule().getId());
+        boolean present = packageModuleRepository.findByPackageInstanceIdAndServiceModuleId(
+                workspace.getPackageInstance().getId(), target).isPresent();
+        if (present && mapped && risk.getWorkspace() != null && workspaceServiceFindingRepository
+                .findByWorkspaceIdAndServiceModuleIdAndRiskThreadId(workspaceId, target, findingId)
+                .filter(s -> s.getStatus() == WorkspaceServiceFindingStatus.INCLUDED).isPresent()) {
+            return scannerService.toScannerRiskThreadResponse(risk);
+        }
+        if (!request.expectedUpdatedAt().equals(risk.getUpdatedAt()) || !isServiceImpactRisk(risk)) {
+            throw new org.springframework.web.server.ResponseStatusException(
+                    org.springframework.http.HttpStatus.CONFLICT, "Finding changed. Review the latest state.");
+        }
+        if (!present) {
+            if (!request.addService() || serviceModuleRepository.findById(target)
+                    .filter(m -> m.isActive() && m.isVisible()).isEmpty()) {
+                throw new IllegalArgumentException("Select an available service to add");
+            }
+            addService(actor, workspaceId, new WorkspaceServiceRequest(target, true,
+                    "Added for a finding.", true, false, List.of(), false));
+        }
+        if (!mapped || risk.getWorkspace() != null) {
+            scannerService.updateRiskServiceMapping(actor, findingId,
+                    new ScannerService.RiskServiceMappingRequest(target, request.note()));
+        }
+        if (risk.getWorkspace() == null) {
+            includeServiceFindings(actor, workspaceId, target,
+                    new WorkspaceServiceFindingsRequest(List.of(findingId), true, request.note()));
+        }
+        riskThreadRepository.flush();
+        return scannerService.toScannerRiskThreadResponse(risk);
     }
 
     @PostMapping("/{workspaceId}/services")
@@ -899,6 +954,10 @@ public class WorkspaceController {
             return;
         }
         throw new AccessDeniedException("Workspace cannot be changed by this user");
+    }
+
+    private boolean reviewed(Deliverable.DeliverableStatus status) {
+        return status == Deliverable.DeliverableStatus.ACCEPTED || status == Deliverable.DeliverableStatus.REJECTED;
     }
 
     private void requireWorkspaceDeliverableContributor(User user, ProjectWorkspace workspace) {

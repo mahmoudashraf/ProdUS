@@ -8,7 +8,7 @@ const scope: Input[] = [
   ['currency', 'Currency', ['USD', 'EUR', 'GBP']],
   ['period', 'Month'],
   ['basis', 'Basis', ['forecast', 'actual']],
-  ['workflow', 'Customer task or workload'],
+  ['workflow', 'Operating workload'],
 ];
 const limits: Input[] = [
   ['customers', 'Paying customers', 'optional'],
@@ -78,7 +78,6 @@ function copy(entry?: Entry): Draft {
 export function CostsForm({
   j,
   source,
-  go,
   save,
   busy,
 }: Pick<Context, 'j' | 'source' | 'go' | 'save' | 'busy'>) {
@@ -276,7 +275,6 @@ export function CostsForm({
         <Button variant="contained" type="submit" disabled={busy}>
           Calculate and save
         </Button>
-        <Button onClick={() => go('trial')}>Log a customer task</Button>
       </Stack>
     </Stack>
   );

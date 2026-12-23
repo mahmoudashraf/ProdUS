@@ -1,9 +1,11 @@
 'use client';
 
-import { AutoAwesomeOutlined, SendOutlined } from '@mui/icons-material';
+import { IconMaximize, IconMinimize, IconSparkles, IconX } from '@tabler/icons-react';
+import { SendOutlined } from '@mui/icons-material';
 import {
-  Alert,
   Box,
+  Dialog,
+  Tooltip,
   Button,
   CircularProgress,
   IconButton,
@@ -15,18 +17,10 @@ import { useMutation } from '@tanstack/react-query';
 import { FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 
 import { postJson } from './api';
-import AssistantMarkdownRenderer from './AssistantMarkdownRenderer';
+import OwnerWorkspaceChatMessages, { type FixedChatMessage } from './OwnerWorkspaceChatMessages';
 import type { WidgetStatus } from './loomAIMaxModeWidgetRuntime';
-import { DotLabel, PastelChip, appleColors, errorMessageFromUnknown } from './PlatformComponents';
+import { errorMessageFromUnknown } from './PlatformComponents';
 import type { AssistantContext, AssistantQueryResponse } from './types';
-
-type FixedChatMessage = {
-  id: string;
-  role: 'assistant' | 'user';
-  text: string;
-  response?: AssistantQueryResponse;
-  error?: boolean;
-};
 
 interface IOwnerWorkspaceFixedChatDockProps {
   conversationId: string;
@@ -75,6 +69,10 @@ export default function OwnerWorkspaceFixedChatDock({
   fullChatStatus,
   onOpenFullChat,
 }: IOwnerWorkspaceFixedChatDockProps) {
+  const [maximized, maximize] = useState(false);
+  const inOpportunities = requestContext.workspaceArea === 'ai';
+  const subject =
+    stringValue(requestContext.opportunityTitle) || stringValue(requestContext.productName);
   const [expanded, setExpanded] = useState(false);
   const [input, setInput] = useState('');
   const [messages, setMessages] = useState<FixedChatMessage[]>([
@@ -85,11 +83,26 @@ export default function OwnerWorkspaceFixedChatDock({
     },
   ]);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const close = () => {
+    maximize(false);
+    setExpanded(false);
+  };
+  useEffect(() => {
+    if (!expanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (maximized) maximize(false);
+        else setExpanded(false);
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [expanded, maximized]);
   const assistantContext = useMemo(() => toAssistantContext(requestContext), [requestContext]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ block: 'nearest' });
-  }, [messages.length, expanded]);
+  }, [messages.length, expanded, maximized]);
 
   const chatQuery = useMutation({
     mutationFn: (query: string) =>
@@ -120,7 +133,9 @@ export default function OwnerWorkspaceFixedChatDock({
           error:
             response.provider !== 'LOOMAI' ||
             response.mode === 'FALLBACK' ||
-            response.success === false,
+            response.success === false ||
+            !!response.fallbackReason ||
+            !(response.answer || response.safeSummary)?.trim(),
         },
       ]);
     },
@@ -158,187 +173,137 @@ export default function OwnerWorkspaceFixedChatDock({
     sendPrompt(input);
   };
 
-  const latestResponse = [...messages].reverse().find(message => message.response)?.response;
-  const liveStatus = latestResponse
-    ? latestResponse.provider === 'LOOMAI' &&
-      latestResponse.mode !== 'FALLBACK' &&
-      latestResponse.success !== false
-    : true;
-  const fullChatReady = fullChatStatus === 'ready';
-
-  return (
+  const openMax = () => {
+    if (maximized) {
+      maximize(false);
+      return;
+    }
+    if (fullChatStatus === 'ready' && onOpenFullChat()) {
+      setExpanded(false);
+      return;
+    }
+    setExpanded(true);
+    maximize(true);
+  };
+  const maxButton = (
+    <Tooltip title={maximized ? 'Return to dock' : 'Open LoomAI in Max mode'}>
+      <Button
+        aria-label={maximized ? 'Return to dock' : 'Open LoomAI in Max mode'}
+        startIcon={maximized ? <IconMinimize size={17} /> : <IconMaximize size={17} />}
+        onClick={openMax}
+        color="inherit"
+        sx={{ minHeight: 44, flexShrink: 0, px: 1.5 }}
+      >
+        {maximized ? 'Restore' : 'MAX'}
+      </Button>
+    </Tooltip>
+  );
+  const content = (
     <Box
-      data-testid="owner-workspace-fixed-chat-window"
-      aria-label="ProdUS AI"
       sx={{
-        position: 'fixed',
-        left: '50%',
-        bottom: { xs: 8, sm: 14, md: 16 },
-        width: { xs: 'calc(100vw - 16px)', sm: 'min(72rem, calc(100vw - 1rem))' },
-        maxWidth: 'calc(100vw - 16px)',
-        transform: 'translateX(-50%)',
-        zIndex: theme => theme.zIndex.appBar,
-        pointerEvents: 'auto',
+        display: 'flex',
+        flexDirection: 'column',
+        height: maximized ? '100dvh' : 'auto',
+        maxHeight: maximized ? '100dvh' : 'min(80dvh,620px)',
+        borderRadius: maximized ? 0 : 2,
+        border: maximized ? 0 : 1,
+        borderColor: 'divider',
+        width: '100%',
+        maxWidth: maximized ? 900 : 'none',
+        mx: 'auto',
+        bgcolor: 'background.paper',
+        boxShadow: maximized ? 'none' : '0 5px 24px rgba(30,25,75,.13)',
+        overflow: 'hidden',
+        p: maximized ? { xs: 1.25, sm: 3 } : { xs: 0.7, sm: 0.85 },
       }}
     >
-      <Box
-        sx={{
-          borderRadius: 3,
-          border: '1px solid #2563eb',
-          bgcolor: '#ffffff',
-          boxShadow: '0 22px 64px rgba(37, 99, 235, 0.22)',
-          overflow: 'hidden',
-          p: { xs: 0.7, sm: 0.85 },
-        }}
-      >
-        {expanded && (
-          <Stack spacing={1.1} sx={{ mb: 1 }}>
-            <Stack
-              direction={{ xs: 'column', sm: 'row' }}
-              spacing={0.75}
-              justifyContent="space-between"
-              alignItems={{ sm: 'center' }}
-            >
-              <Stack spacing={0.2}>
-                <Typography variant="body2" sx={{ fontWeight: 950 }}>
-                  ProdUS AI
-                </Typography>
-                <DotLabel
-                  label={
-                    chatQuery.isPending
-                      ? 'Thinking'
-                      : liveStatus
-                        ? 'Live product chat'
-                        : 'AI issue shown'
-                  }
-                  color={
-                    chatQuery.isPending
-                      ? appleColors.amber
-                      : liveStatus
-                        ? appleColors.green
-                        : appleColors.amber
-                  }
-                />
-              </Stack>
-              <Button
-                size="small"
-                variant="text"
-                onClick={() => setExpanded(false)}
-                sx={{ alignSelf: { xs: 'flex-start', sm: 'center' }, minHeight: 30 }}
-              >
-                Hide answer
-              </Button>
-            </Stack>
-            <Stack
-              spacing={0.85}
-              sx={{ maxHeight: { xs: 230, sm: 300 }, overflowY: 'auto', pr: 0.25 }}
-            >
-              {messages.map(message => (
-                <Box
-                  key={message.id}
-                  sx={{
-                    alignSelf: message.role === 'user' ? 'flex-end' : 'stretch',
-                    maxWidth: message.role === 'user' ? '84%' : '100%',
-                    borderRadius: 1,
-                    border:
-                      message.role === 'assistant' ? '1px solid #edf2f7' : '1px solid #dbeafe',
-                    bgcolor:
-                      message.role === 'user' ? '#eef6ff' : message.error ? '#fff7ed' : '#fbfdff',
-                    p: 0.95,
-                  }}
-                >
-                  {message.error && message.role === 'assistant' && (
-                    <Alert severity="warning" sx={{ mb: 0.85, borderRadius: 1 }}>
-                      This is an AI failure state, not a generated recommendation.
-                    </Alert>
-                  )}
-                  <AssistantMarkdownRenderer text={message.text} />
-                  {message.response && (
-                    <Stack
-                      direction="row"
-                      spacing={0.65}
-                      flexWrap="wrap"
-                      useFlexGap
-                      sx={{ mt: 0.85 }}
-                    >
-                      <PastelChip
-                        label={
-                          message.response.provider === 'LOOMAI' &&
-                          message.response.mode !== 'FALLBACK'
-                            ? 'LoomAI live'
-                            : 'AI unavailable'
-                        }
-                        accent={message.error ? appleColors.amber : appleColors.purple}
-                        bg={message.error ? '#fff4dc' : '#f1efff'}
-                      />
-                      {message.response.sources?.length ? (
-                        <PastelChip
-                          label={`${message.response.sources.length} sources`}
-                          accent={appleColors.green}
-                          bg="#e7f8ee"
-                        />
-                      ) : null}
-                      {message.response.providerRequestId && (
-                        <PastelChip
-                          label={`trace ${message.response.providerRequestId.slice(0, 8)}`}
-                          accent={appleColors.cyan}
-                          bg="#e4f9fd"
-                        />
-                      )}
-                      {message.response.fallbackReason && (
-                        <PastelChip
-                          label={message.response.fallbackReason}
-                          accent={appleColors.amber}
-                          bg="#fff4dc"
-                        />
-                      )}
-                    </Stack>
-                  )}
-                </Box>
-              ))}
-              {chatQuery.isPending && (
-                <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 0.5, py: 0.25 }}>
-                  <CircularProgress size={16} />
-                  <Typography variant="caption" color="text.secondary">
-                    Asking LoomAI with this product context...
-                  </Typography>
-                </Stack>
-              )}
-              <div ref={messagesEndRef} />
-            </Stack>
-
-            <Stack
-              direction="row"
-              spacing={0.65}
-              flexWrap="wrap"
-              useFlexGap
-              sx={{ display: { xs: 'none', sm: 'flex' } }}
-            >
-              {starterPrompts.slice(0, 3).map(prompt => (
-                <Button
-                  key={prompt}
-                  size="small"
-                  variant="outlined"
-                  disabled={chatQuery.isPending}
-                  onClick={() => sendPrompt(prompt)}
-                  sx={{ minHeight: 30, px: 1, fontSize: 12 }}
-                >
-                  {prompt}
-                </Button>
-              ))}
-            </Stack>
+      {expanded && (
+        <Stack spacing={1.1} sx={{ mb: 1, flex: '1 1 auto', overflowY: 'auto', minHeight: 0 }}>
+          <Stack direction="row" alignItems="center" px={1} gap={1}>
+            <Box minWidth={0} flex={1}>
+              <Typography variant={maximized ? 'h3' : 'h5'}>Ask LoomAI</Typography>
+              <Typography variant="body2" noWrap color="text.secondary">
+                {subject}
+              </Typography>
+            </Box>
+            <Tooltip title="Close chat">
+              <IconButton aria-label="Close chat" onClick={close}>
+                <IconX size={20} />
+              </IconButton>
+            </Tooltip>
           </Stack>
-        )}
+          <Stack
+            spacing={0.85}
+            sx={{
+              flex: maximized ? 1 : '0 1 auto',
+              pt: maximized ? 2 : 0,
+              maxHeight: maximized ? 'none' : { xs: 230, sm: 300 },
+              minHeight: 80,
+              overflowY: 'auto',
+              pr: 0.25,
+              overflowWrap: 'anywhere',
+            }}
+          >
+            <OwnerWorkspaceChatMessages messages={messages} inOpportunities={inOpportunities} />
+            {chatQuery.isPending && (
+              <Stack direction="row" spacing={1} alignItems="center" sx={{ px: 0.5, py: 0.25 }}>
+                <CircularProgress size={16} />
+                <Typography variant="caption" color="text.secondary">
+                  Asking LoomAI with this product context...
+                </Typography>
+              </Stack>
+            )}
+            <div ref={messagesEndRef} />
+          </Stack>
 
+          <Stack
+            direction="row"
+            spacing={0.65}
+            flexWrap="wrap"
+            useFlexGap
+            sx={{ display: { xs: inOpportunities ? 'flex' : 'none', sm: 'flex' } }}
+          >
+            {starterPrompts.slice(0, inOpportunities ? 2 : 3).map(prompt => (
+              <Button
+                key={prompt}
+                size="small"
+                variant="outlined"
+                disabled={chatQuery.isPending}
+                onClick={() => sendPrompt(prompt)}
+                sx={{ minHeight: 30, px: 1, fontSize: 12 }}
+              >
+                {prompt}
+              </Button>
+            ))}
+          </Stack>
+        </Stack>
+      )}
+
+      {!expanded && inOpportunities ? (
+        <Stack direction="row" alignItems="center">
+          <Button
+            startIcon={<IconSparkles size={18} />}
+            onClick={() => setExpanded(true)}
+            sx={{ flex: 1, justifyContent: 'flex-start', px: 2, minHeight: 44 }}
+            color="inherit"
+          >
+            Ask LoomAI
+          </Button>
+          {maxButton}
+        </Stack>
+      ) : (
         <Box component="form" onSubmit={submit}>
           <Stack direction="row" spacing={1} alignItems="flex-end">
             <TextField
               fullWidth
               multiline
+              autoFocus={inOpportunities && expanded}
               minRows={1}
               maxRows={4}
               value={input}
-              placeholder="Ask me anything..."
+              placeholder="Ask LoomAI…"
+              onClick={() => setExpanded(true)}
+              onFocus={() => setExpanded(true)}
               onChange={event => setInput(event.target.value)}
               disabled={chatQuery.isPending}
               inputProps={{ 'aria-label': 'Ask ProdUS AI' }}
@@ -359,28 +324,7 @@ export default function OwnerWorkspaceFixedChatDock({
                 },
               }}
             />
-            <Button
-              variant="outlined"
-              startIcon={fullChatReady ? <AutoAwesomeOutlined /> : <CircularProgress size={16} />}
-              disabled={!fullChatReady}
-              onClick={onOpenFullChat}
-              sx={{
-                flex: '0 0 auto',
-                minHeight: { xs: 48, sm: 52 },
-                minWidth: { xs: 88, sm: 100 },
-                borderRadius: 2,
-                borderColor: '#f0a8ff',
-                bgcolor: '#fff7ff',
-                color: appleColors.purple,
-                fontWeight: 950,
-                '&:hover': {
-                  borderColor: '#d946ef',
-                  bgcolor: '#fdf2ff',
-                },
-              }}
-            >
-              MAX
-            </Button>
+            {maxButton}
             <IconButton
               type="submit"
               disabled={!input.trim() || chatQuery.isPending}
@@ -404,7 +348,31 @@ export default function OwnerWorkspaceFixedChatDock({
             </IconButton>
           </Stack>
         </Box>
-      </Box>
+      )}
+    </Box>
+  );
+  if (maximized)
+    return (
+      <Dialog open fullScreen aria-label="LoomAI conversation">
+        {content}
+      </Dialog>
+    );
+  return (
+    <Box
+      data-testid="owner-workspace-fixed-chat-window"
+      aria-label="ProdUS AI"
+      sx={{
+        position: 'fixed',
+        left: '50%',
+        bottom: { xs: 8, sm: 14 },
+        width: inOpportunities
+          ? 'min(54rem, calc(100vw - 16px))'
+          : 'min(72rem, calc(100vw - 16px))',
+        transform: 'translateX(-50%)',
+        zIndex: t => t.zIndex.appBar,
+      }}
+    >
+      {content}
     </Box>
   );
 }

@@ -1,7 +1,22 @@
 import { postJson } from '../api';
+
 import { repositoriesPath } from './reviewModel';
 
 export const githubPath = repositoriesPath + '/github';
+export const setupPath = '/products/setup';
+export function githubTarget(id: string) {
+  const [prefix, setupId, from] = id.split(':');
+  if (prefix === 'setup' && setupId) {
+    const params = new URLSearchParams({ setup: setupId });
+    if (from === 'idea' || from === 'service-catalog') params.set('from', from);
+    return { path: setupPath + '/github', id: setupId, destination: '/products/new?' + params };
+  }
+  return {
+    path: githubPath,
+    id,
+    destination: '/products/' + encodeURIComponent(id) + '?tab=findings&view=review',
+  };
+}
 const pending = 'produs:github:pending';
 const returned = 'produs:github:connected';
 type Attempt = { productId: string; verifier: string; state: string; expires: number };
@@ -18,9 +33,10 @@ export async function authorize(productId: string) {
   const challenge = encode(
     new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)))
   );
-  const body = { productId, challenge };
+  const github = githubTarget(productId);
+  const body = { productId: github.id, challenge };
   const { url, state } = await postJson<{ url: string; state: string }, typeof body>(
-    githubPath + '/start',
+    github.path + '/start',
     body
   );
   const target = new URL(url);
@@ -43,7 +59,7 @@ export function consumeReturn(productId: string) {
 }
 
 export function reviewUrl(productId: string) {
-  return '/products/' + encodeURIComponent(productId) + '?tab=findings&view=review';
+  return githubTarget(productId).destination;
 }
 
 export async function finishGitHub(params: URLSearchParams, onProduct: (id: string) => void) {
@@ -56,8 +72,9 @@ export async function finishGitHub(params: URLSearchParams, onProduct: (id: stri
   const code = params.get('code');
   if (params.has('error') || !code || attempt.expires < Date.now())
     throw new Error('Incomplete authorization');
-  const body = { productId, verifier, state, code };
-  await postJson<void, typeof body>(githubPath + '/finish', body);
-  sessionStorage.setItem(returned, productId);
+  const github = githubTarget(productId);
+  const body = { productId: github.id, verifier, state, code };
+  await postJson<void, typeof body>(github.path + '/finish', body);
+  if (github.path === githubPath) sessionStorage.setItem(returned, productId);
   window.location.replace(reviewUrl(productId));
 }

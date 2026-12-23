@@ -13,6 +13,7 @@ import {
   appleColors,
   formatLabel,
 } from './PlatformComponents';
+import Link from 'next/link';
 import type { Team, TeamInvitation, TeamJoinRequest, TeamMember } from './types';
 import type { TeamInvitationPayload } from './teamProfileStudioTypes';
 
@@ -32,6 +33,7 @@ export default function TeamProfilePeoplePanel({
   onInviteFormChange,
   onSubmitInvitation,
   onCancelInvitation,
+  membershipHref,
   onReviewJoinRequest,
 }: {
   selectedTeam?: Team | undefined;
@@ -47,6 +49,7 @@ export default function TeamProfilePeoplePanel({
   onInviteFormChange: (patch: Partial<TeamInvitationPayload>) => void;
   onSubmitInvitation: FormEventHandler<HTMLFormElement>;
   onCancelInvitation: (id: string) => void;
+  membershipHref?: string;
   onReviewJoinRequest: (id: string, status: TeamJoinRequest['status']) => void;
 }) {
   if (!selectedTeam) {
@@ -54,21 +57,22 @@ export default function TeamProfilePeoplePanel({
   }
 
   return (
-    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: canManageSelectedTeam ? '1fr 1fr' : '1fr' }, gap: 2.5 }}>
+    <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: canManageSelectedTeam && !membershipHref ? '1fr 1fr' : '1fr' }, gap: 2.5 }}>
       <Surface>
-        <SectionTitle title="Members and Invitations" action={<PersonAddAltOutlined sx={{ color: appleColors.green }} />} />
-        <Stack spacing={2}>
+        {!membershipHref && <SectionTitle title="Members and Invitations" action={<PersonAddAltOutlined sx={{ color: appleColors.green }} />} />}
+        <Stack gap={2}>
           {canManageSelectedTeam && (
             <Box
               component="form"
               noValidate
               onSubmit={onSubmitInvitation}
               sx={{
+                ...(membershipHref && { order: 1 }),
                 p: 1.5,
                 border: '1px solid',
                 borderColor: appleColors.line,
                 borderRadius: 1,
-                background: 'linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)',
+                background: membershipHref ? 'transparent' : 'linear-gradient(180deg, #ffffff 0%, #f8fbff 100%)',
               }}
             >
               <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'minmax(0, 1fr) 170px' }, gap: 1 }}>
@@ -109,7 +113,7 @@ export default function TeamProfilePeoplePanel({
           )}
 
           <Stack spacing={1}>
-            <Typography variant="overline" color="text.secondary" sx={{ letterSpacing: 0, fontWeight: 900 }}>Active members</Typography>
+            <Typography variant="overline" color="text.secondary" sx={{ letterSpacing: 0, fontWeight: 900 }}>Members</Typography>
             {members.length ? members.map((member) => (
               <Stack key={member.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
                 <Box sx={{ minWidth: 0 }}>
@@ -125,8 +129,8 @@ export default function TeamProfilePeoplePanel({
 
           {canManageSelectedTeam && (
             <Stack spacing={1}>
-              <Typography variant="overline" color="text.secondary" sx={{ letterSpacing: 0, fontWeight: 900 }}>Invitation pipeline</Typography>
-              {invitations.length ? invitations.slice(0, 6).map((invitation) => (
+              <Typography variant="overline" color="text.secondary" sx={{ letterSpacing: 0, fontWeight: 900 }}>Sent invitations</Typography>
+              {invitations.length ? (membershipHref ? invitations : invitations.slice(0, 6)).map((invitation) => (
                 <Stack key={invitation.id} direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" alignItems={{ sm: 'center' }} spacing={1} sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
                   <Box sx={{ minWidth: 0 }}>
                     <Typography sx={{ fontWeight: 800 }} noWrap>{invitation.email}</Typography>
@@ -157,7 +161,7 @@ export default function TeamProfilePeoplePanel({
         </Stack>
       </Surface>
 
-      {canManageSelectedTeam && (
+      {canManageSelectedTeam && (membershipHref?<Button component={Link} href={membershipHref} sx={{alignSelf:'start'}}>Review membership requests</Button>:
         <Surface>
           <SectionTitle title="Join Requests" action={<HowToRegOutlined sx={{ color: appleColors.amber }} />} />
           <Stack spacing={1.25}>

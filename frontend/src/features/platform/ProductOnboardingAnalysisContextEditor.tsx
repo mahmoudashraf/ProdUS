@@ -10,6 +10,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
+
 import { DotLabel, TextInput, appleColors } from './PlatformComponents';
 import type {
   ProductAnalysisModeOption,
@@ -31,7 +32,6 @@ export default function ProductOnboardingAnalysisContextEditor({
   onProductNameChange,
   onProductUrlChange,
   onRemoveDocument,
-  onRepositoryUrlChange,
   onToggleDocument,
 }: {
   analysisMode: ProductAnalysisMode;
@@ -46,7 +46,6 @@ export default function ProductOnboardingAnalysisContextEditor({
   onProductNameChange: (value: string) => void;
   onProductUrlChange: (value: string) => void;
   onRemoveDocument: (index: number) => void;
-  onRepositoryUrlChange: (value: string) => void;
   onToggleDocument: (index: number, shareWithAi: boolean) => void;
 }) {
   return (
@@ -105,7 +104,7 @@ export default function ProductOnboardingAnalysisContextEditor({
         })}
       </Box>
       <TextField
-        label="Tell ProdUS what you want to productize"
+        label="Product notes"
         value={brief}
         onChange={event => onBriefChange(event.target.value)}
         multiline
@@ -134,10 +133,10 @@ export default function ProductOnboardingAnalysisContextEditor({
           gap: 1.5,
         }}
       >
-        <TextInput
+        <TextField
           label="Repository URL"
           value={profile.repositoryUrl}
-          onChange={onRepositoryUrlChange}
+          slotProps={{ input: { readOnly: true } }}
         />
       </Box>
       <Box
@@ -202,7 +201,7 @@ export default function ProductOnboardingAnalysisContextEditor({
           <Stack spacing={0.75} sx={{ mt: 1.25 }}>
             {documents.map((item, index) => (
               <Box
-                key={`${item.file.name}-${index}`}
+                key={`${item.file.name}-${item.file.size}-${item.file.lastModified}`}
                 sx={{
                   display: 'grid',
                   gridTemplateColumns: { xs: '1fr', sm: 'minmax(0, 1fr) auto auto' },

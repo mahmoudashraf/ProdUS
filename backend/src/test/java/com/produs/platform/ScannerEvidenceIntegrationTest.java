@@ -82,6 +82,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ScannerEvidenceIntegrationTest {
+    // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
+    @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
 
     @Autowired
     private MockMvc mockMvc;

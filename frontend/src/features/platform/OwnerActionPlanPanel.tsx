@@ -1,63 +1,99 @@
 'use client';
 
 import { Box, Button, Stack, Typography } from '@mui/material';
-import { PastelChip, SectionTitle, Surface, appleColors } from './PlatformComponents';
+import { IconBriefcase, IconListCheck, IconReportSearch } from '@tabler/icons-react';
+import Link from 'next/link';
 
-interface OwnerActionGroup {
-  label: string;
-  accent: string;
-  items: {
-    title: string;
-    detail: string;
-    action: string;
-    proof?: string;
-    service?: string;
-  }[];
-}
+import { OpportunitySteps } from './opportunities/Plan';
+import type { OwnerActionGroup } from './ownerWorkspaceDerivedState';
+import { ServiceSteps } from './services/Detail';
+import { available, serviceUrl } from './services/model';
+import { ReviewPage, Split, Row } from './technical/ReviewLayout';
+import type { ServiceModule } from './types';
 
-interface OwnerActionPlanPanelProps {
+type OwnerActionPlanPanelProps = {
+  productId: string;
+  modules: ServiceModule[];
   ownerActionGroups: OwnerActionGroup[];
   onOpenServicesRecommend: () => void;
-}
+};
 
 export default function OwnerActionPlanPanel({
+  productId,
+  modules,
   ownerActionGroups,
   onOpenServicesRecommend,
 }: OwnerActionPlanPanelProps) {
+  const base = '/products/' + productId;
   return (
-    <Surface>
-      <SectionTitle title="Action Plan" action={<PastelChip label="Do now / week / monitor" accent={appleColors.purple} />} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.5 }}>
-        {ownerActionGroups.map((group) => (
-          <Box key={group.label} sx={{ p: 1.5, borderRadius: 1, border: '1px solid', borderColor: `${group.accent}35`, bgcolor: '#fff', minHeight: 220 }}>
-            <Stack direction="row" spacing={1} alignItems="center" sx={{ mb: 1.25 }}>
-              <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: group.accent }} />
-              <Typography variant="h4">{group.label}</Typography>
-            </Stack>
-            <Stack spacing={1.25}>
-              {group.items.length ? group.items.map((item) => (
-                <Box key={`${group.label}-${item.title}`} sx={{ borderTop: '1px solid', borderColor: appleColors.line, pt: 1 }}>
-                  <Typography variant="body2" sx={{ fontWeight: 950, lineHeight: 1.35 }}>{item.title}</Typography>
-                  <Typography variant="body2" color="text.secondary" sx={{ mt: 0.4, lineHeight: 1.5 }}>{item.detail}</Typography>
-                  <Typography variant="caption" sx={{ display: 'block', color: group.accent, fontWeight: 900, mt: 0.5 }}>{item.action}</Typography>
-                  {'proof' in item && item.proof && (
-                    <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 0.4, lineHeight: 1.45 }}>
-                      Proof: {item.proof}
+    <ReviewPage back="Product Details" parent={base} title="Action Plan">
+      <Split
+        aside={
+          <>
+            <Typography variant="h4">Review the priorities</Typography>
+            <Row
+              icon={<IconReportSearch size={20} />}
+              title="Product assessment"
+              href={base + '?tab=actions&view=diagnosis'}
+            />
+            <Row
+              icon={<IconListCheck size={20} />}
+              title="Findings and services"
+              href={base + '?tab=actions&view=map'}
+            />
+            <Row
+              icon={<IconBriefcase size={20} />}
+              title="Services"
+              href={serviceUrl(productId)}
+              hint="Choose work or find a specialist"
+            />
+          </>
+        }
+      >
+        <ServiceSteps productId={productId} />
+        <OpportunitySteps productId={productId} />
+        {ownerActionGroups.map(group => (
+          <Stack key={group.label} gap={1.25}>
+            <Typography variant="h4">{group.label}</Typography>
+            {group.items.length ? (
+              group.items.map((item, i) => {
+                const m = modules.find(s => available(s) && s.name === item.service);
+                return (
+                  <Box key={i} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
+                    <Typography fontWeight={650}>{item.title}</Typography>
+                    <Typography color="text.secondary" my={0.6}>
+                      {item.detail}
                     </Typography>
-                  )}
-                  {'service' in item && item.service && (
-                    <Button size="small" variant="outlined" onClick={onOpenServicesRecommend} sx={{ mt: 0.75, minHeight: 32 }}>
-                      Review {item.service}
-                    </Button>
-                  )}
-                </Box>
-              )) : (
-                <Typography variant="body2" color="text.secondary">No action needed.</Typography>
-              )}
-            </Stack>
-          </Box>
+                    {item.proof && (
+                      <Typography color="text.secondary" variant="body2">
+                        Source: {item.proof}
+                      </Typography>
+                    )}
+                    <Typography fontWeight={550} mt={0.5}>
+                      {item.action}
+                    </Typography>
+                    {m ? (
+                      <Button
+                        component={Link}
+                        href={serviceUrl(productId, 'detail', {
+                          serviceId: m.id,
+                          source: 'actions',
+                        })}
+                      >
+                        Review {m.name}
+                      </Button>
+                    ) : item.service ? (
+                      <Button onClick={onOpenServicesRecommend}>Review services</Button>
+                    ) : null}
+                  </Box>
+                );
+              })
+            ) : (
+              <Typography color="text.secondary">No actions here.</Typography>
+            )}
+          </Stack>
         ))}
-      </Box>
-    </Surface>
+      </Split>
+    </ReviewPage>
   );
 }

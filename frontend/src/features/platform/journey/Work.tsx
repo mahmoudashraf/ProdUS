@@ -321,7 +321,7 @@ export function Work(context: Context) {
           fields={[
             ['title', 'What needs doing?', undefined, observation?.name],
             ['proof', 'What would prove it worked?', 'notes', observation?.proof],
-            ['kind', 'Work type', workspace ? ['fix'] : ['test', 'operations', 'fix']],
+            ['kind', 'Work type', workspace ? ['fix'] : ['fix', 'operations']],
             ['assignee', 'Responsible person (note only)', undefined, 'Me'],
           ]}
           busy={

@@ -319,6 +319,14 @@ export function Capacity({ j, go, page }: Pick<Context, 'j' | 'go' | 'page'>) {
       )}
       <Stack direction="row" flexWrap="wrap" gap={1}>
         <Button onClick={() => go('costs')}>Change assumptions</Button>
+        {!review && j.flags.assistance && j.flags.assessment && !j.optedOut && (
+          <Button onClick={() => go('assist')}>Ask LoomAI about costs</Button>
+        )}
+        {!review &&
+          last(j, 'keep')?.version === j.version &&
+          last(j, 'keep')?.data.topic === 'costs' && (
+            <Alert severity="info">Your next step: {String(last(j, 'keep')?.data.nextStep)}</Alert>
+          )}
         {!review && (
           <Button variant="contained" onClick={() => go('decision')}>
             Review launch decision

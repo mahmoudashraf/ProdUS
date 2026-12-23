@@ -11,5 +11,9 @@ public interface WorkspaceParticipantRepository extends JpaRepository<WorkspaceP
     List<WorkspaceParticipant> findByUserIdAndActiveTrueOrderByCreatedAtDesc(UUID userId);
     Optional<WorkspaceParticipant> findByWorkspaceIdAndUserId(UUID workspaceId, UUID userId);
     Optional<WorkspaceParticipant> findByWorkspaceIdAndUserIdAndActiveTrue(UUID workspaceId, UUID userId);
+    @org.springframework.data.jpa.repository.Query("select count(distinct p.user.id) from WorkspaceParticipant p " +
+            "where p.workspace.packageInstance.productProfile.id = :productId and p.active = true")
+    long countProductParticipants(UUID productId);
+    long countByWorkspaceIdAndActiveTrue(UUID workspaceId);
     boolean existsByWorkspaceIdAndUserIdAndActiveTrue(UUID workspaceId, UUID userId);
 }

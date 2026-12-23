@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import KeyboardBackspaceOutlined from '@mui/icons-material/KeyboardBackspaceOutlined';
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
 import {
@@ -45,13 +46,14 @@ export default function ReviewResult({
   reviewRef,
   archived,
   choices,
-  onBack,
+  onBack,backLabel,related,
 }: {
   productId: string;
   reviewRef: string;
   archived: boolean;
   choices: EvidenceChoice[];
-  onBack: () => void;
+  related?:Map<string,string>|undefined;
+  onBack: () => void;backLabel?:string|undefined;
 }) {
   const client = useQueryClient();
   const key = ['owner-review', productId, reviewRef];
@@ -112,7 +114,7 @@ export default function ReviewResult({
           onClick={onBack}
           sx={{ alignSelf: 'flex-start' }}
         >
-          All reviews
+          {backLabel||'All reviews'}
         </Button>
         {report.isLoading ? (
           <LinearProgress aria-label="Loading review" />
@@ -129,6 +131,7 @@ export default function ReviewResult({
             Review unavailable. The approval may have expired or the evidence may have changed.
           </Alert>
         ) : (
+          <>
           <Assessment
             review={review}
             readOnly={archived || !!review.archived}
@@ -136,6 +139,11 @@ export default function ReviewResult({
             pending={control.isPending}
             submit={request => control.mutate(request)}
           />
+          {!review.source&&related&&review.evidenceIds.map(id=>{
+            const href=related.get(id);
+            return href?<Button key={id} component={Link} href={href}>View finding: {choices.find(c=>c.evidenceId===id)?.title||'Open current result'}</Button>:null;
+          })}
+          </>
         )}
         {control.isError && (
           <Alert severity="warning">

@@ -2,14 +2,12 @@
 import { Button, Stack, Typography } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
 import NextLink from 'next/link';
-import { useRouter } from 'next/navigation';
 import { useContext } from 'react';
 
 import { SupabaseAuthContext } from '@/contexts/SupabaseAuthContext';
 
 import { getJson } from '../api';
 
-import { OutcomeRows } from './Outcomes';
 import { decisionResult } from './decisionSummary';
 import { apiFor, type Journey, last, ownerNotesLabel, pathFor, type Flags } from './journey';
 export default function JourneyEntry({
@@ -18,14 +16,15 @@ export default function JourneyEntry({
   ownerNotes = false,
   inbox = false,
   summary = false,
+  primary = false,
 }: {
   product?: string;
   review?: string;
   ownerNotes?: boolean;
   inbox?: boolean;
   summary?: boolean;
+  primary?: boolean;
 }) {
-  const router = useRouter();
   const user = useContext(SupabaseAuthContext)?.user;
   const { data, isError, refetch } = useQuery({
     queryKey: ['journey-capabilities', user?.id],
@@ -48,8 +47,7 @@ export default function JourneyEntry({
         <Button onClick={() => void (isError ? refetch() : decision.refetch())}>Retry</Button>
       </Stack>
     );
-  if (summary && product && data && !data.enabled)
-    return <Typography>Review product checks and choose what to work on next.</Typography>;
+
   if (!data?.enabled || (inbox && !data.help) || (!inbox && user?.role !== 'PRODUCT_OWNER'))
     return null;
   if (ownerNotes && (!data.drafts || !product || !review)) return null;
@@ -64,47 +62,72 @@ export default function JourneyEntry({
   if (j?.id && j.flags.enabled && !inbox && !review && j.product === (product || null)) {
     const recent = j.entries.at(-1);
     const verify = !j.closed && !!j.outstanding?.length;
-    const href = verify ? target + '?step=proof' : target;
+    const href = verify
+      ? target + '?step=proof'
+      : j.scopeChanged
+        ? target + '?step=decision'
+        : target;
     return (
-      <Stack spacing={1} alignItems="stretch" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      <Stack
+        spacing={1}
+        alignItems="stretch"
+        sx={{ minWidth: 0, flex: 1, overflowWrap: 'anywhere' }}
+      >
         <Typography variant="subtitle1" fontWeight={600}>
           {String(last(j, 'goal')?.data.goal || 'Your next decision')}
         </Typography>
-        {recent && decisionResult(recent) && recent.kind !== 'goal' && (
-          <Typography variant="body2">{decisionResult(recent)}</Typography>
-        )}
-        {j.next && !verify && <Typography color="text.secondary">{j.next}</Typography>}
+        {j.scopeChanged && <Typography>{j.next}</Typography>}
+        {!j.scopeChanged &&
+          recent &&
+          ['decision', 'apply', 'proof', 'finding', 'costs'].includes(recent.kind) &&
+          decisionResult(recent) && (
+            <Typography variant="body2">{decisionResult(recent)}</Typography>
+          )}
+        <div style={{ flex: 1 }} />
         <Button
           component={NextLink}
           href={href}
-          variant={summary ? 'contained' : 'outlined'}
+          variant={primary ? 'contained' : 'outlined'}
           sx={{ alignSelf: 'flex-start', minHeight: 44 }}
         >
           {verify
             ? 'Check outstanding work'
-            : product
-              ? 'Review my next decision'
-              : 'Continue my idea'}
+            : j.scopeChanged
+              ? 'Review decision'
+              : product
+                ? 'Continue review'
+                : 'Continue my idea'}
         </Button>
         {verify && (
           <Button component={NextLink} href={target} sx={{ alignSelf: 'flex-start' }}>
-            Review my next decision
+            Continue review
           </Button>
-        )}
-        {summary && product && !j.closed && (
-          <OutcomeRows
-            j={j}
-            go={step => router.push(target + '?step=' + encodeURIComponent(step))}
-          />
         )}
       </Stack>
     );
   }
+  if (summary && product)
+    return (
+      <>
+        <Typography color="text.secondary">
+          Explore your customers, competitors and running costs.
+        </Typography>
+        <div style={{ flex: 1 }} />
+        <Button
+          component={NextLink}
+          href={target}
+          variant={primary ? 'contained' : 'outlined'}
+          sx={{ alignSelf: 'flex-start', minHeight: 44 }}
+        >
+          Start business review
+        </Button>
+      </>
+    );
   return (
     <Button
       component={NextLink}
       href={target}
-      variant={inbox ? 'text' : summary ? 'contained' : 'outlined'}
+      variant={inbox ? 'text' : 'outlined'}
       sx={{ alignSelf: 'flex-start', minHeight: 44 }}
     >
       {inbox
@@ -114,7 +137,7 @@ export default function JourneyEntry({
             ? ownerNotesLabel
             : 'Plan work from this review'
           : product
-            ? 'Review my next decision'
+            ? 'Business review'
             : 'Explore an idea'}
     </Button>
   );

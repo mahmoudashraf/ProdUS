@@ -505,7 +505,8 @@ public class ScannerService {
 
     @Transactional
     public ScanRunResponse startHostedScan(User actor, StartHostedScanRequest request) {
-        ProductProfile product = productRepository.findById(request.productId())
+        // Serialize the availability check with queue creation, including concurrent admins.
+        ProductProfile product = productRepository.lockForUpdate(request.productId())
                 .orElseThrow(() -> new ResourceNotFoundException("Product profile not found"));
         ProjectWorkspace workspace = resolveWorkspace(request.workspaceId(), product);
         requireProductOrWorkspaceWrite(actor, product, workspace);
@@ -644,12 +645,20 @@ public class ScannerService {
         ScanRun previous = scanRunRepository.findById(runId)
                 .orElseThrow(() -> new ResourceNotFoundException("Scan run not found"));
         requireProductOrWorkspaceWrite(actor, previous.getProductProfile(), previous.getWorkspace());
+        var selected = request == null ? null : request.toolKeys();
+        if (previous.getTriggerType() == ScanRun.TriggerType.HOSTED_SCAN &&
+                (selected == null || selected.isEmpty()) &&
+                (previous.getStatus() == ScanRun.RunStatus.FAILED || previous.getStatus() == ScanRun.RunStatus.CANCELED)) {
+            selected = toolRunRepository.findByScanRunIdOrderByCreatedAtAsc(runId).stream()
+                    .map(ToolRun::getToolKey).distinct().toList();
+            if (selected.isEmpty()) throw new IllegalArgumentException("Original check list unavailable. Select checks explicitly.");
+        }
         StartHostedScanRequest start = new StartHostedScanRequest(
                 previous.getProductProfile().getId(),
                 previous.getWorkspace() == null ? null : previous.getWorkspace().getId(),
                 previous.getScanSource().getId(),
                 previous.getDepth(),
-                request == null ? null : request.toolKeys(),
+                selected,
                 previous.getBranchRef(),
                 previous.getRuntimeTargetUrl(),
                 previous.getContainerImageRef(),

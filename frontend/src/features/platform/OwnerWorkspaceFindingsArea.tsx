@@ -1,18 +1,27 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useProductRisks } from './technical/useProductRisks';
 import type { ComponentProps } from 'react';
 
-import { deleteJson, getJson, postJson } from './api';
+import { Alert, Button, LinearProgress } from '@mui/material';
+import { useSearchParams, useRouter } from 'next/navigation';
+import { Back } from './technical/ReviewLayout';
+import { reviewsFor, filterFor, open } from './technical/reviews';
+import ReviewHistory from './technical/ReviewHistory';
+import Findings from './technical/Findings';
+import { FindingDetails, linkedEvidence } from './technical/FindingDetails';
+import ServicePlan, { ExpertHelp } from './technical/ServicePlan';
+import { useFindingRecord } from './technical/useFindingRecord';
+import CheckFix from './technical/CheckFix';
 import type { EvidenceLibraryView } from './ownerEvidenceLibraryModel';
 import OwnerFindingsEvidencePanel from './OwnerFindingsEvidencePanel';
 import OwnerFindingsRiskPanel from './OwnerFindingsRiskPanel';
-import OwnerProductScannerRiskThreadPanel from './OwnerProductScannerRiskThreadPanel';
+
 import type { OwnerRiskGroupView } from './ownerRiskGroupRouteModel';
 import type { TechnicalProofView } from './ownerTechnicalProofJourneyModel';
 import type { OwnerTechnicalProofProps } from './OwnerTechnicalProofJourneyPanel';
 import OwnerWorkspaceEvidenceArea from './OwnerWorkspaceEvidenceArea';
-import OwnerWorkspaceFixesRiskThreadPanel from './OwnerWorkspaceFixesRiskThreadPanel';
+
 import type { FindingsJourneyView } from './ownerWorkspaceJourneyConfig';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
 import OwnerWorkspaceRiskArea from './OwnerWorkspaceRiskArea';
@@ -21,14 +30,7 @@ import OwnerEvidenceReview from './review/OwnerEvidenceReview';
 import OwnerWorkspaceTechnicalProofArea from './OwnerWorkspaceTechnicalProofArea';
 import type { ScannerProofOperationView } from './scannerProofOperationModel';
 import type { StudioAssistantContext } from './StudioAssistantCard';
-import type {
-  CheckFixesResponse,
-  NormalizedFinding,
-  PackageModule,
-  ScannerRiskSummary,
-  WorkspaceServiceAddResponse,
-  WorkspaceServiceFindingsUpdateResponse,
-} from './types';
+import type { NormalizedFinding, ProjectWorkspace } from './types';
 import type { useOwnerWorkspaceProductActions } from './useOwnerWorkspaceProductActions';
 import type { useOwnerWorkspaceScannerOperations } from './useOwnerWorkspaceScannerOperations';
 
@@ -61,12 +63,13 @@ interface IOwnerWorkspaceFindingsAreaProps {
   scannerSummaryData: OwnerTechnicalProofProps['companion']['scannerSummary'];
   scannerSummaryFetching: boolean;
   catalogModules: OwnerTechnicalProofProps['fixPath']['serviceModules'];
-  packageModules: PackageModule[];
+  workspaces: ProjectWorkspace[];
+  summaryError: boolean;
+  onRetrySummary: () => void;
   milestones: OwnerTechnicalProofProps['operations']['milestones'];
   scannerReadiness: OwnerTechnicalProofProps['runway']['scannerReadiness'];
   scannerCounts: IScannerCounts | undefined;
   latestCoveredTools: OwnerTechnicalProofProps['runway']['latestCoveredTools'];
-  totalScanTools: number;
   latestMappedToolFindings: OwnerTechnicalProofProps['coverage']['latestMappedToolFindings'];
   unavailableScannerTools: OwnerTechnicalProofProps['coverage']['unavailableScannerTools'];
   scannerToolCoverage: OwnerTechnicalProofProps['coverage']['tools'];
@@ -97,16 +100,16 @@ interface IOwnerWorkspaceFindingsAreaProps {
   technicalProofView: TechnicalProofView;
   technicalProofDetailOpen: boolean;
   onToggleFindingGroup: RiskProps['onGroupToggle'];
-  onReviewFinding: RiskProps['onReviewFinding'];
+  onReviewFinding: (
+    id: string,
+    details?: NonNullable<IOwnerWorkspaceFindingsAreaProps['scannerSummaryData']>
+  ) => void;
   onOpenFindingsView: (view: FindingsJourneyView) => void;
-  onOpenRiskGroupHub: () => void;
+
   onOpenRiskGroupView: (view: OwnerRiskGroupView) => void;
   onOpenEvidenceLibraryHub: () => void;
   onOpenEvidenceLibraryView: (view: EvidenceLibraryView) => void;
-  onOpenScannerProofOperationHub: () => void;
   onOpenScannerProofOperationView: (view: ScannerProofOperationView) => void;
-  onOpenTechnicalProofHub: () => void;
-  onOpenTechnicalProofView: (view: TechnicalProofView) => void;
   onEvidenceFilterChange: EvidenceProps['onEvidenceFilterChange'];
   onFindingReasonChange: OwnerTechnicalProofProps['companion']['onFindingReasonChange'];
   onFindingReviewDueChange: OwnerTechnicalProofProps['companion']['onFindingReviewDueChange'];
@@ -131,12 +134,13 @@ export default function OwnerWorkspaceFindingsArea({
   scannerSummaryData,
   scannerSummaryFetching,
   catalogModules,
-  packageModules,
+  workspaces,
+  summaryError,
+  onRetrySummary,
   milestones,
   scannerReadiness,
   scannerCounts,
   latestCoveredTools,
-  totalScanTools,
   latestMappedToolFindings,
   unavailableScannerTools,
   scannerToolCoverage,
@@ -160,182 +164,197 @@ export default function OwnerWorkspaceFindingsArea({
   onToggleFindingGroup,
   onReviewFinding,
   onOpenFindingsView,
-  onOpenRiskGroupHub,
+
   onOpenRiskGroupView,
   onOpenEvidenceLibraryHub,
   onOpenEvidenceLibraryView,
-  onOpenScannerProofOperationHub,
   onOpenScannerProofOperationView,
-  onOpenTechnicalProofHub,
-  onOpenTechnicalProofView,
   onEvidenceFilterChange,
   onFindingReasonChange,
   onFindingReviewDueChange,
   onAddService,
   onRecordFindingDecision,
 }: IOwnerWorkspaceFindingsAreaProps) {
-  const queryClient = useQueryClient();
+  const params = useSearchParams() ?? new URLSearchParams();
+  const router = useRouter();
   const selectedProductId = selectedProduct?.id;
-  const selectedWorkspaceId = selectedWorkspace?.id;
-  const productRiskSummary = useQuery({
-    queryKey: ['scanner-current-risks', selectedProductId],
-    enabled: !!selectedProductId && workspaceTab === 'findings',
-    queryFn: () =>
-      getJson<ScannerRiskSummary>(`/scanner/products/${selectedProductId}/risks/current`),
-  });
-  const workspaceRiskSummary = useQuery({
-    queryKey: ['workspace-current-risks', selectedWorkspaceId],
-    enabled: !!selectedWorkspaceId && workspaceTab === 'findings',
-    queryFn: () =>
-      getJson<ScannerRiskSummary>(`/workspaces/${selectedWorkspaceId}/scanner/risks/current`),
-  });
-  const checkFixes = useMutation({
-    mutationFn: ({
-      mode = 'RELEVANT_TO_FIXES',
-      riskThreadIds,
-    }: {
-      mode?: CheckFixesResponse['mode'];
-      riskThreadIds: string[];
-    }) =>
-      postJson<
-        CheckFixesResponse,
-        {
-          riskThreadIds: string[];
-          mode: CheckFixesResponse['mode'];
-          authorizationConfirmed: boolean;
-        }
-      >(`/workspaces/${selectedWorkspaceId}/scanner/check-fixes`, {
-        riskThreadIds,
-        mode,
-        authorizationConfirmed: true,
-      }),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['workspace-current-risks', selectedWorkspaceId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-current-risks', selectedProductId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProductId] });
-    },
-  });
-  const removeRiskFromWorkspace = useMutation({
-    mutationFn: (riskThreadId: string) => deleteJson(`/scanner/risks/${riskThreadId}/workspace`),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['workspace-current-risks', selectedWorkspaceId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-current-risks', selectedProductId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProductId] });
-    },
-  });
-  const includeRiskInWorkspaceService = useMutation<
-    WorkspaceServiceFindingsUpdateResponse | WorkspaceServiceAddResponse,
-    Error,
-    {
-      riskThreadId: string;
-      serviceAlreadyInWorkspace: boolean;
-      serviceModuleId: string;
-    }
-  >({
-    mutationFn: ({
-      riskThreadId,
-      serviceAlreadyInWorkspace,
-      serviceModuleId,
-    }) => {
-      if (!selectedWorkspaceId) throw new Error('Open a workspace first');
-      if (serviceAlreadyInWorkspace) {
-        return postJson<
-          WorkspaceServiceFindingsUpdateResponse,
-          { riskThreadIds: string[]; includeExcluded: boolean; note: string }
-        >(`/workspaces/${selectedWorkspaceId}/services/${serviceModuleId}/findings`, {
-          riskThreadIds: [riskThreadId],
-          includeExcluded: true,
-          note: 'Owner added this scanner finding under its mapped service.',
-        });
-      }
-      return postJson<
-        WorkspaceServiceAddResponse,
-        {
-          serviceModuleId: string;
-          required: boolean;
-          rationale: string;
-          createMilestone: boolean;
-          addMatchingFindings: boolean;
-          selectedRiskThreadIds: string[];
-          includeExcluded: boolean;
-        }
-      >(`/workspaces/${selectedWorkspaceId}/services`, {
-        serviceModuleId,
-        required: true,
-        rationale: 'Added from product scanner finding.',
-        createMilestone: true,
-        addMatchingFindings: true,
-        selectedRiskThreadIds: [riskThreadId],
-        includeExcluded: true,
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['workspace-current-risks', selectedWorkspaceId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-current-risks', selectedProductId] });
-      queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProductId] });
-      queryClient.invalidateQueries({
-        queryKey: ['workspaces', selectedWorkspaceId, 'services'],
-      });
-      queryClient.invalidateQueries({
-        queryKey: ['workspaces', selectedWorkspaceId, 'services', 'finding-impact'],
-      });
-    },
-  });
+  const productRiskSummary = useProductRisks(workspaceTab === 'findings' ? selectedProductId : undefined);
+  const finding = params.get('finding');
+  const risks = productRiskSummary.isError ? [] : productRiskSummary.data ?? [];
+  const risk =
+    workspaceTab === 'findings' && finding
+      ? risks.find(r => r.id === finding && r.productProfileId === selectedProductId)
+      : undefined;
+  const record = useFindingRecord(scannerSummaryData, risk);
   if (!selectedProduct || workspaceTab !== 'findings') return null;
-
-  if (!detailOpen) {
+  const links = reviewsFor(selectedProduct.id);
+  const summary = record.summary;
+  const unavailable = productRiskSummary.isError || !productRiskSummary.data;
+  const show = filterFor(params.get('show'));
+  const page = Math.max(1, Math.floor(Number(params.get('page')) || 1));
+  const runId = params.get('run') || '';
+  const task = params.get('task');
+  const fromRun = params.get('fromRun');
+  const home = params.get('origin') === 'home';
+  const productOrigin = params.get('origin') === 'product';
+  const href =
+    links.finding(finding || '', show, page) +
+    (fromRun ? '&fromRun=' + encodeURIComponent(fromRun) : home ? '&origin=home' : productOrigin ? '&origin=product' : '');
+  const parent = fromRun ? links.run(fromRun) : home ? links.home : productOrigin ? links.product : links.list(show, page);
+  const back = fromRun ? 'Review report' : home ? 'Technical reviews' : productOrigin ? 'Product details' : 'Findings';
+  const retry = (
+    <Alert
+      severity="warning"
+      action={<Button onClick={() => void productRiskSummary.refetch()}>Retry</Button>}
+    >
+      Current findings could not be loaded.
+    </Alert>
+  );
+  const modules = catalogModules || [];
+  if (!summary || summary.product.id !== selectedProduct.id)
     return (
-      <OwnerWorkspaceScannersOverview
-        scannerCounts={scannerCounts}
-        scannerReadiness={scannerReadiness}
-        latestCoveredTools={latestCoveredTools}
-        totalTools={totalScanTools}
-        latestMappedToolFindings={latestMappedToolFindings}
-        scannerToolCoverage={scannerToolCoverage}
-        scannerSummary={scannerSummaryData || undefined}
-        riskSummary={productRiskSummary.data}
-        storedProofCount={scannerOperations.filteredScannerEvidence.length}
-        isFetching={scannerSummaryFetching || productRiskSummary.isFetching}
-        onOpenRisks={() => onOpenFindingsView('risks')}
-        onOpenProofLibrary={() => onOpenFindingsView('evidence')}
-        onOpenScannerTools={() => onOpenTechnicalProofView('run')}
-        onOpenReview={() => onOpenFindingsView('review')}
-      />
+      <>
+        <Back href={links.product} label="Product details" />
+        {summaryError ? (
+          <Alert severity="warning" action={<Button onClick={onRetrySummary}>Retry</Button>}>
+            Could not load the technical reviews.
+          </Alert>
+        ) : (
+          <LinearProgress aria-label="Loading reviews" />
+        )}
+      </>
+    );
+  const common = { summary, links, risks, spaces: workspaces, unavailable };
+  if (
+    record.loading ||
+    (productRiskSummary.isLoading && (!detailOpen || view === 'risks' || finding))
+  )
+    return <LinearProgress aria-label="Loading findings" />;
+  if (!detailOpen)
+    return (
+      <>
+        {unavailable && retry}
+        <OwnerWorkspaceScannersOverview {...common} />
+      </>
+    );
+  const suite = scannerOperations.startFullHostedScan.data;
+  if (view === 'history')
+    return (
+      <>
+        {suite?.productId === selectedProduct.id &&
+          suite.skippedTargets.map(target => (
+            <Alert severity="warning" key={target.depth}>
+              Skipped {target.toolKeys.join(', ')}: {target.reason}
+            </Alert>
+          ))}
+        <ReviewHistory
+          {...common}
+          runId={runId}
+          cancel={id => scannerOperations.cancelScannerRun.mutate(id)}
+          busy={scannerOperations.cancelScannerRun.isPending}
+        />
+      </>
+    );
+  if (view === 'risks' && !riskGroupView) {
+    if (!finding)
+      return (
+        <>
+          {unavailable && retry}
+          <Findings {...common} show={show} page={page} />
+        </>
+      );
+    if (!risk || unavailable)
+      return (
+        <>
+          <Back href={parent} label={back} />
+          {unavailable ? (
+            retry
+          ) : (
+            <Alert severity="info">This finding is no longer available for this product.</Alert>
+          )}
+        </>
+      );
+    const details = { risk, summary, spaces: workspaces, links, href };
+
+    if ((open(risk) && task === 'service') || task === 'remove')
+      return (
+        <ServicePlan key={href + task} {...details} modules={modules} initialServiceId={params.get('serviceId')} remove={task === 'remove'} />
+      );
+    if (open(risk) && task === 'help')
+      return <ExpertHelp {...details} modules={modules} serviceId={params.get('serviceId')} />;
+    if (task === 'check') return <CheckFix key={href} {...details} runId={runId} />;
+    return (
+      <>
+        {record.incomplete && (
+          <Alert severity="warning">Some saved evidence could not be loaded.</Alert>
+        )}
+        <FindingDetails
+          {...details}
+          parent={parent}
+          back={back}
+          onDecision={id => onReviewFinding(id, summary)}
+        />
+      </>
     );
   }
-
   if (view === 'review') {
+    const report = params.get('report') || '';
+    const history = params.get('origin') === 'history';
+    const evidence = risk && linkedEvidence(risk, summary);
+    if (finding && (!evidence || unavailable))
+      return (
+        <>
+          <Back href={href} label="Finding" />
+          {unavailable ? (
+            retry
+          ) : (
+            <Alert severity="info">This evidence is not available for review.</Alert>
+          )}
+        </>
+      );
+    const related = new Map<string, string>();
+    for (const item of risks) {
+      const evidenceId = linkedEvidence(item, summary);
+      if (evidenceId) related.set(evidenceId, links.finding(item.id));
+    }
     return (
       <OwnerEvidenceReview
-        key={selectedProduct.id}
+        related={related}
+        key={selectedProduct.id + report + href}
         productId={selectedProduct.id}
-        enabled={!!scannerSummaryData?.ownerReviewEnabled}
-        loading={scannerSummaryFetching && !scannerSummaryData}
+        enabled={!!summary.ownerReviewEnabled}
+        initialReport={report}
+        initialEvidence={evidence || ''}
+        loading={false}
+        onExit={() => router.push(finding ? href : history ? links.history : links.home)}
+        exitLabel={finding ? 'Finding' : history ? 'Review history' : 'Technical reviews'}
       />
     );
   }
-
   if (view === 'evidence') {
     return (
-      <OwnerWorkspaceEvidenceArea
-        summaryItems={evidenceSummaryItems}
-        sources={scannerSummaryData?.sources || []}
-        evidence={scannerOperations.filteredScannerEvidence}
-        evidenceFilter={evidenceFilter}
-        view={evidenceLibraryView}
-        repoSummary={repoSignalsData}
-        scannerSummary={scannerSummaryData}
-        repoSignalsFetching={repoSignalsFetching}
-        isRefreshingRepoSignals={productActions.refreshRepoSignals.isPending}
-        isExporting={scannerOperations.createEvidenceExport.isPending}
-        isOpeningEvidence={scannerOperations.openSignedEvidence.isPending}
-        onEvidenceFilterChange={onEvidenceFilterChange}
-        onExport={() => scannerOperations.createEvidenceExport.mutate()}
-        onOpenEvidence={scannerOperations.openEvidenceArtifact}
-        onOpenHub={onOpenEvidenceLibraryHub}
-        onViewChange={onOpenEvidenceLibraryView}
-        onRefreshRepoSignals={() => productActions.refreshRepoSignals.mutate()}
-      />
+      <>
+        {!evidenceLibraryView && <Back href={links.home} label="Technical reviews" />}
+        <OwnerWorkspaceEvidenceArea
+          summaryItems={evidenceSummaryItems}
+          sources={scannerSummaryData?.sources || []}
+          evidence={scannerOperations.filteredScannerEvidence}
+          evidenceFilter={evidenceFilter}
+          view={evidenceLibraryView}
+          repoSummary={repoSignalsData}
+          scannerSummary={scannerSummaryData}
+          repoSignalsFetching={repoSignalsFetching}
+          isRefreshingRepoSignals={productActions.refreshRepoSignals.isPending}
+          isExporting={scannerOperations.createEvidenceExport.isPending}
+          isOpeningEvidence={scannerOperations.openSignedEvidence.isPending}
+          onEvidenceFilterChange={onEvidenceFilterChange}
+          onExport={() => scannerOperations.createEvidenceExport.mutate()}
+          onOpenEvidence={scannerOperations.openEvidenceArtifact}
+          onOpenHub={onOpenEvidenceLibraryHub}
+          onViewChange={onOpenEvidenceLibraryView}
+          onRefreshRepoSignals={() => productActions.refreshRepoSignals.mutate()}
+        />
+      </>
     );
   }
 
@@ -379,55 +398,22 @@ export default function OwnerWorkspaceFindingsArea({
         technicalProofDetailOpen={technicalProofDetailOpen}
         technicalProofView={technicalProofView}
         unavailableScannerTools={unavailableScannerTools}
-        onOpenScannerProofOperationHub={onOpenScannerProofOperationHub}
         onOpenScannerProofOperationView={onOpenScannerProofOperationView}
-        onOpenTechnicalProofHub={onOpenTechnicalProofHub}
-        onOpenTechnicalProofView={onOpenTechnicalProofView}
       />
     );
   }
 
   return (
     <>
-      <OwnerProductScannerRiskThreadPanel
-        riskSummary={productRiskSummary.data}
-        selectedWorkspace={selectedWorkspace || undefined}
-        catalogModules={catalogModules}
-        packageModules={packageModules}
-        isLoading={productRiskSummary.isFetching}
-        isAssigning={includeRiskInWorkspaceService.isPending}
-        onAssignRisk={(riskId, serviceModuleId, serviceAlreadyInWorkspace) => {
-          if (selectedWorkspaceId) {
-            includeRiskInWorkspaceService.mutate({
-              riskThreadId: riskId,
-              serviceAlreadyInWorkspace,
-              serviceModuleId,
-            });
-          }
-        }}
-      />
-      <OwnerWorkspaceFixesRiskThreadPanel
-        workspaceId={selectedWorkspaceId}
-        riskSummary={workspaceRiskSummary.data}
-        isLoading={workspaceRiskSummary.isFetching}
-        isChecking={checkFixes.isPending}
-        removingRiskId={
-          removeRiskFromWorkspace.isPending ? String(removeRiskFromWorkspace.variables || '') : null
-        }
-        lastCheck={checkFixes.data}
-        onCheckFixes={(riskIds, mode) =>
-          checkFixes.mutate({ riskThreadIds: riskIds, mode: mode ?? 'RELEVANT_TO_FIXES' })
-        }
-        onRemoveRisk={riskId => removeRiskFromWorkspace.mutate(riskId)}
-      />
+      {!riskGroupView && <Back href={links.list()} label="Findings" />}
       <OwnerWorkspaceRiskArea
+        onOpenHub={() => onOpenFindingsView('groups')}
         groups={groupedFindings}
         totalFindingCount={scannerSummaryData?.findings.length || 0}
         openGroups={openFindingGroups}
         activeGroupView={riskGroupView}
         onGroupToggle={onToggleFindingGroup}
         onReviewFinding={onReviewFinding}
-        onOpenHub={onOpenRiskGroupHub}
         onOpenGroupView={onOpenRiskGroupView}
         onOpenTechnicalProof={() => onOpenFindingsView('technical')}
       />

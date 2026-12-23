@@ -92,6 +92,14 @@ public class ConnectedRepositories {
                 .filter(Stored::authorized).findFirst().orElseThrow(ReviewJson::denied).pin();
     }
 
+    /** Only locally bound, authorized revisions. Never look up or renew a GitHub grant on this read. */
+    public List<String> releaseRevisions(UUID owner, UUID product) {
+        if (!config.isConnectedRepositories()) return List.of();
+        return db.query(SELECT + " order by c.source_id", ROW, owner, product).stream()
+                .filter(Stored::authorized).map(Stored::pin)
+                .map(pin -> pin.sourceId() + ":" + pin.revision()).toList();
+    }
+
     Listing list(UUID owner, UUID product) {
         checkProduct(owner, product, false);
         if (!config.isConnectedRepositories()) return new Listing(false, List.of());
@@ -153,7 +161,7 @@ public class ConnectedRepositories {
         return current;
     }
 
-    private Repository insert(UUID owner, UUID product, ConnectedGitHub.Head head, long now, Long privateId) {
+    Repository insert(UUID owner, UUID product, ConnectedGitHub.Head head, long now, Long privateId) {
         var pin = new ReviewRepository(UUID.randomUUID(), "GITHUB", head.name(), head.branch(), head.revision(), privateId);
         db.update("""
                 insert into scan_sources(id,owner_id,product_profile_id,provider_type,display_name,external_reference,

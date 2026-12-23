@@ -1,6 +1,7 @@
 'use client';
 
-import { Box, Stack, Typography } from '@mui/material';
+import Link from 'next/link';
+import { Button,Box, Stack, Typography } from '@mui/material';
 import {
   PastelChip,
   SectionTitle,
@@ -19,6 +20,7 @@ import type {
 } from './types';
 
 interface OwnerTeamMatchPanelProps {
+ productId?:string;
   recommendations: TeamRecommendation[];
   productProposals: QuoteProposal[];
   cartTalentItems: ProductizationCartTalentItem[];
@@ -39,6 +41,7 @@ interface OwnerTeamMatchPanelProps {
 }
 
 export default function OwnerTeamMatchPanel({
+ productId,
   recommendations,
   productProposals,
   cartTalentItems,
@@ -57,30 +60,23 @@ export default function OwnerTeamMatchPanel({
   onRecordShortlist,
   onAcceptProposal,
 }: OwnerTeamMatchPanelProps) {
-  const visibleRecommendations = recommendations.slice(0, 3);
-  const hiddenRecommendationCount = Math.max(0, recommendations.length - visibleRecommendations.length);
 
   return (
     <Surface>
-      <SectionTitle title="Team Match" action={<PastelChip label={`${recommendations.length} matches`} accent={appleColors.cyan} bg="#e4f9fd" />} />
-      <Box sx={{ mb: 1.5, p: 1.5, borderRadius: 1, border: '1px solid', borderColor: '#bae6fd', bgcolor: '#f5fdff' }}>
-        <Typography variant="h4">Match delivery support to the service path</Typography>
-        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.6 }}>
-          Shortlist the team that can prove the launch blockers were fixed, then carry that choice into Planning.
-        </Typography>
-      </Box>
+      <SectionTitle title="Team matches" action={<PastelChip label={`${recommendations.length} matches`} accent={appleColors.cyan} bg="#e4f9fd" />} />
 
       {recommendations.length ? (
         <Stack spacing={1.25}>
-          {visibleRecommendations.map((recommendation) => {
+          {recommendations.map((recommendation) => {
             const proposal = productProposals.find((item) => item.team.id === recommendation.team.id);
             const cartTeamItem = cartTalentItems.find((item) => item.team?.id === recommendation.team.id);
             const compared = activeShortlists.some((item) => item.team.id === recommendation.team.id && item.status === 'COMPARED');
             const shortlisted = activeShortlists.some((item) => item.team.id === recommendation.team.id);
 
             return (
+              <Box key={recommendation.team.id}><Button component={Link} href={productId?'/products/'+productId+'?tab=services&view=profile&member=t:'+recommendation.team.id:'/teams/'+recommendation.team.id}>View profile</Button>
               <OwnerTeamRecommendationCard
-                key={recommendation.team.id}
+                reviewHref={productId && proposal ? '/products/'+productId+'?tab=services&view=quotes#proposal-'+proposal.id : undefined}
                 recommendation={recommendation}
                 proposal={proposal}
                 cartTeamItem={cartTeamItem}
@@ -94,22 +90,16 @@ export default function OwnerTeamMatchPanel({
                 onRemoveTalent={onRemoveTalent}
                 onRecordShortlist={onRecordShortlist}
                 onAcceptProposal={onAcceptProposal}
-              />
+              /></Box>
             );
           })}
-          {hiddenRecommendationCount > 0 && (
-            <Box sx={{ p: 1.25, border: '1px dashed', borderColor: appleColors.line, borderRadius: 1, bgcolor: '#f8fafc' }}>
-              <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.5 }}>
-                {hiddenRecommendationCount} more matches are available, but the owner only needs to compare the strongest shortlist here.
-              </Typography>
-            </Box>
-          )}
+
         </Stack>
       ) : (
         <Stack spacing={1.5}>
           <Box sx={{ p: 1.5, border: '1px dashed', borderColor: appleColors.line, borderRadius: 1, bgcolor: '#fbfdff' }}>
             <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.6 }}>
-              {hasServicePlan ? 'No ranked team matches are available yet.' : 'Create a service plan to unlock ranked matches. You can still attach promising teams or solo experts to Planning now.'}
+              {hasServicePlan ? 'No ranked team matches are available yet.' : 'Create a service plan to unlock ranked matches. You can still save teams or specialists to your draft now.'}
             </Typography>
           </Box>
           <OwnerTeamFallbackPicker

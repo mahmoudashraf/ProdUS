@@ -7,6 +7,7 @@ import {
   QueryState,
 } from './PlatformComponents';
 import OwnerWorkspaceProductHero from './OwnerWorkspaceProductHero';
+import useAuth from '@/hooks/useAuth';
 import OwnerWorkspaceNavigationPanel, { ProductAreaNavigation } from './OwnerWorkspaceNavigationPanel';
 import OwnerWorkspaceInternalPageHeader from './OwnerWorkspaceInternalPageHeader';
 import OwnerWorkspaceSelectedProductBar from './OwnerWorkspaceSelectedProductBar';
@@ -66,6 +67,8 @@ export function OwnerProductizationWorkspaceHeader({
 }
 
 export function OwnerProductizationWorkspaceLead({
+  reviewEnabled,
+  focusWorkspace,
   currentAreaLabel,
   currentDetailLabel,
   currentJourneyItems,
@@ -92,6 +95,8 @@ export function OwnerProductizationWorkspaceLead({
   workspaceDetailOpen,
   workspaceTab,
 }: {
+  reviewEnabled: boolean;
+  focusWorkspace: ProductHeroProps['focusWorkspace'];
   currentAreaLabel: string;
   currentDetailLabel: string;
   currentJourneyItems: JourneyStepItem<string>[];
@@ -124,7 +129,9 @@ export function OwnerProductizationWorkspaceLead({
     ? currentDetailText
     : undefined;
   const showGenericInternalHeader = workspaceTab !== 'workspaces';
-  const areaNavigation = (
+  const {user}=useAuth();
+  if (product && (workspaceTab === 'share' || workspaceTab === 'findings' || workspaceTab === 'ai' || workspaceTab === 'services' || workspaceTab === 'actions')) return null;
+  const areaNavigation = user?.role==='PRODUCT_OWNER'?null:(
     <ProductAreaNavigation
       label={isProductHome ? 'More product areas' : 'Product navigation'}
       variant={isProductHome ? 'inline' : 'surface'}
@@ -135,11 +142,13 @@ export function OwnerProductizationWorkspaceLead({
 
   return (
     <>
-      {!isProductHome && product && workspaceTab !== 'workspaces' && <OwnerWorkspaceSelectedProductBar product={product} />}
+      {!isProductHome && user?.role!=='PRODUCT_OWNER' && product && workspaceTab !== 'workspaces' && <OwnerWorkspaceSelectedProductBar product={product} />}
       {!isProductHome && workspaceTab !== 'workspaces' && !workspaceDetailOpen && areaNavigation}
 
       {product && isProductHome ? (
         <OwnerWorkspaceProductHero
+          reviewEnabled={reviewEnabled}
+          focusWorkspace={focusWorkspace}
           product={product}
           launchStatus={launchStatus}
           topOwnerRisks={topOwnerRisks}
@@ -173,6 +182,7 @@ export function OwnerProductizationWorkspaceLead({
       <OwnerWorkspaceNavigationPanel
         currentAreaLabel={currentAreaLabel}
         currentDetailLabel={currentDetailLabel}
+        currentJourneyValue={currentJourneyValue}
         currentJourneyItems={currentJourneyItems}
         productName={product?.name}
         showProductAreaNavigation={false}

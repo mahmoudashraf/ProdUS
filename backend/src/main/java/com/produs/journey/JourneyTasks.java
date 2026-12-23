@@ -50,7 +50,7 @@ class JourneyTasks {
                     Set.of("demand","alternative","retention").contains(e.data().path("topic").asText())
                     &&e.version()>j.latest("goal").version());
             String kind=e.kind().equals("fact")?e.data().path("kind").asText():e.kind().equals("costs")?"calculated":"owner-reported";
-            var fact=e.data().deepCopy();fact.remove("reviewer");
+            var fact=e.data().deepCopy();fact.remove(List.of("reviewer","code"));
             if(e.kind().equals("result"))fact.set("test",j.at(e.data().path("baseline").asInt(),"start").data().path("spec"));
             facts.add(obj("ref",ref,"kind",kind,"text",fact.toString()));
         }
@@ -61,9 +61,7 @@ class JourneyTasks {
         if(plan)available.add("prepare-plan");
         else if(buyer)available.add("review-results");
         else if(code.equals("journey-experiment"))available.add("prepare-test");
-        else {
-            available.add("prepare-test");
-            if(j.last("result")!=null&&!j.changedSince(j.last("result").version(),"goal","start"))available.add("review-results");
+        else if(code.equals("journey-next")){
             if(j.last("finding")!=null&&!j.changedSince(j.last("finding").version(),"goal"))available.add("prepare-plan");
             if(j.last("apply")!=null)available.add("verify");
         }
@@ -76,10 +74,16 @@ class JourneyTasks {
     }
     static ObjectNode validate(String task,ObjectNode output,List<String> refs){
         boolean test=task.equals("journey-experiment"),plan=task.equals("journey-plan");
-        exact(output,"nextAction why evidenceRefs unknowns suggestedOutcome"+(test?" experiment":plan?" steps":""));
+        boolean assessment=task.equals("journey-assess");
+        if(assessment){
+            one(output,"topic","demand","alternative","costs");
+            one(output,"nextAction","request-evidence","hold");
+        }
+        exact(output,"nextAction why evidenceRefs unknowns suggestedOutcome"+(assessment?" topic":test?" experiment":plan?" steps":""));
         check(ACTIONS.contains(text(output,"nextAction",60)));
         var cited=strings(output,"evidenceRefs",24,30);
         check(refs.containsAll(cited));
+        if(assessment) check(!cited.isEmpty() && new HashSet<>(cited).size()==cited.size());
         strings(output,"unknowns",24,400);text(output,"why",1200);text(output,"suggestedOutcome",1600);
         if(test)ValidationRules.experiment(output.path("experiment"));
         if(plan){
@@ -98,9 +102,15 @@ class JourneyTasks {
         var j=store.lock(u,journey);
         current(!JourneyOutcomes.stopped(j));
         allow(!optedOut(j)&&runtime.ready()&&store.flags.isDrafts());
-        var code=one(c.data(),"task","journey-next","journey-interpret","journey-experiment","journey-plan");
+        var code=one(c.data(),"task","journey-next","journey-interpret","journey-experiment","journey-plan","journey-assess");
         allow(!code.equals("journey-interpret")||store.flags.isReassessment());
-        var input=input(u,j,code,strings(c.data(),"refs",24,20));
+        var refs=strings(c.data(),"refs",24,20);
+        var input=input(u,j,code,refs);
+        if(code.equals("journey-assess")){
+            allow(store.flags.isAssessment());
+            input.put("topic",one(c.data(),"topic","demand","alternative","costs"));
+            check(!refs.isEmpty() && input.toString().length()<=24000 && refs.size()==new HashSet<>(refs).size());
+        } else check(!c.data().has("topic"));
         var previous=db.query("select fingerprint,status,result from journey_attempts where journey_id=? and trigger_id=?",(r,i)->{
             current(hash(c).equals(r.getString(1))&&j.version()<=c.version()+1&&!j.changedSince(c.version(),"preference"));
             if(r.getString(3)==null)return obj("status",r.getString(2));
@@ -134,19 +144,24 @@ class JourneyTasks {
             reply=runtime.execute(attempt.code(),attempt.input(),c.command());
             if("draft".equals(reply.path("status").asText())){
                 validate(attempt.code(),(ObjectNode)reply.get("output"),strings(c.data(),"refs",24,20));
+                if(attempt.code().equals("journey-assess"))
+                    check(attempt.input().path("topic").equals(reply.at("/output/topic")));
                 check(strings(attempt.input(),"available",6,40).contains(reply.at("/output/nextAction").asText()));
             }
         }catch(RuntimeException failed){reply=obj("status","unconfirmed");}
+        if(attempt.code().equals("journey-assess"))reply.set("topic",attempt.input().path("topic"));
         var answer=reply;
         return tx.execute(status->{
             var j=store.lock(u,journey);
             boolean valid=j.version()==c.version()&&runtime.ready()&&!optedOut(j);
+            if(attempt.code().equals("journey-assess"))valid &= store.flags.isAssessment();
             if(valid&&attempt.code().equals("journey-plan")){
                 try {input(u,j,attempt.code(),strings(c.data(),"refs",24,20));}
                 catch(RuntimeException revoked){valid=false;}
             }
             if(!valid){
                 answer.removeAll();answer.put("status","stale");
+                if(attempt.input().has("topic"))answer.set("topic",attempt.input().path("topic"));
             }
             answer.put("task",attempt.code()).put("release",store.flags.getRelease()).put("taskHash",store.flags.getTaskHash());
             answer.set("refs",c.data().path("refs"));
@@ -157,8 +172,8 @@ class JourneyTasks {
         });
     }
     List<ObjectNode> activity(Journal j){
-        return db.query("select status,created_ms from journey_attempts where journey_id=? order by created_ms desc limit 10",
+        return db.query("select status,created_ms,trigger_id from journey_attempts where journey_id=? order by created_ms desc limit 10",
                 (r,i)->obj("status",r.getString(1).equals("pending")&&r.getLong(2)<now()-180000?"unconfirmed":r.getString(1),
-                        "time",r.getLong(2)),j.id());
+                        "time",r.getLong(2),"command",r.getObject(3,UUID.class)),j.id());
     }
 }

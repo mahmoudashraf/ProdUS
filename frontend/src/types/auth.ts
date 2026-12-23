@@ -6,7 +6,7 @@ export enum UserRole {
   ADVISOR = 'ADVISOR',
 }
 
-export interface User {
+export type User = {
   id: string;
   email: string;
   firstName?: string;
@@ -15,20 +15,24 @@ export interface User {
   supabaseId: string;
   createdAt: string;
   updatedAt: string;
-}
+};
 
 export type SocialProvider = 'google' | 'apple' | 'facebook' | 'linkedin_oidc';
 
-export interface AuthContextType {
+export type AuthContextType = {
   user: User | null;
   isLoading: boolean;
   isAuthenticated: boolean;
   isLoggedIn: boolean; // Add compatibility with existing code
   signIn: (email: string, password: string) => Promise<void>;
-  signUp: (email: string, password: string) => Promise<void>;
+  signUp: (
+    email: string,
+    password: string,
+    name?: { firstName: string; lastName: string }
+  ) => Promise<void>;
   signInWithOAuth: (provider: SocialProvider) => Promise<void>;
   signOut: () => Promise<void>;
   logout: () => Promise<void>; // Add compatibility alias
   hasRole: (role: UserRole | UserRole[]) => boolean;
   refreshUser: () => Promise<void>;
-}
+};

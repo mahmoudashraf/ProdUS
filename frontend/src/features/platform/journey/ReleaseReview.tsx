@@ -7,7 +7,7 @@ import { inScope } from './Outcomes';
 
 const actions: Record<string, [string, string]> = {
   incident: ['Check customer impact', 'fact:incident'],
-  workflow: ['Repeat the failed task', 'trial'],
+  workflow: ['Review the delivery issue', 'fact:delivery'],
   capacity: ['Review support capacity', 'costs'],
   cost: ['Review costs and revenue', 'costs'],
   retention: ['Investigate lost customers', 'guide'],
@@ -15,8 +15,6 @@ const actions: Record<string, [string, string]> = {
 };
 const measures: Input[] = [
   ['incidents', 'Customer incidents', 'optional'],
-  ['attempts', 'Customer task attempts', 'optional'],
-  ['failed', 'Failed attempts', 'optional'],
   ['eligible', 'Customers eligible to return', 'optional'],
   ['repeated', 'Customers who came back', 'optional'],
   ['churned', 'Customers lost', 'optional'],
@@ -41,8 +39,6 @@ export function FollowUp({ j, go, busy, save, decision }: Context & { decision: 
       return setError(
         'Enter how many customers had another opportunity, including everyone who returned.'
       );
-    if (data.failed != null && data.attempts != null && Number(data.failed) > Number(data.attempts))
-      return setError('Failed attempts cannot exceed total attempts.');
     save('followup', {
       ...data,
       decision: decision.version,

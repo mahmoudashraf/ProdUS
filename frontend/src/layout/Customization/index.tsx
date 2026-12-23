@@ -69,14 +69,14 @@ function a11yProps(index: number) {
   };
 }
 
-const Customization = ({ inline = false }: { inline?: boolean }) => {
+const Customization = ({ inline = false, controlled }: { inline?: boolean; controlled?: {open:boolean; close:()=>void} }) => {
   const theme = useTheme();
   const { onReset } = useConfig();
 
   // drawer on/off
-  const [open, setOpen] = useState(false);
+  const [localOpen, setOpen] = useState(false);
   const handleToggle = () => {
-    setOpen(!open);
+    if(controlled) controlled.close(); else setOpen(!localOpen);
   };
 
   const [value, setValue] = useState(0);
@@ -88,7 +88,7 @@ const Customization = ({ inline = false }: { inline?: boolean }) => {
   return (
     <>
       {/* toggle button */}
-      {inline ? (
+      {controlled ? null : inline ? (
         <Tooltip title="Display settings">
           <IconButton
             aria-label="Display settings"
@@ -141,10 +141,10 @@ const Customization = ({ inline = false }: { inline?: boolean }) => {
       <Drawer
         anchor="right"
         onClose={handleToggle}
-        open={open}
+        open={controlled?.open ?? localOpen}
         PaperProps={{ sx: { width: 375, maxWidth: '100%' } }}
       >
-        {open && (
+        {(controlled?.open ?? localOpen) && (
           <PerfectScrollbar component="div">
             <MainCard content={false} border={false}>
               <Stack
@@ -159,7 +159,7 @@ const Customization = ({ inline = false }: { inline?: boolean }) => {
                   <Button variant="outlined" color="error" size="small" onClick={() => onReset()}>
                     Reset
                   </Button>
-                  <IconButton sx={{ p: 0 }} onClick={handleToggle}>
+                  <IconButton aria-label="Close display settings" onClick={handleToggle}>
                     <IconPlus
                       size={24}
                       style={{ transform: 'rotate(45deg)', color: theme.palette.grey[600] }}
@@ -180,8 +180,8 @@ const Customization = ({ inline = false }: { inline?: boolean }) => {
                   onChange={handleChange}
                   aria-label="basic tabs example"
                 >
-                  <Tab label={<IconColorSwatch />} {...a11yProps(0)} sx={{ width: '50%' }} />
-                  <Tab label={<IconTextSize />} {...a11yProps(1)} sx={{ width: '50%' }} />
+                  <Tab aria-label="Appearance" label={<IconColorSwatch />} {...a11yProps(0)} sx={{ width: '50%' }} />
+                  <Tab aria-label="Typography" label={<IconTextSize />} {...a11yProps(1)} sx={{ width: '50%' }} />
                 </Tabs>
               </Box>
               <CustomTabPanel value={value} index={0}>

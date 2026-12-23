@@ -1,72 +1,86 @@
 'use client';
-
-import { Inventory2Outlined, NotificationsNoneOutlined } from '@mui/icons-material';
-import { Box, Button, Stack } from '@mui/material';
+import { Button, Stack, Alert, Typography } from '@mui/material';
+import { IconBell } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  EmptyState,
-  MetricTile,
-  PageHeader,
-  QueryState,
-  Surface,
-  appleColors,
-} from '@/features/platform/PlatformComponents';
+
+import useAuth from '@/hooks/useAuth';
+
 import { networkApi } from './api';
-import { ActivityRow } from './NetworkSharedPanels';
-
+import { notificationLink } from './networkModel';
+import { formatDate } from './networkPresentation';
+import { Screen, Section, Row, State, Empty } from './NetworkUI';
 export function NetworkNotificationsPage() {
-  const queryClient = useQueryClient();
-  const notifications = useQuery({ queryKey: ['network', 'notifications'], queryFn: networkApi.notifications });
-  const markRead = useMutation({
-    mutationFn: (id: string) => networkApi.markNotificationRead(id),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['network', 'notifications'] });
-      queryClient.invalidateQueries({ queryKey: ['network', 'notification-summary'] });
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const list = useQuery({
+    queryKey: ['network', 'notifications', user?.id],
+    queryFn: networkApi.notifications,
+    retry: false,
+  });
+  const mark = useMutation({
+    mutationFn: async (id: string) => {
+      if (id) await networkApi.markNotificationRead(id);
+      else await networkApi.markAllNotificationsRead();
+    },
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ['network', 'notifications'] });
+      void client.invalidateQueries({ queryKey: ['network', 'notification-summary'] });
     },
   });
-  const markAllRead = useMutation({
-    mutationFn: networkApi.markAllNotificationsRead,
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['network', 'notifications'] });
-      queryClient.invalidateQueries({ queryKey: ['network', 'notification-summary'] });
-    },
-  });
-  const unreadCount = (notifications.data || []).filter((notification) => notification.status === 'UNREAD').length;
-
   return (
-    <Stack spacing={3}>
-      <PageHeader
-        title="Notifications"
-        description="Network activity from messages, formation posts, join requests, channel replies, and trial collaboration."
-        action={<Button variant="outlined" onClick={() => markAllRead.mutate()} disabled={!unreadCount || markAllRead.isPending}>Mark all read</Button>}
-      />
-      <QueryState isLoading={notifications.isLoading} error={notifications.error} />
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '280px 1fr' }, gap: 2.5 }}>
-        <Surface>
-          <Stack spacing={2}>
-            <MetricTile label="Unread" value={unreadCount} detail="Need attention" icon={<NotificationsNoneOutlined />} accent={appleColors.purple} />
-            <MetricTile label="All activity" value={notifications.data?.length || 0} detail="Latest 50 events" icon={<Inventory2Outlined />} accent={appleColors.cyan} />
-          </Stack>
-        </Surface>
-        <Surface>
-          <Stack spacing={1.25}>
-            {(notifications.data || []).map((notification) => (
-              <ActivityRow
-                key={notification.id}
-                notification={notification}
-                action={
-                  notification.status === 'UNREAD' ? (
-                    <Button size="small" variant="outlined" onClick={() => markRead.mutate(notification.id)} disabled={markRead.isPending}>
+    <Screen
+      title="Notifications"
+      action={
+        <Button
+          disabled={!list.data?.some(n => n.status === 'UNREAD') || mark.isPending}
+          onClick={() => mark.mutate('')}
+        >
+          Mark all read
+        </Button>
+      }
+    >
+      {mark.isError && <Alert severity="warning">Could not mark as read.</Alert>}
+      <State query={list} label="notifications">
+        {[true, false].map(isNew => {
+          const rows = list.data?.filter(n => (n.status === 'UNREAD') === isNew);
+          return rows?.length ? (
+            <Section key={String(isNew)} title={isNew ? 'Unread' : 'Earlier'}>
+              {rows.map(n => (
+                <Stack
+                  key={n.id}
+                  direction={{ xs: 'column', sm: 'row' }}
+                  alignItems={{ xs: 'start', sm: 'center' }}
+                  gap={1}
+                >
+                  {notificationLink(n) ? (
+                    <Row
+                      title={n.title}
+                      icon={<IconBell />}
+                      hint={[formatDate(n.createdAt), n.body].filter(Boolean).join(' · ')}
+                      href={notificationLink(n)}
+                    />
+                  ) : (
+                    <Stack flex={1} py={1}>
+                      <Typography fontWeight={600}>{n.title}</Typography>
+                      <Typography>{n.body}</Typography>
+                    </Stack>
+                  )}
+                  {isNew && (
+                    <Button
+                      sx={{ whiteSpace: 'nowrap' }}
+                      disabled={mark.isPending}
+                      onClick={() => mark.mutate(n.id)}
+                    >
                       Mark read
                     </Button>
-                  ) : undefined
-                }
-              />
-            ))}
-            {!notifications.data?.length && <EmptyState label="No notifications yet. Network activity will appear here as teams and experts collaborate." />}
-          </Stack>
-        </Surface>
-      </Box>
-    </Stack>
+                  )}
+                </Stack>
+              ))}
+            </Section>
+          ) : null;
+        })}
+        {!list.data?.length && <Empty>No notifications yet.</Empty>}
+      </State>
+    </Screen>
   );
 }

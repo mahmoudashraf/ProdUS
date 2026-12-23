@@ -111,7 +111,7 @@ export default function ProductOnboardingAnalysisActionPanel({
           <AutoAwesomeOutlined />
         </Box>
         <Box>
-          <Typography variant="h4">Create from conversation</Typography>
+          <Typography variant="h4">Review suggestions</Typography>
           <Typography color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.65 }}>
             ProdUS stores the product profile and keeps uploaded documents private. Only selected
             files receive short-lived AI access for this creation run.
@@ -245,7 +245,7 @@ export default function ProductOnboardingAnalysisActionPanel({
           {isCreating
             ? 'Creating product...'
             : canCreate
-              ? 'Create product'
+              ? 'Continue to details'
               : 'Resolve required checks first'}
         </Button>
       </Stack>

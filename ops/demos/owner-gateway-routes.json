@@ -144,6 +144,111 @@
       "screen": "Product report",
       "optional": true,
       "confirmation": "Generate snapshot or Regenerate"
+    },
+    {
+      "method": "POST",
+      "path": "/api/products/setup",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Connect repository",
+      "optional": false,
+      "confirmation": "Start public verification or choose private setup"
+    },
+    {
+      "method": "POST",
+      "path": "/api/products/setup/verify",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Connect repository",
+      "optional": false,
+      "confirmation": "Check repository"
+    },
+    {
+      "method": "GET",
+      "path": "/api/products/setup/github/status",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "read",
+      "screen": "Connect repository",
+      "optional": false,
+      "requiredQuery": {
+        "productId": "uuid"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/api/products/setup/github/start",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Connect repository",
+      "optional": false,
+      "confirmation": "Authorize GitHub"
+    },
+    {
+      "method": "POST",
+      "path": "/api/products/setup/github/finish",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Connect repository",
+      "optional": false,
+      "confirmation": "Return from GitHub with a matching setup attempt"
+    },
+    {
+      "method": "POST",
+      "path": "/api/products/setup/github/disconnect",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Connect repository",
+      "optional": false,
+      "confirmation": "Confirm disconnect"
+    },
+    {
+      "method": "GET",
+      "path": "/api/scanner/portfolio",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "read",
+      "screen": "Home",
+      "optional": false,
+      "requiredQuery": {
+        "products": "uuid-list-1-6"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/api/journeys/offers/me",
+      "upstream": "receiver",
+      "access": "signed-in-provider",
+      "effect": "read",
+      "screen": "My consultation offer",
+      "optional": false
+    },
+    {
+      "method": "GET",
+      "path": "/api/expert-network/assignments",
+      "upstream": "receiver",
+      "access": "signed-in-participant",
+      "effect": "read",
+      "screen": "My work",
+      "optional": false,
+      "requiredQuery": {
+        "page": "page-index"
+      }
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/{workspaceId}/findings/{findingId}/assignment",
+      "upstream": "receiver",
+      "access": "workspace-coordinator",
+      "effect": "write",
+      "screen": "Assign finding",
+      "optional": false,
+      "confirmation": "Confirm selected service and finding"
     }
   ]
 }

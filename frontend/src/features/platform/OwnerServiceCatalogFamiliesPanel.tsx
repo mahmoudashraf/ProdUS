@@ -87,10 +87,9 @@ export default function OwnerServiceCatalogFamiliesPanel({
   return (
     <Box>
       <SectionTitle
-        title="Browse Service Families"
+        title="Service catalog"
         action={(
           <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap justifyContent="flex-end">
-            <PastelChip label="Optional catalog depth" accent={appleColors.muted} />
             <PastelChip label={`${categoryCards.length} families`} accent={appleColors.cyan} bg="#e4f9fd" />
           </Stack>
         )}
@@ -182,6 +181,7 @@ export default function OwnerServiceCatalogFamiliesPanel({
                             <span>
                               <IconButton
                                 size="small"
+                                aria-label={inPlan ? `Remove ${module.name} from plan` : `Add ${module.name} to plan`}
                                 disabled={!product || isAddingService || isRemovingService}
                                 onClick={() => {
                                   if (cartItem) {
@@ -207,7 +207,7 @@ export default function OwnerServiceCatalogFamiliesPanel({
                         </Box>
                       );
                     })}
-                    <DotLabel label={selected ? 'Part of the fix path' : 'Available if scope expands'} color={selected ? palette.accent : appleColors.muted} />
+                    <DotLabel label={selected ? 'In your plan or recommended' : 'Available'} color={selected ? palette.accent : appleColors.muted} />
                   </Stack>
                 </AccordionDetails>
               </Accordion>

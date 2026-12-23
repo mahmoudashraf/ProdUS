@@ -90,15 +90,17 @@ const colorForPriority = (priority: PlatformNotification['priority']) => {
 const NotificationList = ({
   notifications,
   onMarkRead,
+  onOpen,
 }: {
   notifications: PlatformNotification[];
+  onOpen: () => void;
   onMarkRead: (notification: PlatformNotification) => void;
 }) => {
   const theme = useTheme();
 
   if (!notifications.length) {
     return (
-      <Box sx={{ width: 330, px: 2, py: 3 }}>
+      <Box sx={{ width: '100%', px: 2, py: 3 }}>
         <Typography variant="body2" color="text.secondary">
           No notifications for this filter.
         </Typography>
@@ -158,7 +160,7 @@ const NotificationList = ({
                       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
                         {notification.status === 'UNREAD' && <Chip size="small" label="Unread" color="warning" />}
                         <Chip size="small" label={notification.priority.toLowerCase()} color={priorityColor} variant="outlined" />
-                        <Button component={Link} href={actionUrl} size="small" variant="text" startIcon={<IconChecks size="16px" />}>
+                        <Button component={Link} href={actionUrl} onClick={onOpen} size="small" variant="text" startIcon={<IconChecks size="16px" />}>
                           Open
                         </Button>
                         {notification.status === 'UNREAD' && (

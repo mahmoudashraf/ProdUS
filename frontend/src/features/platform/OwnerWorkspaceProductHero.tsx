@@ -5,23 +5,26 @@ import NextLink from 'next/link';
 import type { ReactNode } from 'react';
 import {
   EditOutlined,
+  ShareOutlined,
   FileDownloadOutlined,
   AutoAwesomeOutlined,
-  ArrowForwardOutlined,
 } from '@mui/icons-material';
 import { Box, Button, Stack, Typography } from '@mui/material';
 import { Surface, formatLabel } from './PlatformComponents';
-import JourneyEntry from './journey/JourneyEntry';
+import ProductDecision from './technical/ProductDecision';
+import ProductReviewPaths from './ProductReviewPaths';
+import ProductWorkLinks from './ProductWorkLinks';
 import OwnerWorkspaceScannerProofAction, {
   type OwnerScannerProofSummary,
 } from './OwnerWorkspaceScannerProofAction';
 import {
+  productWorkspaceRoute,
   ownerCategoryFromSignal,
   ownerProofLine,
   type OwnerLaunchStatus,
 } from './ownerWorkspaceModel';
 import { severityAccent } from './ownerFindingPresentation';
-import type { ProductProfile } from './types';
+import type { ProductProfile, ProjectWorkspace } from './types';
 
 interface EvidenceSummaryItem {
   label: string;
@@ -40,6 +43,8 @@ interface OwnerRiskSummary {
 }
 
 interface OwnerWorkspaceProductHeroProps {
+  focusWorkspace: ProjectWorkspace | undefined;
+  reviewEnabled: boolean;
   product: ProductProfile;
   launchStatus: OwnerLaunchStatus;
   topOwnerRisks: OwnerRiskSummary[];
@@ -59,6 +64,8 @@ interface OwnerWorkspaceProductHeroProps {
 }
 
 export default function OwnerWorkspaceProductHero({
+  reviewEnabled,
+  focusWorkspace,
   product,
   launchStatus,
   topOwnerRisks,
@@ -81,46 +88,49 @@ export default function OwnerWorkspaceProductHero({
       <Stack spacing={2.5} sx={{ overflowWrap: 'anywhere' }}>
         <Box>
           <Typography color="text.secondary">{formatLabel(product.businessStage)}</Typography>
-          <Typography variant="h2">{product.name}</Typography>
+          <Typography component="h1" variant="h2" sx={{ fontSize: { xs: 26, sm: 34 }, mt: 0.75 }}>
+            {product.name}
+          </Typography>
           {product.summary && (
             <Typography color="text.secondary" mt={1}>
               {product.summary}
             </Typography>
           )}
         </Box>
-        <Box
-          sx={{
-            display: 'grid',
-            gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'repeat(2,minmax(0,1fr))' },
-            gap: 3,
-            py: 2,
-            borderBlock: 1,
-            borderColor: 'divider',
+        <ProductDecision
+          productId={product.id}
+          proof={scannerProofSummary}
+          launch={launchStatus}
+          plan={onPrimaryAction}
+          risks={topOwnerRisks}
+        />
+        <ProductReviewPaths
+          productId={product.id}
+          enabled={reviewEnabled}
+          secondary={
+            !!(
+              scannerProofSummary.review ||
+              launchStatus.blockerCount ||
+              scannerProofSummary.active
+            )
+          }
+          onViewProof={onViewProof}
+        />
+        <ProductWorkLinks
+          {...{
+            product,
+            focusWorkspace,
+            activeWorkspaceCount,
+            totalWorkspaceCount,
+            onOpenWorkspaces,
+            onOpenAiOpportunities,
           }}
-        >
-          <Stack spacing={1.5}>
-            <Typography variant="h4">Your next decision</Typography>
-            <JourneyEntry product={product.id} summary />
-          </Stack>
-          <Stack spacing={1.25} alignItems="flex-start">
-            <Typography
-              variant="h4"
-              color={
-                launchStatus.label === 'Evidence needed' ? 'text.primary' : launchStatus.accent
-              }
-            >
-              {launchStatus.headline}
-            </Typography>
-            <Typography>{launchStatus.reason}</Typography>
-            <Typography variant="body2" color="text.secondary">
-              {scannerProofSummary.completedChecks} of {scannerProofSummary.totalChecks} checks
-              completed
-              {scannerProofSummary.totalChecks > 0 &&
-                scannerProofSummary.completedChecks === scannerProofSummary.totalChecks &&
-                launchStatus.label !== 'Evidence needed' &&
-                ' · Scan score: ' + launchStatus.score + '%'}
-            </Typography>
-            <Stack spacing={1}>
+        />
+        {navigationSlot}
+        {topOwnerRisks.length > 0 && (
+          <details>
+            <summary style={{ cursor: 'pointer' }}>Top risks and sources</summary>
+            <Stack spacing={1} mt={1.5}>
               {topOwnerRisks.slice(0, 3).length
                 ? topOwnerRisks.slice(0, 3).map(risk => {
                     const category = ownerCategoryFromSignal(
@@ -168,33 +178,16 @@ export default function OwnerWorkspaceProductHero({
                   })
                 : null}
             </Stack>
-            <Stack direction="row" gap={1} flexWrap="wrap">
-              <Button variant="outlined" onClick={onViewProof} endIcon={<ArrowForwardOutlined />}>
-                Go to scanners
-              </Button>
-              <Button onClick={onPrimaryAction}>
-                {topOwnerRisks.length ? 'Plan fixes' : 'Browse services'}
-              </Button>
-            </Stack>
-          </Stack>
-        </Box>
-        <Stack direction={{ xs: 'column', sm: 'row' }} gap={1.25} flexWrap="wrap">
-          <Button variant="outlined" onClick={onOpenWorkspaces} endIcon={<ArrowForwardOutlined />}>
-            Workspaces
-            {totalWorkspaceCount
-              ? ' · ' + activeWorkspaceCount + ' active of ' + totalWorkspaceCount
-              : ''}
-          </Button>
-          <Button
-            variant="outlined"
-            onClick={onOpenAiOpportunities}
-            endIcon={<ArrowForwardOutlined />}
-          >
-            AI opportunities
-          </Button>
-        </Stack>
-        {navigationSlot}
+          </details>
+        )}
         <Stack direction="row" gap={1} flexWrap="wrap">
+          <Button
+            component={NextLink}
+            startIcon={<ShareOutlined />}
+            href={productWorkspaceRoute(product.id, 'share')}
+          >
+            Sharing and reports
+          </Button>
           <Button startIcon={<EditOutlined />} onClick={onEditProfile}>
             {demoCapabilities.profileEditing ? 'Edit profile' : 'Product profile'}
           </Button>
@@ -208,7 +201,7 @@ export default function OwnerWorkspaceProductHero({
             disabled={!!isExporting}
             onClick={onExportReport}
           >
-            {isExporting ? 'Exporting...' : 'Export report'}
+            {isExporting ? 'Exporting...' : 'Export evidence'}
           </Button>
         </Stack>
         <details>
@@ -228,11 +221,13 @@ export default function OwnerWorkspaceProductHero({
             </Button>
           </Stack>
           <OwnerWorkspaceScannerProofAction summary={scannerProofSummary} />
-          {evidenceSummaryItems.map(item => (
-            <Typography key={item.label} my={1}>
-              {item.label}: {item.value}
-            </Typography>
-          ))}
+          {evidenceSummaryItems
+            .filter(item => item.label !== 'Overall coverage')
+            .map(item => (
+              <Typography key={item.label} my={1}>
+                {item.label}: {item.value}
+              </Typography>
+            ))}
         </details>
       </Stack>
     </Surface>

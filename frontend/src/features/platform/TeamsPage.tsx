@@ -5,6 +5,7 @@ import { Button, Stack } from '@mui/material';
 import useAuth from '@/hooks/useAuth';
 import { UserRole } from '@/types/auth';
 import PublicTalentDirectoryPage from './PublicTalentDirectoryPage';
+import AdminTeamsPage from './AdminTeamsPage';
 import TeamProfilesPage from './TeamProfilesPage';
 import {
   TeamMatchDecisionPanel,
@@ -44,6 +45,8 @@ export default function TeamsPage() {
   if (!isLoggedIn) {
     return <PublicTalentDirectoryPage />;
   }
+
+  if (hasRole(UserRole.ADMIN)) return <AdminTeamsPage/>;
 
   const shouldShowProfileStudio = hasRole([UserRole.TEAM_MANAGER, UserRole.SPECIALIST, UserRole.ADVISOR])
     && !hasRole([UserRole.ADMIN, UserRole.PRODUCT_OWNER]);

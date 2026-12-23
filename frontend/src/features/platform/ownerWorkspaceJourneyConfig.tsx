@@ -8,19 +8,22 @@ import { WorkspaceTab } from './ownerWorkspaceModel';
 export type OverviewJourneyView = 'decision' | 'profile' | 'progress' | 'refresh' | 'refresh-review';
 export type WorkspacesJourneyView = 'list';
 export type ActionJourneyView = 'plan' | 'diagnosis' | 'map';
-export type FindingsJourneyView = 'risks' | 'evidence' | 'technical' | 'review';
-export type ServicesJourneyView = 'recommend' | 'browse' | 'plan' | 'team';
-export type AiJourneyView = 'opportunities' | 'details' | 'refresh' | 'refresh-review' | 'loomai';
-export type ShareJourneyView = 'create' | 'links' | 'preview';
+export type FindingsJourneyView = 'risks' | 'evidence' | 'technical' | 'review' | 'history' | 'groups';
+export const serviceViews = ['recommend','browse','plan','team','detail','solo','request','draft','matches','advice','quotes','scope','profile','saved','suggested'] as const;
+export type ServicesJourneyView = typeof serviceViews[number];
+export const aiViews = ['opportunities','details','refresh','refresh-review','loomai','opportunity','history','advice','plan','help','manual','saved'] as const;
+export type AiJourneyView = typeof aiViews[number];
+export const shareViews = ['create','links','preview','review','settings','report','reports','history','decision','details','revoke','recipient','ready','generate'] as const;
+export type ShareJourneyView = typeof shareViews[number];
 
 export const workspaceViewValues: Record<WorkspaceTab, string[]> = {
   overview: ['decision', 'profile', 'progress', 'refresh', 'refresh-review'],
   workspaces: ['list'],
   actions: ['plan', 'diagnosis', 'map'],
-  findings: ['risks', 'evidence', 'technical', 'review'],
-  services: ['recommend', 'browse', 'plan', 'team'],
-  ai: ['opportunities', 'details', 'refresh', 'refresh-review', 'loomai'],
-  share: ['create', 'links', 'preview'],
+  findings: ['risks', 'evidence', 'technical', 'review', 'history', 'groups'],
+  services: [...serviceViews],
+  ai: [...aiViews],
+  share: [...shareViews],
 };
 
 interface OwnerWorkspaceJourneyConfigInput {
@@ -136,7 +139,7 @@ export const buildOwnerWorkspaceJourneyItems = ({
   findingsJourneyItems: [
     {
       value: 'risks',
-      label: 'Risks to fix',
+      label: 'Findings',
       detail: 'Plain-language blockers and improvements from scanner results.',
       accent: appleColors.amber,
       meta: <PastelChip label={`${topOwnerRiskCount} risks`} accent={topOwnerRiskCount ? appleColors.amber : appleColors.green} bg={topOwnerRiskCount ? '#fff4dc' : '#e7f8ee'} />,
@@ -157,8 +160,8 @@ export const buildOwnerWorkspaceJourneyItems = ({
     },
     {
       value: 'review',
-      label: 'AI review',
-      detail: 'Start a review or see past results.',
+      label: 'Technical review',
+      detail: 'Review your code, revisit a report or get a second opinion on saved findings.',
       accent: appleColors.blue,
     },
   ],
@@ -166,14 +169,14 @@ export const buildOwnerWorkspaceJourneyItems = ({
     {
       value: 'recommend',
       label: 'Recommended service',
-      detail: 'Start with the service work that answers the launch verdict.',
+      detail: 'Compare relevant services and your current plan.',
       accent: appleColors.purple,
       meta: <PastelChip label={`${serviceFamilyCount} families`} accent={appleColors.purple} />,
     },
     {
       value: 'browse',
       label: 'Browse services',
-      detail: 'Use AI help, priority services, and catalog depth only when scope needs adjustment.',
+      detail: 'Choose services for your product or ask for help matching them to findings.',
       accent: appleColors.cyan,
       meta: <PastelChip label="Optional depth" accent={appleColors.cyan} bg="#e4f9fd" />,
     },

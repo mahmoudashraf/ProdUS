@@ -49,7 +49,7 @@ export const evidenceKindLabels = {
   CI_DEFINITION: 'Configured CI step',
   CI_ATTESTATION: 'Recorded CI attestation',
   TEST_DEFINITION: 'Test definition',
-  TEST_RESULT: 'Recorded test result',
+  TEST_RESULT: 'Recorded software test result',
 } as const;
 
 type Citation = {

@@ -1,152 +1,145 @@
 'use client';
-import { Alert, Button, Stack, Typography, Divider, Box } from '@mui/material';
-import { useQuery, useMutation } from '@tanstack/react-query';
-import Link from 'next/link';
-import { useState } from 'react';
+import { Alert, Typography } from '@mui/material';
+import { IconFileText, IconReceipt } from '@tabler/icons-react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
 
 import useAuth from '@/hooks/useAuth';
 
+import { needsReply, dueDate, requestTitle } from '../../expert-network/networkModel';
+import { Screen, Row, Section, State, Empty, root } from '../../expert-network/NetworkUI';
+import { useRequests } from '../../expert-network/useNetwork';
 import { getJson, postJson } from '../api';
 
-import { Form } from './Controls';
-import { money, roles, type Brief, type Fields, lines } from './journey';
-export default function Inbox() {
-  const { user } = useAuth();
-  const [current, setCurrent] = useState('');
-  const query = useQuery({
-    queryKey: ['journey-inbox', user?.id],
-    queryFn: () => getJson<Brief[]>('/journeys/inbox'),
-    enabled: !!user,
-    retry: false,
-    gcTime: 0,
-  });
-  const b = query.data?.find(row => row.id === current);
-  const send = useMutation({
-    mutationFn: ({ path, data }: { path: string; data: Fields }) => postJson(path, data),
-    retry: false,
-    onSuccess: async () => {
-      setCurrent('');
-      await query.refetch();
-    },
-  });
-  const reply = (action: string, d: Fields = {}) =>
-    send.mutate({ path: '/journeys/inbox/' + b?.id, data: { action, version: b?.version, ...d } });
+import ConsultationOffer from './ConsultationOffer';
+import { money, type Brief, type Fields } from './journey';
+import RequestDetail from './RequestDetail';
+
+export function RequestRows({ items, base }: { items: Brief[]; base: string }) {
   return (
-    <Box sx={{ maxWidth: 680, mx: 'auto', pb: 16, overflowWrap: 'anywhere' }}>
-      <Stack spacing={2.5} key={user?.id}>
-        {current ? (
-          <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setCurrent('')}>
-            Back to requests
-          </Button>
-        ) : (
-          <Button component={Link} href="/dashboard" sx={{ alignSelf: 'flex-start' }}>
-            Back to Home
-          </Button>
-        )}
-        <Typography variant="h2">
-          {current === 'offer' ? 'Your consultation offer' : 'Review requests'}
-        </Typography>
-        {(query.error || send.error) && (
-          <Alert severity="error">
-            Request unavailable. Check access, price, dates and the latest response.
-          </Alert>
-        )}
-        {send.isSuccess && !current && <Alert severity="success">Saved.</Alert>}
-        {current === 'offer' ? (
-          <Form
-            busy={send.isPending}
-            action="Publish offer"
-            fields={[
-              ['role', 'Your role', roles],
-              ['mode', 'How you help', ['review', 'lead']],
-              ['deliverable', 'Deliverable', 'notes'],
-              ['language', 'Language'],
-              ['window', 'Turnaround'],
-              ['currency', 'Currency', ['USD', 'GBP', 'EUR']],
-              ['basis', 'Price basis', ['quote', 'fixed', 'hourly']],
-              ['rate', 'Fixed or hourly amount', 'amount'],
-              ['minMinutes', 'Minimum billable minutes (hourly)', 'optional'],
-              ['maxMinutes', 'Maximum billable minutes (hourly)', 'optional'],
-              ['fees', 'Additional fees', 'price', 0],
-              ['terms', 'Tax, exclusions and conditions', 'notes'],
-              ['valid', 'Offer expiry', 'date'],
-            ]}
-            submit={data => send.mutate({ path: '/journeys/offers', data })}
-          />
-        ) : b ? (
-          <>
-            <Typography variant="h4">{b.brief.question}</Typography>
-            <Typography>
-              {b.brief.output} · Due {b.brief.due}
+    <>
+      {items.map(b => (
+        <Row
+          key={b.id}
+          icon={<IconFileText />}
+          title={b.brief.question}
+          href={base + '?request=' + encodeURIComponent(b.id)}
+          before={
+            <Typography
+              component="span"
+              color={needsReply(b) ? 'warning.dark' : 'text.secondary'}
+              fontWeight={600}
+              fontSize={13}
+            >
+              {requestTitle(b)}
             </Typography>
-            {b.brief.questions?.map((text, i) => (
-              <Typography key={text}>
-                {i + 1}. {text}
-              </Typography>
-            ))}
-            {b.brief.offer && (
-              <Typography>
-                Budget: {money(b.brief.ceiling, b.brief.offer.currency)} · {b.state}
-              </Typography>
-            )}
-            {b.state === 'replied' ? (
-              <Typography>Feedback returned.</Typography>
-            ) : (
-              <>
-                {b.brief.offer && b.state !== 'agreed' ? (
-                  <Form
-                    action="Send quote"
-                    busy={send.isPending}
-                    fields={[
-                      ['scope', 'Scope and terms', 'notes'],
-                      ['total', 'All-in total (' + b.brief.offer.currency + ')', 'price'],
-                      ['due', 'Delivery', 'date'],
-                      ['valid', 'Quote expires', 'date'],
-                    ]}
-                    submit={d => reply('quote', d)}
-                  />
-                ) : (
-                  <Form
-                    action="Return feedback"
-                    busy={send.isPending}
-                    fields={[
-                      ['note', 'Recommendation and evidence', 'notes'],
-                      ['limits', 'What remains uncertain?'],
-                      ['questions', 'Optional replacements in order, one per line', 'notes', ''],
-                    ]}
-                    submit={d =>
-                      reply('reply', {
-                        note: d.note,
-                        limits: d.limits,
-                        edits: lines(String(d.questions)).map((text, index) => ({ index, text })),
-                      })
-                    }
-                  />
-                )}
-                <Button disabled={send.isPending} onClick={() => reply('decline')}>
-                  Decline
-                </Button>
-              </>
-            )}
-          </>
-        ) : (
-          <>
-            {query.data?.length === 0 && <Typography>No requests waiting.</Typography>}
-            {query.data?.map(row => (
-              <Button key={row.id} onClick={() => setCurrent(row.id)}>
-                {row.brief.question} · {row.state}
-              </Button>
-            ))}
-            {user?.role !== 'PRODUCT_OWNER' && (
-              <>
-                <Divider />
-                <Typography>Have an active specialist profile?</Typography>
-                <Button onClick={() => setCurrent('offer')}>Manage my offer</Button>
-              </>
-            )}
-          </>
+          }
+          hint={[
+            'Due ' + dueDate(b.quote?.due || b.brief.due),
+            b.quote
+              ? money(b.quote.total, b.quote.currency)
+              : b.brief.offer
+                ? 'Up to ' + money(b.brief.ceiling, b.brief.offer.currency)
+                : 'Colleague',
+          ].join(' · ')}
+        />
+      ))}
+    </>
+  );
+}
+export default function Inbox({ network = false }: { network?: boolean }) {
+  const { user } = useAuth();
+  const params = useSearchParams();
+  const request = params?.get('request');
+  const offer = params?.get('offer') === 'new' && user?.role !== 'PRODUCT_OWNER';
+  const base = network ? root + '/requests' : '/journey/inbox';
+  const home = network ? root : '/dashboard';
+  const { enabled, inbox, flags } = useRequests();
+  const client = useQueryClient();
+  const key = ['my-consultation-offer', user?.id];
+  const mine = useQuery({
+    queryKey: key,
+    enabled: enabled && offer,
+    gcTime: 0,
+    retry: false,
+    queryFn: () => getJson<Fields>('/journeys/offers/me'),
+  });
+  const publish = useMutation({
+    mutationFn: (d: Fields) =>
+      postJson<Fields, Fields>('/journeys/offers', { ...d, revision: mine.data?.revision }),
+    onSuccess: data => {
+      client.setQueryData(key, data);
+      void client.invalidateQueries({ queryKey: ['journey'] });
+    },
+    retry: false,
+  });
+  if (!enabled)
+    return (
+      <Screen title="Requests" parent={home}>
+        <State query={flags} label="consultation settings">
+          <Empty>Consultations are not available for this account.</Empty>
+        </State>
+      </Screen>
+    );
+  if (offer)
+    return (
+      <Screen title="My consultation offer" parent={base} back="Requests">
+        <State query={mine} label="your latest offer">
+          {mine.data && (
+            <ConsultationOffer
+              current={mine.data}
+              key={user?.id + ':' + mine.data.revision}
+              submit={publish.mutate}
+              saved={publish.isSuccess}
+              error={publish.isError}
+              busy={publish.isPending}
+            />
+          )}
+        </State>
+      </Screen>
+    );
+  const b = inbox.data?.find(item => item.id === request);
+  if (request)
+    return (
+      <Screen title="Shared brief" parent={base} back="Requests">
+        <State query={inbox} label="this request">
+          {b ? (
+            <RequestDetail key={b.id + ':' + b.version} b={b} reload={inbox.refetch} base={base} />
+          ) : (
+            <Alert severity="info">This request was closed or is no longer shared with you.</Alert>
+          )}
+        </State>
+      </Screen>
+    );
+  const items = inbox.data || [];
+  const ready = items.filter(needsReply);
+  const waiting = items.filter(i => !needsReply(i));
+  return (
+    <Screen title="Requests" parent={home}>
+      {params?.get('closed') === 'yes' && (
+        <Alert severity="success">Request declined. No work was assigned.</Alert>
+      )}
+      <State query={inbox} label="your requests">
+        {!items.length && <Empty>No open requests.</Empty>}
+        {!!ready.length && (
+          <Section title="Needs your reply">
+            <RequestRows items={ready} base={base} />
+          </Section>
         )}
-      </Stack>
-    </Box>
+        {!!waiting.length && (
+          <Section title="With the founder">
+            <RequestRows items={waiting} base={base} />
+          </Section>
+        )}
+      </State>
+      {user?.role !== 'PRODUCT_OWNER' && (
+        <Row
+          title="My consultation offer"
+          href={base + '?offer=new'}
+          hint="What you deliver, your availability and price"
+          icon={<IconReceipt />}
+        />
+      )}
+    </Screen>
   );
 }

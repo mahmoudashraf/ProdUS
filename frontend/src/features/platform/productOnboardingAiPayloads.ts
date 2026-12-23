@@ -4,7 +4,7 @@ import type {
   ServiceModuleRecommendation,
 } from './types';
 
-export interface ProductOnboardingProfileValues {
+export type ProductOnboardingProfileValues = {
   name: string;
   summary: string;
   businessStage: ProductProfile['businessStage'];
@@ -12,19 +12,9 @@ export interface ProductOnboardingProfileValues {
   productUrl: string;
   repositoryUrl: string;
   riskProfile: string;
-}
+};
 
 const cleanList = (values?: string[]) => (values ?? []).filter(Boolean).slice(0, 6);
-
-const selectedRecommendationCodes = (
-  recommendations: ServiceModuleRecommendation[],
-  selectedServiceCodes: string[]
-) =>
-  selectedServiceCodes.length
-    ? selectedServiceCodes
-    : recommendations
-        .filter(recommendation => recommendation.accepted !== false)
-        .map(recommendation => recommendation.moduleCode);
 
 export function buildProductCreationActionPayload({
   aiAnalysis,
@@ -41,10 +31,7 @@ export function buildProductCreationActionPayload({
   const effectiveRecommendations = reviewedServiceRecommendations.length
     ? reviewedServiceRecommendations
     : analysisRecommendations;
-  const effectiveSelectedCodes = selectedRecommendationCodes(
-    effectiveRecommendations,
-    selectedServiceCodes
-  );
+  const effectiveSelectedCodes = selectedServiceCodes;
   const liveAiOpportunityReport = aiAnalysis.aiOpportunityReport?.live
     ? aiAnalysis.aiOpportunityReport
     : undefined;

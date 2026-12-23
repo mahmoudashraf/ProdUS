@@ -159,6 +159,24 @@ public class ProductizationEngineService {
         return launchReadinessReportRepository.findFirstByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId).map(this::toLaunchReadinessReportResponse);
     }
 
+    @Transactional(readOnly = true)
+    public List<LaunchReadinessReportResponse> reportHistory(User user, UUID productId, UUID workspaceId) {
+        var product = productRepository.findById(productId)
+                .orElseThrow(() -> new IllegalArgumentException("Product not found"));
+        requireProductOwner(user, product);
+        if (workspaceId != null) {
+            var workspace = workspaceRepository.findById(workspaceId)
+                    .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
+            requireWorkspaceViewer(user, workspace);
+            if (workspaceProduct(workspace) == null || !productId.equals(workspaceProduct(workspace).getId())) throw new IllegalArgumentException("Wrong workspace");
+        }
+        var reports = workspaceId == null
+                ? launchReadinessReportRepository.findByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId)
+                : launchReadinessReportRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId);
+        return reports.stream().filter(r -> productId.equals(r.getProductProfile().getId()))
+                .map(this::toLaunchReadinessReportResponse).toList();
+    }
+
     @Transactional
     public LaunchReadinessReportResponse generateProductLaunchReadinessReport(User user, UUID productId, LaunchReadinessReportRequest request) {
         ProductProfile product = productRepository.findById(productId)
@@ -996,6 +1014,8 @@ public class ProductizationEngineService {
                 "focus", focus == null ? "" : focus,
                 "scannerEvidenceCount", evidenceItems.size(),
                 "selectedServiceCount", selectedServices.size(),
+                "teamCount", workspace == null ? participantRepository.countProductParticipants(product.getId())
+                        : participantRepository.countByWorkspaceIdAndActiveTrue(workspace.getId()),
                 "generatedFrom", "ProdUS deterministic readiness snapshot"
         )));
         return launchReadinessReportRepository.save(report);

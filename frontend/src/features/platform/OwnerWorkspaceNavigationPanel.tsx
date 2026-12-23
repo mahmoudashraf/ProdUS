@@ -18,6 +18,7 @@ const primaryProductTabs = workspaceTabs;
 export default function OwnerWorkspaceNavigationPanel({
   currentAreaLabel,
   currentDetailLabel,
+  currentJourneyValue,
   currentJourneyItems,
   productName,
   showProductAreaNavigation = true,
@@ -29,6 +30,7 @@ export default function OwnerWorkspaceNavigationPanel({
 }: {
   currentAreaLabel: string;
   currentDetailLabel: string;
+  currentJourneyValue?: string;
   currentJourneyItems: JourneyStepItem<string>[];
   productName?: string | undefined;
   showProductAreaNavigation?: boolean | undefined;
@@ -38,6 +40,7 @@ export default function OwnerWorkspaceNavigationPanel({
   onAreaHub: (tab: WorkspaceTab) => void;
   onDetailChange: (value: string) => void;
 }) {
+  const isReview = workspaceTab==='findings' && workspaceDetailOpen && currentJourneyValue === 'review';
   const isOverviewHome = workspaceTab === 'overview' && !workspaceDetailOpen;
   const isAiAreaHome = workspaceTab === 'ai' && !workspaceDetailOpen;
   const hasCustomAreaHub = (workspaceTab === 'share' && !demoCapabilities.publicLinks) ||
@@ -62,7 +65,12 @@ export default function OwnerWorkspaceNavigationPanel({
       )}
 
       {productName && workspaceTab !== 'workspaces' &&
-        (workspaceDetailOpen ? (
+        (isReview ? (
+          <Stack component="nav" direction="row" gap={1} flexWrap="wrap" aria-label="Review navigation">
+            <Button startIcon={<KeyboardBackspaceOutlined />} onClick={()=>onAreaChange('overview')}>Product Details</Button>
+            <Button onClick={()=>onAreaHub('findings')}>All scanners</Button>
+          </Stack>
+        ) : workspaceDetailOpen ? (
           <WorkspaceBreadcrumbs items={breadcrumbItems} />
         ) : !isOverviewHome && !hasCustomAreaHub ? (
           <OwnerWorkspaceJourneyNav

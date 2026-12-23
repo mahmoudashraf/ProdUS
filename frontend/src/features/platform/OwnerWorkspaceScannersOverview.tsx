@@ -1,197 +1,351 @@
 'use client';
-
-import type { ReactNode } from 'react';
+import { Alert, Box, Button, Stack, Typography } from '@mui/material';
 import {
-  AutoAwesomeOutlined,
-  FolderCopyOutlined,
-  PlayArrowOutlined,
-  ShieldOutlined,
-} from '@mui/icons-material';
-import { Box, Button, Stack, Typography } from '@mui/material';
+  IconAlertTriangle,
+  IconChecklist,
+  IconClipboardCheck,
+  IconClock,
+  IconFileDescription,
+  IconHistory,
+  IconPlus,
+  IconScan,
+  IconSparkles,
+} from '@tabler/icons-react';
+import Link from 'next/link';
+import { ReviewPage, Split, Focus, Next, Row } from './technical/ReviewLayout';
+import { FindingRow } from './technical/Findings';
 import {
-  PastelChip,
-  Surface,
-  appleColors,
-} from './PlatformComponents';
-import { shortDateTime } from './ownerProductizationWorkspaceConfig';
-import type { ProductScannerSummary, ScannerRiskSummary, ScannerToolCoverage } from './types';
-
-interface ScannerCounts {
-  critical?: number;
-  high?: number;
-  open?: number;
-  total?: number;
-}
-
-interface OwnerWorkspaceScannersOverviewProps {
-  scannerCounts?: ScannerCounts | undefined;
-  scannerReadiness: number;
-  latestCoveredTools: number;
-  totalTools: number;
-  latestMappedToolFindings: number;
-  scannerToolCoverage: ScannerToolCoverage[];
-  scannerSummary?: ProductScannerSummary | undefined;
-  riskSummary?: ScannerRiskSummary | undefined;
-  storedProofCount: number;
-  isFetching?: boolean | undefined;
-  onOpenRisks: () => void;
-  onOpenProofLibrary: () => void;
-  onOpenScannerTools: () => void;
-  onOpenReview: () => void;
-}
+  blocker,
+  fixed,
+  open,
+  isActive,
+  latestReview,
+  runTitle,
+  type ReviewLinks,
+} from './technical/reviews';
+import useCodeAccess from './technical/useCodeAccess';
+import type { ProductScannerSummary, ScannerRiskThread as Risk, ProjectWorkspace } from './types';
 
 export default function OwnerWorkspaceScannersOverview({
-  scannerCounts,
-  scannerReadiness,
-  latestCoveredTools,
-  totalTools,
-  latestMappedToolFindings,
-  scannerToolCoverage,
-  scannerSummary,
-  riskSummary,
-  storedProofCount,
-  isFetching,
-  onOpenRisks,
-  onOpenProofLibrary,
-  onOpenScannerTools,
-  onOpenReview,
-}: OwnerWorkspaceScannersOverviewProps) {
-  const latestRun = scannerSummary?.recentRuns[0];
-  const openFindings = scannerCounts?.open || 0;
-  const riskCount = (state: string) => riskSummary?.groups.find((group) => group.state === state)?.count || 0;
-  const currentOpenRisks = !riskSummary ? openFindings : riskCount('NEW') + riskCount('STILL_OPEN') + riskCount('RETURNED') + riskCount('READY_TO_CHECK') + riskCount('NEEDS_PROOF') + riskCount('INCOMPLETE_CHECK');
-  const fixedRisks = riskCount('FIXED_BY_LATEST_SCAN');
-  const riskTotal = riskSummary?.total ?? openFindings;
-  const priorityFindings = (scannerCounts?.critical || 0) + (scannerCounts?.high || 0);
-  const completedSuite = totalTools > 0 && latestCoveredTools === totalTools && scannerSummary?.readinessScore != null;
-  const latestLabel = latestRun?.completedAt || latestRun?.startedAt
-    ? shortDateTime(latestRun.completedAt || latestRun.startedAt)
-    : isFetching
-      ? 'Loading latest scan'
-      : 'No scan recorded';
-  const failedTools = scannerToolCoverage.filter((tool) => tool.latestStatus === 'FAILED').length;
-  const activeTools = scannerToolCoverage.filter((tool) => tool.latestStatus === 'RUNNING' || tool.latestStatus === 'QUEUED').length;
-
-  return (
-    <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fbff 55%, #f6fffb 100%)' }}>
-      <Stack spacing={2}>
-        <Box>
-          <Typography variant="h3">{priorityFindings ? priorityFindings + ' high-priority findings' : completedSuite ? 'Latest checks' : 'Checks incomplete'}</Typography>
-          <Typography color="text.secondary" sx={{mt:1}}>
-            {latestCoveredTools} of {totalTools} automated checks complete{failedTools ? ' · ' + failedTools + ' failed' : ''}{activeTools ? ' · ' + activeTools + ' running' : ''}. {latestLabel}
-            {completedSuite && ' · Scan score: ' + scannerReadiness + '%'}
-          </Typography>
-          <Typography sx={{mt:0.5}}>{currentOpenRisks} known open · {fixedRisks} fixed · {latestMappedToolFindings} mapped to services</Typography>
-        </Box>
-        <Box sx={{ display: 'grid', gridTemplateColumns: scannerSummary?.ownerReviewEnabled
-          ? { xs: '1fr', sm: 'repeat(2, minmax(0, 1fr))', xl: 'repeat(4, minmax(0, 1fr))' }
-          : { xs: '1fr', lg: 'repeat(3, minmax(0, 1fr))' }, gap: 1.25 }}>
-          <ScannerJourneyCard
-            eyebrow="Decision"
-            title="Risks to fix"
-            detail="Review current blockers, returned risks, fixed checks, and the scan source behind each one."
-            actionLabel="Review risks"
-            accent={priorityFindings || riskCount('RETURNED') ? appleColors.red : currentOpenRisks ? appleColors.amber : appleColors.green}
-            countLabel={riskTotal ? `${currentOpenRisks} current` : completedSuite ? 'No current risks' : 'Not assessed'}
-            icon={<ShieldOutlined />}
-            onOpen={onOpenRisks}
-          />
-          <ScannerJourneyCard
-            eyebrow="Run"
-            title="Run checks"
-            detail="Connect a source, choose checks or retry a failed check."
-            actionLabel="Set up checks"
-            accent={completedSuite ? appleColors.green : appleColors.blue}
-            countLabel={`${latestCoveredTools}/${totalTools} checks`}
-            icon={<PlayArrowOutlined />}
-            onOpen={onOpenScannerTools}
-          />
-          <ScannerJourneyCard
-            eyebrow="Proof"
-            title="Saved evidence"
-            detail="Open saved proof, connected sources, exports, and the product source readout in one place."
-            actionLabel="Open proof"
-            accent={storedProofCount ? appleColors.cyan : appleColors.muted}
-            countLabel={`${storedProofCount} proof`}
-            icon={<FolderCopyOutlined />}
-            onOpen={onOpenProofLibrary}
-          />
-          {scannerSummary?.ownerReviewEnabled && (
-            <ScannerJourneyCard
-              eyebrow="Review"
-              title={scannerSummary.ownerReviewMode === 'source' ? 'Code readiness review' : 'AI review'}
-              detail={scannerSummary.ownerReviewMode === 'source'
-                ? 'Choose review areas or reopen a saved code review.'
-                : 'Choose what to review with LoomAI or revisit an assessment.'}
-              actionLabel="Open reviews"
-              accent={appleColors.blue}
-              countLabel="Read only"
-              icon={<AutoAwesomeOutlined />}
-              onOpen={onOpenReview}
-            />
-          )}
-        </Box>
-      </Stack>
-    </Surface>
-  );
-}
-
-function ScannerJourneyCard({
-  actionLabel,
-  accent,
-  countLabel,
-  detail,
-  eyebrow,
-  icon,
-  onOpen,
-  title,
+  summary,
+  links,
+  risks,
+  spaces,
+  unavailable,
 }: {
-  actionLabel: string;
-  accent: string;
-  countLabel: string;
-  detail: string;
-  eyebrow: string;
-  icon: ReactNode;
-  onOpen: () => void;
-  title: string;
+  summary: ProductScannerSummary;
+  links: ReviewLinks;
+  risks: Risk[];
+  spaces: ProjectWorkspace[];
+  unavailable: boolean;
 }) {
-  return (
-    <Box
-      sx={{
-        p: 1.35,
-        borderRadius: 1,
-        border: '1px solid',
-        borderColor: `${accent}34`,
-        bgcolor: '#fff',
-        minHeight: 170,
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'space-between',
-        gap: 1.2,
-      }}
-    >
-      <Stack spacing={1}>
-        <Stack direction="row" spacing={1} alignItems="center" justifyContent="space-between">
-          <Box sx={{ width: 40, height: 40, borderRadius: 1, bgcolor: `${accent}12`, color: accent, display: 'grid', placeItems: 'center' }}>
-            {icon}
-          </Box>
-          <PastelChip label={countLabel} accent={accent} bg={`${accent}12`} />
-        </Stack>
+  const {
+    first,
+    options,
+    reconnect,
+    lostPrivate,
+    unavailable: offline,
+    repos,
+  } = useCodeAccess(summary.product.id, !!summary.ownerReviewEnabled, true);
+  const latest = summary.recentRuns[0];
+  const live = summary.recentRuns.filter(isActive);
+  const reports = summary.ownerReviewEnabled
+    ? options.data?.recent.filter(item => item.archived || item.expiresAt > Date.now()) || []
+    : [];
+  const pending = reports.find(r => r.started && !r.outcome && !r.archived);
+  const top = risks.find(open);
+  const opened = risks.filter(open).length;
+  const urgent = risks.filter(blocker).length;
+  const review = latestReview(summary);
+  const incomplete = latest && review?.incomplete;
+  const missing =
+    unavailable || (!risks.length && !!(summary.counts?.open || summary.findings.length));
+  const empty = !latest && !risks.length && !missing;
+  const next = summary.ownerReviewEnabled && first ? links.ai : links.setup;
+  const reviewLink =
+    links.ai + (reconnect ? '&connect=' + (lostPrivate ? 'private' : 'github') : '');
+  const title = review
+    ? review.context
+    : first
+      ? [first.name, first.branch, first.revision?.slice(0, 7)].filter(Boolean).join(' · ')
+      : summary.product.name;
+  const current = live[0];
+  const sample = risks.filter(r => open(r) && r !== top).slice(0, 2);
+  const lastReport = reports[0];
+  const change = risks.filter(r => r.currentState === 'RETURNED').length;
+  const restricted =
+    summary.ownerReviewEnabled && (offline || repos.isError || reconnect || lostPrivate);
+  const aside = (
+    <>
+      <Typography variant="h4" component="h2">
+        {latest ? 'Latest checks' : 'Review options'}
+      </Typography>
+      {latest && (
         <Box>
-          <Typography variant="caption" color="text.secondary">
-            {eyebrow}
+          <Typography fontWeight={600}>
+            {latest.runtimeTargetUrl || latest.containerImageRef || runTitle(latest, summary)}
           </Typography>
-          <Typography variant="h4" sx={{ mt: 0.25 }}>
-            {title}
+          <Typography mt={1} color={incomplete ? 'warning.dark' : 'text.primary'}>
+            {review?.label}
           </Typography>
-          <Typography variant="body2" color="text.secondary" sx={{ mt: 0.65, lineHeight: 1.55 }}>
-            {detail}
-          </Typography>
+          <Button component={Link} href={links.run(latest.id)} sx={{ px: 0 }}>
+            Review details
+          </Button>
         </Box>
-      </Stack>
-      <Button variant="outlined" onClick={onOpen} sx={{ minHeight: 40, alignSelf: 'flex-start' }}>
-        {actionLabel}
-      </Button>
-    </Box>
+      )}
+      {!missing && risks.length > 0 && (
+        <Typography variant="body2">
+          {opened} open · {risks.filter(fixed).length} fixed
+          {change ? ' · ' + change + ' returned' : ''}
+        </Typography>
+      )}
+      <Box>
+        {summary.ownerReviewEnabled && (
+          <Row
+            href={links.ai}
+            icon={<IconSparkles size={19} />}
+            title="Code & AI reviews"
+            hint={
+              first
+                ? first.name + ' · ' + first.branch
+                : reports.length
+                  ? reports.length + ' saved · Review code or findings'
+                  : 'GitHub and optional second opinions'
+            }
+          />
+        )}
+        <Row
+          href={links.coverage}
+          icon={<IconClipboardCheck size={19} />}
+          title="Checks & evidence"
+          hint="Scanner coverage and reports"
+        />
+        <Row
+          href={links.history}
+          icon={<IconHistory size={19} />}
+          title="Review history"
+          hint="Earlier results and changes"
+        />
+        <Row
+          href={links.evidence}
+          icon={<IconFileDescription size={19} />}
+          title="Evidence library"
+          hint="Sources, saved files and exports"
+        />
+        <Row
+          href={links.settings}
+          icon={<IconScan size={19} />}
+          title="Review settings"
+          hint="Sources, imports and schedules"
+        />
+      </Box>
+    </>
+  );
+  return (
+    <ReviewPage
+      parent={links.product}
+      back="Product Details"
+      title="Technical reviews"
+      sub={title}
+      action={
+        (!empty || next === links.ai || lastReport) &&
+        !current && (
+          <Button
+            component={Link}
+            variant="outlined"
+            startIcon={<IconPlus size={17} />}
+            href={links.setup}
+          >
+            {empty ? 'Automated checks' : 'New review'}
+          </Button>
+        )
+      }
+    >
+      {restricted && (
+        <Alert
+          severity="warning"
+          action={
+            <Button component={Link} href={reviewLink}>
+              {reconnect || lostPrivate ? 'Reconnect' : 'Check access'}
+            </Button>
+          }
+        >
+          {reconnect || lostPrivate
+            ? 'GitHub access needs attention.'
+            : 'Repository status unavailable.'}{' '}
+          Saved reports stay available.
+        </Alert>
+      )}
+      <Split aside={aside}>
+        {current ? (
+          <Focus
+            kicker={
+              <>
+                <IconClock size={18} />
+                Review in progress
+              </>
+            }
+            title={
+              current.status === 'QUEUED'
+                ? 'Waiting to start'
+                : 'Checking ' + runTitle(current, summary)
+            }
+          >
+            <Typography>Results can change until the checks finish.</Typography>
+            <Next href={links.history}>Follow progress</Next>
+          </Focus>
+        ) : pending ? (
+          <Focus
+            kicker={
+              <>
+                <IconSparkles size={18} />
+                AI review in progress
+              </>
+            }
+            title="Your review is still running"
+          >
+            <Next href={links.aiReport(pending.ref)}>Follow AI review</Next>
+          </Focus>
+        ) : null}
+        {incomplete && (
+          <Alert
+            severity="warning"
+            action={
+              <Button component={Link} href={links.run(latest.id)}>
+                Details
+              </Button>
+            }
+          >
+            Latest review{' '}
+            {latest.status === 'FAILED'
+              ? 'failed'
+              : latest.status === 'CANCELED'
+                ? 'was cancelled'
+                : 'is incomplete'}
+            . Missing checks do not confirm fixes.
+          </Alert>
+        )}
+        {top && !unavailable ? (
+          <Focus
+            tone={urgent ? 'error' : undefined}
+            kicker={
+              <>
+                <IconAlertTriangle size={18} />
+                {urgent
+                  ? urgent + ' launch blocker' + (urgent === 1 ? '' : 's')
+                  : 'Next improvement'}
+              </>
+            }
+            title={top.title}
+          >
+            {(top.businessRisk || top.description) && (
+              <Typography
+                sx={{
+                  display: '-webkit-box',
+                  WebkitLineClamp: 3,
+                  WebkitBoxOrient: 'vertical',
+                  overflow: 'hidden',
+                }}
+              >
+                {top.businessRisk || top.description}
+              </Typography>
+            )}
+            {current || pending ? (
+              <Button component={Link} href={links.finding(top.id)}>
+                Open finding
+              </Button>
+            ) : (
+              <Next href={links.finding(top.id) + '&origin=home'}>
+                {urgent ? 'Review blocker' : 'Review finding'}
+              </Next>
+            )}
+          </Focus>
+        ) : missing ? (
+          <Alert
+            severity="info"
+            action={
+              <Button component={Link} href={links.groups}>
+                Saved results
+              </Button>
+            }
+          >
+            Check individual reports while current findings are unavailable.
+          </Alert>
+        ) : (
+          !current &&
+          !pending && (
+            <Focus
+              kicker={
+                <>
+                  <IconChecklist size={18} />
+                  {empty
+                    ? lastReport
+                      ? 'Saved AI review'
+                      : 'Not reviewed yet'
+                    : 'Latest findings'}
+                </>
+              }
+              title={
+                empty
+                  ? lastReport
+                    ? 'Open your last AI review'
+                    : 'What could get in the way of launch?'
+                  : incomplete
+                    ? 'Review the missing checks'
+                    : 'No open findings in the recorded checks'
+              }
+            >
+              <Typography>
+                {empty
+                  ? lastReport
+                    ? 'AI advice is separate from verified checks.'
+                    : 'Choose which parts of your product to review. Nothing runs until you confirm.'
+                  : 'Coverage applies only to the sources and checks that ran.'}
+              </Typography>
+              <Next
+                href={empty ? (lastReport ? links.aiReport(lastReport.ref) : next) : links.coverage}
+              >
+                {empty
+                  ? lastReport
+                    ? 'Open report'
+                    : next === links.ai
+                      ? 'Review connected code'
+                      : 'Choose checks'
+                  : 'Check coverage'}
+              </Next>
+            </Focus>
+          )
+        )}
+
+        {!empty && risks.length > 0 && (
+          <>
+            <Stack
+              direction="row"
+              alignItems="center"
+              flexWrap="wrap"
+              justifyContent="space-between"
+            >
+              <Typography component="h2" variant="h4">
+                Findings
+              </Typography>
+              <Button component={Link} href={links.list()}>
+                {unavailable ? 'View findings' : 'View all ' + risks.length}
+              </Button>
+            </Stack>
+            <Box>
+              {(sample.length ? sample : risks.filter(r => !open(r)).slice(0, 2)).map(r => (
+                <FindingRow
+                  key={r.id}
+                  risk={r}
+                  href={links.finding(r.id) + '&origin=home'}
+                  spaces={spaces}
+                  compact
+                />
+              ))}
+            </Box>
+          </>
+        )}
+      </Split>
+    </ReviewPage>
   );
 }

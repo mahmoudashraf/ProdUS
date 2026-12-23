@@ -1,9 +1,9 @@
 'use client';
-import { demoCapabilities } from '@/config/demoCapabilities';
 
-import type { ChangeEvent } from 'react';
 import { ArrowForwardOutlined, LockOutlined } from '@mui/icons-material';
 import { Box, Button, Stack, TextField, Typography } from '@mui/material';
+import type { ChangeEvent } from 'react';
+
 import { DotLabel, Surface, appleColors } from './PlatformComponents';
 import {
   type IntakeDocumentItem,
@@ -11,12 +11,12 @@ import {
 } from './ProductIntakeDocumentsPanel';
 import type { ProductAnalysisMode } from './types';
 
-interface AnalysisModeOption {
+type AnalysisModeOption = {
   mode: ProductAnalysisMode;
   title: string;
   detail: string;
   accent: string;
-}
+};
 
 export function ProductIntakeFrontDoor({
   brief,
@@ -31,13 +31,11 @@ export function ProductIntakeFrontDoor({
   onBriefChange,
   onProductNameChange,
   onProductUrlChange,
-  onRepositoryUrlChange,
   onAnalysisModeChange,
   onFileInput,
   onToggleDocument,
   onRemoveDocument,
   onAnalyze,
-  onManualSetup,
 }: {
   brief: string;
   productName: string;
@@ -51,13 +49,11 @@ export function ProductIntakeFrontDoor({
   onBriefChange: (value: string) => void;
   onProductNameChange: (value: string) => void;
   onProductUrlChange: (value: string) => void;
-  onRepositoryUrlChange: (value: string) => void;
   onAnalysisModeChange: (mode: ProductAnalysisMode) => void;
   onFileInput: (event: ChangeEvent<HTMLInputElement>) => void;
   onToggleDocument: (index: number, shareWithAi: boolean) => void;
   onRemoveDocument: (index: number) => void;
   onAnalyze: () => void;
-  onManualSetup: () => void;
 }) {
   const canAnalyze = brief.trim().length > 0 && !isBusy;
 
@@ -72,13 +68,14 @@ export function ProductIntakeFrontDoor({
         <Stack spacing={2.2}>
           <Box>
             <Typography variant="h2" sx={{ mt: 1.25, mb: 0.75 }}>
-              What are you building?
+              Draft details with LoomAI
             </Typography>
             <Typography
               color="text.secondary"
               sx={{ fontSize: 16, lineHeight: 1.7, maxWidth: 720 }}
             >
-              Start with a brief. You can add code, files or a live link later.
+              LoomAI receives the GitHub description, language, repository name, your notes and
+              selected files. This is not a code review.
             </Typography>
           </Box>
 
@@ -101,42 +98,41 @@ export function ProductIntakeFrontDoor({
             placeholder="What does it do, who is it for, and what would ready mean to you?"
           />
 
-          {!demoCapabilities.productAnalysis ? (
-            <Stack spacing={1.5} alignItems="flex-start">
-              <Button variant="contained" onClick={onManualSetup} endIcon={<ArrowForwardOutlined />}>Continue to product details</Button>
-              <Typography variant="body2" color="text.secondary">Create your product first. Optional AI help is available when you review a decision.</Typography>
-            </Stack>
-          ) : <>
           <details>
-            <summary style={{cursor:'pointer'}}>Links and files (optional){documents.length ? ' · '+selectedDocumentCount+' selected for AI' : ''}</summary>
+            <summary style={{ cursor: 'pointer' }}>
+              Links and files (optional)
+              {documents.length ? ' · ' + selectedDocumentCount + ' selected for AI' : ''}
+            </summary>
             <Stack spacing={2} mt={2}>
-          <Box
-            sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' }, gap: 1.5 }}
-          >
-            <TextField
-              label="Repository URL"
-              value={repositoryUrl}
-              onChange={event => onRepositoryUrlChange(event.target.value)}
-              placeholder="github.com/you/product"
-              fullWidth
-            />
-            <TextField
-              label="Live or staging URL"
-              value={productUrl}
-              onChange={event => onProductUrlChange(event.target.value)}
-              placeholder="https://myapp.example.com"
-              fullWidth
-            />
-          </Box>
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
+                  gap: 1.5,
+                }}
+              >
+                <TextField
+                  label="Repository URL"
+                  value={repositoryUrl}
+                  slotProps={{ input: { readOnly: true } }}
+                  fullWidth
+                />
+                <TextField
+                  label="Live or staging URL"
+                  value={productUrl}
+                  onChange={event => onProductUrlChange(event.target.value)}
+                  placeholder="https://myapp.example.com"
+                  fullWidth
+                />
+              </Box>
 
-          <ProductIntakeDocumentsPanel
-            documents={documents}
-            selectedDocumentCount={selectedDocumentCount}
-            onFileInput={onFileInput}
-            onRemoveDocument={onRemoveDocument}
-            onToggleDocument={onToggleDocument}
-          />
-
+              <ProductIntakeDocumentsPanel
+                documents={documents}
+                selectedDocumentCount={selectedDocumentCount}
+                onFileInput={onFileInput}
+                onRemoveDocument={onRemoveDocument}
+                onToggleDocument={onToggleDocument}
+              />
             </Stack>
           </details>
           <Box
@@ -193,7 +189,8 @@ export function ProductIntakeFrontDoor({
           <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.8, color: 'text.secondary' }}>
             <LockOutlined sx={{ fontSize: 17 }} />
             <Typography variant="caption" sx={{ lineHeight: 1.5 }}>
-              AI receives your brief and selected inputs. Review its suggestions before creating your product.
+              AI receives your brief and selected inputs. Review its suggestions before creating
+              your product.
             </Typography>
           </Box>
 
@@ -212,11 +209,7 @@ export function ProductIntakeFrontDoor({
             >
               {isBusy ? 'Analyzing...' : 'Analyze my product'}
             </Button>
-            <Button variant="text" color="inherit" onClick={onManualSetup} sx={{ minHeight: 44 }}>
-              Set up manually instead
-            </Button>
           </Stack>
-          </>}
         </Stack>
       </Box>
     </Surface>

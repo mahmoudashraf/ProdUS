@@ -129,8 +129,8 @@ export default function OwnerWorkspaceSideRailHost({
       ? `${latestCompletedTools} checks completed`
       : 'No completed check yet';
   const servicesDetailOpen = workspaceTab === 'services' && workspaceDetailOpen;
-  const showStartPlan = servicesDetailOpen && (servicesView === 'plan' || servicesView === 'team');
-  const showTeamDetail = servicesDetailOpen && servicesView === 'team';
+  const showStartPlan = servicesDetailOpen && servicesView === 'matches';
+  const showTeamDetail = servicesDetailOpen && (servicesView === 'team' || servicesView === 'matches');
   const showAiBrief = workspaceDetailOpen && (workspaceTab === 'overview' || workspaceTab === 'actions');
 
   return (

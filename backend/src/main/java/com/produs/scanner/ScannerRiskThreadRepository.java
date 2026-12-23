@@ -8,6 +8,10 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface ScannerRiskThreadRepository extends JpaRepository<ScannerRiskThread, UUID> {
+    @org.springframework.data.jpa.repository.Lock(jakarta.persistence.LockModeType.PESSIMISTIC_WRITE)
+    @org.springframework.data.jpa.repository.Query("select r from ScannerRiskThread r where r.id = :id")
+    Optional<ScannerRiskThread> lockForAssignment(UUID id);
+
     Optional<ScannerRiskThread> findByProductProfileIdAndFingerprint(UUID productProfileId, String fingerprint);
     List<ScannerRiskThread> findByProductProfileIdOrderBySeverityDescUpdatedAtDesc(UUID productProfileId);
     List<ScannerRiskThread> findByWorkspaceIdOrderBySeverityDescUpdatedAtDesc(UUID workspaceId);

@@ -62,9 +62,11 @@ const sameProfileValues = (a: ProductProfileUpdatePayload, b: ProductProfileUpda
 export default function OwnerProductProfileEditPanel({ product }: { product: ProductProfile }) {
   const queryClient = useQueryClient();
   const [form, setForm] = useState<ProductProfileUpdatePayload>(() => formFromProduct(product));
+  const [version, setVersion] = useState(product.updatedAt);
   const [showSaved, setShowSaved] = useState(false);
 
   useEffect(() => {
+    setVersion(product.updatedAt);
     setForm(formFromProduct(product));
     setShowSaved(false);
   }, [product.id]);
@@ -74,7 +76,7 @@ export default function OwnerProductProfileEditPanel({ product }: { product: Pro
   const nameMissing = !form.name.trim();
 
   const updateProduct = useMutation({
-    mutationFn: async () => putJson<ProductProfile, ProductProfileUpdatePayload>(`/products/${product.id}`, {
+    mutationFn: async () => putJson<ProductProfile, ProductProfileUpdatePayload>(`/products/${product.id}` + (version ? '?expectedUpdatedAt=' + encodeURIComponent(version) : ''), {
       ...form,
       name: form.name.trim(),
       summary: (form.summary || '').trim(),
@@ -83,7 +85,9 @@ export default function OwnerProductProfileEditPanel({ product }: { product: Pro
       repositoryUrl: (form.repositoryUrl || '').trim(),
       riskProfile: (form.riskProfile || '').trim(),
     }),
-    onSuccess: async () => {
+    onSuccess: async saved => {
+      setVersion(saved.updatedAt);
+      setForm(formFromProduct(saved));
       setShowSaved(true);
       await queryClient.invalidateQueries({ queryKey: ['products'] });
       await queryClient.invalidateQueries({ queryKey: ['repo-signals', product.id] });

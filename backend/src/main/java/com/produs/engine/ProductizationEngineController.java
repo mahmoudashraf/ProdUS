@@ -2,6 +2,7 @@ package com.produs.engine;
 
 import com.produs.entity.User;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.produs.engine.ProductizationEngineService.AutomatedCheckRequest;
 import com.produs.engine.ProductizationEngineService.AutomatedCheckResponse;
 import com.produs.engine.ProductizationEngineService.CriterionResponse;
@@ -55,6 +56,12 @@ public class ProductizationEngineController {
     @GetMapping("/products/{productId}/ship-confidence")
     public ShipConfidenceHistoryResponse productShipConfidence(@AuthenticationPrincipal User user, @PathVariable UUID productId) {
         return engineService.productShipConfidence(user, productId);
+    }
+
+    @GetMapping("/products/{productId}/launch-readiness-report/history")
+    public List<LaunchReadinessReportResponse> history(@AuthenticationPrincipal User user,
+            @PathVariable UUID productId, @RequestParam(required = false) UUID workspaceId) {
+        return engineService.reportHistory(user, productId, workspaceId);
     }
 
     @GetMapping("/products/{productId}/launch-readiness-report/latest")
