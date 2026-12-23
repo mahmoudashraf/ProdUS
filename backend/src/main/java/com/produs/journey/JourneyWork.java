@@ -114,11 +114,14 @@ class JourneyWork {
             String kind=one(s,"kind","test","operations","fix");
             var item=obj("ref",ref,"dependsOn",deps,"kind",kind,"title",text(s,"title",250),
                     "proof",text(s,"proof",500),"assignee",text(s,"assignee",120),"route",one(s,"route","DIY","workspace"));
+            // New checks verify delivery. Unmarked historical tasks keep their original proof rules.
+            if(kind.equals("test"))item.put("technicalCheck",true);
             if(s.hasNonNull("observation"))item.set("observation",findings.direct(s.path("observation")));
             var refs=strings(s,"evidenceRefs",24,20);
             for(String k:refs){
                 var source=evidence(j,k);
                 current(source.version()>goal.version());
+                check(!Set.of("trial","result","costs").contains(source.kind()));
                 if(source.kind().equals("finding"))findings.reference(source);
             }
             item.set("evidenceRefs",JSON.valueToTree(refs));

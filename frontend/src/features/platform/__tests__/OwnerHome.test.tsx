@@ -205,7 +205,7 @@ it.each([false, true])(
     );
     if (!connected)
       expect(href(/Open saved reviews/)).toBe('/products/studio?tab=findings&view=review');
-    expect(href(/Start business review/)).toBe('/products/studio/journey');
+    expect(href(/Ask a business question/)).toBe('/products/studio/journey');
   }
 );
 

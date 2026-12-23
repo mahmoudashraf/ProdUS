@@ -115,7 +115,7 @@ export default function ProductOnboardingWizard() {
             </Typography>
             <Typography color="text.secondary">
               {fromIdea
-                ? 'Keep your business review and notes together with your code.'
+                ? 'Keep your idea and notes together with your code.'
                 : 'Start with the GitHub repository for your prototype, MVP or live app.'}
             </Typography>
           </Stack>
@@ -162,7 +162,7 @@ export default function ProductOnboardingWizard() {
                 <Box>
                   <Typography variant="subtitle2">Your idea</Typography>
                   <Typography>
-                    {String(last(idea, 'goal')?.data.goal || 'Saved business review')}
+                    {String(last(idea, 'goal')?.data.goal || 'Saved idea')}
                   </Typography>
                 </Box>
               )}

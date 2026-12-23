@@ -28,12 +28,8 @@ class JourneyTasks {
     }
     ObjectNode input(User u,Journal j,String code,List<String> refs){
         var goal=j.latest("goal").data();
-        boolean plan=code.equals("journey-plan"),buyer=code.equals("journey-interpret");
+        boolean plan=code.equals("journey-plan");
         if(plan)check(!refs.isEmpty());
-        if(buyer){
-            var result=j.latest("result");
-            current(refs.contains("e"+result.version())&&!j.changedSince(result.version(),"goal","start"));
-        }
         var findings=plan ? work.findings(u,j) : null;
         var facts=new ArrayList<ObjectNode>();
         for(var ref:refs){
@@ -44,23 +40,17 @@ class JourneyTasks {
                 facts.add(obj("ref",ref,"kind","accepted-finding","text",e.data().get("text")));
                 continue;
             }
-            check(List.of("fact","result","costs","proof","followup","trial").contains(e.kind()));
+            check(List.of("fact","proof").contains(e.kind()));
             current(e.version()>j.latest("goal").version());
-            if(buyer)check(e.equals(j.latest("result"))||e.kind().equals("fact")&&
-                    Set.of("demand","alternative","retention").contains(e.data().path("topic").asText())
-                    &&e.version()>j.latest("goal").version());
-            String kind=e.kind().equals("fact")?e.data().path("kind").asText():e.kind().equals("costs")?"calculated":"owner-reported";
+            String kind=e.kind().equals("fact")?e.data().path("kind").asText():"owner-reported";
             var fact=e.data().deepCopy();fact.remove(List.of("reviewer","code"));
-            if(e.kind().equals("result"))fact.set("test",j.at(e.data().path("baseline").asInt(),"start").data().path("spec"));
             facts.add(obj("ref",ref,"kind",kind,"text",fact.toString()));
         }
         var effects=j.entries().reversed().stream().filter(e->e.version()>j.latest("goal").version() &&
-                List.of("apply","start","guide","decision","proof").contains(e.kind()))
+                List.of("apply","guide","decision","proof").contains(e.kind()))
                 .limit(6).map(e->e.kind()+" recorded: "+e.version()).toList();
         var available=new ArrayList<>(List.of("request-evidence","hold"));
         if(plan)available.add("prepare-plan");
-        else if(buyer)available.add("review-results");
-        else if(code.equals("journey-experiment"))available.add("prepare-test");
         else if(code.equals("journey-next")){
             if(j.last("finding")!=null&&!j.changedSince(j.last("finding").version(),"goal"))available.add("prepare-plan");
             if(j.last("apply")!=null)available.add("verify");
@@ -102,13 +92,12 @@ class JourneyTasks {
         var j=store.lock(u,journey);
         current(!JourneyOutcomes.stopped(j));
         allow(!optedOut(j)&&runtime.ready()&&store.flags.isDrafts());
-        var code=one(c.data(),"task","journey-next","journey-interpret","journey-experiment","journey-plan","journey-assess");
-        allow(!code.equals("journey-interpret")||store.flags.isReassessment());
+        var code=one(c.data(),"task","journey-next","journey-plan","journey-assess");
         var refs=strings(c.data(),"refs",24,20);
         var input=input(u,j,code,refs);
         if(code.equals("journey-assess")){
             allow(store.flags.isAssessment());
-            input.put("topic",one(c.data(),"topic","demand","alternative","costs"));
+            input.put("topic",one(c.data(),"topic","demand","alternative"));
             check(!refs.isEmpty() && input.toString().length()<=24000 && refs.size()==new HashSet<>(refs).size());
         } else check(!c.data().has("topic"));
         var previous=db.query("select fingerprint,status,result from journey_attempts where journey_id=? and trigger_id=?",(r,i)->{

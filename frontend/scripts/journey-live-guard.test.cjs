@@ -12,7 +12,7 @@ const env = {
   JOURNEY_FINDING_SUMMARY: 'Synthetic file size observation',
 };
 const manual = ['manual', '--isolated-owner'];
-const paid = ['ai', '--isolated-owner', '--confirm-four'];
+const paid = ['ai', '--isolated-owner', '--confirm-two'];
 const assist = app + '/api/journeys/' + randomUUID() + '/assist';
 const request = (url, body) => ({
   url: () => url,
@@ -49,7 +49,9 @@ test('each confirmed task is admitted once, even if another request uses a new c
   const g = signedIn(paid);
   for (const task of tasks.keys()) ask(g, task);
   g.verify();
-  assert.equal(g.count(), 4);
+  assert.equal(g.count(), 2);
+  for (const retired of ['journey-experiment', 'journey-interpret'])
+    assert.throws(() => ask(signedIn(paid), retired));
   assert.throws(() => ask(g, 'journey-plan'));
   assert.throws(() => ask(signedIn(paid), 'journey-next', false));
   assert.throws(() => ask(signedIn(paid), 'unknown'));

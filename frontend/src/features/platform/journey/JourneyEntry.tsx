@@ -79,7 +79,7 @@ export default function JourneyEntry({
         {j.scopeChanged && <Typography>{j.next}</Typography>}
         {!j.scopeChanged &&
           recent &&
-          ['decision', 'apply', 'proof', 'finding', 'costs'].includes(recent.kind) &&
+          ['decision', 'apply', 'proof', 'finding'].includes(recent.kind) &&
           decisionResult(recent) && (
             <Typography variant="body2">{decisionResult(recent)}</Typography>
           )}
@@ -110,7 +110,7 @@ export default function JourneyEntry({
     return (
       <>
         <Typography color="text.secondary">
-          Explore your customers, competitors and running costs.
+          Who needs this product, and why would they switch?
         </Typography>
         <div style={{ flex: 1 }} />
         <Button
@@ -119,7 +119,7 @@ export default function JourneyEntry({
           variant={primary ? 'contained' : 'outlined'}
           sx={{ alignSelf: 'flex-start', minHeight: 44 }}
         >
-          Start business review
+          Ask a business question
         </Button>
       </>
     );
@@ -137,7 +137,7 @@ export default function JourneyEntry({
             ? ownerNotesLabel
             : 'Plan work from this review'
           : product
-            ? 'Business review'
+            ? 'Product decisions'
             : 'Explore an idea'}
     </Button>
   );

@@ -115,7 +115,7 @@ export default function ProductDetailsStep({
         </Stack>
         {idea && (
           <Typography color="text.secondary">
-            Your idea, business review and saved notes will move to this product.
+            Your idea and saved notes will move to this product.
           </Typography>
         )}
       </Stack>

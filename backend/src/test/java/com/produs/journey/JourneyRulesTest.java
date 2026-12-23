@@ -23,13 +23,13 @@ class JourneyRulesTest {
         input.remove("fixed");
         assertThat(ValidationRules.costs(input).has("base")).isFalse();
     }
-    @Test void workflowKeepsCashLimitsAndPreviousVersionWorkSeparate(){
+    @Test void pastCostForecastsAndPreviousVersionWorkDoNotDriveTheNextAction(){
         var prior=new Entry(1,null,"apply",obj("receipts",obj("old",obj())),0);
         var scope=new Entry(2,null,"goal",obj("revision","new"),0);
         var costs=new Entry(3,null,"costs",obj("base",obj("overBudget",100,"afterTime",300)),0);
         var journal=new Journal(null,null,null,3,List.of(prior,scope,costs));
         assertThat(ValidationRules.outstanding(journal)).isEmpty();
-        assertThat(ValidationRules.next(journal)).contains("cash limit");
+        assertThat(ValidationRules.next(journal)).doesNotContain("cash limit").contains("customers");
     }
     @Test void cannotCloseWorkWithUnrelatedEvidence(){
         var step=obj("ref","a","kind","fix");

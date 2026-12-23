@@ -1,4 +1,4 @@
-import { IconArrowRight, IconChartPie, IconUsers, IconScale } from '@tabler/icons-react';
+import { IconArrowRight, IconUsers, IconScale } from '@tabler/icons-react';
 import { Button, ButtonBase, Stack, TextField, Typography } from '@mui/material';
 import { useContext, useRef, useState } from 'react';
 
@@ -8,7 +8,6 @@ import type { Context, Fields } from './journey';
 const prompts = [
   [IconUsers, 'Customers', 'Who would pay for this, and why?'],
   [IconScale, 'Competitors', 'Why switch from the alternatives?'],
-  [IconChartPie, 'Running costs', 'What would it cost to operate?'],
 ] as const;
 
 export default function BusinessQuestion({
@@ -61,14 +60,10 @@ export default function BusinessQuestion({
       }}
     >
       <TextField
-        label={
-          j.product
-            ? 'What business question should we review?'
-            : 'What are you thinking of building?'
-        }
+        label={j.product ? 'What would you like to know?' : 'What are you thinking of building?'}
         placeholder={
           j.product
-            ? 'Is our monthly price sustainable as support grows?'
+            ? 'Why would customers choose us over their current solution?'
             : 'A booking app for photo studios that collects deposits automatically.'
         }
         value={question}
@@ -96,14 +91,13 @@ export default function BusinessQuestion({
           },
         }}
       />
-      <Stack spacing={1.25}>
-        <Typography component="h2" variant="h5">
-          Questions to consider
-        </Typography>
+      <details>
+        <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Question ideas</summary>
         <Stack
           sx={{
+            mt: 1.25,
             display: 'grid',
-            gridTemplateColumns: { xs: '1fr', sm: 'repeat(3,minmax(0,1fr))' },
+            gridTemplateColumns: { xs: '1fr', sm: 'repeat(2,minmax(0,1fr))' },
             gap: 1.25,
           }}
         >
@@ -144,7 +138,7 @@ export default function BusinessQuestion({
             );
           })}
         </Stack>
-      </Stack>
+      </details>
       <details>
         <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
           Audience, market and limits (optional)
@@ -166,7 +160,7 @@ export default function BusinessQuestion({
       </details>
       {j.id && (
         <Typography color="text.secondary">
-          A new question starts a fresh review. Earlier notes stay in your history.
+          A new question keeps earlier notes and work in your history.
         </Typography>
       )}
       <Button

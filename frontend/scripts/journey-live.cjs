@@ -15,7 +15,7 @@ const {
 const usage = `From frontend, with an approved, disposable PRODUCT_OWNER only:
   node scripts/journey-live.cjs off --isolated-owner
   node scripts/journey-live.cjs manual --isolated-owner [--confirm-workspace]
-  node scripts/journey-live.cjs ai --isolated-owner --confirm-four
+  node scripts/journey-live.cjs ai --isolated-owner --confirm-two
 
 JOURNEY_BASE_URL: trusted app origin, HTTPS or loopback. Set JOURNEY_AUTH_ORIGIN
 (Supabase) and JOURNEY_API_ORIGIN (without /api) if different from the app.
@@ -27,7 +27,7 @@ off checks a disabled journey without changing switches. manual starts with an
 empty private idea, saves synthetic records and attaches a new product. The
 workspace option approves a new empty workspace plus one visible service and
 milestone if available. No hiring, payments, messages or invitations.
-ai requires separate approval for up to four real calls and JOURNEY_PRODUCT_ID
+ai requires separate approval for up to two real calls and JOURNEY_PRODUCT_ID
 and JOURNEY_REVIEW_ID (UUIDs): a designated synthetic product with no journey,
 and a completed, eligible synthetic review. Set JOURNEY_FINDING_SUMMARY to
 your approved synthetic summary of its FIRST observation (1-500 characters).
@@ -65,7 +65,7 @@ async function journey(p, config, owner) {
   const back = () => link('Back to decision').click();
   const step = async name => {
     stage = name;
-    await click('Choose another step');
+    await click('More options');
     await click(name);
   };
   const layout = async size => {
@@ -129,7 +129,7 @@ async function journey(p, config, owner) {
     return;
   }
   check(flags.enabled && flags.drafts);
-  if (mode === 'ai') check(flags.assistance && flags.reassessment);
+  if (mode === 'ai') check(flags.assistance);
   await explore.waitFor();
   if (flags.help) {
     stage = 'empty founder inbox';
@@ -212,8 +212,7 @@ async function journey(p, config, owner) {
   }
   check(j.id === null && j.version === 0 && j.entries.length === 0);
   check(j.flags.help === flags.help && j.flags.assistance === flags.assistance);
-  if (product) check(j.flags.reassessment);
-  await visible(product ? 'Your next decision' : 'Start with a question');
+  await visible(product ? 'Review question' : 'Explore your idea');
   await layout(desktop);
   await layout(phone);
   await fill({ goal });
@@ -239,7 +238,7 @@ async function journey(p, config, owner) {
     await click('Continue independently');
     check((await field('goal').inputValue()) === goal);
   }
-  await save('Save my decision', 'goal', d => d.goal === goal);
+  await save(product ? 'Save my decision' : 'Save and continue', 'goal', d => d.goal === goal);
   if (product) {
     stage = 'accept designated synthetic observation';
     await main.getByRole('combobox', { name: /Saved observation/ }).click();
@@ -288,37 +287,15 @@ async function journey(p, config, owner) {
     limits: 'No purchase data',
   });
   await save('Save evidence', 'fact');
-  await step('Interview questions');
+  await step('Questions for a specialist');
   const question = 'How did you track the last missing file?';
   await fill({ guide: question });
   await save('Save questions', 'guide');
   await layout(desktop);
 
-  await step('Design a test');
-  check((await field('guide').inputValue()) === question);
-  await fill({
-    buyer: 'Studio owner',
-    offer: 'File checklist',
-    channel: 'Synthetic simulation',
-    metric: 'Trial requested',
-    denominator: 8,
-    threshold: 2,
-    days: 14,
-    effort: 'Two hours',
-    fallback: 'Revise offer',
-  });
-  await save('Review test', 'experiment');
-  await visible('File checklist');
-  await save('Start today with these criteria', 'start');
-  await click('Record results');
-  await visible(/Target: 2 of 8/);
-  await fill({ reached: 8, converted: 2, notes: 'Two simulated trial requests' });
-  await save('Compare results', 'result');
-  await visible(/Try a small pilot/);
   await reload();
-  await visible(/Try a small pilot/);
-  check(latest('result').data.status === 'limited-trial');
-  console.log('PASS founder entry, evidence, interview, test and persisted result');
+  check(latest('guide').data.guide.includes(question));
+  console.log('PASS founder entry, evidence and saved questions');
 
   if (mode === 'ai') {
     await layout(phone);
@@ -327,7 +304,7 @@ async function journey(p, config, owner) {
       await click('Ask LoomAI');
       await select(/What would help/, label);
       const kind =
-        task === 'journey-plan' ? 'finding' : task === 'journey-interpret' ? 'result' : 'fact';
+        task === 'journey-plan' ? 'finding' : 'fact';
       const refs = ['e' + latest(kind).version];
       if (kind !== 'fact') check(await button(send).isDisabled());
       await main.getByRole('checkbox', { name: new RegExp('^' + kind + ' ') }).check();
@@ -338,22 +315,19 @@ async function journey(p, config, owner) {
       check(draft.output?.suggestedOutcome && draft.output.why);
       await visible(draft.output.suggestedOutcome);
       await visible(draft.output.why);
-      if (task === 'journey-experiment' || task === 'journey-plan') {
-        check(
-          task === 'journey-plan' ? Array.isArray(draft.output.steps) : draft.output.experiment
-        );
+      if (task === 'journey-plan') {
+        check(Array.isArray(draft.output.steps));
         stage = label + ' (editable suggestion)';
-        const plan = task === 'journey-plan';
-        if (plan && !draft.output.steps.length) {
+        if (!draft.output.steps.length) {
           check(!(await button('Review and edit').count()));
           if (draft.output.nextAction === 'request-evidence')
             await button(/Add evidence|Review another finding/).waitFor();
           console.log('No supported work proposed; no empty editor');
         } else {
-          const expected = plan ? draft.output.steps[0]?.title : draft.output.experiment.offer;
+          const expected = draft.output.steps[0]?.title;
           check(typeof expected === 'string' && expected.trim());
           await click('Review and edit');
-          const editor = field(plan ? 'title0' : 'offer');
+          const editor = field('title0');
           check((await editor.inputValue()) === expected && (await editor.isEditable()));
           // No preview, acceptance, assignment or execution is authorised in AI mode.
           await p.goBack({ waitUntil: 'domcontentloaded' });
@@ -363,33 +337,11 @@ async function journey(p, config, owner) {
       await save('Dismiss suggestion', 'dismiss', d => d.version === j.version);
       console.log('PASS', task);
     }
-    check(gate.count() === 4);
+    check(gate.count() === tasks.size);
     await offSwitch();
     check(j.entries.filter(e => e.kind === 'assistance').every(e => !e.data.output));
     return;
   }
-
-  await step('Time and cost');
-  await fill({
-    period: 'Synthetic month',
-    customers: 20,
-    price: 49,
-    fixed: 100,
-    variable: 8,
-    shared: 240,
-    minutes: 45,
-    capacity: 720,
-    hourly: 30,
-    stressVariable: 14,
-    stressMinutes: 90,
-    sources: 'Synthetic forecast',
-    exclusions: 'Tax',
-  });
-  await save('Calculate and save', 'costs');
-  await visible(/\$150\.00 after unpaid time/);
-  await visible(/Busy month/);
-  await visible(/-\$420\.00 after unpaid time.*22 hours over capacity/);
-  await back();
 
   await step('Create product');
   const name = 'Synthetic studio ' + tag;
@@ -575,28 +527,24 @@ async function journey(p, config, owner) {
   );
   await visible(/Decision: Hold/);
   await visible(/Reminder set for/);
-  await step('Review pilot results');
+  await step('Record a follow-up');
   await fill({
     source: 'Synthetic pilot',
-    eligible: 4,
-    repeated: 1,
-    minutes: 15,
-    capacity: 60,
-    incidents: 0,
-    notes: 'Three simulated studios did not return',
+    incidents: 1,
+    notes: 'One studio had a delivery issue',
   });
-  await save('Compare with my decision', 'followup');
-  await visible('Ask why customers did not return.');
+  await save('Save follow-up', 'followup');
+  await visible('Record incident details');
   await layout(phone);
   await reload();
   await visible(/Decision: Revisit/);
-  await visible('Ask why customers did not return.');
+  await visible('Record incident details');
   check(!j.reminder && !j.activity.length && !latest('assistance'));
   await step('Decision history');
-  await click(/^1\. Your next decision/);
+  await click(/^1\. Review question/);
   await visible(goal);
   await layout(phone);
-  console.log('PASS capacity, product, hold, reassessment and phone history');
+  console.log('PASS product, hold, follow-up and phone history');
 }
 
 async function run() {

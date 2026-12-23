@@ -1,5 +1,5 @@
 import { Box, Button, Stack, Typography } from '@mui/material';
-import { IconArrowRight, IconCode, IconChartBar } from '@tabler/icons-react';
+import { IconArrowRight, IconCode, IconNotes } from '@tabler/icons-react';
 import NextLink from 'next/link';
 
 import { useHomeCapabilities } from './home/useHomeData';
@@ -91,9 +91,9 @@ export default function ProductReviewPaths({
   const market = business && (
     <Stack spacing={1.25} sx={{ minWidth: 0 }}>
       <Stack direction="row" alignItems="center" gap={1}>
-        <IconChartBar size={23} stroke={1.75} />
+        <IconNotes size={23} stroke={1.75} />
         <Typography component="h2" variant="h4">
-          Business review
+          Notes and decisions
         </Typography>
       </Stack>
       <JourneyEntry product={productId} summary primary={false} />

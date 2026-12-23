@@ -77,19 +77,12 @@ class JourneyTest {
         owner=user();peer=user();
         j=id(api.open(owner,null,cmd("goal",goal())),"id");v=1;
     }
-    private ObjectNode test(){return obj("buyer","Studio lead","offer","File help","channel","Direct","metric","Paid",
-            "denominator",8,"threshold",2,"days",14,"effort","Two hours","fallback","Revise","guide",List.of("Who pays?"));}
     private ObjectNode fact(){return obj("source","Customer interview","kind","observed","direction","supports","text","Uses email",
             "topic","alternative","limits","One buyer","date",LocalDate.now().toString());}
     @Test void withoutCodeOrAi(){
         assertThatThrownBy(()->api.save(peer,j,cmd("fact",fact()))).isInstanceOf(ResponseStatusException.class);
-        save("fact",fact());save("experiment",test());save("start",obj("version",v));
-        var result=obj("baseline",v,"reached",2,"converted",0,"notes","Likes it","date",LocalDate.now().toString());
-        assertThat(save("result",result).data().path("status").asText()).isEqualTo("incomplete");
-        assertThat(save("result",result.put("reached",8)).data().path("status").asText()).isEqualTo("revisit-offer");
-        assertThat(save("result",result.put("converted",2)).data().path("status").asText()).isEqualTo("limited-trial");
-        assertThatThrownBy(()->save("result",result.put("converted",9))).isInstanceOf(ResponseStatusException.class);
-        assertThat(api.home(owner,null).path("next").asText()).contains("small pilot");
+        save("fact",fact());
+        assertThat(api.home(owner,null).path("next").asText()).contains("customers");
         var c=cmd("product",obj("name","Relaybox"));
         var product=id(api.save(owner,j,c).data(),"product");
         assertThat(api.save(owner,j,c).data().path("product").asText()).isEqualTo(product.toString());
@@ -176,20 +169,16 @@ class JourneyTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"demand","costs","alternative"})
+    @org.junit.jupiter.params.provider.ValueSource(strings={"demand","alternative"})
     void selectedEvidenceCanBeKeptOnceWithoutChangingTheOriginal(String topic) {
         when(runtime.ready()).thenReturn(true);
-        var evidence = topic.equals("costs")
-                ? save("costs",obj("currency","GBP","basis","forecast","period","December","sources","Estimate",
-                    "exclusions","Tax","customers",20,"price",4900,"fixed",10000,"variable",800,"shared",240,
-                    "minutes",45,"capacity",1440,"hourly",3000,"stressMinutes",90,"stressVariable",1400))
-                : save("fact",fact().put("topic",topic));
+        var evidence = save("fact",fact().put("topic",topic));
         var original=api.home(owner,null).at("/entries/1/data");
         assertThat(original.toString()).isEqualTo(evidence.data().toString());
         when(runtime.execute(eq("journey-assess"),any(),any())).thenAnswer(a -> {
             ObjectNode input=a.getArgument(1);
             assertThat(input.path("topic").asText()).isEqualTo(topic);
-            assertThat(input.at("/facts/0/kind").asText()).isEqualTo(topic.equals("costs")?"calculated":"observed");
+            assertThat(input.at("/facts/0/kind").asText()).isEqualTo("observed");
             assertThat(input.at("/facts/0/ref").asText()).isEqualTo("e2");
             assertThat(input.path("available")).isEqualTo(JSON.valueToTree(List.of("request-evidence","hold")));
             return obj("status","draft","output",obj("topic",topic,"nextAction","hold","why","Not enough data",
@@ -204,7 +193,6 @@ class JourneyTest {
         assertThat(api.save(owner,j,edited)).isEqualTo(saved);
         var after=api.home(owner,null);
         assertThat(after.at("/entries/1/data")).isEqualTo(original);
-        if(topic.equals("costs")) assertThat(after.at("/entries/1/data/stress/over").asInt()).isEqualTo(600);
         assertThat(after.at("/entries/2/data/output/suggestedOutcome").asText()).isEqualTo("Compare two studios");
         assertThat(after.at("/entries/3/data/nextStep").asText()).isEqualTo("Estimate the busy week first");
         verify(runtime,times(1)).execute(any(),any(),any());
@@ -224,38 +212,49 @@ class JourneyTest {
         assertThat(api.assist(owner,j,cmd("assistance",request)).path("status").asText()).isEqualTo("stale");
         request.set("refs",JSON.valueToTree(List.of("e3")));
         assertThat(api.assist(owner,j,cmd("assistance",request)).path("status").asText()).isEqualTo("draft");v++;
-        save("dismiss",obj("version",v));save("experiment",test());
-        var old=v;save("experiment",test().put("buyer","Changed"));save("restore",obj("version",old,"kind","experiment"));
+        save("dismiss",obj("version",v));
+        var old=save("guide",obj("guide",List.of("Who pays?")));
+        save("guide",obj("guide",List.of("Who buys?")));
+        save("restore",obj("version",old.version(),"kind","guide"));
         verify(runtime,times(3)).execute(any(),any(),any());
     }
-    @Test void buyerTaskUsesOnlyTheCurrentTestAndSelectedFacts(){
+    @Test void nextStepOnlyUsesSelectedNotesAndHonoursOptOut(){
         when(runtime.ready()).thenReturn(true);
         save("fact",fact().put("topic","operations").put("text","Private time log"));
-        save("experiment",test());save("start",obj("version",v));
-        save("result",obj("baseline",v,"reached",2,"converted",0,"notes","Likes it","date",LocalDate.now().toString()));
-        var req=obj("task","journey-interpret","refs",List.of("e2","e5"),"confirm",true);
-        assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",req))).isInstanceOf(ResponseStatusException.class);
-        req.set("refs",JSON.valueToTree(List.of("e5")));
-        var c=cmd("assistance",req);
+        save("fact",fact());
+        var c=cmd("assistance",obj("task","journey-next","refs",List.of("e3"),"confirm",true));
         when(runtime.execute(any(),any(),any())).thenAnswer(a->{
             ObjectNode input=a.getArgument(1);
-            assertThat(input.toString()).contains("Studio lead","incomplete").doesNotContain("Private time log","prepare-plan");
-            return obj("status","draft","output",obj("nextAction","request-evidence","why","Incomplete test",
-                    "unknowns",List.of("Unreached"),"suggestedOutcome","Reach the remaining buyers","evidenceRefs",List.of("e5")));
+            assertThat(input.toString()).contains("Uses email").doesNotContain("Private time log","prepare-test","review-results");
+            return obj("status","draft","output",obj("nextAction","request-evidence","why","One source",
+                    "unknowns",List.of("Other buyers"),"suggestedOutcome","Confirm demand","evidenceRefs",List.of("e3")));
         });
         var response=api.assist(owner,j,c);v++;
-        assertThat(response.at("/output/why").asText()).isEqualTo("Incomplete test");
-        assertThat(api.home(owner,null).at("/entries/5/data/output/why").asText()).isEqualTo("Incomplete test");
+        assertThat(api.home(owner,null).at("/entries/3/data/output/why").asText()).isEqualTo("One source");
         assertThat(api.assist(owner,j,c)).isEqualTo(response);
         assertThatThrownBy(()->api.assist(peer,j,c)).isInstanceOf(ResponseStatusException.class);
         save("preference",obj("optedOut",true));
-        assertThat(api.home(owner,null).at("/entries/5/data").has("output")).isFalse();
-        assertThat(api.home(owner,null).path("next").asText()).contains("incomplete");
+        assertThat(api.home(owner,null).at("/entries/3/data").has("output")).isFalse();
         assertThatThrownBy(()->api.save(owner,j,c)).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(()->api.assist(owner,j,c)).isInstanceOf(ResponseStatusException.class);
         save("preference",obj("optedOut",false));
         assertThatThrownBy(()->api.assist(owner,j,c)).isInstanceOf(ResponseStatusException.class);
         verify(runtime,times(1)).execute(any(),any(),any());
+    }
+    @Test void technicalChecksRequireEngineeringEvidenceNotCustomerInterest(){
+        var product=id(save("product",obj("name","Review")).data(),"product");
+        var review=UUID.randomUUID();
+        observation(product,review,"lookup");
+        save("finding",obj("review",review,"step",1,"index",0,"text","Check the query"));
+        save("preview",obj("steps",List.of(diy("query","e3"))));
+        save("approve",obj("preview",v,"selected",List.of("query")));
+        var work=save("apply",obj("approval",v));
+        save("fact",fact().put("topic","demand"));
+        var proof=obj("work",work.version(),"step","query","fact",v,"target","one","accept",true,
+                "status","fixed","coverage","Query returned one row");
+        assertThatThrownBy(()->save("proof",proof)).isInstanceOf(ResponseStatusException.class);
+        save("fact",fact().put("topic","delivery"));
+        assertThat(save("proof",proof.put("fact",v)).data().path("comparable").asBoolean()).isTrue();
     }
     private void observation(UUID product, UUID review, String identity) {
         when(observations.groups(owner,product,review)).thenReturn(Map.of(new Position(1,0,false),new Group(identity)));
@@ -436,23 +435,21 @@ class JourneyTest {
         assertThatThrownBy(()->api.reply(peer,ref,obj("version",2,"action","reply"))).isInstanceOf(ResponseStatusException.class);
         verify(runtime,never()).execute(any(),any(),any());
     }
-    @Test void scopedTrialKeepsUnassistedDeliverySeparateFromDemandAndExistingWork(){
-        var sample=obj("task","Collect two files","scope",1,"attempts",8,"completed",6,"assisted",2,
-                "source","Observed session","notes","Two people stopped","date",LocalDate.now().toString());
-        assertThatThrownBy(()->save("trial",sample.deepCopy().put("assisted",7))).isInstanceOf(ResponseStatusException.class);
-        var trial=save("trial",sample);
-        assertThat(trial.data().path("unaided").asInt()).isEqualTo(4);
-        assertThat(trial.data().path("failed").asInt()).isEqualTo(2);
-        assertThat(trial.data().has("minutes")).isFalse();
-        assertThat(trial.data().path("revision").asText()).isEqualTo("one");
-        save("preview",obj("steps",List.of(diy("test","e2"))));
-        save("goal",goal().put("revision","two"));
-        conflict(()->save("trial",sample));
-        conflict(()->save("preview",obj("steps",List.of(diy("test","e2")))));
+    @Test void retiredExperimentsAreReadOnlyAndCannotSpendAnAiStart(){
         when(runtime.ready()).thenReturn(true);
-        conflict(()->api.assist(owner,j,cmd("assistance",obj("task","journey-next","refs",List.of("e2"),"confirm",true))));
+        for(var kind:List.of("experiment","start","result","trial"))
+            assertThatThrownBy(()->save(kind,obj())).isInstanceOf(ResponseStatusException.class);
+        for(var task:List.of("journey-experiment","journey-interpret"))
+            assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",obj("task",task,"refs",List.of(),"confirm",true))))
+                    .isInstanceOf(ResponseStatusException.class);
+        assertThat(api.home(owner,null).at("/flags/reassessment").asBoolean()).isFalse();
         assertThat(api.home(owner,null).path("activity")).isEmpty();
         verify(runtime,never()).execute(any(),any(),any());
+        save("fact",fact());
+        save("preview",obj("steps",List.of(diy("check","e2"))));
+        save("goal",goal().put("revision","two"));
+        conflict(()->save("preview",obj("steps",List.of(diy("check","e2")))));
+        conflict(()->api.assist(owner,j,cmd("assistance",obj("task","journey-next","refs",List.of("e2"),"confirm",true))));
     }
     @Test void closingAnApprovedPilotStopsRemindersAndRequestsWithoutErasingHistory(){
         save("fact",fact().put("topic","recovery"));
@@ -480,7 +477,7 @@ class JourneyTest {
         peer.setRole(User.UserRole.SPECIALIST);
         var flags=api.capabilities(peer);
         assertThat(flags.path("help").asBoolean()).isTrue();
-        for(String key:List.of("drafts","assistance","execution","reassessment")){
+        for(String key:List.of("drafts","assistance","execution","assessment")){
             assertThat(flags.path(key).asBoolean()).isFalse();
             assertThat(api.capabilities(owner).path(key).asBoolean()).isTrue();
         }
@@ -510,16 +507,27 @@ class JourneyTest {
         assertThat(api.home(owner,null).has("recovery")).isFalse();
         assertThatThrownBy(()->save("decision",decision)).isInstanceOf(ResponseStatusException.class);
     }
-    @Test void busyMonthIsNotHiddenByGoodAverageOrCarriedToNewScope(){
-        var costs=obj("currency","USD","basis","forecast","period","December","sources","Estimate","exclusions","Tax",
-                "customers",20,"price",4900,"fixed",10000,"variable",800,"shared",240,"minutes",45,"capacity",1200,
-                "hourly",3000,"stressMinutes",90);
-        save("costs",costs);
-        assertThat(api.home(owner,null).path("next").asText()).contains("Estimate","busy month");
-        save("costs",costs.put("stressVariable",1400));
-        assertThat(api.home(owner,null).path("next").asText()).contains("Plan","busy month");
-        save("goal",goal().put("revision","two"));
-        assertThat(api.home(owner,null).path("next").asText()).contains("assumption");
+    @Test void retiredCostsStayInHistoryButCannotDriveSuggestionsOrWork(){
+        when(runtime.ready()).thenReturn(true);
+        var costs=obj("currency","GBP","basis","forecast","period","December","sources","Estimate","exclusions","Tax",
+                "customers",20,"price",4900,"fixed",10000,"variable",800,"shared",240,"minutes",45,"capacity",1440,
+                "hourly",3000,"stressMinutes",90,"stressVariable",1400);
+        assertThatThrownBy(()->save("costs",costs)).isInstanceOf(ResponseStatusException.class);
+        save("fact",fact());
+        db.update("update journey_entries set kind='costs', body=? where journey_id=? and revision=2",
+                JourneyCosts.costs(costs).toString(),j);
+        var home=api.home(owner,null);
+        assertThat(home.at("/entries/1/data/stress/over").asInt()).isEqualTo(600);
+        assertThat(home.path("next").asText()).doesNotContain("busy month","cost");
+        assertThatThrownBy(()->save("preview",obj("steps",List.of(diy("check","e2")))))
+                .isInstanceOf(ResponseStatusException.class);
+        save("fact",fact());
+        for(var request:List.of(obj("task","journey-assess","topic","costs","refs",List.of("e3")),
+                obj("task","journey-next","refs",List.of("e2"))))
+            assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",request.put("confirm",true))))
+                    .isInstanceOf(ResponseStatusException.class);
+        assertThat(api.home(owner,null).path("activity")).isEmpty();
+        verify(runtime,never()).execute(any(),any(),any());
     }
     @Test void ownerOnlyFollowUpDoesNotCarryOverToAnotherVersion(){
         var due=LocalDate.now().toString();

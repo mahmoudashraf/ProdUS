@@ -170,7 +170,7 @@ export function Support({
     chosen?.role ||
     roleFor(
       j,
-      ['trial', 'followup', 'alternative', 'demand'].includes(origin) ? origin : step,
+      ['followup', 'alternative', 'demand'].includes(origin) ? origin : step,
       question || undefined
     );
   const style = selection.style || chosen?.mode || matching(j.offers, role)[0]?.mode || 'review';

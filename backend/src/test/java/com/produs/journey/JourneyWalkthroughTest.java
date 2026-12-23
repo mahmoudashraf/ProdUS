@@ -36,16 +36,16 @@ import static org.mockito.Mockito.*;
         "server.address=127.0.0.1","app.mock-auth.allowed-profiles=test","app.scanner.worker-enabled=false",
         "spring.datasource.url=jdbc:h2:mem:privateWalkthrough;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
         "produs.journey.enabled=true","produs.journey.drafts=true","produs.journey.execution=false",
-        "produs.journey.help=false","produs.journey.max-daily-starts=4","produs.journey.timeout-seconds=120",
-        "produs.journey.recommendations=false","produs.journey.reassessment=true",
+        "produs.journey.help=false","produs.journey.max-daily-starts=2","produs.journey.timeout-seconds=120",
+        "produs.journey.recommendations=false",
         "logging.level.root=ERROR","logging.level.com.produs=ERROR"})
 @ActiveProfiles("test")
 @Sql("/db/changelog/V048__owner_journey.sql")
 class JourneyWalkthroughTest {
     // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
     @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
-    private static final List<String> TASKS=List.of("journey-next","journey-experiment","journey-interpret","journey-plan");
-    private static final List<String> REFS=List.of("e3","e3","e6","e7");
+    private static final List<String> TASKS=List.of("journey-next","journey-plan");
+    private static final List<String> REFS=List.of("e3","e4");
     @LocalServerPort int port;
     @Autowired MockUserService login;
     @Autowired JourneySettings settings;
@@ -69,17 +69,11 @@ class JourneyWalkthroughTest {
         var product=id(api.save(owner,journal,command(1,"product",obj("name","Synthetic Studio Pilot"))).data(),"product");
         api.save(owner,journal,command(2,"fact",obj("topic","alternative","text","Three studios collect files by email.",
                 "source","Synthetic interviews","kind","observed","direction","unknown","limits","No payment evidence","date",date)));
-        api.save(owner,journal,command(3,"experiment",obj("buyer","Studio owner","offer","File checklist for 40 GBP",
-                "channel","Direct","metric","Distinct paying studios","denominator",8,"threshold",2,"days",14,
-                "effort","Two hours","fallback","Revise offer","guide",List.of("Who approved payment?"))));
-        api.save(owner,journal,command(4,"start",obj("version",4)));
-        api.save(owner,journal,command(5,"result",obj("baseline",5,"reached",8,"converted",2,"assisted",2,"date",date,
-                "notes","Two distinct studios paid for the same offer. Both needed manual setup.")));
         UUID review=UUID.randomUUID();
         when(observations.groups(argThat(u->u!=null&&owner.getId().equals(u.getId())),eq(product),eq(review)))
                 .thenReturn(Map.of(new ReviewObservation.Position(0,0,false),
                         new ReviewObservation.Group("synthetic-export-observation")));
-        api.save(owner,journal,command(6,"finding",obj("review",review,"step",0,"index",0,
+        api.save(owner,journal,command(3,"finding",obj("review",review,"step",0,"index",0,
                 "text","Retrying one export creates a second file. Keep exactly one file per operation and verify by repeating the same export.")));
         return product;
     }
@@ -103,12 +97,12 @@ class JourneyWalkthroughTest {
                 "sideEffectsExecuted",false,"sideEffectsStatus","NONE","output",output));
     }
 
-    @Test void fourExplicitRequests() throws Exception {
+    @Test void twoExplicitRequests() throws Exception {
         boolean tunnel="tunnel".equals(System.getProperty("journey.walkthrough"));
         Path marker=tunnel?WalkthroughTunnel.configure(settings):null;
         if(!tunnel)configureOffline();
         assertTrue(runtime.ready());
-        assertEquals(4,settings.getMaxDailyStarts());
+        assertEquals(TASKS.size(),settings.getMaxDailyStarts());
         assertEquals(120,settings.getTimeoutSeconds());
         assertFalse(settings.isExecution());
         var token=(String)login.quickLogin(User.UserRole.PRODUCT_OWNER).get("token");
@@ -118,7 +112,7 @@ class JourneyWalkthroughTest {
         var expected=new ArrayList<ObjectNode>();
         for(int i=0;i<TASKS.size();i++){
             var snapshot=tasks.input(owner,journal,TASKS.get(i),List.of(REFS.get(i)));
-            expected.add(snapshot.put("decisionRef","decision-"+(7+2*i)));
+            expected.add(snapshot.put("decisionRef","decision-"+(journal.version()+2*i)));
         }
         var calls=new AtomicInteger();
         var triggers=new HashSet<UUID>();
@@ -134,19 +128,19 @@ class JourneyWalkthroughTest {
         }).when(runtime).execute(any(),any(),any());
         try {
             browser(product,token,marker);
-            assertEquals(4,calls.get());
-            assertEquals(4,db.queryForObject("select count(*) from journey_attempts where status='draft'",Integer.class));
+            assertEquals(TASKS.size(),calls.get());
+            assertEquals(TASKS.size(),db.queryForObject("select count(*) from journey_attempts where status='draft'",Integer.class));
             var updated=store.lock(owner,journal.id());
             var runs=new HashSet<String>();
-            for(int i=0;i<4;i++){
-                var data=updated.at(8+2*i,"assistance").data();
+            for(int i=0;i<TASKS.size();i++){
+                var data=updated.at(journal.version()+1+2*i,"assistance").data();
                 check(TASKS.get(i).equals(data.path("task").asText())&&runs.add(text(data,"run",160)));
-                updated.at(9+2*i,"dismiss");
-                WalkthroughTunnel.receipt(marker,TASKS.get(i),updated.at(8+2*i,"assistance").command(),true);
+                updated.at(journal.version()+2+2*i,"dismiss");
+                WalkthroughTunnel.receipt(marker,TASKS.get(i),updated.at(journal.version()+1+2*i,"assistance").command(),true);
             }
             assertTrue(JourneyTasks.optedOut(updated));
             assertNull(updated.last("apply"));
-            System.out.println("Walkthrough: PASS four saved drafts, editable fields and manual fallback");
+            System.out.println("Walkthrough: PASS two saved drafts, editable fields and manual fallback");
         } finally {
             settings.setRecommendations(false);
             login.mockLogout();

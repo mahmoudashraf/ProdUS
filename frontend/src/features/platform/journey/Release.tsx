@@ -10,7 +10,6 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 
-import { Capacity, duration } from './Capacity';
 import { Form, type Input } from './Controls';
 import { type Context, type Entry, type Fields, last, title, today } from './journey';
 import { inScope } from './Outcomes';
@@ -52,9 +51,6 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
       e.data.topic === 'recovery'
   );
   const recovery = scope && j.recovery?.confirmed ? latest : undefined;
-  const costs = inScope(j, 'costs');
-  const base = costs?.data.base as Fields | undefined;
-  const over = Number(base?.over);
   const release = releases.includes(outcome);
   const blockers = j.releaseScope?.blockers ?? 0;
   const close = outcome === 'stop' || outcome === 'withdraw';
@@ -79,9 +75,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
       fields.push(
         ['backup', 'Backup responder', 'optional-text'],
         ['rollback', 'How to pause or roll back', 'optional-text'],
-        ['volume', 'Maximum customers', 'optional'],
-        ['currency', 'Budget currency', ['USD', 'EUR', 'GBP'], inScope(j, 'costs')?.data.currency],
-        ['costLimit', 'Monthly cost limit', 'amount']
+        ['volume', 'Maximum customers', 'optional']
       );
     }
     fields.push(
@@ -98,7 +92,6 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
     const details = Object.fromEntries(
       Object.entries(data).filter(([, v]) => v !== '' && v != null)
     );
-    if (details.costLimit == null) delete details.currency;
     save('decision', {
       ...details,
       scope: scope.version,
@@ -113,13 +106,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   };
   return (
     <>
-      <Alert
-        severity={
-          blockers || j.scopeChanged || !recovery || over > 0 || Number(base?.overBudget) > 0
-            ? 'warning'
-            : 'info'
-        }
-      >
+      <Alert severity={blockers || j.scopeChanged || !recovery ? 'warning' : 'info'}>
         {j.scopeChanged && <Typography fontWeight={600}>{j.next}</Typography>}
         {blockers > 0 ? (
           <Stack alignItems="flex-start" spacing={0.5}>
@@ -139,10 +126,6 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
           </Stack>
         ) : !recovery ? (
           'Hold for now. There is no confirmed recovery check for this version.'
-        ) : over > 0 ? (
-          'Narrow the pilot. The expected workload is ' + duration(over) + ' above capacity.'
-        ) : Number(base?.overBudget) > 0 ? (
-          'Narrow the pilot. Expected costs exceed the budget.'
         ) : j.outstanding?.length ? (
           'Check outstanding tasks before expanding beyond a limited pilot.'
         ) : (
@@ -263,7 +246,6 @@ function Evidence({ j, go }: Pick<Context, 'j' | 'go'>) {
   return (
     <>
       <Observations j={j} go={go} />
-      <Capacity j={j} go={go} page="decision" />
     </>
   );
 }

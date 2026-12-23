@@ -22,7 +22,7 @@ const help = [
   {
     href: '/catalog',
     title: 'Browse services',
-    copy: 'Get a launch review, check running costs or explore where AI could help.',
+    copy: 'Review your code, plan fixes or explore where AI could help.',
   },
   {
     href: '/teams',

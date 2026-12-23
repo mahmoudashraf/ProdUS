@@ -123,7 +123,7 @@ export default function RailswareColorTrialLandingPage() {
                 What are you working on?
               </Typography>
               <Typography sx={{ fontSize: { xs: 20, md: 25 }, lineHeight: 1.6, color: rw.ink, maxWidth: 710, fontWeight: 400 }}>
-                Test whether customers will pay for an idea, or check what’s holding an existing product back from launch.
+                Explore who your idea is for, or connect your code to see what needs fixing before launch.
               </Typography>
               <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2} sx={{ maxWidth: { xs: '100%', sm: 560 } }}>
                 <Button component={NextLink} href={isLoggedIn ? user?.role === 'PRODUCT_OWNER' ? '/journey' : '/dashboard' : entryPath + '?start=idea'} size="large" variant="contained" endIcon={<ArrowForwardOutlined />} sx={primaryButtonSx}>
@@ -133,7 +133,6 @@ export default function RailswareColorTrialLandingPage() {
                   I have a product
                 </Button>
               </Stack>
-              <Typography sx={{ color: rw.muted, lineHeight:1.6 }}>Example: invite 8 studios to a paid pilot. If 2 pay, check whether they can finish the first task without help.</Typography>
               {!isLoggedIn && inviteOnly && <Typography color="text.secondary">Demo access is by invitation. Sign in with your invited account.</Typography>}
               <MobileHeroProofPreview />
             </Stack>
@@ -149,7 +148,7 @@ export default function RailswareColorTrialLandingPage() {
             <SectionEyebrow>What the owner gets</SectionEyebrow>
             <SectionTitle>One workspace that explains the next decision.</SectionTitle>
             <SectionBody>
-              See what customers have tried, what it costs to support them, and which launch risks still need work. Choose a next step yourself or ask an expert.
+              See which issues matter, choose what to fix and track the work in one place. Work on it yourself or ask an expert.
             </SectionBody>
           </Stack>
 
@@ -321,10 +320,10 @@ function RailswareLikeHeroVisual() {
       <PhotoCard src="/assets/images/widget/dashboard-2.jpg" alt="Founder workspace" sx={{ right: '6%', top: '12%', width: '38%', height: 300, borderRadius: '34px 72px 34px 72px' }} />
       <PhotoCard src="/assets/images/cards/card-2.jpg" alt="Product planning desk" sx={{ left: '24%', top: '42%', width: '34%', height: 260, borderRadius: '42px 42px 10px 68px' }} />
       <PhotoCard src="/assets/images/cards/card-3.jpg" alt="Product collaboration" sx={{ right: '0%', top: '46%', width: '32%', height: 180, borderRadius: '52px 18px 52px 18px' }} />
-      <MetricBubble sx={{ left: '39%', top: '20%', bgcolor: rw.ink, color: rw.white }} label="8" helper="invited" />
-      <MetricBubble sx={{ left: '26%', top: '34%', bgcolor: rw.white, color: rw.purple }} label="1" helper="pilot" />
-      <MetricBubble sx={{ left: '47%', top: '34%', bgcolor: rw.amber, color: rw.ink }} label="2" helper="paid" />
-      <Box sx={{ position: 'absolute', left: '24%', bottom: '7%', color: rw.ink, bgcolor: rw.white, px: 1.5, py: 0.75, fontWeight: 800, fontSize: 15 }}>Example pilot</Box>
+      <MetricBubble sx={{ left: '39%', top: '20%', bgcolor: rw.ink, color: rw.white }} label="3" helper="findings" />
+      <MetricBubble sx={{ left: '26%', top: '34%', bgcolor: rw.white, color: rw.purple }} label="1" helper="review" />
+      <MetricBubble sx={{ left: '47%', top: '34%', bgcolor: rw.amber, color: rw.ink }} label="2" helper="fixes" />
+      <Box sx={{ position: 'absolute', left: '24%', bottom: '7%', color: rw.ink, bgcolor: rw.white, px: 1.5, py: 0.75, fontWeight: 800, fontSize: 15 }}>Example review</Box>
     </Box>
   );
 }
@@ -412,11 +411,11 @@ function MobileHeroProofPreview() {
           boxShadow: '0 16px 32px rgba(24,15,61,0.16)',
         }}
       />
-      <MobileMetricBubble sx={{ left: 135, top: 32, bgcolor: rw.ink, color: rw.white }} label="8" helper="invited" />
-      <MobileMetricBubble sx={{ left: 76, top: 94, bgcolor: rw.white, color: rw.purple }} label="1" helper="pilot" />
-      <MobileMetricBubble sx={{ left: 171, top: 102, bgcolor: rw.amber, color: rw.ink }} label="2" helper="paid" />
+      <MobileMetricBubble sx={{ left: 135, top: 32, bgcolor: rw.ink, color: rw.white }} label="3" helper="findings" />
+      <MobileMetricBubble sx={{ left: 76, top: 94, bgcolor: rw.white, color: rw.purple }} label="1" helper="review" />
+      <MobileMetricBubble sx={{ left: 171, top: 102, bgcolor: rw.amber, color: rw.ink }} label="2" helper="fixes" />
       <Box sx={{ position: 'absolute', left: 18, bottom: 18, px: 1.4, py: 0.9, borderRadius: 999, bgcolor: 'rgba(255,255,255,0.94)', border: `1px solid ${rw.line}`, boxShadow: '0 14px 30px rgba(24,15,61,0.12)' }}>
-        <Typography sx={{ color: rw.ink, fontWeight: 950, fontSize: 13, lineHeight: 1 }}>Example pilot</Typography>
+        <Typography sx={{ color: rw.ink, fontWeight: 950, fontSize: 13, lineHeight: 1 }}>Example review</Typography>
       </Box>
     </Box>
   );

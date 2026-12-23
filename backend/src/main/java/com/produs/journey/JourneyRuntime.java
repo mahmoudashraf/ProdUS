@@ -52,6 +52,9 @@ class JourneyRuntime {
                 .timeout(Duration.ofSeconds(config.getTimeoutSeconds())).POST(HttpRequest.BodyPublishers.ofByteArray(body)).build();
     }
     ObjectNode execute(String code,ObjectNode input,UUID trigger){
+        // Legacy contracts remain readable by the offline compatibility test only.
+        allow(Set.of("journey-next","journey-plan","journey-assess").contains(code));
+        if(code.equals("journey-assess"))one(input,"topic","demand","alternative");
         try{
             var response=client.send(request(code,input,trigger),HttpResponse.BodyHandlers.ofInputStream());
             try(var stream=response.body()){

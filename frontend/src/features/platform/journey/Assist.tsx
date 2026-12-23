@@ -16,9 +16,7 @@ import { availableEvidence } from './WorkEvidence';
 
 function reference(e: Entry) {
   const d = e.data;
-  if (e.kind === 'costs') return d.basis + ' costs for ' + d.period;
   if (e.kind === 'proof') return d.status + ': ' + d.coverage;
-  if (e.kind === 'followup') return d.date + ' · ' + d.notes;
   return String(d.text || e.kind);
 }
 export default function Assist({ j, page, save, busy, go, review, origin }: Context) {
@@ -29,23 +27,17 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
     page === 'suggestion' && origin === 'home' && draft?.data.task === 'journey-assess'
       ? String(draft.data.topic || '')
       : '';
-  const topic =
-    sourceTopic ||
-    (origin === 'calculated'
-      ? 'costs'
-      : origin === 'demand' || origin === 'alternative'
-        ? origin
-        : '');
+  const topic = sourceTopic || (origin === 'demand' || origin === 'alternative' ? origin : '');
   const assess = !!topic && !!j.flags.assessment;
   const [nextStep, editStep] = useState<string>();
-  const evidencePage = topic === 'costs' ? 'costs' : topic ? 'fact:' + topic : 'fact';
+  const evidencePage = topic ? 'fact:' + topic : 'fact';
   const result = last(j, 'result');
   const goal = last(j, 'goal');
   const findings = availableEvidence(j, review).filter(e => e.kind === 'finding');
   const facts = j.entries.filter(e =>
     task === 'journey-plan'
       ? findings.includes(e)
-      : e.version > (goal?.version ?? 0) && ['proof', 'fact', 'costs', 'followup'].includes(e.kind)
+      : e.version > (goal?.version ?? 0) && ['proof', 'fact'].includes(e.kind)
   );
   if (!j.flags.assistance || j.optedOut)
     return (
@@ -56,6 +48,13 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
   if (j.activity?.[0]?.status === 'pending')
     return <Button onClick={() => go('home')}>Continue manually</Button>;
   if (page === 'suggestion' && draft) {
+    if (draft.data.task === 'journey-interpret' && result && result.version < draft.version)
+      return <Button onClick={() => go('entry:' + result.version)}>View saved results</Button>;
+    if (
+      draft.data.topic === 'costs' ||
+      ['journey-experiment', 'journey-interpret'].includes(String(draft.data.task))
+    )
+      return <Button onClick={() => go('history')}>View saved history</Button>;
     if (draft.data.task === 'journey-assess' && topic && draft.data.topic !== topic)
       return <Alert severity="info">There is no current recommendation for this question.</Alert>;
     const output = draft.data.output as Fields | undefined;
@@ -79,7 +78,7 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
           <Button onClick={() => go(evidencePage)}>Add evidence myself</Button>
         </>
       );
-    if (output.nextAction === 'prepare-test' || draft.data.task === 'journey-experiment') {
+    if (output.nextAction === 'prepare-test') {
       return (
         <Alert severity="info" action={<Button onClick={() => go('home')}>Back to review</Button>}>
           This suggestion is for a retired activity. Your saved notes are still in the history.
@@ -183,7 +182,7 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
                     version: draft.version,
                     nextStep: (nextStep ?? String(output.suggestedOutcome)).trim(),
                   },
-                  draft.data.topic === 'costs' ? 'calculated' : String(draft.data.topic)
+                  String(draft.data.topic)
                 )
               }
             >
@@ -251,12 +250,8 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
       </details>
       {topic && (
         <Typography fontWeight={600}>
-          {topic === 'costs'
-            ? 'Cost assumptions'
-            : topic === 'demand'
-              ? 'Customer evidence'
-              : 'Competitor evidence'}{' '}
-          · Select sources for this question
+          {topic === 'demand' ? 'Customer evidence' : 'Competitor evidence'} · Select sources for
+          this question
         </Typography>
       )}
       {assess && !facts.length && <Button onClick={() => go(evidencePage)}>Add evidence</Button>}
@@ -267,11 +262,7 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
       )}
       {[...facts]
         .sort((a, b) =>
-          topic === 'costs'
-            ? Number(b.kind === 'costs') - Number(a.kind === 'costs')
-            : topic
-              ? Number(b.data.topic === topic) - Number(a.data.topic === topic)
-              : 0
+          topic ? Number(b.data.topic === topic) - Number(a.data.topic === topic) : 0
         )
         .map(e => (
           <Stack key={e.version}>

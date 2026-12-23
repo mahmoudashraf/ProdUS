@@ -28,23 +28,6 @@ final class ValidationRules {
                 "metric",text(d,"metric",120),"threshold",num(d,"threshold",1,n),"denominator",n,
                 "days",num(d,"days",1,365),"effort",text(d,"effort",150),"fallback",text(d,"fallback",400),"guide",guide);
     }
-    static ObjectNode result(Journal j,ObjectNode d){
-        var test=j.latest("start");
-        current(test.version()==num(d,"baseline",1,j.version())&&!j.changedSince(test.version(),"goal"));
-        var spec=test.data().path("spec");
-        int target=spec.path("denominator").intValue();
-        int reached=num(d,"reached",0,target), paid=num(d,"converted",0,reached);
-        var date=day(d,"date");
-        check(!date.isBefore(day(test.data(),"start"))&&!date.isAfter(LocalDate.now()));
-        var status=date.isAfter(day(test.data(),"end"))?"outside-window":reached<target?"incomplete":
-                paid>=spec.path("threshold").intValue()?"limited-trial":"revisit-offer";
-        var result=obj("baseline",test.version(),"reached",reached,"converted",paid,"target",target,"status",status,
-                "date",date.toString(),"notes",text(d,"notes",800));
-        if(d.hasNonNull("attempted"))result.put("attempted",num(d,"attempted",reached,1000000));
-        if(d.hasNonNull("refused"))result.put("refused",num(d,"refused",0,reached-paid));
-        if(d.hasNonNull("assisted"))result.put("assisted",num(d,"assisted",0,reached));
-        return result;
-    }
     static ObjectNode followUp(Journal j,ObjectNode d){
         return ReleaseReview.record(j,d);
     }
@@ -63,7 +46,12 @@ final class ValidationRules {
         boolean comparable=false;
         for(var step:baseline.data().path("steps"))if(step.path("ref").asText().equals(ref)){
             comparable=switch(step.path("kind").asText()){
-                case "test" -> Set.of("demand","retention").contains(topic);
+                case "test" -> {
+                    boolean technical=step.path("technicalCheck").asBoolean()||step.has("observation");
+                    for(var r:step.path("evidenceRefs"))
+                        technical |= JourneyWork.evidence(j,r.asText()).kind().equals("finding");
+                    yield (technical ? Set.of("delivery","recovery") : Set.of("demand","retention")).contains(topic);
+                }
                 case "operations" -> Set.of("operations","recovery").contains(topic);
                 case "fix" -> Set.of("delivery","recovery").contains(topic);
                 default -> false;
@@ -131,11 +119,8 @@ final class ValidationRules {
             if(d.hasNonNull("rollback"))result.put("rollback",text(d,"rollback",500));
             if(d.hasNonNull("backup"))result.put("backup",text(d,"backup",160));
         }
-        for(String kind:List.of("result","trial","costs","followup")){
-            var e=j.last(kind);
-            if(e!=null&&e.version()>scope.version()&&!(kind.equals("result")&&j.changedSince(e.version(),"start")))
-                result.put(kind,e.version());
-        }
+        var followup=j.last("followup");
+        if(followup!=null&&followup.version()>scope.version())result.put("followup",followup.version());
         if(release||outcome.equals("narrow")||d.hasNonNull("limits"))result.put("limits",text(d,"limits",500));
         if(release||d.hasNonNull("responder"))result.put("responder",text(d,"responder",160));
         if(release||d.hasNonNull("exceptions"))result.put("exceptions",text(d,"exceptions",600));
@@ -162,16 +147,16 @@ final class ValidationRules {
         var follow=j.last("followup");
         // An unrelated observation or task receipt does not resolve the pilot's open concerns.
         if(follow!=null&&follow.version()>since&&(!follow.data().path("signals").isEmpty()
-                ||!j.changedSince(follow.version(),"fact","costs","proof","trial"))){
+                ||!j.changedSince(follow.version(),"fact","proof"))){
             return switch(follow.data().path("next").asText()){
                 case "incident" -> "Check the customer impact before expanding.";
-                case "workflow" -> "Repeat the failed customer task before expanding.";
+                case "workflow" -> "Review the delivery issue before expanding.";
                 case "capacity" -> "Review the support load before adding customers.";
                 case "cost" -> "Review actual costs against the budget and revenue before expanding.";
                 case "retention" -> "Ask why customers did not return.";
                 case "scope" -> "Review the customer limit before accepting more customers.";
-                case "review" -> "Review the pilot limits before expanding.";
-                default -> "Add missing pilot evidence. Unmeasured results are not zero.";
+                case "review" -> "Revisit your decision with the latest notes.";
+                default -> "Review the latest notes.";
             };
         }
         if(j.entries().stream().anyMatch(e->e.version()>since&&e.kind().equals("fact")&&e.data().path("topic").asText().equals("incident")))
@@ -183,19 +168,8 @@ final class ValidationRules {
             var topic=fact.data().path("topic").asText();
             if(topic.equals("retention"))return "Compare repeat use and ask why customers left.";
         }
-        var costs=j.last("costs");
-        if(costs!=null&&costs.version()>since){
-            var base=costs.data().path("base");
-            if(base.isMissingNode())return "Fill in missing costs and hours before expanding.";
-            if(base.path("overBudget").asLong()>0)return "Reduce spending to fit the cash limit before expanding.";
-            if(base.path("over").asLong()>0||base.path("afterTime").asLong()<0)return "Reduce the pilot or the support load before expanding.";
-            var stress=costs.data().path("stress");
-            if(stress.isMissingNode())return "Estimate the time and cost of a busy month before expanding.";
-            if(stress.path("over").asLong()>0||stress.path("afterTime").asLong()<0||stress.path("overBudget").asLong()>0)
-                return "Plan for a busy month before expanding. Check your support hours and budget.";
-        }
         if(!outstanding(j).isEmpty())return "Compare proof with the agreed work.";
-        if(decision!=null&&decision.version()==since&&!j.changedSince(since,"goal","fact","result","proof","costs","apply","start","followup","finding","trial"))
+        if(decision!=null&&decision.version()==since&&!j.changedSince(since,"goal","fact","proof","apply","followup","finding"))
             return switch(decision.data().path("outcome").asText()){
                 case "stop" -> "Stopped. Set a new goal to start again.";
                 case "withdraw" -> "Decision withdrawn. Set a new goal to start again.";
@@ -203,13 +177,7 @@ final class ValidationRules {
             };
         if(decision!=null&&decision.version()==since)
             return "The evidence has changed. Revisit your decision before expanding.";
-        var start=j.last("start");var result=j.last("result");
-        if(start==null||j.changedSince(start.version(),"goal"))return "Review your assumptions about customers and what they use today.";
-        if(result==null||result.version()<start.version())return "Record what happened by "+start.data().path("end").asText()+".";
-        return switch(result.data().path("status").asText()){
-            case "incomplete" -> "The test is incomplete. Reach the remaining buyers.";
-            case "limited-trial" -> "Try a small pilot. Check delivery time and repeat use.";
-            default -> "Revisit the buyer, price or urgency before expanding.";
-        };
+        return j.product()==null ? "Review your assumptions about customers and what they use today."
+                : "Choose a finding to work on or review the next release.";
     }
 }

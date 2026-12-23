@@ -41,7 +41,7 @@ export function nextStep(j?: Journey) {
   if (!j.closed && j.outstanding?.length) return 'Check the results of your recent work.';
   const recent = j.entries.at(-1);
   const outcome =
-    recent && ['decision', 'apply', 'proof', 'finding', 'costs'].includes(recent.kind)
+    recent && ['decision', 'apply', 'proof', 'finding'].includes(recent.kind)
       ? decisionResult(recent)
       : '';
   return j.closed ? outcome || 'Review your saved decision.' : outcome || goal(j);

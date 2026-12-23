@@ -157,7 +157,7 @@ export function OwnerLaunchReadyCelebration({
           <Box>
             <Typography variant="h2">Ready for human launch review</Typography>
             <Typography color="text.secondary" sx={{ mt: 0.5, lineHeight: 1.6 }}>
-              The completed checks show no open blockers. Review customer results, costs and recovery before deciding to launch.
+              The completed checks show no open blockers. Check any remaining work and your recovery plan before launch.
             </Typography>
           </Box>
         </Stack>

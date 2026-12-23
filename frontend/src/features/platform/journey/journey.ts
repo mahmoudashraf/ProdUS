@@ -260,29 +260,22 @@ export const outcomes: Record<string, string> = {
   'Business developer': 'A target buyer, pricing options and a sales approach.',
   'Market researcher': 'A sourced comparison of alternatives and reasons to switch.',
   'Product designer': 'A customer flow to try and features to defer.',
-  'Operations specialist': 'A monthly cost and time estimate with a realistic customer limit.',
+  'Operations specialist': 'A practical plan for supporting customers at launch.',
   'Security engineer': 'A review of data handling and a plan to verify improvements.',
   'DevOps engineer': 'A release and recovery rehearsal with named responders.',
 };
 export function roleFor(j: Journey, page: string, question?: string) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
-  if (['costs', 'calculated'].includes(page)) return 'Operations specialist';
-  if (page === 'trial') return 'Product designer';
   if (page === 'followup') return 'Operations specialist';
   if (page === 'plan' && last(j, 'finding')) return 'DevOps engineer';
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';
-  if (['experiment', 'start', 'result'].includes(page)) return 'Business developer';
   if (page === 'demand') return 'Business analyst';
   if (page === 'fact' || page === 'alternative') return 'Market researcher';
   if (page === 'guide') return 'Business analyst';
   if (/security|sensitive|personal data|privacy|customer data/i.test(goal))
     return 'Security engineer';
   if (page === 'plan') return 'Product designer';
-  if (
-    last(j, 'costs')?.version === j.version ||
-    /support load|cost|capacity|onboarding/i.test(goal)
-  )
-    return 'Operations specialist';
+  if (/support load|cost|capacity|onboarding/i.test(goal)) return 'Operations specialist';
   if (/recovery|reliability|deployment|release/i.test(goal)) return 'DevOps engineer';
   if (/competitor|alternative|switch/i.test(goal)) return 'Market researcher';
   if (/sales|paying|pilot offer/i.test(goal)) return 'Business developer';
@@ -293,7 +286,6 @@ export const stepForHelp = (step: string) =>
     ({
       demand: 'fact',
       alternative: 'fact',
-      calculated: 'costs',
       followup: 'decision',
       'fact:recovery': 'decision',
       preview: 'plan',
@@ -301,7 +293,7 @@ export const stepForHelp = (step: string) =>
       apply: 'proof',
     }) as Record<string, string>
   )[step] ||
-  (['goal', 'fact', 'guide', 'costs', 'plan', 'proof', 'decision'].includes(step) ? step : 'home');
+  (['goal', 'fact', 'guide', 'plan', 'proof', 'decision'].includes(step) ? step : 'home');
 export const pathFor = (product?: string | null) =>
   product ? '/products/' + product + '/journey' : '/journey';
 export const apiFor = (product?: string | null) =>
@@ -339,7 +331,7 @@ export const names: Record<string, string> = {
   approve: 'Confirm work',
   proof: 'Check the result',
   decision: 'Record your decision',
-  followup: 'Review operations',
+  followup: 'Record a follow-up',
   reminder: 'Review reminder',
   history: 'Decision history',
   assist: 'Ask LoomAI',

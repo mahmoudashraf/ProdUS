@@ -38,6 +38,7 @@ export type Step = {
   createMilestone?: boolean;
   expectedMilestone?: { title: string; proof: string };
   observation?: Fields;
+  technicalCheck?: boolean;
 };
 
 const diy = { workspace: '', service: '', risks: [] as string[] };
@@ -374,7 +375,7 @@ export function PlanEditor({
                 value={s.kind}
                 onChange={e => update({ kind: e.target.value, ...diy })}
               >
-                <MenuItem value="test">Test</MenuItem>
+                <MenuItem value="test">Technical check</MenuItem>
                 <MenuItem value="operations">Operations</MenuItem>
                 <MenuItem value="fix">Fix</MenuItem>
               </TextField>

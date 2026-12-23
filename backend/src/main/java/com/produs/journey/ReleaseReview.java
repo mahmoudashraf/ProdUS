@@ -52,7 +52,7 @@ final class ReleaseReview {
         }
         var ordered=PRIORITY.stream().filter(signals::contains).toList();
         sample.set("signals",JSON.valueToTree(ordered));
-        return sample.put("next",ordered.isEmpty()?(missing.isEmpty()?"review":"evidence"):ordered.getFirst());
+        return sample.put("next",ordered.isEmpty()?"review":ordered.getFirst());
     }
 
     private static void compareMoney(ObjectNode d,ObjectNode baseline,ObjectNode sample,LocalDate date){

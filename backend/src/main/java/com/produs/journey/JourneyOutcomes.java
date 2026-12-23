@@ -1,33 +1,13 @@
 package com.produs.journey;
 
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import java.time.LocalDate;
 import java.util.List;
 import static com.produs.journey.JourneyData.*;
 import static com.produs.journey.JourneyStore.*;
 
-/** Evidence about the owner's customer task is separate from demand and financial projections. */
+/** Preserve existing decisions and history, including records from retired flows. */
 final class JourneyOutcomes {
     private JourneyOutcomes() {}
-
-    static ObjectNode trial(Journal j, ObjectNode d) {
-        var goal = j.latest("goal");
-        current(num(d,"scope",1,j.version()) == goal.version());
-        var observed = day(d,"date");
-        check(!observed.isAfter(LocalDate.now()));
-        int attempts = num(d,"attempts",1,1000000);
-        int completed = num(d,"completed",0,attempts);
-        int assisted = num(d,"assisted",0,completed);
-        var record = obj("task",text(d,"task",250),"date",observed.toString(),
-                "scope",goal.version(),"revision",goal.data().get("revision"),
-                "source",text(d,"source",300),"notes",text(d,"notes",600),
-                "attempts",attempts,"completed",completed,"assisted",assisted,
-                "unaided",completed-assisted,"failed",attempts-completed);
-        for (var field : List.of("minutes","baselineMinutes","supportMinutes"))
-            if (d.hasNonNull(field)) record.put(field,num(d,field,0,10000000));
-        if (d.hasNonNull("defer")) record.put("defer",text(d,"defer",400));
-        return record;
-    }
 
     static boolean stopped(Journal j) {
         var decision = j.last("decision");

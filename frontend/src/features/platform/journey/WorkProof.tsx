@@ -32,6 +32,18 @@ const topicsByKind: Record<string, string[]> = {
   fix: ['delivery', 'recovery'],
 };
 
+export function proofTopics(
+  entries: Entry[],
+  step: Pick<Step, 'kind' | 'observation' | 'evidenceRefs' | 'technicalCheck'>
+) {
+  const technical =
+    step.kind === 'test' &&
+    (step.technicalCheck ||
+      step.observation ||
+      entries.some(e => e.kind === 'finding' && step.evidenceRefs?.includes('e' + e.version)));
+  return topicsByKind[technical ? 'fix' : step.kind] ?? [];
+}
+
 function utcDate(time: number) {
   const date = new Date(time);
   return Number.isFinite(date.getTime()) ? date.toISOString().slice(0, 10) : '';
@@ -121,7 +133,7 @@ export function baseline(j: Journey, entry: Entry, step: Step) {
   const original = j.entries.findLast(e => e.kind === 'goal' && e.version < entry.version);
   const goal = String(original?.data.goal ?? '');
   const scope = entry.data.scope ?? original?.version;
-  const topics = topicsByKind[step.kind] ?? [];
+  const topics = proofTopics(j.entries, step);
   let issue = '';
   if (!ready || !assigned || !revision || !original || !topics.length)
     issue = 'The original assignment or version is unavailable. This task remains unverified.';

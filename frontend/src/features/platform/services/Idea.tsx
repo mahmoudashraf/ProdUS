@@ -28,8 +28,8 @@ const topics = [
   { role: 'Business developer', title: 'Choose how to sell', step: 'guide', icon: IconBriefcase },
   {
     role: 'Operations specialist',
-    title: 'Estimate running costs',
-    step: 'costs',
+    title: 'Plan customer support',
+    step: 'fact:operations',
     icon: IconChartPie,
   },
 ];

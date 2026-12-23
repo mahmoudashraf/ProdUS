@@ -10,7 +10,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
-import java.time.LocalDate;
 import java.util.*;
 import static com.produs.journey.JourneyData.*;
 import static com.produs.journey.JourneyStore.*;
@@ -35,7 +34,7 @@ public class JourneyController {
         boolean drafts=enabled&&user.getRole()==User.UserRole.PRODUCT_OWNER&&f.isDrafts();
         return obj("assignments",user!=null,"portfolio",user!=null&&user.getRole()==User.UserRole.PRODUCT_OWNER,"enabled",enabled,"drafts",drafts,"help",enabled&&f.isHelp(),
                 "execution",drafts&&f.isExecution(),"assistance",drafts&&runtime.ready(),
-                "assessment",drafts&&runtime.ready()&&f.isAssessment(),"reassessment",drafts&&f.isReassessment());
+                "assessment",drafts&&runtime.ready()&&f.isAssessment(),"reassessment",false);
     }
     @GetMapping @Transactional
     public ObjectNode home(@AuthenticationPrincipal User u,@RequestParam(required=false) UUID product){
@@ -97,24 +96,13 @@ public class JourneyController {
             }
             case "goal" -> ValidationRules.goal(d);
             case "fact" -> release.fact(j,d);
-            case "trial" -> JourneyOutcomes.trial(j,d);
             case "guide" -> {
                 var questions=strings(d,"guide",12,300);check(!questions.isEmpty());yield obj("guide",questions);
             }
-            case "experiment" -> ValidationRules.experiment(d);
             case "restore" -> {
-                var entry=j.at(num(d,"version",1,j.version()),one(d,"kind","experiment","guide","goal"));
+                var entry=j.at(num(d,"version",1,j.version()),one(d,"kind","guide","goal"));
                 yield obj("kind",entry.kind(),"draft",entry.data(),"from",entry.version());
             }
-            case "start" -> {
-                var test=j.latest("experiment");
-                current(num(d,"version",1,j.version())==test.version()&&!j.changedSince(test.version(),"goal","start"));
-                var start=LocalDate.now();
-                yield obj("spec",test.data(),"start",start.toString(),"end",start.plusDays(test.data().get("days").asInt()-1).toString(),
-                        "version",test.version());
-            }
-            case "result" -> ValidationRules.result(j,d);
-            case "costs" -> ValidationRules.costs(d);
             case "decision" -> release.decide(j,d);
             case "followup" -> ValidationRules.followUp(j,d);
             case "reminder" -> {
@@ -144,6 +132,7 @@ public class JourneyController {
                 var e=j.at(num(d,"version",1,j.version()),"assistance");
                 current(e.version()==j.version() && "draft".equals(e.data().path("status").asText())
                         && "journey-assess".equals(e.data().path("task").asText()) && !JourneyTasks.optedOut(j)
+                        && Set.of("demand","alternative").contains(e.data().path("topic").asText())
                         && store.flags.isAssessment() && runtime.ready()
                         && Objects.equals(store.flags.getRelease(),e.data().path("release").asText())
                         && Objects.equals(store.flags.getTaskHash(),e.data().path("taskHash").asText()));

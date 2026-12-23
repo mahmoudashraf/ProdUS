@@ -1,7 +1,6 @@
-import { IconChevronRight, IconUsers, IconScale, IconChartPie } from '@tabler/icons-react';
+import { IconChevronRight, IconUsers, IconScale } from '@tabler/icons-react';
 import { ButtonBase, Stack, Typography } from '@mui/material';
 
-import { capacity, inScope } from './Outcomes';
 import { last, type Context } from './journey';
 
 const topics = [
@@ -17,7 +16,6 @@ const topics = [
     'What do people use today? What would make them switch?',
     IconScale,
   ],
-  ['costs', 'Running costs', 'Estimate monthly costs, revenue and support time.', IconChartPie],
 ] as const;
 
 export default function BusinessTopics({ j, go }: Pick<Context, 'j' | 'go'>) {
@@ -25,23 +23,17 @@ export default function BusinessTopics({ j, go }: Pick<Context, 'j' | 'go'>) {
   return (
     <Stack>
       {topics.map(([key, title, prompt, Icon]) => {
-        const costs = key === 'costs';
-        const record = costs
-          ? inScope(j, 'costs')
-          : j.entries.findLast(
-              e => e.kind === 'fact' && e.data.topic === key && e.version > version
-            );
+        const record = j.entries.findLast(
+          e => e.kind === 'fact' && e.data.topic === key && e.version > version
+        );
         const label = record
-          ? costs
-            ? capacity(record)
-            : String(record.data.text) +
-              (record.data.source ? ' · ' + String(record.data.source) : '')
+          ? String(record.data.text) +
+            (record.data.source ? ' · ' + String(record.data.source) : '')
           : prompt;
-        const to = costs ? (record ? 'calculated' : 'costs') : key;
         return (
           <ButtonBase
             key={key}
-            onClick={() => go(to)}
+            onClick={() => go(key)}
             sx={{
               textAlign: 'left',
               gap: 2,

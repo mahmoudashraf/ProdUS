@@ -8,8 +8,8 @@ import { inScope } from './Outcomes';
 const actions: Record<string, [string, string]> = {
   incident: ['Check customer impact', 'fact:incident'],
   workflow: ['Review the delivery issue', 'fact:delivery'],
-  capacity: ['Review support capacity', 'costs'],
-  cost: ['Review costs and revenue', 'costs'],
+  capacity: ['Review support capacity', 'fact:operations'],
+  cost: ['Review budget concern', 'decision'],
   retention: ['Investigate lost customers', 'guide'],
   scope: ['Review the customer limit', 'decision'],
 };
@@ -27,23 +27,14 @@ export function FollowUp({ j, go, busy, save, decision }: Context & { decision: 
   const [error, setError] = useState('');
   const d = decision.data;
   const currency = typeof d.costLimit === 'number' ? String(d.currency) : '';
-  const currencyField: Input[] = currency ? [] : [['currency', 'Currency', ['USD', 'EUR', 'GBP']]];
   const compare = (data: Fields) => {
     const date = String(data.date);
     if (date > today() || date < new Date(decision.time).toISOString().slice(0, 10))
       return setError('Use a date from the decision through today.');
-    if (
-      data.repeated != null &&
-      (data.eligible == null || Number(data.repeated) > Number(data.eligible))
-    )
-      return setError(
-        'Enter how many customers had another opportunity, including everyone who returned.'
-      );
     save('followup', {
       ...data,
       decision: decision.version,
       target: d.target,
-      currency: data.cost != null || data.revenue != null ? currency || data.currency : undefined,
     });
   };
   return (
@@ -53,15 +44,8 @@ export function FollowUp({ j, go, busy, save, decision }: Context & { decision: 
           {title(String(d.outcome))} · {String(d.audience)} · {String(d.target)}
         </Typography>
         {d.limits != null && <Typography>Agreed limits: {String(d.limits)}</Typography>}
-        <Typography>
-          {typeof d.volume === 'number'
-            ? 'Up to ' + d.volume + ' customers'
-            : 'No numeric customer cap'}
-          {' · '}
-          {currency
-            ? money(d.costLimit, currency) + ' monthly budget'
-            : 'No monthly budget recorded'}
-        </Typography>
+        {typeof d.volume === 'number' && <Typography>Up to {d.volume} customers</Typography>}
+        {currency && <Typography>{money(d.costLimit, currency)} monthly budget</Typography>}
         <Typography>
           {d.responder != null && 'Responder: ' + String(d.responder) + ' · '}Review{' '}
           {String(d.next)}
@@ -69,22 +53,16 @@ export function FollowUp({ j, go, busy, save, decision }: Context & { decision: 
         <Button onClick={() => go('decision')}>Review decision</Button>
       </Stack>
       <Observations j={j} go={go} />
-      <Alert severity="info">
-        Manual observations only. No live monitoring or billing feed. Leave unmeasured values blank.
-        Costs and revenue are totals for the month through the observation date.
-      </Alert>
       <Form
         fields={[
           ['date', 'Observed on', 'date', today()],
-          ['source', 'Where did these numbers come from?'],
-          ...measures,
-          ...currencyField,
-          ['cost', 'Actual cost' + (currency ? ' (' + currency + ')' : ''), 'amount'],
-          ['revenue', 'Actual revenue' + (currency ? ' (' + currency + ')' : ''), 'amount'],
           ['notes', 'What changed?', 'notes'],
+          ['source', 'Where did you notice this?'],
+          ['incidents', 'Customer incidents', 'optional'],
+          ['customers', 'Customers served', 'optional'],
         ]}
         memoryKey={'sample:' + decision.version}
-        action="Compare with my decision"
+        action="Save follow-up"
         busy={busy}
         submit={compare}
       >
@@ -118,15 +96,6 @@ export function Observations({ j, go }: Pick<Context, 'j' | 'go'>) {
           Cost: {money(d.cost, currency)} · Revenue: {money(d.revenue, currency)} · Cash left:{' '}
           {money(d.cash, currency)}
           {Number(d.overBudget) > 0 && ' · ' + money(d.overBudget, currency) + ' over budget'}
-        </Typography>
-      )}
-      {Array.isArray(d.missing) && d.missing.length > 0 && (
-        <Typography color="text.secondary">
-          Not measured:{' '}
-          {d.missing
-            .map(key => measures.find(([field]) => field === key)?.[1].toLowerCase() ?? String(key))
-            .join(', ')}
-          .
         </Typography>
       )}
       {!!links.length && (

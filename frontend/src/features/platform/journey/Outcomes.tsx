@@ -1,25 +1,11 @@
 import Download from '@mui/icons-material/Download';
 import { Button, Stack, Typography } from '@mui/material';
 
-import { last, title, type Context, type Entry, type Fields, type Journey } from './journey';
+import { last, title, type Context, type Journey } from './journey';
 
 export function inScope(j: Journey, kind: string) {
   const e = last(j, kind);
   return e && e.version > (last(j, 'goal')?.version ?? 0) ? e : undefined;
-}
-
-export function capacity(entry?: Entry) {
-  if (!entry) return 'Time and cost not estimated';
-  const base = entry.data.base as Fields | undefined;
-  const stress = entry.data.stress as Fields | undefined;
-  if (!base) return 'Missing cost or workload inputs';
-  if (Number(base.overBudget) > 0) return 'Over the cash spending limit';
-  if (Number(base.over) > 0) return base.over + ' min over capacity';
-  if (Number(base.afterTime) < 0) return 'Negative after unpaid time';
-  if (!stress) return 'Busy month not estimated';
-  if (Number(stress.over) > 0 || Number(stress.afterTime) < 0 || Number(stress.overBudget) > 0)
-    return 'At risk in a busy month';
-  return 'Within the recorded time and cost limits';
 }
 
 // Keep the downloaded report closed to free-form journal fields, even on an older API.
@@ -80,7 +66,7 @@ export function DecisionSummary({ j, go, busy, save }: Context) {
       )}
       {decision && !j.closed && (
         <Button variant="contained" onClick={() => go('followup')}>
-          Review operating costs and risks
+          Record a follow-up
         </Button>
       )}
     </>

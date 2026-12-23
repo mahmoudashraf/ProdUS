@@ -155,7 +155,11 @@ async function run() {
       const p = await visit('owner', 390);
       await check(p, '$60.00 to $90.00 USD');
       await fill(p, { goal: 'Who would pay to collect client files?' });
+      await p.getByRole('button', { name: 'Save and continue', disabled: false }).waitFor();
       await capture(p, 'first-decision-phone');
+      await p.setViewportSize({ width: 1280, height: 820 });
+      await capture(p, 'first-idea-desktop');
+      await p.setViewportSize({ width: 390, height: 844 });
       await click(p, 'See help options');
       await check(p, /Excludes tax/);
       await click(p, 'Continue independently');
@@ -164,6 +168,9 @@ async function run() {
       await check(p, 'More options');
       await p.setViewportSize({ width: 1280, height: 820 });
       await capture(p, 'first-decision');
+      await p.setViewportSize({ width: 390, height: 844 });
+      await capture(p, 'saved-idea-phone');
+      await p.setViewportSize({ width: 1280, height: 820 });
       await click(p, 'See help options');
       await fill(p, { ceiling: 90, question: 'Who approves this purchase?', due: '2099-01-01' });
       await click(p, 'Preview what will be shared');
@@ -199,30 +206,13 @@ async function run() {
       await p.reload();
       await check(p, 'Studio uses a shared folder');
       assert.equal(await p.getByText('Ask LoomAI').count(), 0);
-      await visitStep(p, 'costs');
-      await p.getByText('Support time and capacity', {exact:true}).click();
-      await p.getByText('Busy month · forecast only', {exact:true}).click();
-      await fill(p, {
-        customers: 20,
-        price: 49,
-        fixed: 100,
-        variable: 8,
-        shared: 240,
-        minutes: 45,
-        capacity: 720,
-        hourly: 30,
-        stressVariable: 14,
-        stressMinutes: 90,
-        period: 'December',
-        sources: 'Forecast',
-        exclusions: 'Tax',
-      });
-      await click(p, 'Calculate and save');
-      await check(p, /420\.00/);
-      await check(p, /22 hours over capacity/);
-      await capture(p, 'capacity');
+      for (const step of ['costs', 'calculated', 'experiment', 'trial', 'start', 'result']) {
+        await visitStep(p, step);
+        await check(p, 'Decision history');
+        assert.equal(await p.locator('form').count(), 0);
+      }
       await p.setViewportSize({ width: 390, height: 844 });
-      await click(p, 'Review launch decision');
+      await visitStep(p, 'decision');
       await check(p, /Add a successful recovery/);
       await click(p, 'Record a recovery check');
       await choose(p, /Effect on your case/, 'Supports');
@@ -247,6 +237,14 @@ async function run() {
       await p.reload();
       await check(p, /Decision: Limited pilot/);
       await check(p, 'More options');
+      await click(p, 'Record a follow-up');
+      await check(p, 'Save follow-up');
+      await capture(p, 'followup-phone');
+      await p.setViewportSize({ width: 1280, height: 820 });
+      await capture(p, 'followup-desktop');
+      await fill(p, { notes: 'Two requests resolved', source: 'Support inbox' });
+      await click(p, 'Save follow-up');
+      await check(p, 'Record your decision');
     } else {
       const p = await visit('owner', 390);
       await visitStep(p, 'alternative');

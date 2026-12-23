@@ -18,8 +18,8 @@ export function Overview({ j, go, save, busy, page }: Context) {
   const destinations: Record<string, string> = {
     incident: 'fact:incident',
     workflow: 'fact:delivery',
-    capacity: 'costs',
-    cost: 'costs',
+    capacity: 'fact:operations',
+    cost: 'fact:operations',
     retention: 'guide',
     scope: 'decision',
     review: 'decision',
@@ -57,7 +57,6 @@ export function Overview({ j, go, save, busy, page }: Context) {
         finding: j.flags.assistance && !j.optedOut ? 'assist' : 'plan',
         ...(j.flags.help ? { brief: 'brief', send: 'responses' } : {}),
         apply: outstanding ? 'proof' : 'apply',
-        costs: 'calculated',
         reminder: 'summary',
         ...(recent?.kind === 'fact' && recent.data.topic === 'recovery'
           ? { fact: 'decision' }
@@ -65,6 +64,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
         assistance:
           j.flags.assistance &&
           !j.optedOut &&
+          recent?.data.topic !== 'costs' &&
           !['journey-experiment', 'journey-interpret'].includes(String(recent?.data.task)) &&
           (recent?.data.output as Record<string, unknown> | undefined)?.nextAction !==
             'prepare-test'
@@ -81,7 +81,8 @@ export function Overview({ j, go, save, busy, page }: Context) {
     'goal',
     'fact',
     'guide',
-    'costs',
+    'demand',
+    'alternative',
     'plan',
     ...(last(j, 'apply') ? ['proof', 'apply'] : []),
     'decision',
@@ -95,8 +96,8 @@ export function Overview({ j, go, save, busy, page }: Context) {
     return (
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 1 }}>
         {Object.entries({
-          'Business questions': ['goal', 'fact', 'guide'],
-          'Cost and scope': ['costs', 'product'],
+          'Notes and questions': ['goal', 'fact', 'guide', 'product'],
+          ...(j.product ? { 'Business questions': ['demand', 'alternative'] } : {}),
           'Do the work': ['plan', 'apply', 'proof', 'responses'],
           'Decide on launch': ['decision', 'followup', 'summary', 'history'],
         }).map(([label, group]) => (
@@ -133,7 +134,9 @@ export function Overview({ j, go, save, busy, page }: Context) {
             ? 'Record incident details'
             : primary === 'fact:delivery'
               ? 'Review delivery issue'
-              : names[primary]}
+              : primary === 'fact:operations'
+                ? 'Add an operations note'
+                : names[primary]}
         </Button>
         {j.flags.assistance && !j.optedOut && primary !== 'assist' && (
           <Button onClick={() => go('assist')}>Ask LoomAI</Button>
@@ -168,7 +171,7 @@ export function Overview({ j, go, save, busy, page }: Context) {
             </Button>
           }
         >
-          {j.reminder <= today() ? 'Operations review due' : 'Reminder set for ' + j.reminder}
+          {j.reminder <= today() ? 'Follow-up due' : 'Reminder set for ' + j.reminder}
         </Alert>
       )}
       {j.activity?.[0] && ['pending', 'stale', 'unconfirmed'].includes(j.activity[0].status) && (
@@ -176,19 +179,23 @@ export function Overview({ j, go, save, busy, page }: Context) {
           Last AI request: {j.activity[0].status}. Your manual work is available.
         </Alert>
       )}
-      <Stack spacing={1}>
-        <Typography component="h2" variant="h4">
-          Business review
-        </Typography>
-        <BusinessTopics j={j} go={go} />
-      </Stack>
+      {!j.product && (
+        <details>
+          <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+            Customers and competitors
+          </summary>
+          <BusinessTopics j={j} go={go} />
+        </details>
+      )}
       <Stack direction="row" gap={1} flexWrap="wrap">
         {!j.product && (
           <Button variant="outlined" onClick={() => go('product')}>
             Connect my repository
           </Button>
         )}
-        <Button onClick={() => go('services')}>{j.product ? 'Browse services' : 'Services for my idea'}</Button>
+        <Button onClick={() => go('services')}>
+          {j.product ? 'Browse services' : 'Services for my idea'}
+        </Button>
         <Button onClick={() => go('history')}>Decision history</Button>
         {j.flags.assistance && (
           <Button disabled={busy} onClick={() => save('preference', { optedOut: !j.optedOut })}>
@@ -206,9 +213,6 @@ export function History({ j, page, source, go }: Context) {
         {decisionResult(source) && <Typography variant="h5">{decisionResult(source)}</Typography>}
         {source.kind === 'assistance' && source.version !== j.version && (
           <Alert severity="info">Saved for reference. This suggestion is no longer current.</Alert>
-        )}
-        {source.kind === 'followup' && source === inScope(j, 'followup') && !j.closed && (
-          <Button onClick={() => go('costs')}>Review costs and adjust scope</Button>
         )}
         <Details data={source.data} />
         {source.kind === 'fact' &&

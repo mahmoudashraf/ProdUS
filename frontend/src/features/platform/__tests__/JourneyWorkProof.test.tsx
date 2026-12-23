@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react';
 
 import { FormMemory } from '../journey/Controls';
 import type { Context, Entry, Fields, Journey } from '../journey/journey';
+import { proofTopics } from '../journey/WorkProof';
 import { Work } from '../journey/Work';
 
 const time = Date.parse('2025-12-10T23:59:59Z');
@@ -82,6 +83,19 @@ function context(...entries: Entry[]): Context {
   };
   return { j, page: 'proof', proofTarget: '4:repair', busy: false, go: jest.fn(), save: jest.fn() };
 }
+
+it('routes code checks to technical proof, never to customer demand', () => {
+  const finding = entry(2, 'finding', { text: 'Fetch just one row' });
+  const step = { kind: 'test', evidenceRefs: ['e2'] };
+  expect(proofTopics([goal, finding], step)).toEqual(['delivery', 'recovery']);
+  expect(proofTopics([goal], { kind: 'test', observation: {} })).toEqual(['delivery', 'recovery']);
+  expect(proofTopics([goal], { kind: 'test', technicalCheck: true })).toEqual([
+    'delivery',
+    'recovery',
+  ]);
+  // Unlinked, historical work keeps its original evidence type.
+  expect(proofTopics([goal], { kind: 'test' })).toEqual(['demand', 'retention']);
+});
 
 function open(label: RegExp) {
   fireEvent.mouseDown(screen.getByRole('combobox', { name: label }));

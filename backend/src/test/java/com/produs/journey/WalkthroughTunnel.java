@@ -16,7 +16,7 @@ final class WalkthroughTunnel {
     static final String ORIGIN = "https://127.0.0.1:18684";
 
     static Path configure(JourneySettings settings) throws Exception {
-        check("four-synthetic-tasks".equals(System.getProperty("journey.confirm")));
+        check("two-synthetic-tasks".equals(System.getProperty("journey.confirm")));
         check(System.getProperty("jdk.internal.httpclient.disableHostnameVerification")==null);
         check("PKCS12".equalsIgnoreCase(System.getProperty("javax.net.ssl.trustStoreType")));
         check(System.getProperty("jdk.httpclient.HttpClient.log")==null && System.getProperty("javax.net.debug")==null);

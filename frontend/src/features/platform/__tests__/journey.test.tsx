@@ -4,6 +4,7 @@ import { SupportHint } from '../journey/Support';
 import { Reply } from '../journey/Reply';
 import { Work } from '../journey/Work';
 import { ReviewPlanning } from '../journey/ReviewPlanning';
+import { History } from '../journey/Overview';
 import { Validation } from '../journey/Validation';
 import Assist from '../journey/Assist';
 import { consultationTotals } from '../journey/ConsultationTotals';
@@ -107,7 +108,7 @@ test('a later failed recovery supersedes a successful attempt on the decision sc
   expect(screen.queryByText('Proceed')).toBeNull();
   expect(screen.queryByText('Limited pilot')).toBeNull();
 });
-test('capacity review shows minutes, missing costs and only estimates for this scope', () => {
+test('a prior estimate stays readable in history, without adding a calculator to launch decisions', () => {
   const costs = {
     version: 1,
     command: 'a',
@@ -124,24 +125,11 @@ test('capacity review shows minutes, missing costs and only estimates for this s
   };
   const state = { ...j, version: 1, entries: [costs] };
   const go = jest.fn();
-  const view = render(<Validation {...context} page="calculated" j={state} go={go} />);
-  expect(screen.getByText(/1 h 15 min needed/)).toBeVisible();
-  expect(screen.getByText(/high usage cost per customer/)).toBeVisible();
-  fireEvent.click(screen.getByText('Review launch decision'));
-  expect(go).toHaveBeenCalledWith('decision');
-  view.rerender(
-    <Validation
-      {...context}
-      page="decision"
-      j={{
-        ...state,
-        version: 2,
-        entries: [costs, { version: 2, command: 'b', kind: 'goal', time: 2, data: {} }],
-      }}
-    />
-  );
-  expect(screen.queryByText(/1 h 15 min needed/)).toBeNull();
-  expect(screen.getByText('Estimate time and cost')).toBeVisible();
+  const view = render(<History {...context} page="entry" source={costs} j={state} go={go} />);
+  expect(screen.getByText('December')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
+  view.rerender(<Validation {...context} page="decision" j={state} />);
+  expect(screen.queryByText(/Estimate time and cost|capacity|monthly cost/i)).toBeNull();
 });
 test('a request for more evidence does not open an empty task editor or accept the same finding twice', () => {
   const go = jest.fn();
@@ -226,8 +214,8 @@ const offer: Offer = {
 test('matches the current commitment even before a product exists', () => {
   expect(roleFor(j, 'goal')).toBe('Business analyst');
   expect(roleFor(j, 'goal', 'Can I collect sensitive data?')).toBe('Security engineer');
-  expect(roleFor(j, 'experiment')).toBe('Business developer');
-  expect(roleFor(j, 'costs')).toBe('Operations specialist');
+  expect(roleFor(j, 'goal', 'How should I approach sales?')).toBe('Business developer');
+  expect(roleFor(j, 'followup')).toBe('Operations specialist');
   expect(roleFor(j, 'proof')).toBe('DevOps engineer');
   expect(roleFor(j, 'fact')).toBe('Market researcher');
   expect(roleFor(j, 'plan')).toBe('Product designer');

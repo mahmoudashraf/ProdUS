@@ -138,10 +138,12 @@ test('old results are history only and new questions do not carry old estimates'
   const ctx = { j, go: jest.fn(), save: jest.fn(), busy: false };
   const { rerender } = render(<Overview {...ctx} page="home" />);
   expect(screen.queryByText(/2 of 8|4 of 8/)).toBeNull();
-  fireEvent.click(screen.getByText(/420 min over/));
-  expect(ctx.go).toHaveBeenCalledWith('calculated');
+  expect(screen.queryByText(/420 min over|running costs/i)).toBeNull();
+  rerender(<History {...ctx} page="entry" source={j.entries[4]} />);
+  expect(screen.getByText('Private vendor')).toBeVisible();
+  expect(screen.queryByRole('button')).toBeNull();
   rerender(<Overview {...ctx} page="steps" />);
-  expect(screen.queryByText(/test|trial|record results|customer task/i)).toBeNull();
+  expect(screen.queryByText(/test|trial|record results|customer task|time and cost/i)).toBeNull();
   rerender(<History {...ctx} page="entry" source={j.entries[2]} />);
   expect(screen.getByText(/2 of 8/)).toBeVisible();
   expect(screen.queryByRole('button')).toBeNull();
@@ -153,6 +155,7 @@ test('old results are history only and new questions do not carry old estimates'
     />
   );
   expect(screen.queryByText(/420 min over/)).toBeNull();
+  fireEvent.click(screen.getByText('Customers and competitors'));
   fireEvent.click(screen.getByText('Competitors'));
   expect(ctx.go).toHaveBeenCalledWith('alternative');
 });
@@ -171,6 +174,8 @@ test('an idea and an editable business question save with the existing scope, wi
   fireEvent.change(screen.getByRole('textbox', { name: /thinking of building/ }), {
     target: { value: 'Studio bookings' },
   });
+  expect(screen.queryByText('Running costs')).toBeNull();
+  fireEvent.click(screen.getByText('Question ideas'));
   fireEvent.click(screen.getByText('Customers'));
   fireEvent.click(screen.getByText('Competitors'));
   fireEvent.click(screen.getByRole('button', { name: /Save and continue/ }));
@@ -203,7 +208,6 @@ test('public summary contains no free text and a withdrawn decision cannot sched
 });
 
 test.each([
-  ['calculated', 'costs', 'costs'],
   ['alternative', 'alternative', 'fact'],
   ['demand', 'demand', 'fact'],
 ])(

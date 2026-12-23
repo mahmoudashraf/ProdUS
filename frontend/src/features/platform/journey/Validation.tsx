@@ -1,10 +1,11 @@
 import { Button, Typography } from '@mui/material';
 
 import BusinessQuestion from './BusinessQuestion';
-import { Capacity, CostsForm } from './Capacity';
 import { Form, type Input } from './Controls';
 import { type Context, type Fields, last, lines, today } from './journey';
 import { inScope } from './Outcomes';
+import { proofTopics } from './WorkProof';
+import type { Step } from './PlanEditor';
 import { Release } from './Release';
 export function Validation({ j, page, save, busy, go, source, origin, review }: Context) {
   const goal = last(j, 'goal');
@@ -101,17 +102,13 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
           submit={d => save('guide', { guide: lines(String(d.guide)) })}
         />
       );
-    case 'costs':
-      return <CostsForm {...{ j, page, save, busy, go, source, origin, review }} />;
-    case 'calculated':
-      return <Capacity j={j} go={go} page={page} />;
     case 'followup':
     case 'decision':
       return <Release j={j} go={go} page={page} save={save} busy={busy} />;
     case 'product':
       return j.product ? null : (
         <>
-          <Typography>Your business review and notes will stay with your product.</Typography>
+          <Typography>Your idea and notes will stay with your product.</Typography>
           <Button href="/products/new?from=idea" variant="contained">
             Connect my repository
           </Button>
@@ -125,6 +122,6 @@ export function Validation({ j, page, save, busy, go, source, origin, review }: 
 function proofTopic(entries: Context['j']['entries'], origin: string) {
   const [, version, ref] = origin.split(':');
   const work = entries.find(e => e.version === Number(version) && e.kind === 'apply');
-  const step = (work?.data.steps as Fields[] | undefined)?.find(s => s.ref === ref);
-  return step?.kind === 'test' ? 'demand' : step?.kind === 'operations' ? 'operations' : 'delivery';
+  const step = (work?.data.steps as Step[] | undefined)?.find(s => s.ref === ref);
+  return (step && proofTopics(entries, step)[0]) || 'delivery';
 }

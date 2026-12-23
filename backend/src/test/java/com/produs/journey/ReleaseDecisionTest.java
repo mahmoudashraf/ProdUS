@@ -47,7 +47,7 @@ class ReleaseDecisionTest {
                 .put("backup","Dev").put("rollback","Pause uploads").put("volume",5));
         assertThat(result.path("owner").asText()).isEqualTo(owner.toString());
         assertThat(result.path("target").asText()).isEqualTo("v1");
-        assertThat(result.path("trial").asInt()).isEqualTo(3);
+        assertThat(result.has("trial")).isFalse();
         assertThat(result.at("/outstanding/0").asText()).isEqualTo("4:a");
         assertThat(result.path("rollback").asText()).isEqualTo("Pause uploads");
         assertThat(result.path("monitoring").asText()).isEqualTo("manual");
@@ -114,7 +114,7 @@ class ReleaseDecisionTest {
         add("decision",ValidationRules.decision(journal(),choice()));
         var partial=record(log().put("eligible",0).put("repeated",0).put("cost",1).put("currency","USD"));
         assertThat(partial.has("cash")).isFalse();
-        assertThat(partial.path("next").asText()).isEqualTo("evidence");
+        assertThat(partial.path("next").asText()).isEqualTo("review");
         assertThat(partial.path("missing").toString()).contains("repeat opportunity","revenue","incidents");
         var full=log().put("eligible",1).put("repeated",1).put("incidents",0).put("churned",0)
                 .put("minutes",2).put("capacity",2).put("customers",1).put("attempts",1).put("failed",0)

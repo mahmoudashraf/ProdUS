@@ -6,8 +6,6 @@ const { isDeepStrictEqual } = require('node:util');
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/;
 const tasks = new Map([
   ['journey-next', 'Choose the next step'],
-  ['journey-experiment', 'Prepare a customer test'],
-  ['journey-interpret', 'Interpret this demand test'],
   ['journey-plan', 'Plan work for accepted findings'],
 ]);
 
@@ -30,7 +28,7 @@ function options(args, env) {
   check(['manual', 'ai', 'off'].includes(mode) && confirmation === '--isolated-owner');
   check(!env.DEBUG && !env.PWDEBUG && !env.NODE_DEBUG);
   if (mode === 'ai') {
-    check(workspace === '--confirm-four' && args.length === 3);
+    check(workspace === '--confirm-two' && args.length === 3);
     check(uuid.test(env.JOURNEY_PRODUCT_ID) && uuid.test(env.JOURNEY_REVIEW_ID));
     check(env.JOURNEY_FINDING_SUMMARY?.trim() && env.JOURNEY_FINDING_SUMMARY.length <= 500);
   } else {
@@ -146,7 +144,7 @@ function guard(config) {
     check(!expected.endsWith('/assist'));
     if (kind === 'finding') check(data.review === config.review && data.text === config.summary);
     check(
-      ['goal', 'fact', 'guide', 'experiment', 'start', 'result', 'preference'].includes(kind) ||
+      ['goal', 'fact', 'guide', 'preference'].includes(kind) ||
         (mode === 'ai' && ['finding', 'dismiss'].includes(kind)) ||
         (mode === 'manual' &&
           [

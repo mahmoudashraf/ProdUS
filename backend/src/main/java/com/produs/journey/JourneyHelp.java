@@ -79,7 +79,7 @@ class JourneyHelp {
         var owner=actor(u);
         var mode=one(d,"mode","colleague","review","lead");
         var brief=obj("mode",mode,"question",text(d,"question",500),"output",text(d,"output",400),"due",future(d,"due"));
-        if(d.has("step"))brief.put("step",one(d,"step","goal","fact","guide","experiment","result","costs","plan","proof","decision","home"));
+        if(d.has("step"))brief.put("step",one(d,"step","goal","fact","guide","plan","proof","decision","home"));
         var guide=j.last("guide");
         if(d.has("guide")){
             current(guide!=null&&guide.version()==num(d,"guide",1,j.version()));

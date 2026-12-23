@@ -34,7 +34,7 @@ function Start({ allowIdea }: { allowIdea: boolean }) {
           <Link href="/journey" prefetch={false} className={css.choice}>
             <IconBulb stroke={1.65} size={29} />
             <strong>I have an idea</strong>
-            <span>Is it worth building? Explore customers, competitors and costs.</span>
+            <span>Who is it for, and why would they choose it?</span>
             <b>
               Explore my idea <IconArrowRight size={19} />
             </b>

@@ -169,14 +169,7 @@ function View({ owner, product }: { owner: string; product: string }) {
     )
       p.set('topic', search.get('topic')!);
     if (to !== 'home') p.set('step', to);
-    const topic =
-      step === 'calculated' || origin === 'calculated'
-        ? 'calculated'
-        : isTopic(step)
-          ? step
-          : isTopic(origin)
-            ? origin
-            : '';
+    const topic = isTopic(step) ? step : isTopic(origin) ? origin : '';
     if (topic && ['entry', 'fact', 'assist', 'suggestion'].includes(to.split(':')[0] || ''))
       p.set('from', topic);
     if (['help', 'brief', 'responses'].includes(to)) {
@@ -322,8 +315,10 @@ function View({ owner, product }: { owner: string; product: string }) {
     );
   const [requested, version] = step.split(':');
   const proofReturn = /^fact:proof(?::[0-9]+:[a-zA-Z0-9-]+)?$/.test(step) ? step.slice(5) : '';
-  // Old bookmarks still lead to the owner's saved records, never to a new test.
-  const retired = ['experiment', 'start', 'result', 'trial'].includes(requested || '');
+  // Old bookmarks still lead to the owner's saved records, never to a retired form.
+  const retired = ['experiment', 'start', 'result', 'trial', 'costs', 'calculated'].includes(
+    requested || ''
+  );
   const page =
     !j.id && requested !== 'help' && requested !== 'responses'
       ? 'goal'
@@ -373,10 +368,7 @@ function View({ owner, product }: { owner: string; product: string }) {
   const secondary = ['assist', 'suggestion', 'history', 'entry', 'steps'].includes(page);
   const back =
     proofReturn ||
-    ((isTopic(origin) || origin === 'calculated') &&
-    ['entry', 'fact', 'assist', 'suggestion'].includes(page)
-      ? origin
-      : '') ||
+    (isTopic(origin) && ['entry', 'fact', 'assist', 'suggestion'].includes(page) ? origin : '') ||
     (page === 'entry' ? 'history' : '') ||
     (step === 'fact:recovery'
       ? 'decision'
@@ -528,7 +520,7 @@ function View({ owner, product }: { owner: string; product: string }) {
                         ? 'Customers and market fit'
                         : page === 'goal' && !review
                           ? product
-                            ? 'Review your business'
+                            ? 'Ask a business question'
                             : 'Explore your idea'
                           : names[page] || names[source?.kind || ''] || 'Your decision'}
             </Typography>

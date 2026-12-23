@@ -104,7 +104,7 @@ test('a current task sample is not release proof; choosing a scoped pilot requir
     exceptions: 'One open task',
     next: today(),
     volume: '3',
-    costLimit: '100.05',
+
     rollback: 'Disable access',
     backup: 'Lee',
   });
@@ -119,8 +119,7 @@ test('a current task sample is not release proof; choosing a scoped pilot requir
       target: 'r1',
       outcome: 'limited-pilot',
       volume: 3,
-      costLimit: 10005,
-      currency: 'USD',
+
       reminder: false,
       rollback: 'Disable access',
       backup: 'Lee',
@@ -171,7 +170,7 @@ test('closed and superseded decisions cannot accept measurements or reuse recove
   );
   ui.rerender(<Validation {...fresh} />);
   expect(screen.getByText('Record the new baseline')).toBeVisible();
-  expect(screen.queryByText('Compare with my decision')).toBeNull();
+  expect(screen.queryByText('Save follow-up')).toBeNull();
   ui.rerender(<Validation {...fresh} page="decision" />);
   expect(screen.getByText('Record a recovery check')).toBeVisible();
   fireEvent.mouseDown(screen.getByRole('combobox', { name: /Decision/ }));
@@ -179,30 +178,20 @@ test('closed and superseded decisions cannot accept measurements or reuse recove
     expect(screen.queryByRole('option', { name })).toBeNull();
 });
 
-test('manual observations bind to the original currency; blanks and explicit zeros differ', () => {
+test('a saved budget is readable without asking for a new one', () => {
   const ctx = view('followup', decision);
   render(<Validation {...ctx} />);
-  expect(screen.getByText(/No live monitoring/)).toBeVisible();
   expect(screen.getByText(/£100.00 monthly budget/)).toBeVisible();
-  fill({
-    source: 'Invoices',
-    notes: 'Costs rose',
-    cost: '123.45',
-    revenue: '0',
-  });
-  expect(screen.queryByText('Customer task attempts')).toBeNull();
-  fireEvent.click(screen.getByText('Compare with my decision'));
+  expect(screen.queryByLabelText(/Actual cost|return|capacity|revenue/i)).toBeNull();
+  fill({ source: 'Support inbox', notes: 'No reported issues', incidents: '0' });
+  fireEvent.click(screen.getByText('Save follow-up'));
   expect(ctx.save).toHaveBeenCalledWith(
     'followup',
     expect.objectContaining({
       decision: 3,
       target: 'r1',
-      currency: 'GBP',
-      cost: 12345,
-      revenue: 0,
-      minutes: null,
-      incidents: null,
-      repeated: null,
+      incidents: 0,
+      customers: null,
     })
   );
 });
@@ -229,22 +218,19 @@ test('a held decision still accepts a partial observation without launch claims'
     entry(3, 'decision', { ...decision.data, outcome: 'hold', costLimit: undefined })
   );
   render(<Validation {...ctx} />);
-  fill({ source: 'Log', notes: 'Lost three', eligible: '4', repeated: '1' });
-  fireEvent.click(screen.getByText('Compare with my decision'));
+  fill({ source: 'Log', notes: 'Two requests', customers: '2' });
+  fireEvent.click(screen.getByText('Save follow-up'));
   expect(ctx.save).toHaveBeenCalledWith(
     'followup',
     expect.objectContaining({
       decision: 3,
-      eligible: 4,
-      repeated: 1,
-      cost: null,
-      revenue: null,
-      currency: undefined,
+      customers: 2,
+      incidents: null,
     })
   );
 });
 
-test('a return visit exposes every cause, the budget comparison and unmeasured inputs', () => {
+test('a return visit exposes every cause, the prior comparison and no demand to add revenue', () => {
   const ctx = view(
     'followup',
     decision,
@@ -262,12 +248,12 @@ test('a return visit exposes every cause, the budget comparison and unmeasured i
   );
   render(<Validation {...ctx} />);
   expect(screen.getByText(/£30.00 over budget/)).toHaveTextContent('Revenue: Not known');
-  expect(screen.getByText(/Not measured: revenue/)).toBeVisible();
+  expect(screen.queryByText(/Not measured: revenue/)).toBeNull();
   for (const [label, route] of [
     ['Check customer impact', 'fact:incident'],
     ['Review the delivery issue', 'fact:delivery'],
-    ['Review support capacity', 'costs'],
-    ['Review costs and revenue', 'costs'],
+    ['Review support capacity', 'fact:operations'],
+    ['Review budget concern', 'decision'],
     ['Investigate lost customers', 'guide'],
     ['Review the customer limit', 'decision'],
   ] as const) {

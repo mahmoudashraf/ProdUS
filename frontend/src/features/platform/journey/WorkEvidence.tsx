@@ -13,7 +13,7 @@ export function availableEvidence(j: Journey, review?: ReviewReport) {
   const eligible = new Set(savedFindings(j, review).filter(item => !item.planned).map(item => item.note));
   return j.entries.filter(e => {
     if (e.version <= (goal?.version ?? 0)) return false;
-    if (e.kind !== 'finding') return ['fact', 'costs', 'proof', 'followup'].includes(e.kind);
+    if (e.kind !== 'finding') return ['fact', 'proof', 'followup'].includes(e.kind);
     const { data } = e;
     if (data.planningEligible === false || used.has(data) || identities.has(data.identity)) return false;
     if (data.basis === 'owner') {

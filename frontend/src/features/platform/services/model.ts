@@ -76,7 +76,7 @@ const byStage = {
   ],
   LIVE: [
     'support.monthly_health_review',
-    'For a live product, consider a regular review of incidents and running costs.',
+    'For a live product, consider reviewing customer incidents and support needs.',
   ],
   SCALING: [
     'scale.cost_to_scale',
