@@ -417,30 +417,14 @@ async function run() {
     await see(p, 'Your next step: Estimate reconciliation time with one studio.');
     await p.reload();
     await see(p, 'Your next step: Estimate reconciliation time with one studio.');
-    await send('costs', {
-      currency: 'GBP',
-      period: 'January',
-      basis: 'forecast',
-      customers: 20,
-      capacity: 1440,
-      minutes: 45,
-      shared: 240,
-      price: 4900,
-      fixed: 10000,
-      variable: 800,
-      hourly: 3000,
-      stressVariable: 1400,
-      stressMinutes: 90,
-      sources: 'Founder estimates',
-      exclusions: 'Tax',
-    });
-    await p.goto('/journey?step=calculated');
-    await p
-      .getByText(/10 hours over capacity/)
-      .first()
-      .waitFor();
-    await capture(p, 'costs');
-    console.log('PASS controlled assessment and real busy-month calculation');
+    const savedVersion = (await journal()).version;
+    for (const step of ['experiment', 'calculated']) {
+      await p.goto('/journey?step=' + step);
+      await see(p, 'Decision history');
+      assert.equal((await journal()).version, savedVersion);
+    }
+    await capture(p, 'decision-history');
+    console.log('PASS controlled assessment and read-only history for retired links');
     await api(
       peer,
       '/expert-profiles/me',
