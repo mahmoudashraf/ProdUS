@@ -1,6 +1,8 @@
 'use client';
 
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { paths } from './delivery/model';
 import { Alert, Box, Button, Stack } from '@mui/material';
 import OwnerWorkspaceActionsArea from './OwnerWorkspaceActionsArea';
 import OwnerWorkspaceAiArea from './OwnerWorkspaceAiArea';
@@ -40,6 +42,7 @@ export default function OwnerProductizationWorkspace({
   productId?: string;
   showProductCreation?: boolean;
 } = {}) {
+  const router = useRouter();
   const {
     cartNotice,
     diagnosisForm,
@@ -572,7 +575,19 @@ export default function OwnerProductizationWorkspace({
               catalogLoading:catalogModules.isLoading, catalogError:catalogModules.isError,
               retryCatalog:()=>void catalogModules.refetch(), peopleError:teams.isError||experts.isError,
               loadingPeople:teams.isLoading||experts.isLoading,
-              converting:convertCart.isPending, convert:()=>convertCart.mutate(),
+              converting: convertCart.isPending,
+              convert: () => {
+                const destination = selectedProduct?.id;
+                const draftUrl = window.location.href;
+                convertCart.mutate(undefined, {
+                  onSuccess: ({ workspace, packageInstance }) => {
+                    if (!destination || draftUrl !== window.location.href) return;
+                    if (packageInstance.productProfile?.id !== destination || !workspace.id) return;
+                    setCartNotice('');
+                    router.replace(paths(destination, workspace.id).home);
+                  },
+                });
+              },
               canStart:canStartProjectWorkspace, name:projectName, changeName:setProjectName,
               addingGap:(m,notes)=>addServiceToCart.mutate({serviceModuleId:m.id,notes})
             }}

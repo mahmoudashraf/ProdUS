@@ -478,6 +478,35 @@
       "screen": "Record health review",
       "optional": false,
       "confirmation": "Record health review"
+    },
+    {
+      "method": "GET",
+      "path": "/api/catalog/package-templates",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "read",
+      "screen": "Service templates",
+      "optional": false
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-cart/templates/{templateId}/apply",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Add template to draft",
+      "optional": false,
+      "confirmation": "Add template to draft"
+    },
+    {
+      "method": "POST",
+      "path": "/api/productization-cart/convert",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Create workspace from draft",
+      "optional": false,
+      "confirmation": "Create workspace from draft"
     }
   ]
 }

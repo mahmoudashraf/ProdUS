@@ -87,8 +87,8 @@ export function Draft({ f }: { f: Flow }) {
                   {confirm ? (
                     <>
                       <Alert severity="info">
-                        Create a new workspace for {product.name} with all {lines.length} draft
-                        selections?
+                        Create a new workspace for {product.name} with {lines.length}{' '}
+                        {lines.length === 1 ? 'selection' : 'selections'} from this draft?
                       </Alert>
                       <Button
                         disabled={c.converting}

@@ -21,6 +21,7 @@ function workspace(cart: object) {
       const selectedProduct = { id: productId, name: 'Demo' };
       const props = {
         cart, selectedProduct, productId, selectedProductId: productId, productList: [selectedProduct],
+        setSelectedPackageId: jest.fn(), setProjectName: jest.fn(),
         productForm: form, requirementForm: form, setCartNotice: jest.fn(), setSelectedProductId: jest.fn(),
       };
       const actions = useOwnerWorkspaceProductActions(
@@ -60,6 +61,17 @@ test('an explicit service selection links a draft before posting, but navigation
   expect(put).toHaveBeenCalledWith('/productization-cart/current', { productProfileId: 'product' });
   expect(post).toHaveBeenCalledWith('/productization-cart/services', service);
   expect(put.mock.invocationCallOrder[0]).toBeLessThan(post.mock.invocationCallOrder[0]!);
+});
+
+test('only a confirmed conversion returns the new workspace for the selected product', async () => {
+  const { result } = workspace({ ...draft, productProfile: { id: 'product' } });
+  const created = { packageInstance: { id: 'scope', productProfile: { id: 'product' } }, workspace: { id: 'new' } };
+  post.mockResolvedValueOnce(created);
+  expect(post).not.toHaveBeenCalled();
+  await act(async () => { await expect(result.current.convertCart.mutateAsync()).resolves.toEqual(created); });
+  expect(post).toHaveBeenCalledTimes(1);
+  expect(post).toHaveBeenCalledWith('/productization-cart/convert', { projectName: 'Demo product workspace' });
+  expect(put).not.toHaveBeenCalled();
 });
 
 test('an unavailable write never adds talent to the wrong plan or displays proxy HTML', async () => {
