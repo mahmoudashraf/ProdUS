@@ -445,6 +445,7 @@ function View({ owner, product }: { owner: string; product: string }) {
           mx: 'auto',
           pb: 18,
           overflowWrap: 'anywhere',
+          '& .MuiButton-root': { whiteSpace: 'normal', overflowWrap: 'anywhere' },
           ...(help || ideaServices
             ? {
                 bgcolor: 'background.paper',

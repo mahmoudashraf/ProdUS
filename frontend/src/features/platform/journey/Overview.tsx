@@ -232,11 +232,20 @@ export function History({ j, page, source, go }: Context) {
       {[...j.entries].reverse().map(e => (
         <Button
           key={e.version}
-          sx={{ justifyContent: 'space-between', textAlign: 'left' }}
+          sx={{
+            justifyContent: 'space-between',
+            textAlign: 'left',
+            minWidth: 0,
+            py: 1.5,
+            height: 'auto',
+            minHeight: 48,
+            borderBottom: 1,
+            borderColor: 'divider',
+          }}
           endIcon={<ArrowForward />}
           onClick={() => go('entry:' + e.version)}
         >
-          <Stack alignItems="flex-start" sx={{ overflowWrap: 'anywhere' }}>
+          <Stack component="span" alignItems="flex-start" sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
             <span>
               {e.version}. {names[e.kind] || title(e.kind)} ·{' '}
               {new Date(e.time).toLocaleDateString()}
