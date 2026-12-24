@@ -233,6 +233,26 @@ async function openSource(result: Partial<ReviewReport>) {
   return history;
 }
 
+test('a complete repository report counts unique findings and keeps the original summary', async () => {
+  const finding = {
+    title: 'Slow reports', path: 'report.ts', line: 8, reason: 'Repeated reads',
+    impact: 'Delayed reports', recommendation: 'Read once', verify: 'Compare timings',
+    service: 'Reports', confidence: 'high', priority: 'high',
+  };
+  await openSource({
+    reviewAreas: ['PERFORMANCE'],
+    sourceUpdates: [
+      { topic: 'OVERVIEW', focus: [1], findings: [finding] },
+      { topic: 'PERFORMANCE', focus: [1], findings: [finding] },
+    ],
+    timeline: [{ type: 'final', status: 'completed', cursor: '3', summary: 'Proposal F1 recorded.' }],
+  });
+  expect(screen.getByText(/1 finding to review/)).toBeVisible();
+  expect(screen.getByText('Proposal F1 recorded.')).not.toBeVisible();
+  fireEvent.click(screen.getByText('Original LoomAI summary'));
+  expect(screen.getByText('Proposal F1 recorded.')).toBeVisible();
+});
+
 test('mixed reviews use the grant expiry for planning, not the worker deadline', async () => {
   const until = Date.now() + 1_200_000;
   const history = await openSource({

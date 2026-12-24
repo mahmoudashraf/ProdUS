@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.entity.User;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -12,7 +13,7 @@ import java.util.*;
 import static com.produs.journey.JourneyStore.*;
 import static com.produs.journey.JourneyData.*;
 
-@Service @RequiredArgsConstructor
+@Service @RequiredArgsConstructor @Slf4j
 class JourneyTasks {
     private final JourneyStore store;
     private final JourneyRuntime runtime;
@@ -157,17 +158,31 @@ class JourneyTasks {
         var attempt=tx.execute(s->reserve(u,journey,c));
         if(attempt.previous()!=null)return attempt.previous();
         ObjectNode reply;
+        String stage="runtime";
+        int citations=0;
         try {
             reply=runtime.execute(attempt.code(),attempt.input(),c.command());
             boolean technical = attempt.input().path("facts").findValuesAsText("kind").contains("accepted-finding");
             if("draft".equals(reply.path("status").asText())){
-                validate(attempt.code(),(ObjectNode)reply.get("output"),strings(c.data(),"refs",24,20));
-                if(technical) check(!reply.at("/output/evidenceRefs").isEmpty());
+                stage="citations";
+                var selected=strings(c.data(),"refs",24,20);
+                var output=(ObjectNode)reply.get("output");
+                citations=output.path("evidenceRefs").size();
+                if(technical) check(citations>0);
+                check(selected.containsAll(strings(output,"evidenceRefs",24,30)));
+                stage="available-action";
+                check(strings(attempt.input(),"available",6,40).contains(output.path("nextAction").asText()));
+                stage="topic";
                 if(attempt.code().equals("journey-assess"))
-                    check(attempt.input().path("topic").equals(reply.at("/output/topic")));
-                check(strings(attempt.input(),"available",6,40).contains(reply.at("/output/nextAction").asText()));
+                    check(attempt.input().path("topic").equals(output.path("topic")));
+                stage="output-contract";
+                validate(attempt.code(),output,selected);
             }
-        }catch(RuntimeException failed){reply=obj("status","unconfirmed");}
+        }catch(RuntimeException failed){
+            log.warn("Unconfirmed journey task={} command={} stage={} selected={} citations={}",
+                    attempt.code(),c.command(),stage,c.data().path("refs").size(),citations);
+            reply=obj("status","unconfirmed");
+        }
         if(attempt.code().equals("journey-assess"))reply.set("topic",attempt.input().path("topic"));
         var answer=reply;
         return tx.execute(status->{

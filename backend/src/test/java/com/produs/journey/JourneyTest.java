@@ -674,6 +674,30 @@ class JourneyTest {
         conflict(()->save("preview",obj("steps",List.of(manual))));
         verify(runtime,never()).execute(any(),any(),any());
     }
+    @Test void technicalAdviceMustBeCitedAndUseAnOfferedAction(){
+        var product=id(save("product",obj("name","Review product")).data(),"product");
+        var review=UUID.randomUUID();
+        observation(product,review,"key");
+        var note=save("finding",obj("review",review,"step",1,"index",0,"text","Slow responses"));
+        String ref="e"+note.version();
+        var request=obj("task","journey-next","refs",List.of(ref),"confirm",true);
+        when(runtime.ready()).thenReturn(true);
+        var output=obj("nextAction","prepare-plan","why","Measure first","unknowns",List.of(),
+                "suggestedOutcome","Record baseline","evidenceRefs",List.of(ref));
+        when(runtime.execute(any(),any(),any()))
+                .thenReturn(obj("status","draft","output",output.deepCopy().set("evidenceRefs",JSON.createArrayNode())))
+                .thenReturn(obj("status","draft","output",output.deepCopy().put("nextAction","verify")))
+                .thenReturn(obj("status","draft","output",output));
+        for(int i=0;i<2;i++){
+            var command=cmd("assistance",request);
+            var rejected=api.assist(owner,j,command);v++;
+            assertThat(rejected.path("status").asText()).isEqualTo("unconfirmed");
+            assertThat(rejected.has("output")).isFalse();
+            assertThat(api.assist(owner,j,command)).isEqualTo(rejected);
+        }
+        assertThat(api.assist(owner,j,cmd("assistance",request)).path("output")).isEqualTo(output);
+        verify(runtime,times(3)).execute(any(),any(),any());
+    }
     @Test void retainedNotesCanInformAdviceButNeverReauthorizePlanning(){
         var product=id(save("product",obj("name","Review product")).data(),"product");
         when(runtime.ready()).thenReturn(true);

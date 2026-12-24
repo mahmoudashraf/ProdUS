@@ -3,6 +3,7 @@ package com.produs.journey;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.review.ReviewProperties;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import java.net.http.*;
 import java.time.*;
@@ -12,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static com.produs.journey.JourneyData.*;
 
-@Service @RequiredArgsConstructor
+@Service @RequiredArgsConstructor @Slf4j
 class JourneyRuntime {
     private final JourneySettings config;
     private final ReviewProperties reviews;
@@ -55,27 +56,51 @@ class JourneyRuntime {
         // Legacy contracts remain readable by the offline compatibility test only.
         allow(Set.of("journey-next","journey-plan","journey-assess").contains(code));
         if(code.equals("journey-assess"))one(input,"topic","demand","alternative");
+        long started=System.nanoTime();
+        String stage="transport";
+        int http=0;
         try{
             var response=client.send(request(code,input,trigger),HttpResponse.BodyHandlers.ofInputStream());
+            http=response.statusCode();
             try(var stream=response.body()){
-                if(response.statusCode()!=200)return obj("status","unconfirmed");
+                stage="http-status";
+                check(http==200);
+                stage="body";
                 byte[] bytes=stream.readNBytes(65537);check(bytes.length<=65536);
-                return parse(code,read(new String(bytes,UTF_8)));
+                var body=read(new String(bytes,UTF_8));
+                stage="result";
+                try {return parse(code,body);}
+                catch(RuntimeException rejected){
+                    if(!publicationMatches(code,body))stage="publication";
+                    else if(!noEffects(body))stage="side-effects";
+                    throw rejected;
+                }
             }
-        }catch(InterruptedException interrupted){Thread.currentThread().interrupt();throw bad();}
-        catch(Exception ex){throw bad();}
+        }catch(Exception ex){
+            if(ex instanceof InterruptedException)Thread.currentThread().interrupt();
+            // Never log a remote body, exception text, headers, or user-supplied evidence.
+            log.warn("Unconfirmed journey task={} command={} stage={} http={} elapsedMs={}",
+                    code,trigger,ex instanceof HttpTimeoutException ? "timeout" : stage,http,
+                    (System.nanoTime()-started)/1_000_000);
+            return obj("status","unconfirmed");
+        }
     }
     ObjectNode parse(String code,ObjectNode body){
-        check(code.equals(body.path("taskCode").asText())&&config.getRelease().equals(body.path("configurationVersion").asText())
-                &&config.getTaskHash().equals(body.path("taskConfigurationHash").asText())&&"1".equals(body.path("outputSchemaVersion").asText())
-                &&body.path("sideEffectsExecuted").isBoolean()&&!body.path("sideEffectsExecuted").asBoolean()
-                &&"NONE".equals(body.path("sideEffectsStatus").asText())&&!body.hasNonNull("review")&&!body.hasNonNull("actionProposal")
-                &&!body.hasNonNull("failure")&&body.path("actionExecutions").isEmpty());
+        check(publicationMatches(code,body)&&noEffects(body));
         var result=obj("run",text(body,"runId",160),"configuration",config.getTaskHash(),"contract","journey.v1");
         if("INPUT_REQUIRED".equals(body.path("status").asText()))
             return result.put("status","input-required").put("question",text(body.path("inputRequirement"),"message",2000));
         check("SUCCEEDED".equals(body.path("status").asText())&&body.path("output").isObject());
         result.set("output",body.get("output"));
         return result.put("status","draft");
+    }
+    private boolean publicationMatches(String code,ObjectNode body){
+        return code.equals(body.path("taskCode").asText())&&config.getRelease().equals(body.path("configurationVersion").asText())
+                &&config.getTaskHash().equals(body.path("taskConfigurationHash").asText())&&"1".equals(body.path("outputSchemaVersion").asText());
+    }
+    private boolean noEffects(ObjectNode body){
+        return body.path("sideEffectsExecuted").isBoolean()&&!body.path("sideEffectsExecuted").asBoolean()
+                &&"NONE".equals(body.path("sideEffectsStatus").asText())&&!body.hasNonNull("review")&&!body.hasNonNull("actionProposal")
+                &&!body.hasNonNull("failure")&&body.path("actionExecutions").isEmpty();
     }
 }

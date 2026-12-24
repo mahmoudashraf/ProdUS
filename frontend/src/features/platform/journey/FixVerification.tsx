@@ -433,16 +433,21 @@ function Result({ report, busy, save, reload }: Actions & { report: ReviewReport
           <Button startIcon={<RefreshOutlined />} disabled={busy} onClick={reload}>Check for updates</Button>
         </>
       ) : complete ? (
-        <Button
-          variant="contained"
-          disabled={busy}
-          onClick={() => {
-            if (Date.now() >= expiresAt) setExpired(true);
-            else save('proof', { work, step, review: report.ref, accept: true }, 'proof:' + work + ':' + step);
-          }}
-        >
-          Accept verification
-        </Button>
+        <Stack spacing={1} alignItems="flex-start">
+          {evidence.outcome !== 'supported' && (
+            <Typography variant="body2">Saving this result keeps the task open.</Typography>
+          )}
+          <Button
+            variant="contained"
+            disabled={busy}
+            onClick={() => {
+              if (Date.now() >= expiresAt) setExpired(true);
+              else save('proof', { work, step, review: report.ref, accept: true }, 'proof:' + work + ':' + step);
+            }}
+          >
+            Accept verification
+          </Button>
+        </Stack>
       ) : (
         <Alert severity="warning">No complete verification for this commit. The task is unchanged.</Alert>
       )}

@@ -33,7 +33,7 @@ import {
   type ReviewRepositories,
 } from './reviewModel';
 import ReviewSequence from './ReviewSequence';
-import { hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
+import { groupSourceFindings, hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
 import SourceObservations from './SourceObservations';
 
 type Control = {
@@ -180,6 +180,10 @@ function Assessment({
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
   const recheck = !!review.verification || !!review.verificationReview;
+  const findings = review.source?.repositoryId && !recheck && !readOnly &&
+    review.outcome === 'completed' && final?.status === 'completed'
+    ? groupSourceFindings(review.sourceUpdates ?? []).length
+    : 0;
   const planBy = !recheck && !readOnly && hasPlanningWindow(review) && (active || !inventoryOnlyForPlanning(review));
   const total = checks.plan.length;
   const canControl =
@@ -247,7 +251,19 @@ function Assessment({
       )}
       {final && (
         <Stack spacing={1}>
-          {(final.summary || !missingAssessment) && (
+          {findings > 0 && (
+            <Typography>
+              {findings === 1 ? '1 finding' : findings + ' findings'} to review. Choose which to include in your plan.
+            </Typography>
+          )}
+          {findings > 0 && final.summary ? (
+            <Box component="details">
+              <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
+                Original LoomAI summary
+              </Typography>
+              <Typography>{final.summary}</Typography>
+            </Box>
+          ) : (final.summary || !missingAssessment) && (
             <Typography>{final.summary || 'No assessment was returned.'}</Typography>
           )}
           {final.coverage && review.prioritizedCount == null && !review.source?.repositoryId && (
