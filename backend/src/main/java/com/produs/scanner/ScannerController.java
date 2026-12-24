@@ -102,6 +102,14 @@ public class ScannerController {
         return scannerService.importExternalEvidence(user, request);
     }
 
+    @PostMapping(value = "/imports/report", consumes = "application/json")
+    public ScannerService.ReportReceipt importReport(
+            @AuthenticationPrincipal User user,
+            @Valid @RequestBody ScannerService.OwnerReport request
+    ) {
+        return scannerService.importReport(user, request);
+    }
+
     @GetMapping("/imports")
     public List<ScannerImportRunResponse> listImportRuns(
             @AuthenticationPrincipal User user,

@@ -21,6 +21,8 @@ import type { RelatedFindings } from './review/reviewModel';
 import type { ScannerProofOperationView } from './scannerProofOperationModel';
 import type { StudioAssistantContext } from './StudioAssistantCard';
 import CheckFix from './technical/CheckFix';
+import { demoCapabilities } from '../../config/demoCapabilities';
+import OwnerReportImport from './technical/OwnerReportImport';
 import { FindingDetails, linkedEvidence } from './technical/FindingDetails';
 import Findings from './technical/Findings';
 import ReviewHistory from './technical/ReviewHistory';
@@ -402,6 +404,9 @@ export default function OwnerWorkspaceFindingsArea({
   }
 
   if (view === 'technical') {
+    if (scannerProofOperationView === 'attach' && demoCapabilities.findingsOnlyImport) {
+      return <OwnerReportImport key={selectedProduct.id} product={summary.product} />;
+    }
     return (
       <OwnerWorkspaceTechnicalProofArea
         assistantActionProps={assistantActionProps}

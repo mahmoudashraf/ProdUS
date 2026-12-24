@@ -141,6 +141,7 @@ export function reviewsFor(productId: string) {
     aiReport: (report: string) => url('review', { report }),
     setup: url('technical', { proof: 'run', setup: 'run' }),
     settings: url('technical', { proof: 'run' }),
+    importReport: url('technical', { proof: 'run', setup: 'attach' }),
     coverage: url('technical', { proof: 'result' }),
     tools: url('technical'),
     mapping: url('technical', { proof: 'fix' }),

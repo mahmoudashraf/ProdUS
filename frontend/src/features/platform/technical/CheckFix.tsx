@@ -141,9 +141,10 @@ export default function CheckFix({
         ) : !demoCapabilities.repeatChecks ? (
           <Focus title="Fix not verified" kicker="New evidence needed">
             <Typography>
-              This demo cannot repeat the original check. The finding stays open until a comparable
-              report confirms the fix.
+              This demo cannot repeat the original check. Imported findings are recorded separately
+              and do not prove that a fix worked.
             </Typography>
+            <Next href={links.importReport}>Import report</Next>
             <Next href={links.history}>Review history</Next>
           </Focus>
         ) : !canCheck ? (

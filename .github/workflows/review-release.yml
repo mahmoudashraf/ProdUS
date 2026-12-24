@@ -96,6 +96,9 @@ jobs:
           PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
         working-directory: backend
         run: mvn -B -ntp -Dtest=ReviewRepositorySessionTest -DargLine=-XX:ActiveProcessorCount=1 -DfailIfNoTests=true test
+      - name: Verify owner report imports and full-installation storage
+        working-directory: backend
+        run: mvn -B -ntp '-Dtest=ScannerEvidenceIntegrationTest#ownerReportPreviewIsPrivateAndSavingIsIdempotentWithoutArtifactStorage+externalGithubCodeScanningImportCreatesImportRunAndNormalizedFinding' -DfailIfNoTests=true test
       - name: Stage the tested executable only
         run: |
           mkdir -p "$RUNNER_TEMP/artifact"

@@ -766,6 +766,54 @@ class ScannerEvidenceIntegrationTest {
     }
 
     @Test
+    void ownerReportPreviewIsPrivateAndSavingIsIdempotentWithoutArtifactStorage() throws Exception {
+        User owner = saveUser("report-owner@produs.test", User.UserRole.PRODUCT_OWNER);
+        User other = saveUser("other-owner@produs.test", User.UserRole.PRODUCT_OWNER);
+        UUID product = createProduct(owner);
+        String api = "/api/scanner/imports/report";
+        String report = """
+                {"findings":[{"ruleId":"example","title":"Update dependency token=abcdefghijk",
+                "severity":"high","component":"library","description":"Dependency update"}]}
+                """;
+        var body = new java.util.HashMap<String, Object>(Map.of("productId", product,
+                "provider", "GENERIC_JSON", "artifactPayload", report, "confirm", false));
+        mockMvc.perform(post(api).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(body))).andExpect(status().isForbidden());
+        scannerProperties.setOwnerReportImport(true);
+        mockMvc.perform(post(api).with(auth(other)).contentType(MediaType.APPLICATION_JSON)
+                .content(objectMapper.writeValueAsBytes(body))).andExpect(status().isForbidden());
+        mockMvc.perform(post(api).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.count").value(1))
+                .andExpect(jsonPath("$.sample[0]").value("Update dependency [REDACTED_SECRET]"))
+                .andExpect(jsonPath("$.runId").doesNotExist());
+        body.put("confirm", true);
+        for (String invalid : List.of("{}", "[]", "[{}]", "not json", report + "{}", report + report)) {
+            body.put("artifactPayload", invalid);
+            mockMvc.perform(post(api).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                    .content(objectMapper.writeValueAsBytes(body))).andExpect(status().isBadRequest());
+        }
+        mockMvc.perform(get("/api/scanner/imports").with(auth(owner)).param("productId", product.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+        body.put("artifactPayload", report);
+        var saved = mockMvc.perform(post(api).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.existing").value(false))
+                .andExpect(jsonPath("$.runId").isNotEmpty()).andReturn();
+        String run = objectMapper.readTree(saved.getResponse().getContentAsString()).path("runId").asText();
+        mockMvc.perform(post(api).with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsBytes(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.existing").value(true))
+                .andExpect(jsonPath("$.runId").value(run));
+        mockMvc.perform(get("/api/scanner/imports").with(auth(owner)).param("productId", product.toString()))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].storageKey").doesNotExist());
+        mockMvc.perform(get("/api/scanner/products/{id}/risks/current", product).with(auth(owner)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groups[0].risks[0].currentState").value("NEW"));
+        org.mockito.Mockito.verifyNoInteractions(s3Service);
+    }
+
+    @Test
     void externalGithubCodeScanningImportCreatesImportRunAndNormalizedFinding() throws Exception {
         User owner = saveUser("scanner-import-owner@produs.test", User.UserRole.PRODUCT_OWNER);
         UUID productId = createProduct(owner);

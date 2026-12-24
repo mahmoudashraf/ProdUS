@@ -9,12 +9,11 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { IconAlertCircle, IconCircleCheck, IconCircleDot } from '@tabler/icons-react';
+import { IconAlertCircle, IconCircleCheck, IconCircleDot, IconUpload } from '@tabler/icons-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 
-import { demoCapabilities } from '../../../config/demoCapabilities';
 import { paths } from '../delivery/model';
 import type { ProductScannerSummary, ScannerRiskThread as Risk, ProjectWorkspace } from '../types';
 
@@ -227,6 +226,11 @@ export default function Findings({
       parent={origin==='plan'?links.plan:links.home}
       back={origin==='plan'?'Action plan':'Technical reviews'}
       title={show === 'Security' ? 'Security findings' : 'Findings'}
+      action={show === 'Security' && (
+        <Button variant="contained" component={Link} href={links.importReport} startIcon={<IconUpload size={18} />}>
+          Import report
+        </Button>
+      )}
       sub={show === 'Security' ? 'Saved results across this product' : 'Latest status across reviews'}
     >
       <Stack
@@ -311,11 +315,6 @@ export default function Findings({
       ) : loading || unavailable || error ? null : show === 'Security' ? (
         <Stack gap={1} alignItems="start">
           <Typography>No classified security findings on file. This does not confirm that the product is secure.</Typography>
-          {demoCapabilities.reportImport ? (
-            <Button component={Link} href={links.settings + '&setup=attach'}>Import an existing report</Button>
-          ) : (
-            <Typography variant="body2" color="text.secondary">Report imports are unavailable on this demo.</Typography>
-          )}
         </Stack>
       ) : (
         <Typography>

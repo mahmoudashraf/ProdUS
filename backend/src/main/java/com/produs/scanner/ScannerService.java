@@ -40,6 +40,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -287,6 +288,97 @@ public class ScannerService {
         );
     }
 
+    public record OwnerReport(@NotNull UUID productId, @NotNull ScannerImportRun.ExternalProvider provider,
+                              @NotBlank @Size(max = MAX_EVIDENCE_PAYLOAD_BYTES) String artifactPayload,
+                              boolean confirm) {}
+    public record ReportReceipt(UUID productId, int count, List<String> sample, UUID runId, boolean existing) {}
+
+    // The invited owner deployment has no artifact store. Only normalized observations are retained.
+    @Transactional
+    public ReportReceipt importReport(User actor, OwnerReport request) {
+        if (!scannerProperties.isOwnerReportImport() || actor == null || actor.getRole() != User.UserRole.PRODUCT_OWNER)
+            throw new AccessDeniedException("Owner report import is unavailable");
+        var product = (request.confirm() ? productRepository.lockForUpdate(request.productId())
+                : productRepository.findById(request.productId()))
+                .filter(p -> p.getOwner().getId().equals(actor.getId()))
+                .orElseThrow(() -> new AccessDeniedException("Product is not available"));
+        String payload = request.artifactPayload().strip();
+        if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_EVIDENCE_PAYLOAD_BYTES)
+            throw new IllegalArgumentException("Report exceeds 2 MB");
+        var provider = request.provider();
+        String tool = displayNameFor(provider);
+        List<ParsedFinding> entries = parseOwnerReport(provider, payload, tool);
+        if (entries.isEmpty() || entries.size() > 250)
+            throw new IllegalArgumentException("A report must contain 1 to 250 findings");
+        Set<String> unique = new LinkedHashSet<>();
+        List<String> sample = new ArrayList<>();
+        for (var entry : entries) {
+            if (isBlank(entry.title()) || entry.title().equals("Scanner finding") || isBlank(entry.sourceTool())
+                    || entry.sourceTool().length() > 150 || entry.ruleId() != null && entry.ruleId().length() > 200
+                    || redact(entry.sourceTool()).redacted() || redact(entry.ruleId()).redacted())
+                throw new IllegalArgumentException("Unrecognized tool, rule or finding");
+            var normalized = normalizeFinding(entry, tool);
+            if (!unique.add(fingerprint(product.getId(), normalized)))
+                throw new IllegalArgumentException("Remove duplicate findings from this report");
+            if (sample.size() < 3) sample.add(normalized.title());
+        }
+        String reference = "owner-report:" + sha256(provider.name() + ":" + payload);
+        var previous = importRunRepository.findFirstByProductProfileIdAndExternalReferenceAndStatusOrderByCreatedAtDesc(
+                product.getId(), reference, ScannerImportRun.ImportStatus.COMPLETED);
+        if (previous.isPresent())
+            return new ReportReceipt(product.getId(), entries.size(), sample, previous.get().getScanRun().getId(), true);
+        if (!request.confirm()) return new ReportReceipt(product.getId(), entries.size(), sample, null, false);
+        var format = provider == ScannerImportRun.ExternalProvider.SARIF ? CiEvidenceFormat.SARIF : CiEvidenceFormat.JSON;
+        var external = new ExternalImportRequest(product.getId(), null, null, provider,
+                ScannerImportRun.ImportMethod.MANUAL_API_IMPORT, tool, null, format, null, payload,
+                reference, null, null, "Owner report. Original file not retained.");
+        var result = saveExternalReport(actor, product, null, null, external, payload, entries);
+        return new ReportReceipt(product.getId(), result.importedCount(), sample, result.scanRunId(), false);
+    }
+
+    private List<ParsedFinding> parseOwnerReport(ScannerImportRun.ExternalProvider provider, String payload, String tool) {
+        JsonNode root;
+        try {
+            root = objectMapper.reader().with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_READING_DUP_TREE_KEY).readTree(payload);
+        } catch (java.io.IOException ex) {
+            throw new IllegalArgumentException("Invalid report JSON");
+        }
+        // Do not use the legacy fallback that treats an arbitrary object as a generic finding.
+        return switch (provider) {
+            case SARIF -> {
+                if (!root.path("runs").isArray()) throw new IllegalArgumentException("Missing SARIF runs");
+                for (var run : root.path("runs")) {
+                    if (!run.path("results").isArray()) throw new IllegalArgumentException("Incomplete SARIF run");
+                    for (var row : run.path("results"))
+                        if (isBlank(firstText(row.path("message"), "text", "markdown")))
+                            throw new IllegalArgumentException("Missing SARIF message");
+                }
+                yield parseSarif(root, tool);
+            }
+            case GENERIC_JSON -> {
+                var rows = root.isArray() ? root : firstArray(root, "findings", "issues", "results", "vulnerabilities", "alerts");
+                for (var row : rows)
+                    if (isBlank(firstText(row, "title", "name", "message", "summary")))
+                        throw new IllegalArgumentException("Missing finding title");
+                yield parseGenericJson(root, tool);
+            }
+            case GITHUB_CODE_SCANNING, GITHUB_DEPENDABOT -> {
+                boolean dependency = provider == ScannerImportRun.ExternalProvider.GITHUB_DEPENDABOT;
+                var alerts = root.isArray() ? root : firstArray(root, "alerts",
+                        dependency ? "dependabot_alerts" : "code_scanning_alerts", "items");
+                for (var alert : alerts) {
+                    if (!"open".equals(alert.path("state").asText()) || (dependency
+                            ? isBlank(firstText(alert.path("security_advisory"), "ghsa_id", "cve_id"))
+                            : isBlank(firstText(alert.path("rule"), "id", "name"))))
+                        throw new IllegalArgumentException("Expected open alerts for this provider");
+                }
+                yield dependency ? parseGithubDependabot(root, tool) : parseGithubCodeScanning(root, tool);
+            }
+            default -> throw new IllegalArgumentException("Unsupported report format");
+        };
+    }
+
     @Transactional
     public ScannerImportRunResponse importExternalEvidence(User actor, ExternalImportRequest request) {
         ProductProfile product = productRepository.findById(request.productId())
@@ -298,6 +390,12 @@ public class ScannerService {
         if (payload.getBytes(StandardCharsets.UTF_8).length > MAX_EVIDENCE_PAYLOAD_BYTES) {
             throw new IllegalArgumentException("Import payload exceeds the 2MB API upload limit");
         }
+        return saveExternalReport(actor, product, workspace, milestone, request, payload, null);
+    }
+
+    private ScannerImportRunResponse saveExternalReport(User actor, ProductProfile product,
+            ProjectWorkspace workspace, Milestone milestone, ExternalImportRequest request,
+            String payload, List<ParsedFinding> reviewedEntries) {
         ScannerImportRun.ExternalProvider provider = request.provider() == null ? ScannerImportRun.ExternalProvider.GENERIC_JSON : request.provider();
         ScanSource source = resolveExternalImportSource(actor, product, workspace, request, provider);
         if (source.getAuthorizationStatus() != ScanSource.AuthorizationStatus.AUTHORIZED) {
@@ -326,7 +424,9 @@ public class ScannerService {
         scanRun.setStatus(ScanRun.RunStatus.RUNNING);
         scanRun.setRequestedBy(actor);
         scanRun.setStartedAt(LocalDateTime.now());
-        scanRun.setScanPlan("External import from %s by %s. Reference=%s".formatted(provider, savedImport.getImportMethod(), defaultString(savedImport.getExternalReference(), "not supplied")));
+        scanRun.setScanPlan(reviewedEntries == null
+                ? "External import from %s by %s. Reference=%s".formatted(provider, savedImport.getImportMethod(), defaultString(savedImport.getExternalReference(), "not supplied"))
+                : "Owner report: " + displayNameFor(provider) + ". Original file not retained.");
         ScanRun savedRun = scanRunRepository.save(scanRun);
         savedImport.setScanRun(savedRun);
         importRunRepository.save(savedImport);
@@ -341,10 +441,15 @@ public class ScannerService {
         ToolRun savedTool = toolRunRepository.save(toolRun);
 
         try {
-            String artifactName = defaultString(request.artifactFileName(), defaultArtifactName(request.format()));
-            String storageKey = s3Service.generateFileKey("scanner/imports/%s/%s".formatted(product.getId(), savedImport.getId()), artifactName);
-            String artifactRef = s3Service.uploadFile(storageKey, payload.getBytes(StandardCharsets.UTF_8), contentTypeFor(request.format()));
-            List<ParsedFinding> parsedFindings = parseExternalProviderPayload(provider, request.format(), payload, savedTool.getToolName());
+            String storageKey = null;
+            String artifactRef = null;
+            List<ParsedFinding> parsedFindings = reviewedEntries;
+            if (parsedFindings == null) {
+                String artifactName = defaultString(request.artifactFileName(), defaultArtifactName(request.format()));
+                storageKey = s3Service.generateFileKey("scanner/imports/%s/%s".formatted(product.getId(), savedImport.getId()), artifactName);
+                artifactRef = s3Service.uploadFile(storageKey, payload.getBytes(StandardCharsets.UTF_8), contentTypeFor(request.format()));
+                parsedFindings = parseExternalProviderPayload(provider, request.format(), payload, savedTool.getToolName());
+            }
             int normalizedCount = persistParsedFindings(actor, product, workspace, milestone, savedRun, savedTool, artifactRef, storageKey, parsedFindings, true);
 
             savedTool.setRawArtifactRef(artifactRef);
@@ -2342,6 +2447,10 @@ public class ScannerService {
     private String fingerprint(UUID productId, NormalizedRecord finding) {
         String input = productId + "|" + finding.sourceTool() + "|" + defaultString(finding.ruleId(), "") + "|" +
                 defaultString(finding.affectedComponent(), "") + "|" + finding.title().toLowerCase(Locale.ROOT);
+        return sha256(input);
+    }
+
+    private String sha256(String input) {
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             return HexFormat.of().formatHex(digest.digest(input.getBytes(StandardCharsets.UTF_8)));

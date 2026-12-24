@@ -190,10 +190,12 @@ export default function Checks({
             ))}
           </Focus>
           {!demoCapabilities.repeatChecks && (
-            <Alert severity="info">
-              This demo cannot repeat the original check. A new report covering the same finding
-              is needed to verify the fix.
-            </Alert>
+            <>
+              <Alert severity="info">
+                This demo cannot repeat the original check. Importing findings does not verify a fix.
+              </Alert>
+              <Next href={reviewsFor(w.product.id).importReport}>Import report</Next>
+            </>
           )}
           {w.check && demoCapabilities.repeatChecks && (
             <>

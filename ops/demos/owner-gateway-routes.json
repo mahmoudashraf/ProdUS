@@ -3,6 +3,16 @@
   "routes": [
     {
       "method": "POST",
+      "path": "/api/scanner/imports/report",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Import report",
+      "confirmation": "Save findings (preview is read-only)",
+      "optional": false
+    },
+    {
+      "method": "POST",
       "path": "/api/scanner/reviews/{reviewId}/security-fix",
       "upstream": "receiver",
       "access": "product-owner",
