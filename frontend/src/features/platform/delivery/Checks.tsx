@@ -11,6 +11,7 @@ import { useMutation } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState } from 'react';
 
+import { demoCapabilities } from '../../../config/demoCapabilities';
 import { postJson } from '../api';
 import { formatLabel } from '../PlatformComponents';
 import { ReviewPage, Split, Next, Focus } from '../technical/ReviewLayout';
@@ -46,7 +47,8 @@ export default function Checks({
   const submit = useMutation({
     retry: false,
     mutationFn: async () => {
-      if (!w.check || !allowed || w.checking || !rows.length) throw Error('Check not available.');
+      if (!demoCapabilities.repeatChecks || !w.check || !allowed || w.checking || !rows.length)
+        throw Error('Check not available.');
       const result = await postJson<CheckFixesResponse, object>(w.path + '/scanner/check-fixes', {
         authorizationConfirmed: true,
         riskThreadIds: rows.map(r => r.id),
@@ -165,7 +167,7 @@ export default function Checks({
         >
           <Focus
             title={active.length === 1 ? active[0]!.title : rows.length + ' findings selected'}
-            kicker={full ? 'Full review' : 'Relevant checks only'}
+            kicker={!demoCapabilities.repeatChecks ? 'Not verified' : full ? 'Full review' : 'Relevant checks only'}
           >
             {active.map(r => (
               <Typography key={r.id}>
@@ -187,7 +189,13 @@ export default function Checks({
               </Typography>
             ))}
           </Focus>
-          {w.check && (
+          {!demoCapabilities.repeatChecks && (
+            <Alert severity="info">
+              This demo cannot repeat the original check. A new report covering the same finding
+              is needed to verify the fix.
+            </Alert>
+          )}
+          {w.check && demoCapabilities.repeatChecks && (
             <>
               <FormControlLabel
                 control={

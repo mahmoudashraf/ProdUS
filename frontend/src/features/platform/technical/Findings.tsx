@@ -314,10 +314,7 @@ export default function Findings({
           {demoCapabilities.reportImport ? (
             <Button component={Link} href={links.settings + '&setup=attach'}>Import an existing report</Button>
           ) : (
-            <>
-              <Typography variant="body2" color="text.secondary">Report imports are unavailable on this demo.</Typography>
-              <Button component={Link} href={links.history}>Review history</Button>
-            </>
+            <Typography variant="body2" color="text.secondary">Report imports are unavailable on this demo.</Typography>
           )}
         </Stack>
       ) : (

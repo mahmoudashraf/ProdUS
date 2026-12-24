@@ -3,6 +3,7 @@ import { useQueryClient, useMutation, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { demoCapabilities } from '../../../config/demoCapabilities';
 import { getJson, postJson } from '../api';
 import type { ScanRun, CheckFixesResponse } from '../types';
 import type { DetailProps } from './FindingDetails';
@@ -29,6 +30,7 @@ export default function CheckFix({
       t.toolName?.toLowerCase() === risk.sourceTool?.toLowerCase()
   );
   const canCheck =
+    demoCapabilities.repeatChecks &&
     !!risk.sourceTool &&
     risk.currentState !== 'NEEDS_PROOF' &&
     !!(
@@ -135,6 +137,14 @@ export default function CheckFix({
         ) : active ? (
           <Focus kicker="Review in progress" title="Wait for the current results">
             <Next href={links.run(active.id)}>Follow progress</Next>
+          </Focus>
+        ) : !demoCapabilities.repeatChecks ? (
+          <Focus title="Fix not verified" kicker="New evidence needed">
+            <Typography>
+              This demo cannot repeat the original check. The finding stays open until a comparable
+              report confirms the fix.
+            </Typography>
+            <Next href={links.history}>Review history</Next>
           </Focus>
         ) : !canCheck ? (
           <Focus title="A new report is needed" kicker="No repeatable check">

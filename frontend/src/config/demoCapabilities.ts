@@ -7,5 +7,6 @@ export const demoCapabilities = {
   publicLinks: !limited,
   evidenceFiles: !limited,
   reportImport: !limited,
+  repeatChecks: !limited,
   opportunityRefresh: !limited,
 };
