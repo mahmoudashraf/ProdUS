@@ -20,7 +20,12 @@ test('SOURCE bindings have only their approved phase and retain display order', 
     ['maintainability-review', '0.1.0', { sourcePhase: 'MAINTAINABILITY' }],
     ['devops-review', '0.1.0', { sourcePhase: 'DEVOPS' }],
     ['architecture-review', '0.1.0', { sourcePhase: 'ARCHITECTURE' }],
-    ['control-evidence', '0.1.0', { sourcePhase: 'CONTROLS' }]
+    ['control-evidence', '0.1.0', { sourcePhase: 'CONTROLS' }],
+    ['sql-query-review', '0.1.0', { sourcePhase: 'SQL_QUERIES' }],
+    ['request-latency-review', '0.1.0', { sourcePhase: 'REQUEST_LATENCY' }],
+    ['code-size-review', '0.1.0', { sourcePhase: 'CODE_SIZE' }],
+    ['frontend-weight-review', '0.1.0', { sourcePhase: 'FRONTEND_WEIGHT' }],
+    ['delivery-pipeline-review', '0.1.0', { sourcePhase: 'DELIVERY_PIPELINE' }]
   ]);
 });
 

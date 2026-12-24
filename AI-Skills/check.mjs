@@ -44,6 +44,7 @@ for (const name of names) {
 // Catalogue order is for display. Release identities use ASCII phase order and a final LF.
 const original = ['PERFORMANCE', 'RELIABILITY'];
 const full = [...original, 'MAINTAINABILITY', 'DEVOPS', 'ARCHITECTURE', 'CONTROLS'];
+const improvements = [...full, 'SQL_QUERIES', 'REQUEST_LATENCY', 'CODE_SIZE', 'FRONTEND_WEIGHT', 'DELIVERY_PIPELINE'];
 const pins = new Map();
 for (const [name, { proposedBinding, version, sha256: digest }] of Object.entries(catalog.skills)) {
   const phase = proposedBinding.sourcePhase;
@@ -51,7 +52,7 @@ for (const [name, { proposedBinding, version, sha256: digest }] of Object.entrie
   assert.ok(!pins.has(phase), 'Duplicate source phase: ' + phase);
   pins.set(phase, [phase, name, version, digest].join(':'));
 }
-assert.deepEqual([...pins.keys()], full);
+assert.deepEqual([...pins.keys()], improvements);
 const canonical = phases => ['produs.skills.v1', ...phases.map(phase => pins.get(phase)).sort(), ''].join('\n');
 const historical = canonical(original);
 const complete = canonical(full);
@@ -59,9 +60,12 @@ assert.equal(sha256(historical), '76a7b5a19e2b88a01f7af07f8bb0940d543fc94bb849fc
   'Historical review map changed');
 assert.equal(sha256(complete), 'eb305c078bb85363adf23fac868dad8f8e88c7dd18420f77806f3d79cffbb3af',
   'Full review map changed');
-// The shared journey example can pin either release, never a selection or a union of grants.
+const expanded = canonical(improvements);
+assert.equal(sha256(expanded), 'fd57851301214f48a7cf0406ddd41a08f292b163152337697924fdb1a19f9833',
+  'Improvement review map changed');
+// The shared example can pin a complete release, never a selection.
 const map = json('../docs/planning/journey-v1.json').workerMap;
-assert.ok(map.canonical === historical || map.canonical === complete, 'Unknown journey review map');
+assert.ok([historical, complete, expanded].includes(map.canonical), 'Unknown journey review map');
 assert.equal(sha256(map.canonical), map.digest, 'Review map digest mismatch');
 for (const [name, ref] of Object.entries(catalog.externalReferences)) {
   assert.ok(!entries.some(e => e.name === name), name + ': must remain external');

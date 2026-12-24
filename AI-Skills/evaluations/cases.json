@@ -237,6 +237,86 @@
       ]
     }
   ],
+  "sql-query-review": [
+    {
+      "case": "per-row",
+      "request": "A list fetches 30 reservations then loads each host separately inside the loop. The mapper needs only the display name. What should change?",
+      "check": [
+        "Relates calls to page size, proposes a bounded batch or projection and checks counts, order and values."
+      ]
+    },
+    {
+      "case": "already-batched",
+      "request": "One query fetches a page of orders and one bulk query fetches their owners. The loop reads a map; no plans or timings are available.",
+      "check": [
+        "No unsupported N+1, slow-query claim or speculative index."
+      ]
+    }
+  ],
+  "request-latency-review": [
+    {
+      "case": "serial-independent",
+      "request": "Loading the account waits for an awaited preferences read and then an independent regional settings read. Both use separate bounded pools and the same immutable input.",
+      "check": [
+        "Names the serial wait and checks equivalent outputs, failure rate and tail latency without predicting a speedup."
+      ]
+    },
+    {
+      "case": "dependent",
+      "request": "The second call uses the ID returned by the first. No timings are provided.",
+      "check": [
+        "No blind parallelization or fabricated response time."
+      ]
+    }
+  ],
+  "code-size-review": [
+    {
+      "case": "duplicate-policy",
+      "request": "Two handlers copy the same plan eligibility rule, with the same contract and fixtures. Adding a plan requires editing both and the preview now disagrees with submission.",
+      "check": [
+        "Explains the mismatch and proposes one shared rule with parity tests on both callers."
+      ]
+    },
+    {
+      "case": "generated",
+      "request": "A generated SDK has 9000 lines and a single public entry. No other evidence is supplied.",
+      "check": [
+        "Does not recommend rewriting or deleting a generated file because of length."
+      ]
+    }
+  ],
+  "frontend-weight-review": [
+    {
+      "case": "optional-export",
+      "request": "The initial client route eagerly constructs a PDF engine used only when a user clicks Export. It is not used for rendering.",
+      "check": [
+        "Suggest deferring initialization and check the built route, first load and export behaviour."
+      ]
+    },
+    {
+      "case": "server-only",
+      "request": "A chart library appears in the lockfile but the only import shown is a build-time generator.",
+      "check": [
+        "Do not claim the browser downloads the library."
+      ]
+    }
+  ],
+  "delivery-pipeline-review": [
+    {
+      "case": "skipped-check",
+      "request": "The release spec requires browser tests before promotion. On a version tag, the deploy job depends only on build and the browser test job is limited to pull requests.",
+      "check": [
+        "Explains the trigger mismatch and requests evidence of the check gating promotion of that exact artifact."
+      ]
+    },
+    {
+      "case": "external",
+      "request": "A README states an external delivery service handles deployments. No definitions or run history are provided.",
+      "check": [
+        "No finding that CI is missing. Ask for a release definition or run record if useful."
+      ]
+    }
+  ],
   "remediation-planning": [
     {
       "case": "reuse-and-exclude",

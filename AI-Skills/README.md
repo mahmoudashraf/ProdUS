@@ -13,12 +13,17 @@ call or production activation happens on checkout.
 | [Release readiness](devops-review/SKILL.md) | Review delivery and recovery assumptions in source | SOURCE `DEVOPS` |
 | [Architecture](architecture-review/SKILL.md) | Assess the cost of changing coupled components and contracts | SOURCE `ARCHITECTURE` |
 | [Documented safeguards](control-evidence/SKILL.md) | Inventory existing defensive checks, CI attestations and test evidence only | SOURCE `CONTROLS` |
+| [SQL queries](sql-query-review/SKILL.md) | Find a concrete database round trip or unnecessary read that grows with the workload. | SOURCE `SQL_QUERIES` |
+| [Request latency](request-latency-review/SKILL.md) | Explain which work keeps one user action waiting and what could shorten the wait. | SOURCE `REQUEST_LATENCY` |
+| [Simplify code](code-size-review/SKILL.md) | Find code that makes a real feature harder to change because unnecessary logic or duplication has accumulated. | SOURCE `CODE_SIZE` |
+| [Page download size](frontend-weight-review/SKILL.md) | Identify unnecessary assets or scripts on the first useful screen of a web application. | SOURCE `FRONTEND_WEIGHT` |
+| [Delivery pipeline](delivery-pipeline-review/SKILL.md) | Compare one intended release path with the build, test and deployment automation actually defined for it. | SOURCE `DELIVERY_PIPELINE` |
 | [Remediation planning](remediation-planning/SKILL.md) | Prepare work from accepted, selected findings | Review-to-plan proposal |
 
 ## Repository review
 
-The six SOURCE rows above are in default display order, not a default grant.
-The full six-topic review is opt-in. Historical defaults and null method
+The eleven SOURCE rows above are in catalogue order, not a default grant.
+Up to six topics may be approved in one repository review. Historical defaults and null method
 grants remain limited to Performance and Reliability. A catalogue update never adds
 topics to an existing approval, changes a saved report or starts a rerun.
 The saved-evidence workflow stays separate.
@@ -35,8 +40,9 @@ the revision covered by any recorded result and mark effectiveness unverified.
 No gap seeking, vulnerability discovery, scanning, exploit generation, probing
 or secret inspection. No evidence means an empty inventory, not a defect.
 
-The backend packages only the six SOURCE manifests under `review/methods`.
-The historical two-method and opt-in six-method releases have distinct pins.
+The backend packages only the eleven SOURCE manifests under `review/methods`.
+The two-, six- and eleven-method releases have distinct pins. New topics require
+a matched receiver, worker and LoomAI manager; an older deployment never offers them.
 For hashing, sort the `PHASE:name:version:sha256` rows by ASCII phase name
 under `produs.skills.v1`, including the final LF. This order does not set
 the review sequence.
