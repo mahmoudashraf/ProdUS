@@ -1,10 +1,36 @@
-import Link from 'next/link';
-import { Box, Button, MenuItem, Pagination, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  LinearProgress,
+  MenuItem,
+  Pagination,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
 import { IconAlertCircle, IconCircleCheck, IconCircleDot } from '@tabler/icons-react';
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useRef } from 'react';
+
+import { paths } from '../delivery/model';
+import type { ProductScannerSummary, ScannerRiskThread as Risk, ProjectWorkspace } from '../types';
+
 import { ReviewPage, Row } from './ReviewLayout';
-import { blocker, filters, fixed, open, statuses, type Filter, type ReviewLinks } from './reviews';
-import type { ScannerRiskThread as Risk, ProjectWorkspace } from '../types';
+import { NoteRow, ReviewNote } from './ReviewNote';
+import { matchesNote } from './reviewNotes';
+import {
+  blocker,
+  filters,
+  fixed,
+  open,
+  statuses,
+  noteReturn,
+  type Filter,
+  type ReviewLinks,
+} from './reviews';
+import { useReviewNotes } from './useReviewNotes';
 
 export function FindingStatus({ risk }: { risk: Risk }) {
   return (
@@ -33,7 +59,11 @@ export function FindingRow({
   const workspace = spaces.find(w => w.id === risk.workspaceId);
   const service = risk.recommendedModule?.name;
   const component = risk.affectedComponent;
-  const source = [risk.sourceTool, component && !risk.title.includes(component) ? component : null]
+  const source = [
+    'Scanner',
+    risk.sourceTool,
+    component && !risk.title.includes(component) ? component : null,
+  ]
     .filter(Boolean)
     .join(' · ');
   const scope = risk.workspaceId
@@ -70,7 +100,29 @@ export function FindingRow({
     />
   );
 }
+export function riskGroups(risks: Risk[]) {
+  const groups = new Map<string, Risk[]>();
+  for (const r of risks) {
+    const key =
+      r.sourceTool && r.sourceRuleId && !blocker(r)
+        ? JSON.stringify([
+            r.productProfileId,
+            r.sourceTool,
+            r.sourceRuleId,
+            r.currentState,
+            r.severity,
+            r.workspaceId,
+            r.recommendedModule?.id,
+          ])
+        : r.id;
+    const group = groups.get(key) ?? [];
+    group.push(r);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values());
+}
 export default function Findings({
+  summary,
   risks,
   spaces,
   links,
@@ -78,6 +130,7 @@ export default function Findings({
   page,
   unavailable,
 }: {
+  summary: ProductScannerSummary;
   risks: Risk[];
   spaces: ProjectWorkspace[];
   links: ReviewLinks;
@@ -86,8 +139,85 @@ export default function Findings({
   unavailable: boolean;
 }) {
   const router = useRouter();
-  const rows = risks.filter(filters[show]);
-  const pages = Math.max(1, Math.ceil(rows.length / 10)),
+  const params = useSearchParams();
+  const product = summary.product.id;
+  const { j, notes, loading, error, partial, reload } = useReviewNotes(
+    product,
+    !!summary.ownerReviewEnabled
+  );
+  const note = params?.get('note');
+  const origin = params?.get('origin');
+  const space = params?.get('space');
+  const focus = params?.get('expand');
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!focus || loading || note || !list.current) return;
+    for (const row of list.current.querySelectorAll('a')) {
+      const url = new URL(row.href);
+      if ((url.searchParams.get('note') || url.searchParams.get('finding')) === focus) {
+        row.focus({ preventScroll: true });
+        row.scrollIntoView?.({ block: 'nearest' });
+        break;
+      }
+    }
+  }, [focus, loading, note, product, page, show, unavailable]);
+  if (note) {
+    const n = notes.find(row => row.id === note);
+    const tasks = space ? n?.tasks.filter(t => t.link?.workspace === space) : undefined;
+    const ws = space && tasks?.length ? paths(product, space) : undefined;
+    const scope = params?.get('scope') || '';
+    const item = params?.get('item'),
+      milestone = params?.get('milestone');
+    const href = noteReturn(links, note, params!);
+    const [parent, back]: [string, string] = ws
+      ? item && tasks?.some(t => t.link?.module === item)
+        ? [ws.service(item), 'Service details']
+        : milestone && tasks?.some(t => t.task.receipt?.milestones?.includes(milestone))
+          ? [ws.milestone(milestone), 'Milestone details']
+          : origin === 'workspace'
+            ? [ws.home, 'Workspace']
+            : [ws.proof('findings', { show, page: String(page), scope }), 'Workspace findings']
+      : origin === 'home'
+        ? [links.home, 'Technical reviews']
+        : origin === 'product'
+          ? [links.product, 'Product details']
+          : [links.list(show, page) + '&expand=' + encodeURIComponent(note), 'Findings'];
+    if (!n || !j)
+      return (
+        <ReviewPage parent={parent} back={back} title="Finding">
+          {loading ? (
+            <LinearProgress />
+          ) : (
+            <Alert
+              severity="warning"
+              action={<Button onClick={() => void reload()}>Reload</Button>}
+            >
+              This review finding is unavailable. Check the saved report or your access.
+            </Alert>
+          )}
+        </ReviewPage>
+      );
+    return (
+      <ReviewNote
+        key={note}
+        n={n}
+        j={j}
+        links={links}
+        href={href}
+        parent={parent}
+        back={back}
+        fix={params?.get('task') === 'fix' || params?.get('task') === 'help'}
+      />
+    );
+  }
+  const rows = unavailable ? [] : risks.filter(filters[show]);
+  const selected = notes.filter(n => matchesNote(n, show));
+  const entries = [
+    ...rows.filter(blocker).map(r => [r]),
+    ...selected,
+    ...riskGroups(rows.filter(r => !blocker(r))),
+  ];
+  const pages = Math.max(1, Math.ceil(entries.length / 10)),
     current = Math.min(page, pages);
   return (
     <ReviewPage
@@ -121,24 +251,63 @@ export default function Findings({
         </TextField>
         {!unavailable && (
           <Typography color="text.secondary" variant="body2">
-            {rows.length} of {risks.length} findings
+            {rows.length + selected.length} of {risks.length + notes.length} findings
           </Typography>
         )}
       </Stack>
-      {unavailable ? null : rows.length ? (
-        <Box>
-          {rows.slice((current - 1) * 10, current * 10).map(r => (
-            <FindingRow
-              key={r.id}
-              risk={r}
-              href={links.finding(r.id, show, current)}
-              spaces={spaces}
-            />
-          ))}
+      {loading && <LinearProgress aria-label="Checking saved reviews" />}
+      {error && (
+        <Alert severity="warning" action={<Button onClick={() => void reload()}>Retry</Button>}>
+          Saved findings unavailable. Scanner results are separate.
+        </Alert>
+      )}
+      {partial && (
+        <Alert severity="info" action={<Button onClick={() => void reload()}>Retry</Button>}>
+          Some review details are unavailable. Saved work is still listed.
+        </Alert>
+      )}
+      {entries.length ? (
+        <Box ref={list}>
+          {entries.slice((current - 1) * 10, current * 10).map(entry => {
+            if (!Array.isArray(entry))
+              return (
+                <NoteRow key={entry.id} note={entry} href={links.note(entry.id, show, current)} />
+              );
+            const items = entry.map(r => (
+              <FindingRow
+                key={r.id}
+                risk={r}
+                href={links.finding(r.id, show, current)}
+                spaces={spaces}
+              />
+            ));
+            const first = entry[0]!;
+            return entry.length === 1 ? (
+              items
+            ) : (
+              <Box
+                key={first.id}
+                component="details"
+                open={entry.some(r => r.id === focus)}
+                sx={{ borderTop: 1, borderColor: 'divider', py: 1 }}
+              >
+                <summary>
+                  {first.sourceRuleId === 'large-source-file-v1'
+                    ? 'Scanner · Large source files'
+                    : 'Scanner · ' + first.sourceTool + ' · ' + first.sourceRuleId}{' '}
+                  ({entry.length})
+                </summary>
+                <Typography variant="body2" color="text.secondary">
+                  {statuses[first.currentState]} · {first.title}
+                </Typography>
+                {items}
+              </Box>
+            );
+          })}
         </Box>
-      ) : (
+      ) : loading || unavailable || error ? null : (
         <Typography>
-          {risks.length
+          {risks.length || notes.length
             ? 'No findings match this filter.'
             : 'No tracked findings yet. Check the saved reports for coverage and individual results.'}
         </Typography>

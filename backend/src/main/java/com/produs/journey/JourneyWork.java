@@ -56,6 +56,42 @@ class JourneyWork {
         return result;
     }
 
+    // An assignment survives a rename, but never follows a replacement service,
+    // a transferred workspace or a similarly named task in a different product.
+    ObjectNode linkedServices(Journal j) {
+        var links = obj();
+        if (j.product() == null || j.last("apply") == null) return links;
+        record Assignment(String workspace, String packageId, String module, String service) {}
+        var active = new HashMap<Assignment,ObjectNode>();
+        db.query("""
+            select w.id,p.id,m.id,s.id,w.name,s.name,u.first_name,u.last_name,u.id,s.price_range,s.timeline_range
+            from project_workspaces w join package_instances p on p.id=w.package_instance_id
+            join package_modules m on m.package_instance_id=p.id
+            join service_modules s on s.id=m.service_module_id
+            left join users u on u.id=m.owner_id
+            where w.owner_id=? and p.owner_id=? and p.product_profile_id=? and w.status<>'CLOSED'
+            """, r -> {
+                var key = new Assignment(r.getString(1),r.getString(2),r.getString(3),r.getString(4));
+                active.put(key, obj("workspace",key.workspace(),"module",key.module(),"service",key.service(),
+                        "workspaceName",r.getString(5),"serviceName",r.getString(6),
+                        "estimate",r.getString(10),"timeline",r.getString(11),
+                        "lead",r.getString(9)==null?null:(Objects.toString(r.getString(7),"")+" "+
+                                Objects.toString(r.getString(8),"")).strip()));
+            }, j.owner(),j.owner(),j.product());
+        for (var e : j.entries()) if (e.kind().equals("apply")) {
+            for (var step : e.data().path("steps")) {
+                String ref = step.path("ref").asText();
+                var receipt = e.data().path("receipts").path(ref);
+                if (!"assigned".equals(receipt.path("state").asText()) ||
+                        !receipt.path("workspace").equals(step.path("workspace"))) continue;
+                var key = new Assignment(step.path("workspace").asText(),step.path("packageId").asText(),
+                        receipt.path("module").asText(),step.path("service").asText());
+                if (active.containsKey(key)) links.set(e.version()+":"+ref, active.get(key));
+            }
+        }
+        return links;
+    }
+
     ObjectNode choices(Journal j){
         if(j.product()==null)return obj();
         var ws=db.query("""

@@ -5,6 +5,9 @@ import type { ReactNode } from 'react';
 
 import { formatLabel } from '../PlatformComponents';
 import { ReviewPage, Focus } from '../technical/ReviewLayout';
+import { NoteRow } from '../technical/ReviewNote';
+import { nextNote, noteStatus } from '../technical/reviewNotes';
+import { reviewsFor } from '../technical/reviews';
 import { open, rank, blocker, when } from '../technical/reviews';
 
 import { person, pending, supportTeams, concerns } from './model';
@@ -27,6 +30,19 @@ function priority(w: Work, issue: Work['risks'][number] | undefined) {
       'Follow progress',
       l.progress,
     ];
+  const note = nextNote(w.notes ?? []);
+  if (note && !waiting && !w.disputes.length && (!issue || !blocker(issue))) {
+    const task = note.tasks.find(t => t.link?.workspace === wk.id);
+    return [
+      noteStatus(note),
+      task?.task.step.title || note.title,
+      task?.task.step.proof,
+      'Open finding',
+      reviewsFor(w.product.id).note(note.id) +
+        '&origin=workspace&space=' +
+        encodeURIComponent(wk.id),
+    ];
+  }
   if (issue && (blocker(issue) || !waiting)) {
     const ready = issue.currentState === 'READY_TO_CHECK' && w.check;
     return [
@@ -293,15 +309,27 @@ export default function Home({ w }: Props) {
         }}
       >
         <Section title="Findings" href={l.findings}>
+          {(w.notes ?? []).slice(0, 2).map(n => (
+            <NoteRow
+              key={n.id}
+              note={n}
+              href={
+                reviewsFor(w.product.id).note(n.id) +
+                '&origin=workspace&space=' +
+                encodeURIComponent(w.workspace.id)
+              }
+            />
+          ))}
           {failed('findings') ||
-            (!w.loading && (
-              <Preview
-                empty="No assigned findings."
-                items={recent.slice(0, 2).map(r => (
-                  <RiskRow key={r.id} risk={r} href={l.finding(r.id, 'home')} />
-                ))}
-              />
-            ))}
+            (!w.loading &&
+              (!!recent.length || (!w.notes?.length && !w.unavailable('review notes'))) && (
+                <Preview
+                  empty="No assigned findings."
+                  items={recent.slice(0, 2).map(r => (
+                    <RiskRow key={r.id} risk={r} href={l.finding(r.id, 'home')} />
+                  ))}
+                />
+              ))}
         </Section>
         <Section title="Services" href={l.services}>
           {failed('services') ||

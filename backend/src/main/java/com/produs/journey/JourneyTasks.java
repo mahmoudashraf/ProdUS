@@ -30,13 +30,24 @@ class JourneyTasks {
         var goal=j.latest("goal").data();
         boolean plan=code.equals("journey-plan");
         if(plan)check(!refs.isEmpty());
-        var findings=plan ? work.findings(u,j) : null;
+        var findings=plan || code.equals("journey-next") ? work.findings(u,j) : null;
         var facts=new ArrayList<ObjectNode>();
+        boolean canPlan=false;
         for(var ref:refs){
             check(ref.matches("e[1-9][0-9]{0,7}"));int version=Integer.parseInt(ref.substring(1));check(version<=j.version());
             var e=j.entries().get(version-1);
-            if(plan){
-                check(e.kind().equals("finding"));findings.reference(e);
+            if(plan || (code.equals("journey-next") && e.kind().equals("finding"))){
+                check(e.kind().equals("finding"));
+                current(e.version()>j.latest("goal").version());
+                // A retained note is not permission to reopen a report or assign the work again.
+                if(plan) findings.reference(e);
+                else {
+                    allow(j.product()!=null);
+                    if(!findings.adviceOnly(e)){
+                        findings.reference(e);
+                        canPlan=true;
+                    }
+                }
                 facts.add(obj("ref",ref,"kind","accepted-finding","text",e.data().get("text")));
                 continue;
             }
@@ -52,7 +63,7 @@ class JourneyTasks {
         var available=new ArrayList<>(List.of("request-evidence","hold"));
         if(plan)available.add("prepare-plan");
         else if(code.equals("journey-next")){
-            if(j.last("finding")!=null&&!j.changedSince(j.last("finding").version(),"goal"))available.add("prepare-plan");
+            if(canPlan) available.add("prepare-plan");
             if(j.last("apply")!=null)available.add("verify");
         }
         var value=obj("contract","journey.v1","decisionRef","decision-"+j.version(),"goal",goal.path("goal"),
@@ -88,6 +99,22 @@ class JourneyTasks {
         }
         return output;
     }
+    static boolean technical(Journal j) {
+        if (j.product()==null) return false;
+        var goal = j.latest("goal");
+        var note = j.last("finding");
+        return (note!=null && note.version()>goal.version()) ||
+                goal.data().path("revision").asText().matches("[0-9a-fA-F]{40}");
+    }
+
+    static boolean needsReview(JsonNode response, boolean technical) {
+        var output = response.path("output");
+        String result = String.join(" ",output.path("why").asText(),output.path("suggestedOutcome").asText(),
+                output.path("unknowns").toString(),response.path("question").asText()).toLowerCase(Locale.ROOT);
+        return result.contains("journey.v1") || result.contains("evidencerefs") ||
+                (technical && (result.contains("buyer demand") || result.contains("willingness to pay")));
+    }
+
     private Attempt reserve(User u,UUID journey,Command c){
         var j=store.lock(u,journey);
         current(!JourneyOutcomes.stopped(j));
@@ -110,6 +137,7 @@ class JourneyTasks {
         },j.id(),c.command());
         if(!previous.isEmpty())return new Attempt(code,null,previous.getFirst());
         current(store.replay(j,c)==null);
+        if(code.equals("journey-next") && technical(j)) check(!refs.isEmpty());
         check(c.data().path("confirm").isBoolean()&&c.data().path("confirm").asBoolean());
         db.queryForObject("select id from users where id=? for update",UUID.class,j.owner());
         long day=LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
@@ -131,8 +159,10 @@ class JourneyTasks {
         ObjectNode reply;
         try {
             reply=runtime.execute(attempt.code(),attempt.input(),c.command());
+            boolean technical = attempt.input().path("facts").findValuesAsText("kind").contains("accepted-finding");
             if("draft".equals(reply.path("status").asText())){
                 validate(attempt.code(),(ObjectNode)reply.get("output"),strings(c.data(),"refs",24,20));
+                if(technical) check(!reply.at("/output/evidenceRefs").isEmpty());
                 if(attempt.code().equals("journey-assess"))
                     check(attempt.input().path("topic").equals(reply.at("/output/topic")));
                 check(strings(attempt.input(),"available",6,40).contains(reply.at("/output/nextAction").asText()));
@@ -144,7 +174,7 @@ class JourneyTasks {
             var j=store.lock(u,journey);
             boolean valid=j.version()==c.version()&&runtime.ready()&&!optedOut(j);
             if(attempt.code().equals("journey-assess"))valid &= store.flags.isAssessment();
-            if(valid&&attempt.code().equals("journey-plan")){
+            if(valid&&(attempt.code().equals("journey-plan")||attempt.code().equals("journey-next"))){
                 try {input(u,j,attempt.code(),strings(c.data(),"refs",24,20));}
                 catch(RuntimeException revoked){valid=false;}
             }

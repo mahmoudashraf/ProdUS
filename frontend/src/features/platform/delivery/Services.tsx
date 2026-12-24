@@ -9,6 +9,8 @@ import { formatLabel } from '../PlatformComponents';
 import { searchCatalog, outcome, terms, pages, available } from '../services/model';
 import { Estimate } from '../services/ServiceList';
 import { ReviewPage, Split, Row, Next } from '../technical/ReviewLayout';
+import { NoteRow } from '../technical/ReviewNote';
+import { reviewsFor } from '../technical/reviews';
 
 import { Assign, Blocked, ErrorNotice } from './Controls';
 import { Section, ScopeRow, RiskRow } from './Rows';
@@ -186,6 +188,7 @@ function Details({ w }: { w: Work }) {
     );
   const m = item.serviceModule;
   const risks = w.risks.filter(r => r.recommendedModule?.id === m.id);
+  const notes = (w.notes ?? []).filter(n => n.tasks.some(t => t.link?.module === item.id));
   const impact = d.serviceFindingImpactList.find(i => i.serviceModuleId === m.id);
   const more = impact?.findingsWillBeAddedCount || 0,
     removed = impact?.findingsExcludedFromWorkspaceCount || 0;
@@ -231,11 +234,22 @@ function Details({ w }: { w: Work }) {
           <Typography>Acceptance: {item.acceptanceCriteria || m.acceptanceCriteria}</Typography>
         )}
         <Section title="Linked findings">
+          {notes.map(n => (
+            <NoteRow
+              key={n.id}
+              note={n}
+              href={
+                reviewsFor(w.product.id).note(n.id) +
+                '&' +
+                new URLSearchParams({ space: w.workspace.id, item: item.id })
+              }
+            />
+          ))}
           {w.unavailable('findings') ? (
             <Typography>Findings unavailable.</Typography>
           ) : risks.length ? (
             risks.map(r => <RiskRow key={r.id} risk={r} href={l.finding(r.id, 'service')} />)
-          ) : (
+          ) : notes.length || w.unavailable('review notes') ? null : (
             <Typography>No findings linked yet.</Typography>
           )}
           {w.manage && !w.unavailable('service links', 'findings') && !!(more + removed) && (

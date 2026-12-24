@@ -6,6 +6,7 @@ import useAuth from '@/hooks/useAuth';
 import { UserRole } from '@/types/auth';
 
 import { getJson } from '../api';
+import { useReviewNotes } from '../technical/useReviewNotes';
 import type { ProductProfile, ProjectWorkspace, WorkspaceCheckProgress } from '../types';
 import { useWorkspaceCommandActions } from '../useWorkspaceCommandActions';
 import { useWorkspaceCommandData } from '../useWorkspaceCommandData';
@@ -55,6 +56,8 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
     workspaceProgress: summary.workspaceProgress,
   });
   const risks = useAssignedFindings(product.id, id);
+  const review = useReviewNotes(product.id);
+  const notes = review.notes.filter(n => n.tasks.some(t => t.link?.workspace === id));
   const progress = useQuery({
     queryKey: ['workspace-check-progress', id],
     retry: false,
@@ -95,6 +98,7 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
       Promise.all(
         [
           ['workspaces', id],
+          ['journey', user?.id, product.id],
           ['packages'],
           ['workspace-current-risks', id],
           ['scanner-current-risks', product.id],
@@ -104,7 +108,7 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
           ['scanner-evidence', id],
         ].map(queryKey => client.invalidateQueries({ queryKey }))
       ),
-    [client, id, product.id]
+    [client, id, product.id, user?.id]
   );
   useEffect(() => {
     if (previous.current && !checking && !progress.isError) void refresh();
@@ -112,6 +116,7 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
   }, [checking, progress.isError, refresh]);
   const missing = data.failed.map(([label, q]) => ({ label, retry: () => void q.refetch() }));
   const rows = !risks.isError && assigned(risks.data, product.id, id);
+  if (review.error) missing.push({ label: 'review notes', retry: () => void review.reload() });
   if (!rows && !risks.isLoading)
     missing.push({ label: 'findings', retry: () => void risks.refetch() });
   if (progress.isEnabled && progress.isError)
@@ -145,7 +150,8 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
     manage: editable && access.manage,
     contribute: editable && access.contribute,
     check: editable && access.check,
-    loading: data.queriesLoading || risks.isLoading || progress.isLoading,
+    notes,
+    loading: data.queriesLoading || risks.isLoading || progress.isLoading || review.loading,
     risks: rows || [],
   };
 }

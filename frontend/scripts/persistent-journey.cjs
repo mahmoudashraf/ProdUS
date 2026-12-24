@@ -8,7 +8,7 @@ assert(Number.isInteger(port) && port > 0);
 const server = 'http://127.0.0.1:' + port;
 const origin = 'http://127.0.0.1:' + Number(process.env.JOURNEY_UI_PORT || 3478);
 const [owner, peer, other, admin] = ['PRODUCT_OWNER', 'SPECIALIST', 'ADVISOR', 'ADMIN'].map(k =>
-  JSON.parse(process.env[k])
+  JSON.parse(process.env[k] || 'null')
 );
 const dir = path.resolve('../tmp/persistent-journey');
 fs.mkdirSync(dir, { recursive: true });
@@ -116,6 +116,8 @@ async function run() {
   const browser = await chromium.launch({ channel: 'chrome' });
   let p;
   try {
+    if (process.env.GROUP14)
+      return await require('./review-flow.cjs')({browser, page, api, owner, desktop, phone, errors});
     if (process.env.DELIVERY) {
       const { product, finding, service } = JSON.parse(process.env.DELIVERY);
       const productUrl = '/products/' + product;

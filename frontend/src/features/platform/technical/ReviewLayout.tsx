@@ -1,8 +1,9 @@
-import { alpha } from '@mui/material/styles';
 import { Box, Button, ButtonBase, Stack, Typography } from '@mui/material';
+import { alpha } from '@mui/material/styles';
 import { IconArrowLeft, IconChevronRight, IconArrowRight } from '@tabler/icons-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+
 import { Surface } from '../PlatformComponents';
 
 export function Back({ href, label }: { href: string; label: string }) {
@@ -81,7 +82,15 @@ export function ReviewPage({
     </Surface>
   );
 }
-export function Split({ children, aside }: { children: ReactNode; aside: ReactNode }) {
+export function Split({
+  children,
+  aside,
+  intro,
+}: {
+  children: ReactNode;
+  aside: ReactNode;
+  intro?: ReactNode;
+}) {
   return (
     <Box
       sx={{
@@ -90,13 +99,23 @@ export function Split({ children, aside }: { children: ReactNode; aside: ReactNo
         gap: { xs: 2, md: 3 },
       }}
     >
-      <Stack minWidth={0} spacing={2}>
+      {intro && (
+        <Stack minWidth={0} spacing={2}>
+          {intro}
+        </Stack>
+      )}
+      <Stack
+        minWidth={0}
+        spacing={2}
+        sx={intro ? { gridRow: { xs: 3, md: 2 }, gridColumn: 1 } : {}}
+      >
         {children}
       </Stack>
       <Stack
         spacing={1.5}
         minWidth={0}
         sx={{
+          ...(intro && { gridColumn: { xs: 1, md: 2 }, gridRow: { xs: 2, md: '1 / 3' } }),
           pl: { md: 3 },
           pt: { xs: 2, md: 0 },
           borderLeft: { md: 1 },

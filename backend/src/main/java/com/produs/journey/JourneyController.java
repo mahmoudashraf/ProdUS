@@ -50,13 +50,20 @@ public class JourneyController {
         var findings=work.findings(u,j);
         for(var e:j.entries()){
             var row=(ObjectNode)JSON.valueToTree(e);
-            if(e.kind().equals("finding"))((ObjectNode)row.get("data")).put("planningEligible",findings.eligible(e));
+            if(e.kind().equals("finding")){
+                boolean eligible=findings.eligible(e);
+                ((ObjectNode)row.get("data")).put("planningEligible",eligible)
+                        .put("adviceEligible",eligible||findings.adviceOnly(e));
+            }
             if(e.kind().equals("assistance")&&(
                     ("journey-assess".equals(e.data().path("task").asText())&&!store.flags.isAssessment())||!response.at("/flags/assistance").asBoolean()||
                     j.changedSince(e.version(),"preference")||JourneyTasks.optedOut(j)||
                     !Objects.equals(store.flags.getRelease(),e.data().path("release").textValue())||
                     !Objects.equals(store.flags.getTaskHash(),e.data().path("taskHash").textValue()))){
                 row.set("data",obj("status","stale","task",e.data().path("task")));
+            } else if(e.kind().equals("assistance") && JourneyTasks.needsReview(e.data(),
+                    "journey-next".equals(e.data().path("task").asText()) && JourneyTasks.technical(j))){
+                ((ObjectNode)row.get("data")).put("needsReview",true);
             }
             history.add(row);
         }
@@ -68,6 +75,7 @@ public class JourneyController {
         response.set("briefs",JSON.valueToTree(help.sent(j)));
         response.set("choices",work.choices(j));
         response.set("milestones",work.linkedMilestones(j));
+        response.set("linkedServices",work.linkedServices(j));
         JourneyOutcomes.summarize(j,response);
         release.describe(j,response);
         return response;
@@ -91,6 +99,7 @@ public class JourneyController {
         allow(store.flags.isDrafts()||"cancel".equals(c.kind()));
         var result=switch(c.kind()){
             case "finding" -> work.findings(u,j).accepted(d);
+            case "triage" -> work.findings(u,j).triage(d);
             case "preference" -> {
                 check(d.path("optedOut").isBoolean());yield obj("optedOut",d.get("optedOut"));
             }

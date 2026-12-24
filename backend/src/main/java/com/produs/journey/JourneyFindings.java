@@ -91,6 +91,15 @@ final class JourneyFindings {
         return note;
     }
 
+    ObjectNode triage(JsonNode data) {
+        exact(data, data.has("basis") ? "review step index basis state" : "review step index state");
+        var group = resolve(data);
+        allow(group != null);
+        unique(group.aliases());
+        current(Collections.disjoint(applied, group.aliases()));
+        return link(data, group).put("state", one(data, "state", "later", "dismissed", "open"));
+    }
+
     ObjectNode direct(JsonNode data) {
         var group = resolve(data);
         allow(group != null);
@@ -116,5 +125,18 @@ final class JourneyFindings {
 
     void reference(Entry entry) {
         if (references.add(entry.version())) current(eligible(entry));
+    }
+
+    boolean adviceOnly(Entry entry){
+        if (!entry.kind().equals("finding") || journal.changedSince(entry.version(),"goal")
+                || !entry.data().hasNonNull("identity")) return false;
+        for (var citation : entry.data().path("citations"))
+            if ("CONTROLS".equals(citation.path("topic").asText())) return false;
+        // Only the actual approved note, never an alias or a legacy inventory item.
+        for (var applied : journal.entries()) if (applied.kind().equals("apply") && applied.version()>entry.version())
+            for (var step : applied.data().path("steps"))
+                for (var ref : step.path("evidenceRefs"))
+                    if (ref.asText().equals("e"+entry.version())) return true;
+        return false;
     }
 }

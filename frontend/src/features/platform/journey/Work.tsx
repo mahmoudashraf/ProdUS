@@ -61,20 +61,39 @@ function Choose({
   );
 }
 
-function CheckWork({ j, go, save, busy, proofTarget }: Context) {
+function AssignmentDetails({ focused, children }: { focused: boolean; children: React.ReactNode }) {
+  return focused ? (
+    <details>
+      <summary style={{ cursor: 'pointer' }}>Version, assignment and evidence</summary>
+      {children}
+    </details>
+  ) : (
+    <>{children}</>
+  );
+}
+function CheckWork({ j, go, save, busy, proofTarget, origin, note }: Context) {
+  const focused = origin === 'note';
   const [work, setWork] = useState(proofTarget ?? '');
   const [proof, setProof] = useState('');
   const choices = j.entries
     .filter(e => e.kind === 'apply')
     .reverse()
     .flatMap(entry =>
-      (entry.data.steps as Step[]).map(step => ({
-        id: entry.version + ':' + step.ref,
-        name: step.title + ' · ' + step.proof,
-        detail: 'Saved work ' + entry.version + ' · ' + (step.assignee || 'No owner recorded'),
-        entry,
-        step,
-      }))
+      (entry.data.steps as Step[])
+        .filter(
+          step =>
+            !focused ||
+            !note ||
+            step.evidenceRefs?.includes('e' + note.version) ||
+            (!!note.data.identity && step.observation?.identity === note.data.identity)
+        )
+        .map(step => ({
+          id: entry.version + ':' + step.ref,
+          name: step.title + ' · ' + step.proof,
+          detail: 'Saved work ' + entry.version + ' · ' + (step.assignee || 'No owner recorded'),
+          entry,
+          step,
+        }))
     );
   const selected = choices.find(c => c.id === work);
   const task = selected && baseline(j, selected.entry, selected.step);
@@ -123,7 +142,7 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
           })}
         </Stack>
       )}
-      {(choices.length > 1 || !selected) && (
+      {!focused && (choices.length > 1 || !selected) && (
         <Choose
           choices={choices}
           value={selected?.id ?? ''}
@@ -140,29 +159,39 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
           This task is unavailable. Choose saved work from this decision.
         </Alert>
       )}
-      {!choices.length && <Button onClick={() => go('plan')}>Prepare work</Button>}
+      {!choices.length &&
+        (!focused || note?.data.planningEligible === true ? (
+          <Button onClick={() => go('plan')}>Prepare work</Button>
+        ) : (
+          <Alert severity="info">No tasks are linked to this finding.</Alert>
+        ))}
       {task && (
         <>
           <Stack spacing={1}>
             <Typography variant="h4">{task.step.title}</Typography>
-            {task.goal && <Typography>Decision: {task.goal}</Typography>}
+            {!focused && task.goal && <Typography>Decision: {task.goal}</Typography>}
             <Typography>Agreed proof: {task.step.proof}</Typography>
-            <Typography variant="body2">
-              Version: {task.revision || 'Not recorded'} · Owner:{' '}
-              {task.step.assignee || 'Not recorded'}
-              {' · '}Assigned: {task.assigned ? task.assigned + ' (UTC)' : 'Date unavailable'}
-            </Typography>
-            <WorkEvidence j={j} refs={task.step.evidenceRefs ?? []} />
-            {task.workspace && task.step.workspaceName && (
-              <Typography>Workspace: {task.step.workspaceName}</Typography>
-            )}
-            <Assignment j={j} task={task} />
-            <Button
-              sx={{ alignSelf: 'flex-start' }}
-              onClick={() => go('apply:' + task.entry.version)}
-            >
-              View saved work
-            </Button>
+            <AssignmentDetails focused={focused}>
+              <Stack spacing={1}>
+                {focused && task.goal && <Typography>Decision: {task.goal}</Typography>}
+                <Typography variant="body2">
+                  Version: {task.revision || 'Not recorded'} · Owner:{' '}
+                  {task.step.assignee || 'Not recorded'}
+                  {' · '}Assigned: {task.assigned ? task.assigned + ' (UTC)' : 'Date unavailable'}
+                </Typography>
+                <WorkEvidence j={j} refs={task.step.evidenceRefs ?? []} />
+                {task.workspace && task.step.workspaceName && (
+                  <Typography>Workspace: {task.step.workspaceName}</Typography>
+                )}
+                <Assignment j={j} task={task} />
+                <Button
+                  sx={{ alignSelf: 'flex-start' }}
+                  onClick={() => go('apply:' + task.entry.version)}
+                >
+                  View saved work
+                </Button>
+              </Stack>
+            </AssignmentDetails>
           </Stack>
           <Verification j={j} task={task} detailed />
           {task.issue ? (
@@ -214,11 +243,16 @@ function CheckWork({ j, go, save, busy, proofTarget }: Context) {
 
 export function Work(context: Context) {
   const { j, page, save, busy, review, source } = context;
-  const [workspace, setWorkspace] = useState('');
+  const team = context.destination === 'team';
+  const [workspace, setWorkspace] = useState(
+    team && j.choices?.workspaces?.length === 1 ? j.choices.workspaces[0]!.id : ''
+  );
   const [service, setService] = useState('');
   const [risk, setRisk] = useState('');
   const [obs, setObs] = useState('');
-  const [included, setIncluded] = useState<string[]>([]);
+  const [included, setIncluded] = useState<string[]>(
+    context.note ? ['e' + context.note.version] : []
+  );
   if (page === 'proof') return <CheckWork key={j.id + ':' + context.proofTarget} {...context} />;
   const output = source?.data.output as Fields | undefined;
   const draftSteps =
@@ -237,6 +271,16 @@ export function Work(context: Context) {
     options?.risks?.filter(r => !r.workspace && (!r.service || r.service === service)) || [];
   if (page === 'plan' && draftSteps?.length)
     return <PlanEditor key={source?.version} {...context} steps={draftSteps} />;
+  if (
+    page === 'plan' &&
+    context.origin === 'note' &&
+    (!context.note || !evidence.includes(context.note))
+  )
+    return (
+      <Alert severity="warning">
+        This finding is no longer available for a new assignment. Check the saved work first.
+      </Alert>
+    );
   if (page === 'plan')
     return (
       <>
@@ -278,12 +322,14 @@ export function Work(context: Context) {
           />
         )}
         <Typography>
-          Do it yourself, or assign a service in this product. No one is hired or invited.
+          {team
+            ? 'Choose a workspace and service. You can assign its lead after approval.'
+            : 'Do it yourself, or assign a service in this product. No one is hired or invited.'}
         </Typography>
         {!!options?.workspaces?.length && (
           <Choose
             choices={options.workspaces}
-            label="Workspace (none for DIY)"
+            label={team ? 'Workspace' : 'Workspace (none for DIY)'}
             value={workspace}
             set={s => {
               setWorkspace(s);
@@ -318,15 +364,24 @@ export function Work(context: Context) {
         )}
         <Form
           key={'work:' + obs + ':' + workspace}
-          memoryKey={'work:' + review?.ref + ':' + obs + ':' + workspace}
+          memoryKey={
+            'work:' + review?.ref + ':' + obs + ':' + workspace + ':' + context.note?.version
+          }
           fields={[
-            ['title', 'What needs doing?', undefined, observation?.name],
+            [
+              'title',
+              'What needs doing?',
+              context.note ? 'notes' : undefined,
+              observation?.name ??
+                (context.note ? String(context.note.data.text).slice(0, 250) : undefined),
+            ],
             ['proof', 'What would prove it worked?', 'notes', observation?.proof],
             ['kind', 'Work type', workspace ? ['fix'] : ['fix', 'operations']],
             ['assignee', 'Responsible person (note only)', undefined, 'Me'],
           ]}
           busy={
             busy ||
+            (team && !workspace) ||
             (!!workspace && !service) ||
             (!!obs && !observation) ||
             included.some(ref => !evidence.some(e => 'e' + e.version === ref))
@@ -361,29 +416,36 @@ export function Work(context: Context) {
             )
           }
         >
-          {evidence.map(e => (
-            <FormControlLabel
-              key={e.version}
-              label={
-                'Link ' +
-                e.kind +
-                ': ' +
-                String(e.data.text || e.data.notes || e.data.period || e.data.coverage)
-              }
-              control={
-                <Checkbox
-                  checked={included.includes('e' + e.version)}
-                  onChange={(_, v) =>
-                    setIncluded(
-                      v
-                        ? [...included, 'e' + e.version]
-                        : included.filter(k => k !== 'e' + e.version)
-                    )
-                  }
-                />
-              }
-            />
-          ))}
+          {context.note && (
+            <Typography variant="body2">
+              Linked finding: {String(context.note.data.text)}
+            </Typography>
+          )}
+          {evidence
+            .filter(e => e !== context.note)
+            .map(e => (
+              <FormControlLabel
+                key={e.version}
+                label={
+                  'Link ' +
+                  e.kind +
+                  ': ' +
+                  String(e.data.text || e.data.notes || e.data.period || e.data.coverage)
+                }
+                control={
+                  <Checkbox
+                    checked={included.includes('e' + e.version)}
+                    onChange={(_, v) =>
+                      setIncluded(
+                        v
+                          ? [...included, 'e' + e.version]
+                          : included.filter(k => k !== 'e' + e.version)
+                      )
+                    }
+                  />
+                }
+              />
+            ))}
         </Form>
       </>
     );

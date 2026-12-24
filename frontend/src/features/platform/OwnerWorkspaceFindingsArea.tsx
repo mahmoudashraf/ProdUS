@@ -1,35 +1,33 @@
 'use client';
 
-import { useProductRisks } from './technical/useProductRisks';
-import type { ComponentProps } from 'react';
-
 import { Alert, Button, LinearProgress } from '@mui/material';
 import { useSearchParams, useRouter } from 'next/navigation';
-import { Back } from './technical/ReviewLayout';
-import { reviewsFor, filterFor, findingReturn, open } from './technical/reviews';
-import ReviewHistory from './technical/ReviewHistory';
-import Findings from './technical/Findings';
-import { FindingDetails, linkedEvidence } from './technical/FindingDetails';
-import ServicePlan, { ExpertHelp } from './technical/ServicePlan';
-import { useFindingRecord } from './technical/useFindingRecord';
-import CheckFix from './technical/CheckFix';
+import type { ComponentProps } from 'react';
+
 import type { EvidenceLibraryView } from './ownerEvidenceLibraryModel';
 import OwnerFindingsEvidencePanel from './OwnerFindingsEvidencePanel';
 import OwnerFindingsRiskPanel from './OwnerFindingsRiskPanel';
-
 import type { OwnerRiskGroupView } from './ownerRiskGroupRouteModel';
 import type { TechnicalProofView } from './ownerTechnicalProofJourneyModel';
 import type { OwnerTechnicalProofProps } from './OwnerTechnicalProofJourneyPanel';
 import OwnerWorkspaceEvidenceArea from './OwnerWorkspaceEvidenceArea';
-
 import type { FindingsJourneyView } from './ownerWorkspaceJourneyConfig';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
 import OwnerWorkspaceRiskArea from './OwnerWorkspaceRiskArea';
 import OwnerWorkspaceScannersOverview from './OwnerWorkspaceScannersOverview';
-import OwnerEvidenceReview from './review/OwnerEvidenceReview';
 import OwnerWorkspaceTechnicalProofArea from './OwnerWorkspaceTechnicalProofArea';
+import OwnerEvidenceReview from './review/OwnerEvidenceReview';
 import type { ScannerProofOperationView } from './scannerProofOperationModel';
 import type { StudioAssistantContext } from './StudioAssistantCard';
+import CheckFix from './technical/CheckFix';
+import { FindingDetails, linkedEvidence } from './technical/FindingDetails';
+import Findings from './technical/Findings';
+import ReviewHistory from './technical/ReviewHistory';
+import { Back } from './technical/ReviewLayout';
+import { reviewsFor, filterFor, findingReturn, noteReturn, open } from './technical/reviews';
+import ServicePlan, { ExpertHelp } from './technical/ServicePlan';
+import { useFindingRecord } from './technical/useFindingRecord';
+import { useProductRisks } from './technical/useProductRisks';
 import type { NormalizedFinding, ProjectWorkspace } from './types';
 import type { useOwnerWorkspaceProductActions } from './useOwnerWorkspaceProductActions';
 import type { useOwnerWorkspaceScannerOperations } from './useOwnerWorkspaceScannerOperations';
@@ -178,9 +176,11 @@ export default function OwnerWorkspaceFindingsArea({
   const params = useSearchParams() ?? new URLSearchParams();
   const router = useRouter();
   const selectedProductId = selectedProduct?.id;
-  const productRiskSummary = useProductRisks(workspaceTab === 'findings' ? selectedProductId : undefined);
+  const productRiskSummary = useProductRisks(
+    workspaceTab === 'findings' ? selectedProductId : undefined
+  );
   const finding = params.get('finding');
-  const risks = productRiskSummary.isError ? [] : productRiskSummary.data ?? [];
+  const risks = productRiskSummary.isError ? [] : (productRiskSummary.data ?? []);
   const risk =
     workspaceTab === 'findings' && finding
       ? risks.find(r => r.id === finding && r.productProfileId === selectedProductId)
@@ -188,7 +188,7 @@ export default function OwnerWorkspaceFindingsArea({
   const record = useFindingRecord(scannerSummaryData, risk);
   if (!selectedProduct || workspaceTab !== 'findings') return null;
   const links = reviewsFor(selectedProduct.id);
-  const summary = record.summary;
+  const { summary } = record;
   const unavailable = productRiskSummary.isError || !productRiskSummary.data;
   const show = filterFor(params.get('show'));
   const page = Math.max(1, Math.floor(Number(params.get('page')) || 1));
@@ -200,14 +200,17 @@ export default function OwnerWorkspaceFindingsArea({
   const dashboardOrigin = params.get('origin') === 'dashboard';
   const href = findingReturn(selectedProduct.id, finding || '', params);
   const [parent, back] = fromRun
-    ? [links.run(fromRun), 'Review report'] as const
+    ? ([links.run(fromRun), 'Review report'] as const)
     : home
-      ? [links.home, 'Technical reviews'] as const
+      ? ([links.home, 'Technical reviews'] as const)
       : productOrigin
-        ? [links.product, 'Product details'] as const
+        ? ([links.product, 'Product details'] as const)
         : dashboardOrigin
-          ? ['/dashboard', 'Home'] as const
-          : [links.list(show, page), 'Findings'] as const;
+          ? (['/dashboard', 'Home'] as const)
+          : ([
+              links.list(show, page) + (finding ? '&expand=' + encodeURIComponent(finding) : ''),
+              'Findings',
+            ] as const);
   const retry = (
     <Alert
       severity="warning"
@@ -284,7 +287,13 @@ export default function OwnerWorkspaceFindingsArea({
 
     if ((open(risk) && task === 'service') || task === 'remove')
       return (
-        <ServicePlan key={href + task} {...details} modules={modules} initialServiceId={params.get('serviceId')} remove={task === 'remove'} />
+        <ServicePlan
+          key={href + task}
+          {...details}
+          modules={modules}
+          initialServiceId={params.get('serviceId')}
+          remove={task === 'remove'}
+        />
       );
     if (open(risk) && task === 'help')
       return <ExpertHelp {...details} modules={modules} serviceId={params.get('serviceId')} />;
@@ -305,6 +314,8 @@ export default function OwnerWorkspaceFindingsArea({
   }
   if (view === 'review') {
     const report = params.get('report') || '';
+    const context = new URLSearchParams(params.get('back') || '');
+    const note = context.get('note');
     const history = params.get('origin') === 'history';
     const evidence = risk && linkedEvidence(risk, summary);
     if (finding && (!evidence || unavailable))
@@ -332,8 +343,28 @@ export default function OwnerWorkspaceFindingsArea({
         initialReport={report}
         initialEvidence={evidence || ''}
         loading={false}
-        onExit={() => router.push(finding ? href : history ? links.history : productOrigin ? links.product : links.home)}
-        exitLabel={finding ? 'Finding' : history ? 'Review history' : productOrigin ? 'Product details' : 'Technical reviews'}
+        onExit={() =>
+          router.push(
+            finding
+              ? href
+              : note
+                ? noteReturn(links, note, context)
+                : history
+                  ? links.history
+                  : productOrigin
+                    ? links.product
+                    : links.home
+          )
+        }
+        exitLabel={
+          finding || note
+            ? 'Finding'
+            : history
+              ? 'Review history'
+              : productOrigin
+                ? 'Product details'
+                : 'Technical reviews'
+        }
       />
     );
   }

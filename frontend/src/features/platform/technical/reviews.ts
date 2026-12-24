@@ -1,11 +1,11 @@
+import { shortDateTime } from '../ownerProductizationWorkspaceConfig';
+import { severityWeight, productWorkspaceRoute } from '../ownerWorkspaceModel';
 import type {
   ScannerRiskThread as Risk,
   ScannerRiskState,
   ScanRun,
   ProductScannerSummary,
 } from '../types';
-import { severityWeight, productWorkspaceRoute } from '../ownerWorkspaceModel';
-import { shortDateTime } from '../ownerProductizationWorkspaceConfig';
 
 export const statuses: Record<ScannerRiskState, string> = {
   NEW: 'New',
@@ -118,6 +118,8 @@ export function reviewsFor(productId: string) {
     });
   return {
     product: productWorkspaceRoute(productId),
+    note: (id: string, show: Filter = 'All', page = 1) =>
+      list(show, page) + '&note=' + encodeURIComponent(id),
     home,
     list,
     scopedWorkspace: (id: string, href: string) => {
@@ -150,3 +152,26 @@ export function reviewsFor(productId: string) {
   };
 }
 export type ReviewLinks = ReturnType<typeof reviewsFor>;
+
+// Rebuild a product-relative route. Never accept a raw redirect from a nested view.
+export function noteReturn(links: ReviewLinks, id: string, params: Pick<URLSearchParams, 'get'>) {
+  const page = Number(params.get('page'));
+  const url = links.note(
+    id,
+    filterFor(params.get('show')),
+    Number.isSafeInteger(page) && page > 0 ? page : 1
+  );
+  const context = new URLSearchParams();
+  const space = params.get('space');
+  const origin = params.get('origin');
+  if (space) {
+    context.set('space', space);
+    for (const key of ['scope', 'item', 'milestone']) {
+      const value = params.get(key);
+      if (value) context.set(key, value);
+    }
+    if (origin === 'workspace') context.set('origin', origin);
+  } else if (origin === 'product' || origin === 'home') context.set('origin', origin);
+  const query = context.toString();
+  return query ? url + '&' + query : url;
+}

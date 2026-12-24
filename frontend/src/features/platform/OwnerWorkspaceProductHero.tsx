@@ -1,8 +1,4 @@
 'use client';
-import { demoCapabilities } from '@/config/demoCapabilities';
-
-import NextLink from 'next/link';
-import type { ReactNode } from 'react';
 import {
   EditOutlined,
   ShareOutlined,
@@ -10,29 +6,36 @@ import {
   AutoAwesomeOutlined,
 } from '@mui/icons-material';
 import { Box, Button, Stack, Typography } from '@mui/material';
-import { Surface, formatLabel } from './PlatformComponents';
-import ProductDecision from './technical/ProductDecision';
-import ProductReviewPaths from './ProductReviewPaths';
-import ProductWorkLinks from './ProductWorkLinks';
-import OwnerWorkspaceScannerProofAction, {
-  type OwnerScannerProofSummary,
-} from './OwnerWorkspaceScannerProofAction';
+import NextLink from 'next/link';
+import type { ReactNode } from 'react';
+
+import { demoCapabilities } from '@/config/demoCapabilities';
+
+import { severityAccent } from './ownerFindingPresentation';
 import {
   productWorkspaceRoute,
   ownerCategoryFromSignal,
   ownerProofLine,
   type OwnerLaunchStatus,
 } from './ownerWorkspaceModel';
-import { severityAccent } from './ownerFindingPresentation';
+import OwnerWorkspaceScannerProofAction, {
+  type OwnerScannerProofSummary,
+} from './OwnerWorkspaceScannerProofAction';
+import { Surface, formatLabel } from './PlatformComponents';
+import ProductReviewPaths from './ProductReviewPaths';
+import ProductWorkLinks from './ProductWorkLinks';
+import ProductDecision from './technical/ProductDecision';
+import { nextNote } from './technical/reviewNotes';
+import { useReviewNotes } from './technical/useReviewNotes';
 import type { ProductProfile, ProjectWorkspace } from './types';
 
-interface EvidenceSummaryItem {
+type EvidenceSummaryItem = {
   label: string;
   value: string;
   accent: string;
-}
+};
 
-interface OwnerRiskSummary {
+type OwnerRiskSummary = {
   id: string;
   title: string;
   severity?: string | undefined;
@@ -40,9 +43,9 @@ interface OwnerRiskSummary {
   readinessArea?: string | undefined;
   sourceTool?: string | undefined;
   sourceRuleId?: string | null | undefined;
-}
+};
 
-interface OwnerWorkspaceProductHeroProps {
+type OwnerWorkspaceProductHeroProps = {
   focusWorkspace: ProjectWorkspace | undefined;
   reviewEnabled: boolean;
   product: ProductProfile;
@@ -61,7 +64,7 @@ interface OwnerWorkspaceProductHeroProps {
   isExporting?: boolean;
   activeWorkspaceCount: number;
   totalWorkspaceCount: number;
-}
+};
 
 export default function OwnerWorkspaceProductHero({
   reviewEnabled,
@@ -83,6 +86,7 @@ export default function OwnerWorkspaceProductHero({
   activeWorkspaceCount,
   totalWorkspaceCount,
 }: OwnerWorkspaceProductHeroProps) {
+  const work = nextNote(useReviewNotes(product.id).notes);
   return (
     <Surface>
       <Stack spacing={2.5} sx={{ overflowWrap: 'anywhere' }}>
@@ -98,6 +102,7 @@ export default function OwnerWorkspaceProductHero({
           )}
         </Box>
         <ProductDecision
+          work={work}
           productId={product.id}
           proof={scannerProofSummary}
           launch={launchStatus}

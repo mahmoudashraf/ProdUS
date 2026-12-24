@@ -674,6 +674,37 @@ class JourneyTest {
         conflict(()->save("preview",obj("steps",List.of(manual))));
         verify(runtime,never()).execute(any(),any(),any());
     }
+    @Test void retainedNotesCanInformAdviceButNeverReauthorizePlanning(){
+        var product=id(save("product",obj("name","Review product")).data(),"product");
+        when(runtime.ready()).thenReturn(true);
+        var review=UUID.randomUUID();
+        observation(product,review,"key");
+        var location=obj("review",review,"step",1,"index",0);
+        for(String state:List.of("later","dismissed","open"))
+            assertThat(save("triage",location.deepCopy().put("state",state)).data().path("identity").asText()).isEqualTo("key");
+        var note=save("finding",location.deepCopy().put("text","Long response time"));
+        assertThatThrownBy(()->save("triage",location.deepCopy().put("state","later"))).isInstanceOf(ResponseStatusException.class);
+        String ref="e"+note.version();
+        save("preview",obj("steps",List.of(diy("time",ref))));
+        save("approve",obj("preview",v,"selected",List.of("time")));
+        save("apply",obj("approval",v));
+        when(observations.groups(owner,product,review)).thenReturn(Map.of());
+        var request=obj("task","journey-next","refs",List.of(),"confirm",true);
+        assertThatThrownBy(()->api.assist(owner,j,cmd("assistance",request))).isInstanceOf(ResponseStatusException.class);
+        request.set("refs",JSON.valueToTree(List.of(ref)));
+        conflict(()->api.assist(owner,j,cmd("assistance",request.deepCopy().put("task","journey-plan"))));
+        verify(runtime,never()).execute(any(),any(),any());
+        when(runtime.execute(any(),any(),any())).thenAnswer(a->{
+            ObjectNode input=a.getArgument(1);
+            assertThat(input.path("facts")).isEqualTo(JSON.valueToTree(List.of(obj("ref",ref,"kind","accepted-finding","text","Long response time"))));
+            assertThat(input.toString()).doesNotContain("prepare-plan",review.toString());
+            return obj("status","draft","output",obj("nextAction","verify","why","Slow response",
+                    "unknowns",List.of(),"suggestedOutcome","Time the same request","evidenceRefs",List.of(ref)));
+        });
+        assertThat(api.assist(owner,j,cmd("assistance",request)).path("status").asText()).isEqualTo("draft");
+        assertThat(JourneyTasks.needsReview(obj("question","Please provide journey.v1 facts"),true)).isTrue();
+        assertThat(JourneyTasks.needsReview(obj("output",obj("why","Check buyer demand")),false)).isFalse();
+    }
     @Test void workspaceAndProof(){
         var d=delivery();
         var product=d.product().getId();
@@ -698,6 +729,11 @@ class JourneyTest {
         var assigned=receipt.data().at("/receipts/s1");
         var milestonePath="/milestones/"+assigned.at("/milestones/0").asText();
         var status=api.home(owner,product).at(milestonePath);
+        var target="/linkedServices/"+receipt.version()+":s1";
+        assertThat(api.home(owner,product).at(target+"/module")).isEqualTo(assigned.get("module"));
+        db.update("update project_workspaces set owner_id=? where id=?",peer.getId(),w.getId());
+        assertThat(api.home(owner,product).at(target).isMissingNode()).isTrue();
+        db.update("update project_workspaces set owner_id=? where id=?",owner.getId(),w.getId());
         assertThat(status.path("title").asText()).isEqualTo(step.path("title").asText());
         assertThat(status.path("changed").asBoolean(true)).isFalse();
         assertThat(status.path("status").asText()).isNotBlank();

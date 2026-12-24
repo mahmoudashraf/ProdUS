@@ -22,7 +22,7 @@ import {
 import { inventoryOnlyForPlanning } from '../review/sourceFindings';
 import IdeaServices from '../services/Idea';
 import { briefKey, serviceUrl } from '../services/model';
-import { findingReturn, open } from '../technical/reviews';
+import { findingReturn, open, noteReturn, reviewsFor } from '../technical/reviews';
 import { useProductRisks } from '../technical/useProductRisks';
 import type { ServiceModule } from '../types';
 
@@ -71,6 +71,9 @@ function View({ owner, product }: { owner: string; product: string }) {
   const ref = journalOnly(step) ? '' : search?.get('review') || '';
   const ownerNotes = ['findings', 'goal'].includes(step) && search?.get('basis') === 'owner';
   const origin = search?.get('from') || 'home';
+  const noteId = product && origin === 'note' ? search?.get('note') : '';
+  const backParams = new URLSearchParams(search?.get('back') || '');
+  const returnTo = noteId ? noteReturn(reviewsFor(product), noteId, backParams) : '';
   const isTopic = (value: string) => value === 'demand' || value === 'alternative';
   const services = origin === 'services' && !!product;
   const ideaServices = !product && step === 'services';
@@ -105,7 +108,7 @@ function View({ owner, product }: { owner: string; product: string }) {
   const [specialist, setSpecialist] = useState({
     role: fromOpportunity
       ? 'Business analyst'
-      : technicalFinding
+      : technicalFinding || noteId
         ? requestedRole === 'security'
           ? 'Security engineer'
           : roles.includes(requestedRole)
@@ -133,6 +136,9 @@ function View({ owner, product }: { owner: string; product: string }) {
     refetchOnWindowFocus: false,
   });
   const j = query.data;
+  const note = noteId
+    ? j?.entries.findLast(e => e.kind === 'finding' && e.data.identity === noteId)
+    : undefined;
   const review =
     !report.isError &&
     report.data?.productId === product &&
@@ -232,6 +238,12 @@ function View({ owner, product }: { owner: string; product: string }) {
     if (ref && !journalOnly(to) && (!ownerNotes || ['findings', 'goal'].includes(to))) {
       p.set('review', ref);
       if (ownerNotes) p.set('basis', 'owner');
+    }
+    if (noteId && !['home', 'steps', 'history'].includes(to)) {
+      p.set('from', 'note');
+      p.set('note', noteId);
+      p.set('back', backParams.toString());
+      if (requestedRole) p.set('specialist', requestedRole);
     }
     const params = p.toString();
     return pathFor(product) + (params ? '?' + params : '');
@@ -352,6 +364,7 @@ function View({ owner, product }: { owner: string; product: string }) {
       (page === 'entry' ||
         e.kind === page ||
         (e.kind === 'assistance' &&
+          !e.data.needsReview &&
           e.data.status === 'draft' &&
           page === 'plan' &&
           e.data.task === 'journey-plan' &&
@@ -361,6 +374,8 @@ function View({ owner, product }: { owner: string; product: string }) {
   );
   const goal = last(j, 'goal');
   const ctx: Context = {
+    note,
+    destination: noteId ? search?.get('destination') || '' : undefined,
     j,
     go,
     source,
@@ -397,60 +412,65 @@ function View({ owner, product }: { owner: string; product: string }) {
         ? origin
         : 'home');
   const homeReturn =
-    page === 'proof' && ['dashboard', 'product'].includes(origin) && product
-      ? origin === 'dashboard'
-        ? { href: '/dashboard', label: 'Back to Home' }
-        : { href: '/products/' + product, label: 'Product details' }
-      : help && services
-        ? {
-            href:
-              page === 'responses'
-                ? serviceUrl(product, 'quotes')
-                : serviceUrl(
-                    product,
-                    'team',
-                    Object.fromEntries(
-                      [
-                        'serviceId',
-                        'source',
-                        'search',
-                        'category',
-                        'listPage',
-                        'opportunity',
-                        'risk',
-                        'show',
-                        'riskPage',
-                        'returnTo',
-                        'fromRun',
-                        'directory',
-                        'family',
-                        'page',
-                      ]
-                        .map(k => [k, search?.get(k) || ''])
-                        .filter(([, v]) => v)
-                    )
-                  ),
-            label:
-              page === 'responses' ? 'Back to requests & quotes' : 'Back to specialists and teams',
-          }
-        : help && fromOpportunity
-          ? { href: aiRoute(product, 'help', opportunity), label: 'Back to expert help' }
-          : help && technicalFinding
-            ? {
-                href:
-                  technicalHref +
-                  '&task=help' +
-                  (serviceId ? '&serviceId=' + encodeURIComponent(serviceId) : ''),
-                label: 'Back to expert help',
-              }
-            : help && origin === 'dashboard'
-              ? { href: '/dashboard', label: 'Back to Home' }
-              : help && origin === 'replies'
-                ? { href: '/dashboard?focus=replies', label: 'Back to replies' }
-                : help && origin === 'find-help'
-                  ? { href: '/dashboard?focus=help', label: 'Back to Find help' }
-                  : null;
+    returnTo && !proofReturn
+      ? { href: returnTo, label: 'Back to finding' }
+      : page === 'proof' && ['dashboard', 'product'].includes(origin) && product
+        ? origin === 'dashboard'
+          ? { href: '/dashboard', label: 'Back to Home' }
+          : { href: '/products/' + product, label: 'Product details' }
+        : help && services
+          ? {
+              href:
+                page === 'responses'
+                  ? serviceUrl(product, 'quotes')
+                  : serviceUrl(
+                      product,
+                      'team',
+                      Object.fromEntries(
+                        [
+                          'serviceId',
+                          'source',
+                          'search',
+                          'category',
+                          'listPage',
+                          'opportunity',
+                          'risk',
+                          'show',
+                          'riskPage',
+                          'returnTo',
+                          'fromRun',
+                          'directory',
+                          'family',
+                          'page',
+                        ]
+                          .map(k => [k, search?.get(k) || ''])
+                          .filter(([, v]) => v)
+                      )
+                    ),
+              label:
+                page === 'responses'
+                  ? 'Back to requests & quotes'
+                  : 'Back to specialists and teams',
+            }
+          : help && fromOpportunity
+            ? { href: aiRoute(product, 'help', opportunity), label: 'Back to expert help' }
+            : help && technicalFinding
+              ? {
+                  href:
+                    technicalHref +
+                    '&task=help' +
+                    (serviceId ? '&serviceId=' + encodeURIComponent(serviceId) : ''),
+                  label: 'Back to expert help',
+                }
+              : help && origin === 'dashboard'
+                ? { href: '/dashboard', label: 'Back to Home' }
+                : help && origin === 'replies'
+                  ? { href: '/dashboard?focus=replies', label: 'Back to replies' }
+                  : help && origin === 'find-help'
+                    ? { href: '/dashboard?focus=help', label: 'Back to Find help' }
+                    : null;
   const showHint =
+    !noteId &&
     !help &&
     !ideaServices &&
     !secondary &&
@@ -469,7 +489,7 @@ function View({ owner, product }: { owner: string; product: string }) {
           pb: 18,
           overflowWrap: 'anywhere',
           '& .MuiButton-root': { whiteSpace: 'normal', overflowWrap: 'anywhere' },
-          ...(help || ideaServices
+          ...(help || ideaServices || noteId
             ? {
                 bgcolor: 'background.paper',
                 p: { xs: 2, md: 3 },
@@ -532,21 +552,27 @@ function View({ owner, product }: { owner: string; product: string }) {
               variant="h2"
               sx={{ fontSize: { xs: '1.6rem', md: '2rem' }, fontWeight: 700, lineHeight: 1.2 }}
             >
-              {services && page === 'help'
-                ? 'Request a consultation'
-                : ownerNotes && page === 'findings'
-                  ? ownerNotesLabel
-                  : page === 'home'
-                    ? String(goal?.data.goal || 'Your review')
-                    : page === 'fact' && step === 'fact:alternative'
-                      ? 'Compare alternatives'
-                      : page === 'fact' && step === 'fact:demand'
-                        ? 'Customers and market fit'
-                        : page === 'goal' && !review
-                          ? product
-                            ? 'Ask a business question'
-                            : 'Explore your idea'
-                          : names[page] || names[source?.kind || ''] || 'Your decision'}
+              {noteId && page === 'assist'
+                ? 'Ask LoomAI'
+                : noteId && page === 'proof'
+                  ? 'Verify the fix'
+                  : noteId && page === 'plan'
+                    ? 'Plan the fix'
+                    : services && page === 'help'
+                      ? 'Request a consultation'
+                      : ownerNotes && page === 'findings'
+                        ? ownerNotesLabel
+                        : page === 'home'
+                          ? String(goal?.data.goal || 'Your review')
+                          : page === 'fact' && step === 'fact:alternative'
+                            ? 'Compare alternatives'
+                            : page === 'fact' && step === 'fact:demand'
+                              ? 'Customers and market fit'
+                              : page === 'goal' && !review
+                                ? product
+                                  ? 'Ask a business question'
+                                  : 'Explore your idea'
+                                : names[page] || names[source?.kind || ''] || 'Your decision'}
             </Typography>
             {!j.flags.drafts && (
               <Alert severity="info">Saving is paused. You can still read past decisions.</Alert>
@@ -667,13 +693,22 @@ function View({ owner, product }: { owner: string; product: string }) {
             ) : help ? (
               <Support
                 {...ctx}
-                {...(issue && { findingTitle: issue.title })}
+                {...(issue
+                  ? { findingTitle: issue.title }
+                  : note
+                    ? { findingTitle: String(note.data.text) }
+                    : {})}
                 question={
-                  technicalFinding
-                    ? service
-                      ? 'Can you help with ' + service.name + ' and explain how to verify the fix?'
-                      : 'Can you review a technical finding and suggest how to verify the fix?'
-                    : customGoal || (service ? 'Can you help with ' + service.name + '?' : question)
+                  noteId
+                    ? 'Can you assess this issue, suggest a fix and explain how to verify it?'
+                    : technicalFinding
+                      ? service
+                        ? 'Can you help with ' +
+                          service.name +
+                          ' and explain how to verify the fix?'
+                        : 'Can you review a technical finding and suggest how to verify the fix?'
+                      : customGoal ||
+                        (service ? 'Can you help with ' + service.name + '?' : question)
                 }
                 selection={specialist}
                 select={setSpecialist}

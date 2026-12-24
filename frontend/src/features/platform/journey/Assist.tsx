@@ -19,9 +19,13 @@ function reference(e: Entry) {
   if (e.kind === 'proof') return d.status + ': ' + d.coverage;
   return String(d.text || e.kind);
 }
-export default function Assist({ j, page, save, busy, go, review, origin }: Context) {
+export default function Assist({ j, page, save, busy, go, review, origin, note }: Context) {
   const [task, setTask] = useState('journey-next');
-  const [refs, setRefs] = useState<string[]>([]);
+  const [refs, setRefs] = useState<string[]>(
+    note && note.data.adviceEligible && note.version > (last(j, 'goal')?.version ?? 0)
+      ? ['e' + note.version]
+      : []
+  );
   const draft = last(j, 'assistance');
   const sourceTopic =
     page === 'suggestion' && origin === 'home' && draft?.data.task === 'journey-assess'
@@ -30,15 +34,24 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
   const topic = sourceTopic || (origin === 'demand' || origin === 'alternative' ? origin : '');
   const assess = !!topic && !!j.flags.assessment;
   const [nextStep, editStep] = useState<string>();
-  const evidencePage = topic ? 'fact:' + topic : 'fact';
   const result = last(j, 'result');
   const goal = last(j, 'goal');
   const findings = availableEvidence(j, review).filter(e => e.kind === 'finding');
+  const technical =
+    !!j.product &&
+    !topic &&
+    (/^[a-f0-9]{40}$/i.test(String(goal?.data.revision)) ||
+      j.entries.some(e => e.kind === 'finding' && e.version > (goal?.version ?? 0)));
+  const evidencePage = topic ? 'fact:' + topic : technical ? 'fact:delivery' : 'fact';
   const facts = j.entries.filter(e =>
     task === 'journey-plan'
       ? findings.includes(e)
-      : e.version > (goal?.version ?? 0) && ['proof', 'fact'].includes(e.kind)
+      : e.version > (goal?.version ?? 0) &&
+        (['proof', 'fact'].includes(e.kind) ||
+          (technical && e.kind === 'finding' && e.data.adviceEligible === true))
   );
+  const related =
+    !note || (Array.isArray(draft?.data.refs) && draft.data.refs.includes('e' + note.version));
   if (!j.flags.assistance || j.optedOut)
     return (
       <Alert severity="info" action={<Button onClick={() => go('steps')}>Choose a step</Button>}>
@@ -48,6 +61,8 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
   if (j.activity?.[0]?.status === 'pending')
     return <Button onClick={() => go('home')}>Continue manually</Button>;
   if (page === 'suggestion' && draft) {
+    if (!related)
+      return <Alert severity="info">There is no current recommendation for this finding.</Alert>;
     if (draft.data.task === 'journey-interpret' && result && result.version < draft.version)
       return <Button onClick={() => go('entry:' + result.version)}>View saved results</Button>;
     if (
@@ -63,6 +78,19 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
         <Alert severity="info">
           Your decision changed. Request a new suggestion to use the latest evidence.
         </Alert>
+      );
+    if (draft.data.needsReview)
+      return (
+        <Stack spacing={2}>
+          <Alert severity="warning">
+            This answer may not match your question. No work was changed.
+          </Alert>
+          <Button onClick={() => go('assist')}>Review selected evidence</Button>
+          <details>
+            <summary>Original answer</summary>
+            <Details data={output || draft.data.question} />
+          </details>
+        </Stack>
       );
     if (draft.data.status !== 'draft' || !output)
       return (
@@ -86,7 +114,7 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
       );
     }
     const actions: Record<string, string> = {
-      'request-evidence': 'fact',
+      'request-evidence': evidencePage,
       'review-results': result ? 'entry:' + result.version : 'history',
       'prepare-plan': 'plan',
       verify: 'proof',
@@ -197,12 +225,14 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
     );
   }
   const need =
-    (assess && !refs.length) ||
+    ((assess || technical) && !refs.length) ||
+    refs.some(ref => !facts.some(e => 'e' + e.version === ref)) ||
     (task === 'journey-plan' &&
       (!refs.length || refs.some(ref => !findings.some(e => 'e' + e.version === ref))));
   return (
     <>
       {draft &&
+        related &&
         draft.version === j.version &&
         j.activity?.[0]?.command === draft.command &&
         (assess
@@ -219,14 +249,14 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
                 : 'The last request was not confirmed.'}
           </Alert>
         )}
-      {findings.length && !assess ? (
+      {findings.length && !assess && (!note || findings.includes(note)) ? (
         <TextField
           select
           label="What would help?"
           value={task}
           onChange={e => {
             setTask(e.target.value);
-            setRefs([]);
+            setRefs(note && findings.includes(note) ? ['e' + note.version] : []);
           }}
         >
           <MenuItem value="journey-next">Choose the next step</MenuItem>
@@ -240,6 +270,9 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
           <Typography>{String(goal?.data.goal || '')}</Typography>
         </Stack>
       )}
+      {technical && !!findings.length && (!note || findings.includes(note)) && (
+        <Typography variant="h4">{String(goal?.data.goal || '')}</Typography>
+      )}
       <Typography>
         LoomAI will receive your question, its scope, recent action labels and only the notes you
         select.
@@ -247,7 +280,36 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
       <details>
         <summary style={{ cursor: 'pointer' }}>Goal and scope shared with LoomAI</summary>
         <Details data={goal?.data} />
+        <Typography variant="body2">
+          Recent actions:{' '}
+          {j.entries
+            .filter(
+              e =>
+                e.version > (goal?.version ?? 0) &&
+                ['apply', 'guide', 'decision', 'proof'].includes(e.kind)
+            )
+            .slice(-6)
+            .reverse()
+            .map(e => e.kind + ' recorded: ' + e.version)
+            .join(', ') || 'None'}
+        </Typography>
       </details>
+      {technical && (!refs.length || (note && !refs.includes('e' + note.version))) && (
+        <Alert
+          severity="info"
+          action={
+            task === 'journey-next' ? (
+              <Button onClick={() => go('fact:delivery')}>Add observation</Button>
+            ) : undefined
+          }
+        >
+          {note
+            ? 'Select the finding you opened to ask about it.'
+            : task === 'journey-next'
+              ? 'Select a finding or describe what happened, where, and how you measured it.'
+              : 'Select an accepted finding to plan the work.'}
+        </Alert>
+      )}
       {topic && (
         <Typography fontWeight={600}>
           {topic === 'demand' ? 'Customer evidence' : 'Competitor evidence'} · Select sources for
@@ -267,7 +329,7 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
         .map(e => (
           <Stack key={e.version}>
             <FormControlLabel
-              label={e.kind + ' · ' + reference(e)}
+              label={(e.kind === 'finding' ? 'Saved finding' : e.kind) + ' · ' + reference(e)}
               control={
                 <Checkbox
                   disabled={refs.length >= 24 && !refs.includes('e' + e.version)}
@@ -291,10 +353,11 @@ export default function Assist({ j, page, save, busy, go, review, origin }: Cont
       <Alert severity="info">
         {refs.length} of 24 evidence items selected. Uses one AI request. No customer contact or
         workspace changes.
+        {technical && ' Only saved text is shared for findings, not the repository or the report.'}
       </Alert>
       <Button
         variant="contained"
-        disabled={busy || need}
+        disabled={busy || need || (!!note && !refs.includes('e' + note.version))}
         onClick={() =>
           save(
             'assistance',

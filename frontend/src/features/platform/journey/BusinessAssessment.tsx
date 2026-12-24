@@ -32,6 +32,7 @@ export default function BusinessAssessment({ j, page, go, busy }: Context) {
   const suggestion = ai && last(j, 'assistance');
   const current =
     suggestion &&
+    !suggestion.data.needsReview &&
     suggestion.version === j.version &&
     (suggestion.data.task === 'journey-next' ||
       (suggestion.data.task === 'journey-assess' && suggestion.data.topic === page))

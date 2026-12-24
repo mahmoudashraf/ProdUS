@@ -70,7 +70,18 @@ export type Brief = {
   quote?: { scope: string; total: number; currency: string; due: string; valid: string };
   feedback?: { note: string; limits: string; edits: { index: number; text: string }[] };
 };
+export type ServiceLink = {
+  workspace: string;
+  module: string;
+  service: string;
+  workspaceName: string;
+  serviceName: string;
+  lead?: string | null;
+  estimate?: string | null;
+  timeline?: string | null;
+};
 export type Journey = {
+  linkedServices?: Record<string, ServiceLink>;
   id: string | null;
   product: string | null;
   name?: string;
@@ -93,6 +104,8 @@ export type Journey = {
   reminder?: string;
 };
 export type Context = {
+  note?: Entry | undefined;
+  destination?: string | undefined;
   j: Journey;
   go: (page: string) => void;
   save: (kind: string, data: Fields, after?: string) => void;

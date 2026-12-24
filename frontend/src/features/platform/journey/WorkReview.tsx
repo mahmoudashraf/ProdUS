@@ -26,11 +26,15 @@ function workspacePath(product: string, workspace: string) {
 
 function ServicePreview({ j, step }: { j: Journey; step: Step }) {
   const milestone = step.expectedMilestone;
+  const note =
+    step.observation ||
+    j.entries.some(e => e.kind === 'finding' && step.evidenceRefs?.includes('e' + e.version));
   return (
     <>
       <Typography>
         {step.createMilestone ? 'One new milestone' : 'Existing service: no new milestone'} ·{' '}
-        {step.selected?.map(r => r.title).join(', ') || 'No findings selected'}
+        {step.selected?.map(r => r.title).join(', ') ||
+          (note ? 'Review finding included' : 'No findings selected')}
       </Typography>
       {step.createMilestone && (
         <Typography variant="body2">
@@ -54,6 +58,11 @@ function ServicePreview({ j, step }: { j: Journey; step: Step }) {
 }
 
 export function Assignment({ j, task }: { j: Journey; task: Task }) {
+  const key = task.entry.version + ':' + task.step.ref;
+  const currentLink = j.linkedServices?.[key];
+  const note =
+    task.step.observation ||
+    j.entries.some(e => e.kind === 'finding' && task.step.evidenceRefs?.includes('e' + e.version));
   const { receipt, step, workspace } = task;
   const path = workspace && j.product ? workspacePath(j.product, workspace) : undefined;
   const { milestones, risks } = receipt ?? {};
@@ -75,8 +84,23 @@ export function Assignment({ j, task }: { j: Journey; task: Task }) {
                 risks
                   .map(id => step.selected?.[step.risks?.indexOf(id) ?? -1]?.title ?? id)
                   .join(', ')
-              : 'No scanner findings linked'}
+              : note
+                ? 'Review finding included'
+                : 'No scanner findings linked'}
           </Typography>
+          {j.linkedServices && !currentLink && (
+            <Alert severity="warning">
+              The original assignment is no longer active. These details are historical.
+            </Alert>
+          )}
+          {currentLink && (
+            <Button
+              component={Link}
+              href={path + '&workspaceView=services&item=' + encodeURIComponent(currentLink.module)}
+            >
+              {currentLink.lead ? 'Service lead: ' + currentLink.lead : 'Choose the service lead'}
+            </Button>
+          )}
           <Typography>
             {milestones.length
               ? 'Milestone created: ' + (step.expectedMilestone?.title ?? step.title)
@@ -114,7 +138,7 @@ export function Assignment({ j, task }: { j: Journey; task: Task }) {
             <Button component={Link} href={path + '&workspaceView=proof&workspaceProofView=steps'}>
               View milestones
             </Button>
-            {!!risks.length && (
+            {(!!risks.length || !!(note && currentLink)) && (
               <Button
                 component={Link}
                 href={path + '&workspaceView=proof&workspaceProofView=findings'}

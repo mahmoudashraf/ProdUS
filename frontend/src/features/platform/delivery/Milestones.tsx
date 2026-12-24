@@ -8,6 +8,8 @@ import { useState } from 'react';
 import { postJson } from '../api';
 import { formatLabel } from '../PlatformComponents';
 import { ReviewPage, Next, Row, Split } from '../technical/ReviewLayout';
+import { NoteRow } from '../technical/ReviewNote';
+import { reviewsFor } from '../technical/reviews';
 import type { Deliverable } from '../types';
 
 import { Blocked, ErrorNotice } from './Controls';
@@ -121,6 +123,23 @@ export default function Milestones({ w }: Props) {
         }
       >
         {m.description && <Typography>{m.description}</Typography>}
+        {(w.notes ?? [])
+          .filter(n =>
+            n.tasks.some(
+              t => t.link?.workspace === workspace.id && t.task.receipt?.milestones?.includes(m.id)
+            )
+          )
+          .map(n => (
+            <NoteRow
+              key={n.id}
+              note={n}
+              href={
+                reviewsFor(w.product.id).note(n.id) +
+                '&' +
+                new URLSearchParams({ space: workspace.id, milestone: m.id })
+              }
+            />
+          ))}
         <Section title="Outputs">
           {d.deliverableList.map(o => (
             <Stack py={1.5} gap={1} borderBottom={1} borderColor="divider" key={o.id}>

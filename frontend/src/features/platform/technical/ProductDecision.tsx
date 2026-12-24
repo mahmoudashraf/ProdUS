@@ -7,11 +7,14 @@ import {
   IconUsers,
 } from '@tabler/icons-react';
 import Link from 'next/link';
-import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
-import type { OwnerLaunchStatus } from '../ownerWorkspaceModel';
-import { reviewsFor, open } from './reviews';
 
+import type { OwnerLaunchStatus } from '../ownerWorkspaceModel';
+import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
+
+import type { Note } from './reviewNotes';
+import { reviewsFor, open } from './reviews';
 export default function ProductDecision({
+  work,
   productId,
   proof,
   launch,
@@ -19,6 +22,7 @@ export default function ProductDecision({
   risks,
 }: {
   productId: string;
+  work?: Note | undefined;
   proof: OwnerScannerProofSummary;
   launch: OwnerLaunchStatus;
   plan: () => void;
@@ -32,13 +36,22 @@ export default function ProductDecision({
       ? proof.firstBlocker
       : undefined;
   const blocked = !!firstBlocker || launch.blockerCount > 0;
+  const priority =
+    work && !blocked && !active && !unavailable && !review?.incomplete ? work : undefined;
   const recorded =
-    !!review || !!proof.completedChecks || !!currentRisks?.length || !!risks.length || blocked;
+    !!priority ||
+    !!review ||
+    !!proof.completedChecks ||
+    !!currentRisks?.length ||
+    !!risks.length ||
+    blocked;
   const top = firstBlocker || currentRisks?.find(open);
   const incomplete = review?.incomplete;
   const focus =
     firstBlocker || (!blocked && !active && !unavailable && !incomplete ? top : undefined);
-  const findingUrl = focus && links.finding(focus.id) + '&origin=product';
+  const findingUrl = priority
+    ? links.note(priority.id) + '&origin=product'
+    : focus && links.finding(focus.id) + '&origin=product';
   const pending = loading && !recorded;
   const Icon = blocked ? IconAlertTriangle : active ? IconClock : IconClipboardCheck;
   const tone = blocked
@@ -63,24 +76,26 @@ export default function ProductDecision({
               : launch.label === 'Evidence needed'
                 ? 'Launch readiness not confirmed'
                 : launch.headline;
-  const reason = pending
-    ? ''
-    : firstBlocker
-      ? firstBlocker.title
-      : blocked
-        ? launch.headline
-        : unavailable
-          ? 'Open technical reviews to retry or check saved results.'
-          : active
-            ? 'Your results may change while checks are running.'
-            : incomplete
-              ? 'Missing checks do not confirm fixes.'
-              : !recorded
-                ? 'Start with a technical review to see what needs attention.'
-                : top?.title ||
-                  (launch.label === 'Evidence needed'
-                    ? 'Check overall coverage before deciding to launch.'
-                    : launch.reason);
+  const reason = priority
+    ? 'Needs verification: ' + priority.title
+    : pending
+      ? ''
+      : firstBlocker
+        ? firstBlocker.title
+        : blocked
+          ? launch.headline
+          : unavailable
+            ? 'Open technical reviews to retry or check saved results.'
+            : active
+              ? 'Your results may change while checks are running.'
+              : incomplete
+                ? 'Missing checks do not confirm fixes.'
+                : !recorded
+                  ? 'Start with a technical review to see what needs attention.'
+                  : top?.title ||
+                    (launch.label === 'Evidence needed'
+                      ? 'Check overall coverage before deciding to launch.'
+                      : launch.reason);
   const count = launch.blockerCount;
   return (
     <Stack
@@ -108,7 +123,7 @@ export default function ProductDecision({
           {reason}
         </Typography>
       )}
-      {focus?.businessRisk && focus.businessRisk !== reason && (
+      {!priority && focus?.businessRisk && focus.businessRisk !== reason && (
         <Typography color="text.secondary">{focus.businessRisk}</Typography>
       )}
       {blocked && (incomplete || active || unavailable) && (

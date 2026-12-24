@@ -6,6 +6,8 @@ import { useRouter } from 'next/navigation';
 import { pages } from '../services/model';
 import { Pager } from '../services/ServiceList';
 import { Next, ReviewPage, Row, Split } from '../technical/ReviewLayout';
+import { NoteRow } from '../technical/ReviewNote';
+import { matchesNote } from '../technical/reviewNotes';
 import { filters, filterFor, open, rank, reviewsFor } from '../technical/reviews';
 import WorkspaceFinding from '../technical/WorkspaceFinding';
 
@@ -24,12 +26,22 @@ export default function Findings({ w }: Props) {
   const list = (show: string, scope: string, page = '1') =>
     l.proof('findings', { show, scope, page });
   const selected = risks.filter(r => !scope || r.recommendedModule?.id === scope);
-  const result = pages(selected.filter(filters[filter]).sort(rank), p.get('page') || '1', 8);
+  const notes = (w.notes ?? []).filter(
+    n =>
+      matchesNote(n, filter) &&
+      n.tasks.some(t => t.link?.workspace === workspace.id && (!scope || scope === t.link.service))
+  );
+  const result = pages(
+    [...notes, ...selected.filter(filters[filter]).sort(rank)],
+    p.get('page') || '1',
+    8
+  );
   const base = list(filter, scope, String(result.index));
   const ready = selected.filter(r => r.currentState === 'READY_TO_CHECK');
   const available = selected.filter(open);
   const check = base + '&task=check';
-  if (w.unavailable('findings'))
+  const missingScans = w.unavailable('findings');
+  if (missingScans && (task || id))
     return (
       <ReviewPage parent={l.home} back={workspace.name} title="Findings">
         <Typography>Assigned findings could not be confirmed.</Typography>
@@ -117,7 +129,7 @@ export default function Findings({ w }: Props) {
       <Split
         aside={
           <>
-            {w.manage && (
+            {w.manage && !missingScans && (
               <Row
                 href={base + '&task=link'}
                 title="Link a finding"
@@ -190,22 +202,36 @@ export default function Findings({ w }: Props) {
             )}
           </TextField>
         </Stack>
-        {risks.length ? (
+        {missingScans && <Typography>Assigned scanner findings could not be confirmed.</Typography>}
+        {risks.length || w.notes?.length ? (
           <Box>
-            {result.items.map(r => (
-              <RiskRow
-                risk={r}
-                key={r.id}
-                href={base + '&from=list&finding=' + encodeURIComponent(r.id)}
-              />
-            ))}
+            {result.items.map(r =>
+              'tasks' in r ? (
+                <NoteRow
+                  key={r.id}
+                  note={r}
+                  href={
+                    reviewsFor(w.product.id).note(r.id, filter, result.index) +
+                    '&space=' +
+                    encodeURIComponent(workspace.id) +
+                    (scope ? '&scope=' + encodeURIComponent(scope) : '')
+                  }
+                />
+              ) : (
+                <RiskRow
+                  risk={r}
+                  key={r.id}
+                  href={base + '&from=list&finding=' + encodeURIComponent(r.id)}
+                />
+              )
+            )}
             {!result.items.length && (
               <Button component={Link} href={l.findings}>
                 No matches. Show all findings
               </Button>
             )}
           </Box>
-        ) : (
+        ) : w.loading || missingScans || w.unavailable('review notes') ? null : (
           <Typography>
             No findings assigned yet. Add a service or include findings from an existing one.
           </Typography>

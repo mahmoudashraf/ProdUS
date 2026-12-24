@@ -73,7 +73,9 @@ export function RiskRow({ risk: r, href }: { risk: ScannerRiskThread; href: stri
   );
 }
 export function ScopeRow({ item, w }: { item: PackageModule; w: Work }) {
-  const n = w.risks.filter(r => r.recommendedModule?.id === item.serviceModule.id).length;
+  const n =
+    w.risks.filter(r => r.recommendedModule?.id === item.serviceModule.id).length +
+    (w.notes ?? []).filter(n => n.tasks.some(t => t.link?.module === item.id)).length;
   return (
     <Row
       href={w.links.service(item.id)}
@@ -82,7 +84,7 @@ export function ScopeRow({ item, w }: { item: PackageModule; w: Work }) {
       hint={[
         person(item.owner),
         formatLabel(item.status),
-        !w.unavailable('findings') && n + ' finding' + (n === 1 ? '' : 's'),
+        !w.unavailable('findings', 'review notes') && n + ' finding' + (n === 1 ? '' : 's'),
       ]
         .filter(Boolean)
         .join(' · ')}

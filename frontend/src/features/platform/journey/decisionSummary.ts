@@ -33,6 +33,13 @@ export function displayValue(key: string, value: unknown, currency?: string) {
 }
 
 export function decisionResult({ kind, data: d }: Entry) {
+  if (kind === 'triage')
+    return d.state === 'later'
+      ? 'Suggestion set aside'
+      : d.state === 'dismissed'
+        ? 'Suggestion dismissed'
+        : 'Suggestion restored';
+  if (kind === 'assistance' && d.needsReview) return 'Answer needs review';
   if (kind === 'goal') return String(d.goal ?? '');
   if (kind === 'decision') return title(String(d.outcome || ''));
   if (kind === 'result' && typeof d.converted === 'number' && typeof d.reached === 'number')

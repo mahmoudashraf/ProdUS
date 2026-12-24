@@ -48,6 +48,9 @@ export default function ServiceChange({ w }: Props) {
     ].map(r => [r.id, r.title])
   );
   const included = excluded.some(r => selected.includes(r.id));
+  if (remove)
+    for (const n of w.notes ?? [])
+      if (n.tasks.some(t => t.link?.module === id)) attached.set('note:' + n.id, n.title);
   const update = useMutation({
     retry: false,
     mutationFn: async () => {

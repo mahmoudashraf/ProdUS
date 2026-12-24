@@ -53,7 +53,12 @@ export function useOwnerLocation() {
     (spaces.data || []).filter(w => w.packageInstance?.productProfile?.id === productId)
   );
   const flags = useHomeCapabilities();
-  const tab = plan || catalog || (route && params?.get('from')==='services') ? 'services' : params?.get('tab') || 'overview';
+  const tab =
+    route && params?.get('from') === 'note'
+      ? 'findings'
+      : plan || catalog || (route && params?.get('from') === 'services')
+        ? 'services'
+        : params?.get('tab') || 'overview';
   const workspace = tab === 'workspaces' ? params?.get('workspace') : null;
   const replies =
     focus === 'replies' || pathname === '/journey/inbox' || params?.get('from') === 'replies';

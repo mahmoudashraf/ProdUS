@@ -12,8 +12,11 @@ import {
   IconSparkles,
 } from '@tabler/icons-react';
 import Link from 'next/link';
-import { ReviewPage, Split, Focus, Next, Row } from './technical/ReviewLayout';
+
 import { FindingRow } from './technical/Findings';
+import { ReviewPage, Split, Focus, Next, Row } from './technical/ReviewLayout';
+import { NoteRow } from './technical/ReviewNote';
+import { nextNote, linked, noteStatus, matchesNote, sourceLabel } from './technical/reviewNotes';
 import {
   blocker,
   fixed,
@@ -24,6 +27,7 @@ import {
   type ReviewLinks,
 } from './technical/reviews';
 import useCodeAccess from './technical/useCodeAccess';
+import { useReviewNotes } from './technical/useReviewNotes';
 import type { ProductScannerSummary, ScannerRiskThread as Risk, ProjectWorkspace } from './types';
 
 export default function OwnerWorkspaceScannersOverview({
@@ -53,14 +57,22 @@ export default function OwnerWorkspaceScannersOverview({
     ? options.data?.recent.filter(item => item.archived || item.expiresAt > Date.now()) || []
     : [];
   const pending = reports.find(r => r.started && !r.outcome && !r.archived);
-  const top = risks.find(open);
-  const opened = risks.filter(open).length;
+  const { notes, error, partial, loading } = useReviewNotes(
+    summary.product.id,
+    !!summary.ownerReviewEnabled
+  );
+  const top = risks.find(blocker) || risks.find(open);
+  const priority = risks.some(blocker)
+    ? undefined
+    : (nextNote(notes) ?? (!top ? notes.find(n => matchesNote(n, 'Open')) : undefined));
+  const opened = risks.filter(open).length + notes.filter(n => matchesNote(n, 'Open')).length;
+  const resolved = risks.filter(fixed).length + notes.filter(n => matchesNote(n, 'Fixed')).length;
   const urgent = risks.filter(blocker).length;
   const review = latestReview(summary);
   const incomplete = latest && review?.incomplete;
   const missing =
     unavailable || (!risks.length && !!(summary.counts?.open || summary.findings.length));
-  const empty = !latest && !risks.length && !missing;
+  const empty = !latest && !risks.length && !missing && !notes.length;
   const next = summary.ownerReviewEnabled && first ? links.ai : links.setup;
   const reviewLink =
     links.ai + (reconnect ? '&connect=' + (lostPrivate ? 'private' : 'github') : '');
@@ -93,9 +105,9 @@ export default function OwnerWorkspaceScannersOverview({
           </Button>
         </Box>
       )}
-      {!missing && risks.length > 0 && (
+      {!missing && !error && !partial && !loading && (risks.length > 0 || notes.length > 0) && (
         <Typography variant="body2">
-          {opened} open · {risks.filter(fixed).length} fixed
+          {opened} open · {resolved} fixed
           {change ? ' · ' + change + ' returned' : ''}
         </Typography>
       )}
@@ -225,7 +237,37 @@ export default function OwnerWorkspaceScannersOverview({
             . Missing checks do not confirm fixes.
           </Alert>
         )}
-        {top && !unavailable ? (
+        {error && <Alert severity="warning">Saved review findings unavailable.</Alert>}
+        {partial && !error && (
+          <Alert severity="info">
+            Some reports are unavailable. Counts include only accessible findings.
+          </Alert>
+        )}
+        {priority && !missing ? (
+          <Focus
+            kicker={
+              <>
+                <IconSparkles size={18} />
+                {priority.tasks.length ? 'Agreed work' : sourceLabel(priority)} ·{' '}
+                {noteStatus(priority)}
+              </>
+            }
+            title={priority.title}
+          >
+            <Typography>
+              {priority.tasks.length
+                ? [
+                    linked(priority)?.workspaceName,
+                    linked(priority)?.serviceName,
+                    priority.tasks.length === 1 ? '1 task' : priority.tasks.length + ' tasks',
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : priority.source?.impact}
+            </Typography>
+            <Next href={links.note(priority.id) + '&origin=home'}>Review finding</Next>
+          </Focus>
+        ) : top && !unavailable ? (
           <Focus
             tone={urgent ? 'error' : undefined}
             kicker={
@@ -317,7 +359,7 @@ export default function OwnerWorkspaceScannersOverview({
           )
         )}
 
-        {!empty && risks.length > 0 && (
+        {!empty && (risks.length > 0 || notes.length > 0) && (
           <>
             <Stack
               direction="row"
@@ -329,11 +371,22 @@ export default function OwnerWorkspaceScannersOverview({
                 Findings
               </Typography>
               <Button component={Link} href={links.list()}>
-                {unavailable ? 'View findings' : 'View all ' + risks.length}
+                {unavailable ? 'View findings' : 'View all ' + (risks.length + notes.length)}
               </Button>
             </Stack>
             <Box>
-              {(sample.length ? sample : risks.filter(r => !open(r)).slice(0, 2)).map(r => (
+              {notes
+                .filter(n => n !== priority)
+                .slice(0, 2)
+                .map(n => (
+                  <NoteRow key={n.id} note={n} href={links.note(n.id) + '&origin=home'} />
+                ))}
+              {(priority
+                ? risks.slice(0, 1)
+                : sample.length
+                  ? sample
+                  : risks.filter(r => !open(r)).slice(0, 2)
+              ).map(r => (
                 <FindingRow
                   key={r.id}
                   risk={r}
