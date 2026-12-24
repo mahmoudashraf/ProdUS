@@ -133,7 +133,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
             </Button>
           </Stack>
         ) : !recovery ? (
-          'Hold for now. There is no confirmed recovery check for this version.'
+          'Add a successful recovery check for this version before choosing a pilot or launch.'
         ) : j.outstanding?.length ? (
           'Check outstanding tasks before expanding beyond a limited pilot.'
         ) : (
@@ -167,7 +167,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
       </Stack>
       <Stack spacing={1} alignItems="flex-start">
         <Typography variant="body2">
-          A pilot needs a successful recovery check for this version, limits and a responder. Full
+          A pilot needs customer limits and a responder. Full
           launch also needs proof for all agreed tasks and no open launch blockers.
         </Typography>
         {!recovery && (
