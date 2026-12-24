@@ -220,6 +220,20 @@ test('matches the current commitment even before a product exists', () => {
   expect(roleFor(j, 'fact')).toBe('Market researcher');
   expect(roleFor(j, 'plan')).toBe('Product designer');
 });
+test('plan help follows the selected finding, not unrelated findings or the launch goal', () => {
+  const performance = { version: 1, command: 'p', kind: 'finding', time: 1,
+    data: { citations: [{ topic: 'PERFORMANCE' }] } };
+  const code = { version: 2, command: 'c', kind: 'finding', time: 2,
+    data: { text: 'Check database rollback in development' } };
+  const source = { version: 3, command: 's', kind: 'assistance', time: 3,
+    data: { task: 'journey-plan', refs: ['e2'] } };
+  const journal = { ...j, entries: [performance, code, source], version: 3 };
+  render(<SupportHint {...context} page="plan" question="Ready for release?" j={journal} source={source} />);
+  expect(screen.getByText('Software engineer')).toBeVisible();
+  expect(roleFor({ ...journal, entries: [performance] }, 'plan')).toBe('Performance engineer');
+  expect(roleFor({ ...journal, entries: [{ ...code, data: { topic: 'DEPLOYMENT' } }] }, 'plan'))
+    .toBe('DevOps engineer');
+});
 test('no invented prices, no stale offers, one current match', () => {
   expect(estimate({ ...offer, basis: 'quote' })).toBe('Quote needed');
   const { rerender } = render(

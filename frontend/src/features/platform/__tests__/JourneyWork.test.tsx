@@ -131,6 +131,10 @@ test('edits the brief and changes priority without breaking prerequisites or inf
     later,
   ]);
   render(<Work {...ctx} />);
+  const title = task(1).getByDisplayValue(verify.title);
+  expect(title.tagName).toBe('TEXTAREA');
+  fireEvent.change(title, { target: { value: 'Check file\nownership' } });
+  expect(title).toHaveValue(verify.title);
   expect(task(1).getByRole('link', { name: /Deletion may cross accounts/ })).toHaveAttribute(
     'href',
     '/products/demo/journey?step=entry:2'

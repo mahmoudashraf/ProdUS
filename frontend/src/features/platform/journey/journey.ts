@@ -291,10 +291,25 @@ export function findingSpecialist(suggested?: string, area?: string, service?: s
     return 'DevOps engineer';
   return 'Software engineer';
 }
-export function roleFor(j: Journey, page: string, question?: string) {
+export function roleFor(j: Journey, page: string, question?: string, planVersion?: number) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
   if (page === 'followup') return 'Operations specialist';
-  if (page === 'plan' && last(j, 'finding')) return 'DevOps engineer';
+  if (page === 'plan') {
+    const draft = j.entries.find(e => e.version === planVersion && e.data.task === 'journey-plan');
+    const refs = draft?.data.refs;
+    const since = last(j, 'goal')?.version ?? 0;
+    const findings = j.entries.filter(e =>
+      e.kind === 'finding' && e.version > since &&
+      (!Array.isArray(refs) || refs.includes('e' + e.version))
+    );
+    if (findings.length) {
+      const roles = new Set(findings.map(({ data }) => {
+        const first = Array.isArray(data.citations) ? data.citations[0] : undefined;
+        return findingSpecialist(undefined, String(data.topic ?? first?.topic ?? ''));
+      }));
+      return roles.size === 1 ? [...roles][0]! : 'Software engineer';
+    }
+  }
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';
   if (page === 'demand') return 'Business analyst';
   if (page === 'fact' || page === 'alternative') return 'Market researcher';

@@ -288,8 +288,9 @@ export function PlanEditor({
               label={'Task ' + (i + 1)}
               name={'title' + i}
               required
+              multiline
               value={s.title}
-              onChange={e => update({ title: e.target.value })}
+              onChange={e => update({ title: e.target.value.replace(/[\r\n]+/g, ' ') })}
               slotProps={{ htmlInput: { maxLength: 250 } }}
             />
             <TextField

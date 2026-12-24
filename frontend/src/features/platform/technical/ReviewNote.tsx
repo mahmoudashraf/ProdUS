@@ -355,8 +355,10 @@ export function ReviewNote({
         </Split>
       </ReviewPage>
     );
+  const longNote = n.note && n.title === n.note.data.text && n.title.length > 140;
+  const heading = longNote ? n.tasks[0]?.task.step.title || 'Saved finding' : n.title;
   return (
-    <ReviewPage parent={parent} back={back} title={n.title} sub={label}>
+    <ReviewPage parent={parent} back={back} title={heading} sub={label}>
       <Split
         intro={
           n.source ? (
@@ -424,7 +426,7 @@ export function ReviewNote({
             <Typography>{n.source.verify}</Typography>
           </>
         )}
-        {n.note && n.title !== n.note.data.text && n.source?.reason !== n.note.data.text && (
+        {n.note && heading !== n.note.data.text && n.source?.reason !== n.note.data.text && (
           <Typography>
             <strong>Your note: </strong>
             {String(n.note.data.text)}
