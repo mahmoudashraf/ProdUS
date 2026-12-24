@@ -127,7 +127,7 @@ class PilotReviewWorker {
     private Optional<Decision> reviewEvidence(Call call) {
         if (call.securityCategory() != null)
             return new SecurityDetail(evidenceSession, provider).review(UUID.fromString(call.job()),
-                    call.signals().getFirst(), call.securityCategory(), call.instruction(),
+                    call.signals().getFirst(), call.securityCategory(),
                     () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
         if (call.instruction() != null)
             return provider.review(call.signals(), call.command() != null, call.instruction());
@@ -202,6 +202,10 @@ class PilotReviewWorker {
         }
         SecurityDetail.Category category = grant.securityGuidance() && step == 2
                 ? snapshot.facts().get(keys.getFirst()).securityCategory() : null;
+        if (grant.securityGuidance() && step == 2 && category == null) {
+            fail(grant, "The approved finding category could not be confirmed.");
+            return null;
+        }
         var budget = grant.source() ? ReviewEvents.turnBudget(grant.plan(), grant.watermark(),
                 grant.deadline() - now, config.repositoryBudget()) : null;
         int requiredMillis = budget != null ? budget.windowMillis() :
@@ -229,6 +233,9 @@ class PilotReviewWorker {
             }
         }
         String instruction = turn == null ? null : turn.instruction();
+        // The shared manager selects the refs and phase, but its free text can
+        // contain a repository brief. It is not evidence for either security step.
+        if (grant.securityGuidance()) instruction = "Prioritize only the selected saved metadata. State uncertainty.";
         if (useCodex) {
             var previous = db.query("""
                     select cli_phase,finding,step from review_pilot_calls where job_id=? and state='received' order by step

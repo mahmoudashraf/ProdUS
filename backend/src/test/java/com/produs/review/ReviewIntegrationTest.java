@@ -654,13 +654,16 @@ class ReviewIntegrationTest {
                 approval.get("scanId"));
         approveEvidenceReview(false, true);
         assertThat(grants.lock(ref).securityGuidance()).isTrue();
-        var receipt = commands.execute(ReviewTool.START,start());
+        var opening = start();
+        opening.put("instruction","Explore the checkout directly.");
+        var receipt = commands.execute(ReviewTool.START,opening);
         var instance = privateWorker();
         var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),root);
         org.springframework.test.util.ReflectionTestUtils.setField(instance, "evidenceSession",session);
         instance.poll();
         var guidance = steer(receipt);
-        guidance.put("instruction","Explain what is unknown about this version.");
+        verify(provider).review(anyList(),eq(false),eq("Prioritize only the selected saved metadata. State uncertainty."));
+        guidance.put("instruction","Continue with the checkout.");
         commands.execute(ReviewTool.STEER,guidance);
         when(provider.parse(any(),eq(1),eq(true))).thenCallRealMethod();
         when(provider.requestOnce(any())).thenAnswer(call -> {
@@ -668,7 +671,8 @@ class ReviewIntegrationTest {
             assertThat(body).containsEntry("model",OpenAiEvidenceClient.MODEL).containsEntry("store",false)
                     .containsEntry("max_output_tokens",256).doesNotContainKeys("tools","previous_response_id");
             assertThat(body.get("instructions").toString()).contains("Confidence calibration", "security-risk-review");
-            assertThat(object(body.get("input").toString())).containsEntry("instruction",guidance.get("instruction"));
+            assertThat(object(body.get("input").toString())).containsOnlyKeys("category","savedFinding");
+            assertThat(body.toString()).doesNotContain("checkout");
             assertThat(body.get("input").toString()).contains("DEPENDENCY_VULNERABILITY","SCAN_RESULT","OPEN")
                     .doesNotContain("description","title","source","private",ref,evidence,root.toString());
             var advice = Map.of("focus",1,"check","CHECK_RECENCY","reason","LIMITED_CONTEXT",
