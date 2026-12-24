@@ -67,9 +67,16 @@ class JourneyTasks {
             if(canPlan) available.add("prepare-plan");
             if(j.last("apply")!=null)available.add("verify");
         }
+        String constraints=goal.path("constraints").asText()+"; "+goal.path("geography").asText()+"; "+goal.path("revision").asText();
+        // A future milestone can mention verification before there is any assigned work.
+        if(code.equals("journey-next") && canPlan && j.last("apply")==null){
+            constraints+=". Current stage: accepted finding, no work assigned in this decision. "
+                    +"Verification is not available. Reproducing the issue and measuring a baseline are planning steps. "
+                    +"Available actions only: prepare-plan for proposed work, request-evidence for a missing fact, or hold.";
+        }
         var value=obj("contract","journey.v1","decisionRef","decision-"+j.version(),"goal",goal.path("goal"),
                 "scope",obj("audience",goal.path("audience"),"milestone",goal.path("milestone"),
-                "constraints",goal.path("constraints").asText()+"; "+goal.path("geography").asText()+"; "+goal.path("revision").asText()),
+                "constraints",constraints),
                 "available",available,"facts",facts,"lastEffects",effects);
         check(value.toString().length()<=24000);
         return value;

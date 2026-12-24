@@ -676,6 +676,7 @@ class JourneyTest {
     }
     @Test void technicalAdviceMustBeCitedAndUseAnOfferedAction(){
         var product=id(save("product",obj("name","Review product")).data(),"product");
+        save("goal",goal().put("milestone","Verify the selected fixes"));
         var review=UUID.randomUUID();
         observation(product,review,"key");
         var note=save("finding",obj("review",review,"step",1,"index",0,"text","Slow responses"));
@@ -696,7 +697,10 @@ class JourneyTest {
             assertThat(api.assist(owner,j,command)).isEqualTo(rejected);
         }
         assertThat(api.assist(owner,j,cmd("assistance",request)).path("output")).isEqualTo(output);
-        verify(runtime,times(3)).execute(any(),any(),any());
+        verify(runtime,times(3)).execute(eq("journey-next"),argThat(input ->
+                input.at("/scope/milestone").asText().equals("Verify the selected fixes") &&
+                input.at("/scope/constraints").asText().contains("no work assigned") &&
+                strings(input,"available",6,40).equals(List.of("request-evidence","hold","prepare-plan"))),any());
     }
     @Test void retainedNotesCanInformAdviceButNeverReauthorizePlanning(){
         var product=id(save("product",obj("name","Review product")).data(),"product");
@@ -721,7 +725,7 @@ class JourneyTest {
         when(runtime.execute(any(),any(),any())).thenAnswer(a->{
             ObjectNode input=a.getArgument(1);
             assertThat(input.path("facts")).isEqualTo(JSON.valueToTree(List.of(obj("ref",ref,"kind","accepted-finding","text","Long response time"))));
-            assertThat(input.toString()).doesNotContain("prepare-plan",review.toString());
+            assertThat(input.toString()).doesNotContain("prepare-plan","no work assigned",review.toString());
             return obj("status","draft","output",obj("nextAction","verify","why","Slow response",
                     "unknowns",List.of(),"suggestedOutcome","Time the same request","evidenceRefs",List.of(ref)));
         });
