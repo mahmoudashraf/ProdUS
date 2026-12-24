@@ -141,9 +141,18 @@ export default function ReviewResult({
             pending={control.isPending}
             submit={request => control.mutate(request)}
           />
-          {!review.source&&related&&review.evidenceIds.map(id=>{
-            const href=related.get(id)?.href;
-            return href?<Button key={id} component={Link} href={href}>View finding: {choices.find(c=>c.evidenceId===id)?.title||'Open current result'}</Button>:null;
+          {!review.source && related && review.evidenceIds.map(id => {
+            const href = related.get(id)?.href;
+            if (!href) return null;
+            const title = choices.find(c => c.evidenceId === id)?.title;
+            return (
+              <Button key={id} component={Link} href={href}
+                sx={{ minWidth: 0, maxWidth: '100%', whiteSpace: 'normal' }}>
+                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                  View finding: {title || 'Open current result'}
+                </span>
+              </Button>
+            );
           })}
           </>
         )}
