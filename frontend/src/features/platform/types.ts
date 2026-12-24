@@ -745,6 +745,17 @@ export type ScannerRiskState =
   | 'INCOMPLETE_CHECK';
 
 export interface ScannerRiskThread extends BaseRecord {
+  securityFinding?: boolean;
+  currentEvidenceId?: string | null;
+  savedFix?: {
+    id: string;
+    findingId: string;
+    category: string;
+    savedAt: string;
+    fix: string;
+    verification: string;
+    limitation: string;
+  } | null;
   productProfileId: string;
   workspaceId?: string;
   fingerprint: string;

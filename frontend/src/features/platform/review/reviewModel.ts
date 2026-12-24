@@ -1,3 +1,7 @@
+import type { ScannerRiskThread } from '../types';
+
+export type RelatedFindings = Map<string, { risk: ScannerRiskThread; href: string }>;
+
 export const reviewPath = '/scanner/reviews';
 export const repositoriesPath = reviewPath + '/repositories';
 

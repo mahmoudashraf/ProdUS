@@ -73,6 +73,7 @@ export function useOwnerWorkspaceScannerEvidenceMutations({
       patchJson<NormalizedFinding, FindingStatusPayload>(`/scanner/findings/${findingId}/status`, payload),
     onSuccess: async updated => {
       queryClient.setQueryData(['saved-finding',selectedProduct?.id,updated.id],updated);
+      void queryClient.invalidateQueries({queryKey:['workspace-current-risks']});
       void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProduct?.id]});
       await queryClient.invalidateQueries({ queryKey: ['scanner-summary', selectedProduct?.id] });
     },

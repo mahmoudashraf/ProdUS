@@ -623,6 +623,7 @@ test('a security detail shows the conditional fix and verification only for its 
   expect(await screen.findByText('Suggested fix')).toBeInTheDocument();
   expect(post.mock.calls[0][1]).toHaveProperty('approveSecurityGuidance', true);
   expect(screen.getByText('If affected, upgrade the library.')).toBeInTheDocument();
+  expect(screen.queryByText(/No suggestions were returned|No suggestions yet/)).not.toBeInTheDocument();
   expect(screen.getByText(/Check the installed version/)).toBeInTheDocument();
   expect(screen.getByText(/release version is unknown/)).toHaveTextContent('No changes were made');
 });

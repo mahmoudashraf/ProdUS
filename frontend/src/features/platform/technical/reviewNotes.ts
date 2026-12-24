@@ -63,6 +63,7 @@ export function noteStatus(n: Note) {
 }
 export function matchesNote(n: Note, filter: Filter) {
   switch (filter) {
+    case 'Security':
     case 'Blockers':
       return false;
     case 'Fixed':

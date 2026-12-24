@@ -17,6 +17,7 @@ import OwnerWorkspaceRiskArea from './OwnerWorkspaceRiskArea';
 import OwnerWorkspaceScannersOverview from './OwnerWorkspaceScannersOverview';
 import OwnerWorkspaceTechnicalProofArea from './OwnerWorkspaceTechnicalProofArea';
 import OwnerEvidenceReview from './review/OwnerEvidenceReview';
+import type { RelatedFindings } from './review/reviewModel';
 import type { ScannerProofOperationView } from './scannerProofOperationModel';
 import type { StudioAssistantContext } from './StudioAssistantCard';
 import CheckFix from './technical/CheckFix';
@@ -331,10 +332,13 @@ export default function OwnerWorkspaceFindingsArea({
           )}
         </>
       );
-    const related = new Map<string, string>();
-    for (const item of risks) {
+    const related: RelatedFindings = new Map();
+    for (const item of unavailable ? [] : risks) {
       const evidenceId = linkedEvidence(item, summary);
-      if (evidenceId) related.set(evidenceId, links.finding(item.id));
+      if (evidenceId) related.set(evidenceId, {
+        risk: item,
+        href: finding === item.id ? href : links.finding(item.id, item.securityFinding ? 'Security' : 'All'),
+      });
     }
     return (
       <OwnerEvidenceReview

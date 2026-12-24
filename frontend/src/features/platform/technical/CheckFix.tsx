@@ -8,6 +8,7 @@ import type { ScanRun, CheckFixesResponse } from '../types';
 import type { DetailProps } from './FindingDetails';
 import { ReviewPage, Split, Focus, Next } from './ReviewLayout';
 import { RunStatus } from './ReviewHistory';
+import SavedSecurityFix from './SavedSecurityFix';
 import { fixed, open, isActive, partial, runTitle, when, statuses } from './reviews';
 
 export default function CheckFix({
@@ -106,6 +107,7 @@ export default function CheckFix({
           </>
         }
       >
+        {open(risk) && <SavedSecurityFix risk={risk} />}
         {runId ? (
           run ? (
             <>

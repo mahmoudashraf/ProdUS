@@ -7,6 +7,8 @@ import com.produs.shared.BaseEntity;
 import com.produs.workspace.ProjectWorkspace;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.Embeddable;
+import jakarta.persistence.Embedded;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
@@ -19,11 +21,13 @@ import lombok.Setter;
 
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 @Getter
 @Setter
 @NoArgsConstructor
 @Entity
+@org.hibernate.annotations.DynamicUpdate
 @Table(name = "scanner_risk_threads")
 public class ScannerRiskThread extends BaseEntity {
 
@@ -123,6 +127,29 @@ public class ScannerRiskThread extends BaseEntity {
 
     @Column(name = "owner_note", columnDefinition = "TEXT")
     private String ownerNote;
+
+    @Embedded
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private SavedFix savedFix;
+
+    @Embeddable
+    public record SavedFix(
+            @Column(name = "fix_id") UUID id,
+            @Column(name = "fix_finding_id") UUID findingId,
+            @com.fasterxml.jackson.annotation.JsonIgnore @Column(name = "fix_review_ref", length = 128) String reviewRef,
+            @Column(name = "fix_category", length = 64) String category,
+            @Column(name = "fix_saved_at") LocalDateTime savedAt,
+            @Column(name = "fix_suggestion", length = 360) String fix,
+            @Column(name = "fix_verification", length = 240) String verification,
+            @Column(name = "fix_limitation", length = 240) String limitation
+    ) {}
+
+    // A recurring risk keeps its thread, but a new observation needs its own review.
+    public SavedFix currentFix() {
+        return savedFix != null && currentFinding != null
+                && currentFinding.getId().equals(savedFix.findingId())
+                && savedFix.category().equals(currentFinding.getFindingCategory()) ? savedFix : null;
+    }
 
     public enum RiskState {
         NEW,

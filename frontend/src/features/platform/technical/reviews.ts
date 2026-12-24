@@ -28,6 +28,7 @@ export const rank = (a: Risk, b: Risk) =>
   (b.updatedAt || '').localeCompare(a.updatedAt || '');
 export const filters = {
   Open: open,
+  Security: (r: Risk) => r.securityFinding === true,
   Blockers: blocker,
   'Not assigned': (r: Risk) => open(r) && !r.workspaceId,
   'In a workspace': (r: Risk) => !!r.workspaceId,

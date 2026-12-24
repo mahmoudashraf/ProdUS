@@ -1,13 +1,16 @@
 import { Alert, Box, Stack, Typography } from '@mui/material';
 
-import type { ReviewReport } from './reviewModel';
+import type { RelatedFindings, ReviewReport } from './reviewModel';
+import SecurityFixHandoff from './SecurityFixHandoff';
 
 export default function EvidencePriorities({
   review,
   names,
+  related,
 }: {
   review: ReviewReport;
   names: Map<string, string>;
+  related?: RelatedFindings | undefined;
 }) {
   const { prioritizedCount, detailCount, evidenceUpdates = [] } = review;
   const latest = evidenceUpdates.at(-1);
@@ -47,7 +50,7 @@ export default function EvidencePriorities({
           </Typography>
           {latest.advice ? (
             <Stack spacing={0.75} sx={{ overflowWrap: 'anywhere' }}>
-              <Typography variant="h6">Suggested fix</Typography>
+              <Typography variant="h4" component="h2" pt={1}>Suggested fix</Typography>
               <Typography>{latest.advice.fix}</Typography>
               <Typography>
                 <strong>How to check:</strong> {latest.advice.verification}
@@ -55,6 +58,14 @@ export default function EvidencePriorities({
               <Typography color="text.secondary" variant="body2">
                 {latest.advice.limitation} Codex reviewed saved details only. No changes were made.
               </Typography>
+              {latest.step === 2 && (
+                <SecurityFixHandoff
+                  key={review.ref + ':' + latest.focus}
+                  review={review}
+                  focus={latest.focus}
+                  related={related}
+                />
+              )}
             </Stack>
           ) : (
             <Typography color="text.secondary" variant="body2">

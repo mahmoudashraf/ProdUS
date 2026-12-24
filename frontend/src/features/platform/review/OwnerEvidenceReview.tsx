@@ -19,6 +19,7 @@ import {
   planningDeadline,
   reviewPath,
   reviewPlan,
+  type RelatedFindings,
   type ReviewReport,
   type ReviewSelection,
 } from './reviewModel';
@@ -38,7 +39,7 @@ export default function OwnerEvidenceReview({
   exitLabel,
   related,
 }: {
-  related?: Map<string, string>;
+  related?: RelatedFindings;
   initialReport?: string;
   initialEvidence?: string;
   onExit?: () => void;

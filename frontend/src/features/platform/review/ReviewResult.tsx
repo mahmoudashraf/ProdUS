@@ -1,6 +1,5 @@
 'use client';
 
-import Link from 'next/link';
 import KeyboardBackspaceOutlined from '@mui/icons-material/KeyboardBackspaceOutlined';
 import RefreshOutlined from '@mui/icons-material/RefreshOutlined';
 import {
@@ -14,6 +13,7 @@ import {
   Typography,
 } from '@mui/material';
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { deleteJson, getJson, postJson } from '../api';
@@ -29,6 +29,7 @@ import {
   reviewPath,
   reviewProgress,
   type EvidenceChoice,
+  type RelatedFindings,
   type ReviewReport,
   type ReviewRepositories,
 } from './reviewModel';
@@ -52,7 +53,7 @@ export default function ReviewResult({
   reviewRef: string;
   archived: boolean;
   choices: EvidenceChoice[];
-  related?:Map<string,string>|undefined;
+  related?: RelatedFindings | undefined;
   onBack: () => void;backLabel?:string|undefined;
 }) {
   const client = useQueryClient();
@@ -134,13 +135,14 @@ export default function ReviewResult({
           <>
           <Assessment
             review={review}
+            related={related}
             readOnly={archived || !!review.archived}
             choices={choices}
             pending={control.isPending}
             submit={request => control.mutate(request)}
           />
           {!review.source&&related&&review.evidenceIds.map(id=>{
-            const href=related.get(id);
+            const href=related.get(id)?.href;
             return href?<Button key={id} component={Link} href={href}>View finding: {choices.find(c=>c.evidenceId===id)?.title||'Open current result'}</Button>:null;
           })}
           </>
@@ -160,12 +162,14 @@ function Assessment({
   readOnly,
   choices,
   submit,
+  related,
   pending,
 }: {
   review: ReviewReport;
   readOnly: boolean;
   choices: EvidenceChoice[];
   submit: (request: Control) => void;
+  related?: RelatedFindings | undefined;
   pending: boolean;
 }) {
   const { checks, step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } =
@@ -179,6 +183,7 @@ function Assessment({
   review.source?.files.forEach(file => names.set(file.id, file.path));
   if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
   const active = !readOnly && !review.outcome;
+  const hasFixAdvice = !!review.evidenceUpdates?.at(-1)?.advice;
   const recheck = !!review.verification || !!review.verificationReview;
   const findings = review.source?.repositoryId && !recheck && !readOnly &&
     review.outcome === 'completed' && final?.status === 'completed'
@@ -346,7 +351,9 @@ function Assessment({
           )}
         </Box>
       )}
-      {review.evidenceUpdates && <EvidencePriorities review={review} names={names} />}
+      {review.evidenceUpdates && (
+        <EvidencePriorities review={review} names={names} related={related} />
+      )}
       {review.outcome === 'completed' &&
         !recheck && !inventoryOnlyForPlanning(review) &&
         (!readOnly || (review.archived && final?.status === 'completed')) && (
@@ -400,8 +407,12 @@ function Assessment({
         )
       )}
       <Divider />
-      <Typography variant="h5">{review.source ? 'LoomAI assessment' : 'AI suggestions'}</Typography>
-      {proposals.length === 0 && (
+      {(!hasFixAdvice || proposals.length > 0) && (
+        <Typography variant="h5">
+          {review.source ? 'LoomAI assessment' : hasFixAdvice ? 'Other suggestions' : 'AI suggestions'}
+        </Typography>
+      )}
+      {!hasFixAdvice && proposals.length === 0 && (
         <Typography color="text.secondary">
           {final
             ? 'No suggestions were returned. This does not establish launch readiness.'

@@ -9,6 +9,7 @@ import {
   IconHistory,
   IconPlus,
   IconScan,
+  IconShieldCheck,
   IconSparkles,
 } from '@tabler/icons-react';
 import Link from 'next/link';
@@ -68,6 +69,7 @@ export default function OwnerWorkspaceScannersOverview({
   const opened = risks.filter(open).length + notes.filter(n => matchesNote(n, 'Open')).length;
   const resolved = risks.filter(fixed).length + notes.filter(n => matchesNote(n, 'Fixed')).length;
   const urgent = risks.filter(blocker).length;
+  const security = risks.filter(r => r.securityFinding);
   const review = latestReview(summary);
   const incomplete = latest && review?.incomplete;
   const missing =
@@ -126,6 +128,18 @@ export default function OwnerWorkspaceScannersOverview({
             }
           />
         )}
+        <Row
+          href={links.list('Security')}
+          icon={<IconShieldCheck size={19} />}
+          title="Security findings"
+          hint={
+            missing
+              ? 'Check saved results'
+              : security.length
+                ? security.filter(open).length + ' open · ' + security.filter(fixed).length + ' verified'
+                : 'No classified findings on file'
+          }
+        />
         <Row
           href={links.coverage}
           icon={<IconClipboardCheck size={19} />}

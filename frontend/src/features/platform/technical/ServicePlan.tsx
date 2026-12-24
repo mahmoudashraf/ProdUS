@@ -23,6 +23,7 @@ import type { PackageModule, ProjectWorkspace, ServiceModule } from '../types';
 import type { DetailProps } from './FindingDetails';
 import { ReviewPage, Focus, Split, Next } from './ReviewLayout';
 import { assignFinding } from './serviceScope';
+import SavedSecurityFix from './SavedSecurityFix';
 
 function Terms({ service: m }: { service: ServiceModule }) {
   return (
@@ -300,6 +301,7 @@ export default function ServicePlan({
             </>
           }
         >
+          <SavedSecurityFix risk={risk} />
           <Autocomplete
             options={options}
             disabled={busy}

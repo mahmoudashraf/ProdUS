@@ -10,6 +10,7 @@ import { person, withoutTask } from '../delivery/model';
 import type { Work } from '../delivery/useDelivery';
 
 import { FindingStatus } from './Findings';
+import SavedSecurityFix from './SavedSecurityFix';
 import { ReviewPage, Split, Next } from './ReviewLayout';
 import { findingReturn, open, reviewsFor, when, fixed } from './reviews';
 import { assignFinding } from './serviceScope';
@@ -159,11 +160,6 @@ export default function WorkspaceFinding({ w, id, list }: { w: Work; id: string;
                 Service details
               </Button>
             )}
-            {!r.owner && (
-              <Typography color="text.secondary" sx={{ display: { xs: 'none', md: 'block' } }}>
-                No one is responsible for this finding yet.
-              </Typography>
-            )}
             <Assign
               value={r.owner}
               w={w}
@@ -193,6 +189,7 @@ export default function WorkspaceFinding({ w, id, list }: { w: Work; id: string;
         }
       >
         <Typography>{r.businessRisk || r.description}</Typography>
+        {open(r) && <SavedSecurityFix risk={r} />}
         {r.evidenceRequired && <Typography>Proof needed: {r.evidenceRequired}</Typography>}
         {r.acceptedReason && (
           <Typography>

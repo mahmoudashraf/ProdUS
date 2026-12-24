@@ -25,14 +25,16 @@ export default function Findings({ w }: Props) {
   const services = w.data.packageModuleList;
   const list = (show: string, scope: string, page = '1') =>
     l.proof('findings', { show, scope, page });
-  const selected = risks.filter(r => !scope || r.recommendedModule?.id === scope);
+  const selected = risks.filter(
+    r => (!scope || r.recommendedModule?.id === scope) && filters[filter](r)
+  );
   const notes = (w.notes ?? []).filter(
     n =>
       matchesNote(n, filter) &&
       n.tasks.some(t => t.link?.workspace === workspace.id && (!scope || scope === t.link.service))
   );
   const result = pages(
-    [...notes, ...selected.filter(filters[filter]).sort(rank)],
+    [...notes, ...selected.sort(rank)],
     p.get('page') || '1',
     8
   );
@@ -170,7 +172,7 @@ export default function Findings({ w }: Props) {
           <TextField
             fullWidth
             select
-            label="Status"
+            label="Show"
             value={filter}
             onChange={e => router.replace(list(e.target.value, scope))}
           >

@@ -1,5 +1,6 @@
 package com.produs.scanner;
 
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Collection;
@@ -13,7 +14,9 @@ public interface ScannerRiskThreadRepository extends JpaRepository<ScannerRiskTh
     Optional<ScannerRiskThread> lockForAssignment(UUID id);
 
     Optional<ScannerRiskThread> findByProductProfileIdAndFingerprint(UUID productProfileId, String fingerprint);
+    @EntityGraph(attributePaths = "currentFinding")
     List<ScannerRiskThread> findByProductProfileIdOrderBySeverityDescUpdatedAtDesc(UUID productProfileId);
+    @EntityGraph(attributePaths = "currentFinding")
     List<ScannerRiskThread> findByWorkspaceIdOrderBySeverityDescUpdatedAtDesc(UUID workspaceId);
     List<ScannerRiskThread> findByIdIn(Collection<UUID> ids);
 }

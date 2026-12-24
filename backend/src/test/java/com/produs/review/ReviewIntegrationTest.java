@@ -98,6 +98,10 @@ class ReviewIntegrationTest {
     @Autowired ToolRunRepository tools;
     @Autowired ScannerEvidenceItemRepository items;
     @Autowired NormalizedFindingRepository findings;
+    @Autowired ScannerRiskLifecycleService lifecycle;
+    @Autowired ScannerRiskThreadRepository risks;
+    @Autowired com.produs.catalog.CatalogCoreSeedService catalog;
+    @Autowired com.produs.catalog.ServiceModuleRepository modules;
 
     private User owner;
     private Map<String, Object> approval;
@@ -686,9 +690,132 @@ class ReviewIntegrationTest {
                 .andExpect(jsonPath("$.evidenceUpdates[1].advice.fix").value("If affected, update the package."))
                 .andExpect(jsonPath("$.evidenceUpdates[0].advice").doesNotExist());
         assertThat(count("review_pilot_calls")).isEqualTo(2);
+        verifySecurityHandoff();
         db.update("update normalized_findings set finding_category='AUTH_ACCESS_CONTROL' where scan_run_id=?",
                 approval.get("scanId"));
         assertThatThrownBy(() -> grants.verify(grants.lock(ref))).hasMessageContaining("403");
+    }
+
+    private void verifySecurityHandoff() throws Exception {
+        UUID product = (UUID) approval.get("productId");
+        var risk = lifecycle.currentProductRisks(product).getFirst();
+        var endpoint = REVIEWS + "/" + ref + "/security-fix";
+        var body = new HashMap<String,Object>();
+        body.put("productId", product);
+        body.put("riskId", risk.getId());
+        body.put("evidenceId", ((List<?>) approval.get("evidenceIds")).getFirst());
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        var outcome = output("final","done");
+        outcome.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        var stranger = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID() + "@example.invalid").build());
+        mvc.perform(as(stranger,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isForbidden());
+        for (String key : List.of("productId", "riskId", "evidenceId")) {
+            var wrong = new HashMap<>(body);
+            wrong.put(key, UUID.randomUUID());
+            mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(wrong)))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(risks.findById(risk.getId()).orElseThrow().getSavedFix()).isNull();
+        var receipt = object(mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fixId").value(receipt.get("fixId")));
+        var current = risks.findById(risk.getId()).orElseThrow();
+        assertThat(current.getWorkspace()).isNull();
+        assertThat(current.getCurrentState()).isEqualTo(risk.getCurrentState());
+        assertThat(current.getSavedFix().fix()).isEqualTo("If affected, update the package.");
+        mvc.perform(as(owner,get("/api/scanner/products/" + product + "/risks/current")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groups[0].risks[0].securityFinding").value(true))
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.verification").value("Check the installed release."))
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.reviewRef").doesNotExist());
+        catalog.seedCoreCatalog();
+        var service = modules.findByStableCode("security.api_review").orElseThrow();
+        var workspace = object(mvc.perform(as(owner,post("/api/workspaces")).contentType("application/json")
+                .content(json(Map.of("productProfileId",product,"name","Booking fixes","status","ACTIVE_DELIVERY"))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        var path = "/api/workspaces/" + workspace.get("id");
+        mvc.perform(as(owner,put(path+"/findings/"+risk.getId()+"/assignment")).contentType("application/json")
+                .content(json(Map.of("serviceModuleId",service.getId(),"addService",true,
+                        "expectedUpdatedAt",current.getUpdatedAt().toString()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.savedFix.id").value(receipt.get("fixId")));
+        mvc.perform(as(owner,get(path+"/scanner/risks/current"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.fix").value("If affected, update the package."))
+                .andExpect(jsonPath("$.groups[0].risks[0].recommendedModule.id").value(service.getId().toString()));
+        current = risks.findById(risk.getId()).orElseThrow();
+        verifyFindingCheck(current);
+        var verified = "$.groups[*].risks[?(@.id == '" + risk.getId() + "')]";
+        mvc.perform(as(owner,get(path+"/scanner/risks/current"))).andExpect(status().isOk())
+                .andExpect(jsonPath(verified + ".currentState").value("FIXED_BY_LATEST_SCAN"))
+                .andExpect(jsonPath(verified + ".savedFix.id").value(receipt.get("fixId")));
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        current = risks.findById(risk.getId()).orElseThrow();
+        current.setCurrentState(ScannerRiskThread.RiskState.RETURNED);
+        current.setCurrentFinding(null);
+        risks.save(current);
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        assertThat(current.currentFix()).isNull();
+        assertThat(count("review_pilot_calls")).isEqualTo(2);
+    }
+
+    @Test
+    void fixVerificationRequiresCompletedMatchingCoverage() {
+        verifyFindingCheck(lifecycle.currentProductRisks((UUID) approval.get("productId")).getFirst());
+    }
+
+    private void verifyFindingCheck(ScannerRiskThread current) {
+        var baseline = runs.findById((UUID) approval.get("scanId")).orElseThrow();
+        var original = tools.findByScanRunIdOrderByCreatedAtAsc(baseline.getId()).getFirst();
+        original.setToolKey("fixture");
+        tools.save(original);
+        lifecycle.markRiskReadyToCheck(current);
+
+        var report = new ScanRun();
+        report.setScanSource(baseline.getScanSource());
+        report.setRequestedBy(owner);
+        report.setProductProfile(baseline.getProductProfile());
+        report.setComparisonBaseRunId(baseline.getId());
+        report.setStatus(ScanRun.RunStatus.COMPLETED);
+        runs.save(report);
+        var check = new ToolRun();
+        check.setScanRun(report);
+        check.setToolName("Fixture");
+        check.setToolKey("fixture");
+        check.setStatus(ToolRun.ToolStatus.FAILED);
+        tools.save(check);
+        assertNotVerified(report, current);
+        check.setStatus(ToolRun.ToolStatus.COMPLETED);
+        check.setToolKey("other");
+        tools.save(check);
+        assertNotVerified(report, current);
+        check.setToolKey("fixture");
+        tools.save(check);
+        report.setBranchRef("another-branch");
+        assertNotVerified(report, current);
+        report.setBranchRef(null);
+        report.setScanPlan(json(Map.of("intent","CHECK_FIXES","findingIds",List.of(UUID.randomUUID()))));
+        assertNotVerified(report, current);
+
+        report.setScanPlan(json(Map.of("intent","CHECK_FIXES","findingIds",List.of(current.getCurrentFinding().getId()))));
+        runs.save(report);
+        lifecycle.syncCompletedRun(report);
+        assertThat(lifecycle.compareRun(report).fixed()).hasSize(1);
+        assertThat(risks.findById(current.getId()).orElseThrow().getCurrentState())
+                .isEqualTo(ScannerRiskThread.RiskState.FIXED_BY_LATEST_SCAN);
+    }
+
+    private void assertNotVerified(ScanRun report, ScannerRiskThread current) {
+        lifecycle.syncCompletedRun(report);
+        var comparison = lifecycle.compareRun(report);
+        assertThat(comparison.complete()).isFalse();
+        assertThat(comparison.fixed()).isEmpty();
+        assertThat(risks.findById(current.getId()).orElseThrow().getCurrentState())
+                .isEqualTo(ScannerRiskThread.RiskState.READY_TO_CHECK);
     }
 
     @Test

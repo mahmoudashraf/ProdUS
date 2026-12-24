@@ -52,7 +52,7 @@ export function OwnerFindingDecisionPanel({
       </Box>
       <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
         <Button size="small" variant="outlined" disabled={!canResolve || isUpdatingStatus} onClick={() => onRecordDecision('RESOLVED')}>
-          Mark resolved
+          Mark ready to check
         </Button>
         <Button size="small" variant="outlined" disabled={!canAcceptRisk || isUpdatingStatus} onClick={() => onRecordDecision('ACCEPTED_RISK')}>
           Accept risk

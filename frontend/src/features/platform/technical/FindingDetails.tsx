@@ -7,6 +7,7 @@ import type { ProductScannerSummary, ProjectWorkspace, ScannerRiskThread as Risk
 import useReviewOptions from '../review/useReviewOptions';
 import { ReviewPage, Focus, Split, Next } from './ReviewLayout';
 import { FindingStatus } from './Findings';
+import SavedSecurityFix from './SavedSecurityFix';
 import { open, fixed, when, type ReviewLinks } from './reviews';
 
 export type DetailProps = {
@@ -17,6 +18,7 @@ export type DetailProps = {
   href: string;
 };
 export function linkedEvidence(risk: Risk, summary: ProductScannerSummary) {
+  if (risk.currentEvidenceId) return risk.currentEvidenceId;
   const finding = summary.findings.find(f => f.id === risk.currentFindingId);
   return (
     finding?.evidenceItemId ||
@@ -44,6 +46,7 @@ export function FindingDetails({
     options?.choices.some(c => c.evidenceId === evidence) &&
     (options.ownerEvidence || (!options.source && !options.codexSnapshot));
   const source = summary.recentRuns.find(run => run.id === r.lastSeenScanRunId);
+  const security = r.securityFinding && open(r) && options?.ownerEvidence;
   const service = r.recommendedModule;
   const action =
     service?.ownerOutcome ||
@@ -132,10 +135,20 @@ export function FindingDetails({
         </Stack>
         {open(r) && (
           <>
-            <Typography variant="h4" component="h2">
-              How to fix it
-            </Typography>
-            <Typography>{action}</Typography>
+            {r.savedFix ? (
+              <SavedSecurityFix risk={r} />
+            ) : (
+              <>
+                <Typography variant="h4" component="h2">How to fix it</Typography>
+                <Typography>{action}</Typography>
+              </>
+            )}
+            {security && eligible && (
+              <Button component={Link} href={href.replace('view=risks', 'view=review')}
+                startIcon={<IconSparkles size={17} />} sx={{ alignSelf: 'start', minHeight: 44 }}>
+                {r.savedFix ? 'Review again with Codex' : 'Ask Codex for a suggested fix'}
+              </Button>
+            )}
             {r.evidenceRequired && (
               <Typography color="text.secondary">To verify: {r.evidenceRequired}</Typography>
             )}
@@ -186,7 +199,7 @@ export function FindingDetails({
               First seen
             </Button>
           )}
-          {eligible && (
+          {eligible && !security && (
             <Button
               component={Link}
               href={href.replace('view=risks', 'view=review')}

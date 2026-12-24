@@ -18,6 +18,10 @@ import java.util.UUID;
 @Component
 @ConfigurationProperties("produs.review")
 public class ReviewProperties {
+    public static boolean supportsSecurityGuidance(String category) {
+        return SecurityDetail.category(category) != null;
+    }
+
     private boolean enabled;
     private boolean startsEnabled;
     private boolean ownerEnabled;

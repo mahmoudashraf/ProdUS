@@ -2,6 +2,16 @@
   "version": 1,
   "routes": [
     {
+      "method": "POST",
+      "path": "/api/scanner/reviews/{reviewId}/security-fix",
+      "upstream": "receiver",
+      "access": "product-owner",
+      "effect": "write",
+      "screen": "Save security fix",
+      "confirmation": "Save suggested fix or Replace saved suggestion",
+      "optional": false
+    },
+    {
       "method": "GET",
       "path": "/api/products/{productId}/ai-opportunities",
       "upstream": "receiver",

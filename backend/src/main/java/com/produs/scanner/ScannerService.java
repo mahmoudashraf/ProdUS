@@ -3580,7 +3580,10 @@ public class ScannerService {
                 com.produs.dto.PlatformDtos.toCurrentUserSummary(risk.getOwner()),
                 com.produs.dto.PlatformDtos.toCurrentUserSummary(risk.getOwnerAssignedBy()),
                 risk.getOwnerAssignedAt(),
-                risk.getOwnerNote()
+                risk.getOwnerNote(),
+                finding != null && com.produs.review.ReviewProperties.supportsSecurityGuidance(finding.getFindingCategory()),
+                finding == null || finding.getEvidenceItem() == null ? null : finding.getEvidenceItem().getId(),
+                risk.currentFix()
         );
     }
 
@@ -4039,7 +4042,10 @@ public class ScannerService {
             com.produs.dto.PlatformDtos.CurrentUserSummary owner,
             com.produs.dto.PlatformDtos.CurrentUserSummary ownerAssignedBy,
             LocalDateTime ownerAssignedAt,
-            String ownerNote
+            String ownerNote,
+            boolean securityFinding,
+            UUID currentEvidenceId,
+            ScannerRiskThread.SavedFix savedFix
     ) {}
 
     public record ScanComparisonResponse(

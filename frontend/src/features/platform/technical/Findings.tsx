@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 
+import { demoCapabilities } from '../../../config/demoCapabilities';
 import { paths } from '../delivery/model';
 import type { ProductScannerSummary, ScannerRiskThread as Risk, ProjectWorkspace } from '../types';
 
@@ -225,8 +226,8 @@ export default function Findings({
     <ReviewPage
       parent={origin==='plan'?links.plan:links.home}
       back={origin==='plan'?'Action plan':'Technical reviews'}
-      title="Findings"
-      sub="Latest status across reviews"
+      title={show === 'Security' ? 'Security findings' : 'Findings'}
+      sub={show === 'Security' ? 'Saved results across this product' : 'Latest status across reviews'}
     >
       <Stack
         direction="row"
@@ -307,7 +308,19 @@ export default function Findings({
             );
           })}
         </Box>
-      ) : loading || unavailable || error ? null : (
+      ) : loading || unavailable || error ? null : show === 'Security' ? (
+        <Stack gap={1} alignItems="start">
+          <Typography>No classified security findings on file. This does not confirm that the product is secure.</Typography>
+          {demoCapabilities.reportImport ? (
+            <Button component={Link} href={links.settings + '&setup=attach'}>Import an existing report</Button>
+          ) : (
+            <>
+              <Typography variant="body2" color="text.secondary">Report imports are unavailable on this demo.</Typography>
+              <Button component={Link} href={links.history}>Review history</Button>
+            </>
+          )}
+        </Stack>
+      ) : (
         <Typography>
           {risks.length || notes.length
             ? 'No findings match this filter.'

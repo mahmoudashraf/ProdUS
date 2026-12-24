@@ -14,6 +14,7 @@ import { useState } from 'react';
 import { postJson } from '../api';
 import { formatLabel } from '../PlatformComponents';
 import { ReviewPage, Split, Next, Focus } from '../technical/ReviewLayout';
+import SavedSecurityFix from '../technical/SavedSecurityFix';
 import { fixed, open, reviewsFor, when } from '../technical/reviews';
 import type { ScannerRiskThread, CheckFixesResponse } from '../types';
 
@@ -93,6 +94,7 @@ export default function Checks({
       }
       sub={w.workspace.name}
     >
+      {id && !history && active[0] && <SavedSecurityFix risk={active[0]} />}
       {history ? (
         <History w={w} />
       ) : w.unavailable('check progress') ? (
