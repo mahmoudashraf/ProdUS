@@ -125,6 +125,7 @@ export function FindingDetails({
           <IconFileCheck size={17} />
           <Typography variant="body2">
             {[
+              source?.triggerType === 'EXTERNAL_IMPORT' && 'Imported report',
               r.sourceTool,
               r.affectedComponent,
               source && when(source.completedAt || source.createdAt),

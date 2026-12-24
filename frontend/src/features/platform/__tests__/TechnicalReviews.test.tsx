@@ -9,6 +9,7 @@ import type { OwnerLaunchStatus } from '../ownerWorkspaceModel';
 import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
 import { linkedEvidence } from '../technical/FindingDetails';
 import CheckFix from '../technical/CheckFix';
+import { RunStatus } from '../technical/ReviewHistory';
 import type { ProductScannerSummary, ScanRun, ScannerRiskThread } from '../types';
 import ReviewSelectionForm from '../review/ReviewSelectionForm';
 
@@ -43,6 +44,18 @@ const summary = {
 const post = jest.mocked(postJson);
 const patch = jest.mocked(patchJson);
 beforeEach(() => jest.clearAllMocks());
+
+test('report intake is not a scan or a verification', () => {
+  const imported = { ...run, triggerType: 'EXTERNAL_IMPORT' as const };
+  const status = (r: ScanRun) => latestReview({ ...summary, recentRuns: [r] });
+  expect(status(imported)?.label).toBe('Report imported');
+  expect(status({ ...imported, status: 'FAILED' })?.label).toBe('Failed');
+  const { rerender } = render(<RunStatus run={imported} />);
+  expect(screen.getByRole('status')).toHaveTextContent('did not run a scan');
+  expect(screen.getByRole('status')).not.toHaveTextContent('checks complete');
+  rerender(<RunStatus run={run} />);
+  expect(screen.getByRole('status')).toHaveTextContent('1 of 1 checks complete');
+});
 
 test('consultation returns only to a product-scoped finding and preserves the filter or report', () => {
   const path = (params: string) => findingReturn('p','r',new URLSearchParams(params));

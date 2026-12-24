@@ -49,18 +49,20 @@ export function FindingRow({
   risk,
   href,
   spaces,
+  imported = false,
   compact = false,
 }: {
   risk: Risk;
   href: string;
   spaces: ProjectWorkspace[];
+  imported?: boolean;
   compact?: boolean;
 }) {
   const workspace = spaces.find(w => w.id === risk.workspaceId);
   const service = risk.recommendedModule?.name;
   const component = risk.affectedComponent;
   const source = [
-    'Scanner',
+    imported ? 'Imported report' : 'Scanner',
     risk.sourceTool,
     component && !risk.title.includes(component) ? component : null,
   ]
@@ -141,6 +143,8 @@ export default function Findings({
   const router = useRouter();
   const params = useSearchParams();
   const product = summary.product.id;
+  const importedRuns = new Set(summary.recentRuns.filter(run => run.triggerType === 'EXTERNAL_IMPORT').map(run => run.id));
+  const imported = (r: Risk) => !!r.lastSeenScanRunId && importedRuns.has(r.lastSeenScanRunId);
   const { j, notes, loading, error, partial, reload } = useReviewNotes(
     product,
     !!summary.ownerReviewEnabled
@@ -284,6 +288,7 @@ export default function Findings({
               <FindingRow
                 key={r.id}
                 risk={r}
+                imported={imported(r)}
                 href={links.finding(r.id, show, current)}
                 spaces={spaces}
               />
@@ -301,7 +306,7 @@ export default function Findings({
                 <summary>
                   {first.sourceRuleId === 'large-source-file-v1'
                     ? 'Scanner · Large source files'
-                    : 'Scanner · ' + first.sourceTool + ' · ' + first.sourceRuleId}{' '}
+                    : (entry.every(imported) ? 'Imported report · ' : '') + first.sourceTool + ' · ' + first.sourceRuleId}{' '}
                   ({entry.length})
                 </summary>
                 <Typography variant="body2" color="text.secondary">

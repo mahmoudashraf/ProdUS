@@ -26,6 +26,7 @@ type Props = {
 };
 export function RunStatus({ run }: { run: ScanRun }) {
   const tools = run.toolRuns;
+  const imported = run.triggerType === 'EXTERNAL_IMPORT';
   const complete = tools.filter(t => t.status === 'COMPLETED').length;
   return (
     <Stack spacing={1} role="status">
@@ -34,10 +35,11 @@ export function RunStatus({ run }: { run: ScanRun }) {
           ? 'Stopping'
           : partial(run) && run.status === 'COMPLETED'
             ? 'Partial results'
-            : formatLabel(run.status)}
-        {tools.length > 0 ? ' · ' + complete + ' of ' + tools.length + ' checks complete' : ''}
+            : imported && run.status === 'COMPLETED' ? 'Report imported' : formatLabel(run.status)}
+        {!imported && tools.length > 0 ? ' · ' + complete + ' of ' + tools.length + ' checks complete' : ''}
       </Typography>
-      {isActive(run) && <LinearProgress aria-label="Checks in progress" />}
+      {imported && <Typography variant="body2">ProdUS did not run a scan or verify a fix during this import.</Typography>}
+      {isActive(run) && <LinearProgress aria-label={imported ? 'Import in progress' : 'Checks in progress'} />}
       {run.failureSummary && <Alert severity="warning">{run.failureSummary}</Alert>}
       {tools.map(t => (
         <Box key={t.id}>
@@ -47,8 +49,8 @@ export function RunStatus({ run }: { run: ScanRun }) {
               variant="body2"
               color={t.status === 'FAILED' ? 'error.main' : 'text.secondary'}
             >
-              {formatLabel(t.status)}
-              {t.status === 'COMPLETED' ? ' · ' + t.normalizedCount + ' results' : ''}
+              {imported && t.status === 'COMPLETED' ? 'Imported' : formatLabel(t.status)}
+              {t.status === 'COMPLETED' ? ' · ' + t.normalizedCount + (t.normalizedCount === 1 ? ' result' : ' results') : ''}
             </Typography>
           </Stack>
           {t.errorSummary && (

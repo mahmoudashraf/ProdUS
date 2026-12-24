@@ -69,6 +69,8 @@ export const when = (date?: string) =>
   date && Number.isFinite(Date.parse(date)) ? shortDateTime(date) : 'Date unavailable';
 export const runTitle = (r: ScanRun, summary: ProductScannerSummary) => {
   const source = summary.sources.find(s => s.id === r.scanSourceId);
+  if (r.triggerType === 'EXTERNAL_IMPORT')
+    return ['Imported report', source?.displayName, r.branchRef].filter(Boolean).join(' / ');
   const title =
     source?.displayName ||
     {
@@ -86,7 +88,9 @@ export function latestReview(summary: ProductScannerSummary) {
   if (!run) return;
   const tools = run.toolRuns || [];
   const complete = tools.filter(t => t.status === 'COMPLETED').length;
-  const counts = tools.length ? complete + ' of ' + tools.length + ' selected checks finished' : '';
+  const counts = run.triggerType === 'EXTERNAL_IMPORT'
+    ? (!partial(run) && !isActive(run) ? 'Report imported' : '')
+    : tools.length ? complete + ' of ' + tools.length + ' selected checks finished' : '';
   const state = isActive(run)
     ? run.status === 'QUEUED'
       ? 'Queued'
