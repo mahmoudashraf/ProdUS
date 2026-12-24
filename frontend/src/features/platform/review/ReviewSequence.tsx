@@ -27,7 +27,8 @@ export default function ReviewSequence({
   return (
     <Stack spacing={1} aria-label="Review sequence" role="group">
       <Typography variant="body2" fontWeight={600} aria-live="polite">
-        {received} of {plan.length} checks {readOnly ? 'retained' : 'received'}
+        {received} of {plan.length} {checks.safeguardsOnly ? 'inventory steps' : 'checks'}{' '}
+        {readOnly ? 'retained' : 'received'}
       </Typography>
       <Box
         component="ol"

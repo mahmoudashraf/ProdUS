@@ -76,6 +76,10 @@ class NativeFindingsTest {
                 .containsEntry("findings", List.of()).containsEntry("effectiveness", "unverified");
         assertThatThrownBy(() -> NativeFindings.validate(workspace, target, "CONTROLS", answer(issue("orders.ts", 1))))
                 .isInstanceOf(ResponseStatusException.class);
+        var definition = new HashMap<>(observed);
+        definition.put("evidenceKind", "CI_DEFINITION");
+        assertThat(NativeFindings.validate(workspace, target, "CONTROLS", answer(definition)))
+                .contains("Verification step defined", "unverified").doesNotContain("Configured CI step");
         var copied = new HashMap<>(documented);
         copied.put("reason", "A documented policy example.");
         assertThatThrownBy(() -> NativeFindings.validate(workspace, target, "CONTROLS", answer(copied)))

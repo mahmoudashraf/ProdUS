@@ -44,7 +44,7 @@ class ReviewRepositoryTurnTest {
 
     @Test
     void sevenTurnsFitWithinHostDeadlineWithoutExtendingThePerTurnReservation() {
-        var plan = new ReviewPlan(ReviewPlan.SUPPORTED, true);
+        var plan = new ReviewPlan(ReviewPlan.ENGINEERING, true);
         var extended = ReviewProperties.RepositoryBudget.EXTENDED;
         long remaining = 900_000;
         for (int completed = 0; completed < plan.turns(); completed++) {

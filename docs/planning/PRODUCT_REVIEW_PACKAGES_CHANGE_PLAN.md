@@ -121,6 +121,13 @@ Empty, loading, disconnected, unavailable, insufficient allowance, changed revis
 | Regression | Reopen a previously supported fix only with comparable new evidence. |
 | Product health | Owner-triggered reassessment, separate new, persistent, unchanged and not rechecked; no automatic runs. |
 
+## Phase A implementation record (local only)
+
+- ProdUS skill snapshot `1a2ce4dd` and Extending LoomAI `683f9ecf1` independently matched the 26-method SOURCE map `80276844fd92b93c77d5183db8b9b5b1755b26bfedd7cf4503490b41e7591b9a`. The two task entries are separate. These are local catalogue references, not release pins.
+- ProdUS API and worker: additive V056, legacy map compatibility, exact ordered approvals, one checkout and CLI thread per review, labelled findings and targeted rechecks. Local tests used a real CLI and local Git with simulated provider and manager responses, including the mixed cost package. The disposable PostgreSQL migration check passed.
+- ProdUS UI: ten editable packages plus custom skills, approval and reservation, ordered progress, linked improvement steps and original-skill rechecks. A preview clears approval without changing the current sequence or its request ID. Local Chrome examples at 1250, 390 and 320 pixels used the compiled package catalogue and sample report data.
+- LoomAI: compiler and manager/Console checks passed for both catalogue and task compatibility. Supplemental Runtime testing still needs the 0.8.81 BOM in the offline cache. No live model responses, browser worker, production measurements or deployment are claimed by this record.
+
 ## Acceptance gates
 
 - For every method: positive and counterexample fixture, release digest validation, correct turn, source and line evidence, fix check and owner-visible history. No guessed outputs when evidence is missing. Validate live answer quality separately from offline plumbing.

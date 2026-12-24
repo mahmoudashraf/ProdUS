@@ -50,6 +50,11 @@ class OwnerReviewStore {
                    Integer timeLimitSeconds) {
         @com.fasterxml.jackson.annotation.JsonProperty("maxAreas")
         int maxAreas() { return maxReviewAreas; }
+
+        @com.fasterxml.jackson.annotation.JsonProperty("reviewPackages")
+        List<ReviewPackage> reviewPackages() {
+            return ReviewPackage.forCatalogue(availableAreas);
+        }
     }
 
     private void check(User owner) {
@@ -115,14 +120,15 @@ class OwnerReviewStore {
             codeNote = allowance.reason();
         }
         // All choices have the same cost. Reserve one turn for the overview, not an area.
-        int maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, areas.size());
+        int perJob = Math.min(ReviewPlan.MAX_AREAS, areas.size());
+        int maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, perJob);
         boolean canReadCode = source != null && (source.repositoryId() == null
                 ? workerMicros >= config.admissionReservation(Mode.SOURCE) : maxAreas > 0);
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
         String note = null;
         if (config.isConnectedRepositories()) {
             String evidenceNote = ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.EVIDENCE));
-            if (maxAreas > 0 && maxAreas < areas.size()) codeNote = maxAreas == 1
+            if (maxAreas > 0 && maxAreas < perJob) codeNote = maxAreas == 1
                     ? "The remaining budget covers one review area."
                     : "The remaining budget covers up to " + maxAreas + " review areas.";
             canReadEvidence &= evidenceNote == null;

@@ -50,7 +50,7 @@ export type ReviewSource = {
 export const evidenceKindLabels = {
   DOCUMENTED: 'Documented claim',
   OBSERVED_CHECK: 'Check observed in source',
-  CI_DEFINITION: 'Configured CI step',
+  CI_DEFINITION: 'Verification step defined',
   CI_ATTESTATION: 'Recorded CI attestation',
   TEST_DEFINITION: 'Test definition',
   TEST_RESULT: 'Recorded software test result',
@@ -91,7 +91,10 @@ export type SourceUpdate = {
   focus: number[];
 } & (
   | { topic: 'CONTROLS'; effectiveness: 'unverified'; findings: SafeguardEvidence[] }
-  | { topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>; findings: (SourceFinding | SafeguardEvidence)[] }
+  | {
+      topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>;
+      findings: (SourceFinding | SafeguardEvidence)[];
+    }
 );
 
 export type EvidenceChoice = {
@@ -103,6 +106,33 @@ export type EvidenceChoice = {
   confidence: string;
 };
 
+export const productSkillLabels = {
+  LIVE_FUNCTIONS: 'Simulated success',
+  FEATURE_GAPS: 'Feature completeness',
+  API_CONTRACTS: 'Frontend and API',
+  CRITICAL_FLOW: 'Customer journey',
+  DATA_INTEGRITY: 'Data integrity',
+  BUSINESS_RULES: 'Business rules',
+  TEST_GAPS: 'Critical test gaps',
+  AI_CODE_CLEANUP: 'AI-built code cleanup',
+  ERROR_RECOVERY: 'Error recovery',
+  OBSERVABILITY: 'Monitoring and alerts',
+  ENV_CONFIG: 'Environment setup',
+  INTEGRATIONS: 'External integrations',
+  AI_QUALITY: 'AI response quality',
+  PAYMENTS: 'Payment journey',
+  RESOURCE_COST: 'Resource efficiency',
+} as const;
+
+export const improvementLabels = {
+  SQL_QUERIES: 'SQL queries',
+  REQUEST_LATENCY: 'Request speed',
+  CODE_SIZE: 'Simpler code',
+  FRONTEND_WEIGHT: 'Page download size',
+  DELIVERY_PIPELINE: 'Delivery pipeline',
+  ...productSkillLabels,
+} as const;
+
 export const reviewAreaLabels = {
   PERFORMANCE: 'Performance',
   RELIABILITY: 'Reliability',
@@ -110,6 +140,7 @@ export const reviewAreaLabels = {
   DEVOPS: 'Release readiness',
   ARCHITECTURE: 'Architecture',
   CONTROLS: 'Documented safeguards',
+  ...improvementLabels,
 } as const;
 export type ReviewArea = keyof typeof reviewAreaLabels;
 export type FixSelection = {
@@ -146,7 +177,15 @@ export type ReviewAllowance = {
   timeLimitSeconds?: number | null;
 };
 
+export type ReviewPackage = {
+  id: string;
+  title: string;
+  description: string;
+  areas: ReviewArea[];
+};
+
 export type ReviewOptions = ReviewAllowance & {
+  reviewPackages?: ReviewPackage[];
   availableAreas?: string[] | null;
   maxAreas?: number;
   maxReviewAreas?: number;
@@ -177,7 +216,8 @@ export function reviewCapacity(options: ReviewOptions) {
   const offered = options.availableAreas ?? defaultAreas;
   const availableAreas = supportedAreas.filter(area => offered.includes(area));
   const limit = options.maxAreas ?? options.maxReviewAreas ?? defaultAreas.length;
-  const maxAreas = Number.isInteger(limit) && limit > 0 ? limit : 0;
+  const maxAreas =
+    Number.isInteger(limit) && limit > 0 ? Math.min(6, availableAreas.length, limit) : 0;
   return { availableAreas, maxAreas };
 }
 
@@ -262,10 +302,16 @@ export const dateLabel = (date: string | number) =>
 export const planningDeadline = (expiresAt: number) =>
   new Date(expiresAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'long' });
 
-export function hasPlanningWindow(review: Pick<ReviewReport, 'reviewAreas' | 'expiresAt' | 'outcome' | 'archived'>) {
-  return !review.archived && review.expiresAt > Date.now() &&
+export function hasPlanningWindow(
+  review: Pick<ReviewReport, 'reviewAreas' | 'expiresAt' | 'outcome' | 'archived'>
+) {
+  return (
+    !review.archived &&
+    review.expiresAt > Date.now() &&
     (!review.outcome || review.outcome === 'completed') &&
-    review.reviewAreas?.includes('CONTROLS') && review.reviewAreas.length > 1;
+    review.reviewAreas?.includes('CONTROLS') &&
+    review.reviewAreas.length > 1
+  );
 }
 
 function stepUpdate(event?: ReviewEvent) {
@@ -289,7 +335,8 @@ export function reviewChecks(review: ReviewReport) {
   const plan = reviewPlan(review.reviewAreas);
   const topics = new Set(review.sourceUpdates?.map(update => update.topic));
   const received = plan.filter(topic => topics.has(topic)).length;
-  return { plan, topics, received };
+  const safeguardsOnly = review.reviewAreas?.length === 1 && review.reviewAreas[0] === 'CONTROLS';
+  return { plan, topics, received, safeguardsOnly };
 }
 
 export function reviewProgress(review: ReviewReport) {
@@ -345,9 +392,9 @@ export function reviewProgress(review: ReviewReport) {
         (review.prioritizedCount != null && review.prioritizedCount < review.evidenceIds.length)
       )
         return 'Review incomplete';
-      return review.source && !review.archived && checks.received < checks.plan.length
-        ? 'Some checks were missed'
-        : 'Review complete';
+      if (review.source && !review.archived && checks.received < checks.plan.length)
+        return 'Some checks were missed';
+      return checks.safeguardsOnly ? 'Safeguards inventory complete' : 'Review complete';
     }
     if (review.outcome === 'cancelled')
       return review.stopUnconfirmed ? 'Worker stop not confirmed' : 'Review cancelled';

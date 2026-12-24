@@ -8,6 +8,7 @@ CREATE TABLE product_profiles(id UUID PRIMARY KEY);
 CREATE TABLE scan_runs(id UUID PRIMARY KEY);
 \ir ../../../../../main/resources/db/changelog/V035__loomai_review.sql
 \ir ../../../../../main/resources/db/changelog/V037__review_pilot_budget.sql
+\ir ../../../../../main/resources/db/changelog/V038__review_cli_turns.sql
 \ir ../../../../../main/resources/db/changelog/V039__review_modes.sql
 \ir ../../../../../main/resources/db/changelog/V040__review_evidence_reservation.sql
 \ir ../../../../../main/resources/db/changelog/V043__review_allowance.sql
@@ -52,6 +53,81 @@ BEGIN
         RAISE EXCEPTION 'Scoped exception transferred to another binding';
     EXCEPTION WHEN check_violation THEN NULL;
     END;
+END
+$test$;
+\ir ../../../../../main/resources/db/changelog/V050__repository_verification.sql
+INSERT INTO users VALUES ('00000000-0000-0000-0000-000000000001');
+INSERT INTO product_profiles VALUES ('00000000-0000-0000-0000-000000000002');
+INSERT INTO review_grants(grant_ref, binding_id, application_subject, owner_id, product_id,
+                          evidence_ids, snapshot_ref, expires_at, review_mode, review_areas, source_budget_micros)
+    SELECT 'original', 'scope-a', 'owner', users.id, product_profiles.id,
+           '[]', 'snapshot', 1000, 'SOURCE', 'RELIABILITY,PERFORMANCE', 300000
+    FROM users CROSS JOIN product_profiles;
+\ir ../../../../../main/resources/db/changelog/V055__product_improvement_reviews.sql
+DO $test$
+DECLARE
+    bad text;
+BEGIN
+    IF NOT EXISTS (SELECT FROM review_grants WHERE review_areas='RELIABILITY,PERFORMANCE' AND source_budget_micros=300000)
+    THEN RAISE EXCEPTION 'Changed an existing grant'; END IF;
+    UPDATE review_grants SET review_areas='MAINTAINABILITY,SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT,DELIVERY_PIPELINE';
+    FOREACH bad IN ARRAY ARRAY['SQL_QUERIES,PERFORMANCE,SQL_QUERIES', 'UNKNOWN',
+        'DEVOPS,MAINTAINABILITY,SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT,DELIVERY_PIPELINE']
+    LOOP
+        BEGIN
+            UPDATE review_grants SET review_areas=bad;
+            RAISE EXCEPTION 'Accepted bad review selection: %', bad;
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+    BEGIN
+        UPDATE review_grants SET verification_context='{}';
+        RAISE EXCEPTION 'Recheck accepted multiple areas';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE review_grants SET verification_context='{}', review_areas='DELIVERY_PIPELINE';
+    BEGIN
+        UPDATE review_grants SET review_areas='CONTROLS';
+        RAISE EXCEPTION 'Inventory accepted as recheck';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE review_grants SET source_budget_micros=2100001;
+        RAISE EXCEPTION 'Source budget guard lost';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END
+$test$;
+\ir ../../../../../main/resources/db/changelog/V056__product_review_skills.sql
+DO $test$
+DECLARE
+    area text;
+BEGIN
+    IF NOT EXISTS (SELECT FROM review_grants WHERE review_areas='DELIVERY_PIPELINE' AND verification_context='{}')
+    THEN RAISE EXCEPTION 'Lost old recheck'; END IF;
+    FOREACH area IN ARRAY ARRAY['LIVE_FUNCTIONS','FEATURE_GAPS','API_CONTRACTS','CRITICAL_FLOW','DATA_INTEGRITY','BUSINESS_RULES','TEST_GAPS','AI_CODE_CLEANUP','ERROR_RECOVERY','OBSERVABILITY','ENV_CONFIG','INTEGRATIONS','AI_QUALITY','PAYMENTS','RESOURCE_COST']
+    LOOP
+        UPDATE review_grants SET review_areas=area;
+    END LOOP;
+    FOREACH area IN ARRAY ARRAY['CONTROLS','LIVE_FUNCTIONS,FEATURE_GAPS','UNKNOWN']
+    LOOP
+        BEGIN
+            UPDATE review_grants SET review_areas=area;
+            RAISE EXCEPTION 'Invalid recheck: %', area;
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+    UPDATE review_grants SET verification_context=NULL,
+        review_areas='DELIVERY_PIPELINE,REQUEST_LATENCY,FRONTEND_WEIGHT,AI_CODE_CLEANUP,DATA_INTEGRITY,BUSINESS_RULES';
+    FOREACH area IN ARRAY ARRAY['LIVE_FUNCTIONS,DATA_INTEGRITY,LIVE_FUNCTIONS',
+        'LIVE_FUNCTIONS,FEATURE_GAPS,API_CONTRACTS,CRITICAL_FLOW,DATA_INTEGRITY,BUSINESS_RULES,TEST_GAPS']
+    LOOP
+        BEGIN
+            UPDATE review_grants SET review_areas=area;
+            RAISE EXCEPTION 'Invalid selection: %', area;
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
 END
 $test$;
 ROLLBACK;

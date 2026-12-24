@@ -25,6 +25,7 @@ import EvidencePriorities from './EvidencePriorities';
 import {
   dateLabel,
   hasPlanningWindow,
+  improvementLabels,
   planningDeadline,
   reviewPath,
   reviewProgress,
@@ -35,7 +36,7 @@ import {
 } from './reviewModel';
 import ReviewSequence from './ReviewSequence';
 import { groupSourceFindings, hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
-import SourceObservations from './SourceObservations';
+import SourceObservations, { ImprovementSteps } from './SourceObservations';
 
 type Control = {
   action: 'input' | 'cancel' | 'recover' | 'revoke';
@@ -47,14 +48,17 @@ export default function ReviewResult({
   reviewRef,
   archived,
   choices,
-  onBack,backLabel,related,
+  onBack,
+  backLabel,
+  related,
 }: {
   productId: string;
   reviewRef: string;
   archived: boolean;
   choices: EvidenceChoice[];
   related?: RelatedFindings | undefined;
-  onBack: () => void;backLabel?:string|undefined;
+  onBack: () => void;
+  backLabel?: string | undefined;
 }) {
   const client = useQueryClient();
   const key = ['owner-review', productId, reviewRef];
@@ -115,7 +119,7 @@ export default function ReviewResult({
           onClick={onBack}
           sx={{ alignSelf: 'flex-start' }}
         >
-          {backLabel||'All reviews'}
+          {backLabel || 'All reviews'}
         </Button>
         {report.isLoading ? (
           <LinearProgress aria-label="Loading review" />
@@ -133,27 +137,33 @@ export default function ReviewResult({
           </Alert>
         ) : (
           <>
-          <Assessment
-            review={review}
-            related={related}
-            readOnly={archived || !!review.archived}
-            choices={choices}
-            pending={control.isPending}
-            submit={request => control.mutate(request)}
-          />
-          {!review.source && related && review.evidenceIds.map(id => {
-            const href = related.get(id)?.href;
-            if (!href) return null;
-            const title = choices.find(c => c.evidenceId === id)?.title;
-            return (
-              <Button key={id} component={Link} href={href}
-                sx={{ minWidth: 0, maxWidth: '100%', whiteSpace: 'normal' }}>
-                <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
-                  View finding: {title || 'Open current result'}
-                </span>
-              </Button>
-            );
-          })}
+            <Assessment
+              review={review}
+              related={related}
+              readOnly={archived || !!review.archived}
+              choices={choices}
+              pending={control.isPending}
+              submit={request => control.mutate(request)}
+            />
+            {!review.source &&
+              related &&
+              review.evidenceIds.map(id => {
+                const href = related.get(id)?.href;
+                if (!href) return null;
+                const title = choices.find(c => c.evidenceId === id)?.title;
+                return (
+                  <Button
+                    key={id}
+                    component={Link}
+                    href={href}
+                    sx={{ minWidth: 0, maxWidth: '100%', whiteSpace: 'normal' }}
+                  >
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      View finding: {title || 'Open current result'}
+                    </span>
+                  </Button>
+                );
+              })}
           </>
         )}
         {control.isError && (
@@ -168,17 +178,17 @@ export default function ReviewResult({
 
 function Assessment({
   review,
+  related,
   readOnly,
   choices,
   submit,
-  related,
   pending,
 }: {
   review: ReviewReport;
+  related?: RelatedFindings | undefined;
   readOnly: boolean;
   choices: EvidenceChoice[];
   submit: (request: Control) => void;
-  related?: RelatedFindings | undefined;
   pending: boolean;
 }) {
   const { checks, step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } =
@@ -194,11 +204,21 @@ function Assessment({
   const active = !readOnly && !review.outcome;
   const hasFixAdvice = !!review.evidenceUpdates?.at(-1)?.advice;
   const recheck = !!review.verification || !!review.verificationReview;
-  const findings = review.source?.repositoryId && !recheck && !readOnly &&
-    review.outcome === 'completed' && final?.status === 'completed'
-    ? groupSourceFindings(review.sourceUpdates ?? []).length
-    : 0;
-  const planBy = !recheck && !readOnly && hasPlanningWindow(review) && (active || !inventoryOnlyForPlanning(review));
+  const groups =
+    review.source?.repositoryId &&
+    !recheck &&
+    !readOnly &&
+    review.outcome === 'completed' &&
+    final?.status === 'completed'
+      ? groupSourceFindings(review.sourceUpdates ?? [])
+      : [];
+  const findings = groups.length;
+  const focused = review.reviewAreas?.some(area => Object.hasOwn(improvementLabels, area));
+  const planBy =
+    !recheck &&
+    !readOnly &&
+    hasPlanningWindow(review) &&
+    (active || !inventoryOnlyForPlanning(review));
   const total = checks.plan.length;
   const canControl =
     active &&
@@ -250,12 +270,19 @@ function Assessment({
         )}
       </Box>
       {review.source && hasInventory(review) && (
-        <Typography variant="body2" color="text.secondary">
-          Documented safeguards are an inventory only. Documentation and test definitions do not
-          show that checks ran. Effectiveness unverified.
-          {planBy && ' Create work from eligible findings before the deadline. The archived summary cannot be used for new work.'}
-          {readOnly && ' This archived summary cannot be used for new work. Existing work is unchanged.'}
-        </Typography>
+        <Alert severity="info">
+          <Typography fontWeight={600}>
+            {checks.safeguardsOnly
+              ? 'No vulnerability scan'
+              : 'Documented safeguards: inventory only'}
+          </Typography>
+          This inventory lists existing evidence. It does not look for security flaws or run tests.
+          Effectiveness unverified.
+          {planBy &&
+            ' Create work from eligible findings before the deadline. The archived summary cannot be used for new work.'}
+          {readOnly &&
+            ' This archived summary cannot be used for new work. Existing work is unchanged.'}
+        </Alert>
       )}
       {missingAssessment && (
         <Alert severity="warning">
@@ -267,18 +294,25 @@ function Assessment({
         <Stack spacing={1}>
           {findings > 0 && (
             <Typography>
-              {findings === 1 ? '1 finding' : findings + ' findings'} to review. Choose which to include in your plan.
+              {findings === 1 ? '1 finding' : findings + ' findings'} to review. Choose which to
+              include in your plan.
             </Typography>
           )}
-          {findings > 0 && final.summary ? (
+          {focused &&
+            !review.awaitingFinal &&
+            review.jobState === 'completed' &&
+            checks.received === total && <ImprovementSteps groups={groups} />}
+          {(findings > 0 || checks.safeguardsOnly) && final.summary ? (
             <Box component="details">
               <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
                 Original LoomAI summary
               </Typography>
               <Typography>{final.summary}</Typography>
             </Box>
-          ) : (final.summary || !missingAssessment) && (
-            <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+          ) : (
+            (final.summary || !missingAssessment) && (
+              <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+            )
           )}
           {final.coverage && review.prioritizedCount == null && !review.source?.repositoryId && (
             <Typography color="text.secondary">
@@ -294,8 +328,17 @@ function Assessment({
       )}
       {review.source?.repositoryId && (
         <>
-          {!active && <Typography color="text.secondary">Code review only. Live behavior was not verified.</Typography>}
-          <ReviewSequence review={review} checks={checks} active={active && busy && review.jobState === 'running'} readOnly={readOnly} />
+          {!active && !checks.safeguardsOnly && (
+            <Typography color="text.secondary">
+              Code review only. Live behavior was not verified.
+            </Typography>
+          )}
+          <ReviewSequence
+            review={review}
+            checks={checks}
+            active={active && busy && review.jobState === 'running'}
+            readOnly={readOnly}
+          />
         </>
       )}
       {review.stopUnconfirmed ? (
@@ -364,7 +407,8 @@ function Assessment({
         <EvidencePriorities review={review} names={names} related={related} />
       )}
       {review.outcome === 'completed' &&
-        !recheck && !inventoryOnlyForPlanning(review) &&
+        !recheck &&
+        !inventoryOnlyForPlanning(review) &&
         (!readOnly || (review.archived && final?.status === 'completed')) && (
           <JourneyEntry product={review.productId} review={review.ref} />
         )}
@@ -386,6 +430,7 @@ function Assessment({
       )}
       {review.source ? (
         <SourceObservations
+          orientationOnly={!!focused}
           total={total}
           received={checks.received}
           archived={readOnly}
@@ -418,7 +463,11 @@ function Assessment({
       <Divider />
       {(!hasFixAdvice || proposals.length > 0) && (
         <Typography variant="h5">
-          {review.source ? 'LoomAI assessment' : hasFixAdvice ? 'Other suggestions' : 'AI suggestions'}
+          {review.source
+            ? 'LoomAI assessment'
+            : hasFixAdvice
+              ? 'Other suggestions'
+              : 'AI suggestions'}
         </Typography>
       )}
       {!hasFixAdvice && proposals.length === 0 && (

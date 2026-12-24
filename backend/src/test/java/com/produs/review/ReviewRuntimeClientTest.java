@@ -54,6 +54,22 @@ class ReviewRuntimeClientTest {
     }
 
     @Test
+    void onlyApprovedSkillsDriveTheManagerAndAFixCheckIsNotANewAssessment() {
+        config.setConnectedRepositories(true);
+        var grant = mock(ReviewGrants.Grant.class);
+        when(grant.source()).thenReturn(true);
+        when(grant.plan()).thenReturn(ReviewPlan.stored("DELIVERY_PIPELINE,SQL_QUERIES"));
+        assertThat(client.objective(grant)).contains("Mode: SOURCE", "OVERVIEW, DELIVERY_PIPELINE, SQL_QUERIES.",
+                "in this order, on one job", "smallest change", "how to check it")
+                .doesNotContain("PERFORMANCE", "RELIABILITY", "CONTROLS", "Verify an applied fix");
+        when(grant.plan()).thenReturn(ReviewPlan.stored("SQL_QUERIES"));
+        when(grant.verificationContext()).thenReturn("private-context");
+        assertThat(client.objective(grant)).contains("OVERVIEW, SQL_QUERIES.", "Verify an applied fix")
+                .doesNotContain("private-context", "smallest change", "DELIVERY_PIPELINE");
+        verifyNoInteractions(http);
+    }
+
+    @Test
     void disabledOrMisconfiguredCannotSend() {
         assertThat(new ReviewProperties().ownerReady()).isFalse();
         config.setOwnerEnabled(false);

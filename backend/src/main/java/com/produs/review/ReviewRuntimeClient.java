@@ -100,11 +100,17 @@ class ReviewRuntimeClient {
                 + (sourceScope == null ? "" : targetObjective(true) + sourceScope));
     }
 
-    Map<String, Object> start(ReviewGrants.Grant grant) {
+    String objective(ReviewGrants.Grant grant) {
         String brief = objective(grant.source());
         if (grant.source() && grant.plan().ordered()) {
             brief += " Approved sequence: OVERVIEW, " + String.join(", ", grant.plan().areas())
                     + ". Only these checks, in this order, on one job. Reconcile after the last selected check.";
+            if (grant.verificationContext() == null && grant.plan().focused())
+                brief += " Steer each remaining topic once, in order. Use the worker's cited findings to prioritize "
+                        + "owner steps: user impact, smallest change, how to check it. Combine duplicate causes. "
+                        + "Do not infer timings, savings or live behavior from code. Report evidence gaps separately."
+                        + " Do not claim a flow was run, an external service worked or a business rule was confirmed"
+                        + " without evidence. An empty result is not approval to launch.";
             if (grant.verificationContext()!=null) brief += " Verify an applied fix in the new revision. "
                     + "Base the assessment on the final worker verification outcome and cited evidence, not the absence of findings. "
                     + "State what the code supports, what is uncertain and the next useful check. "
@@ -115,9 +121,13 @@ class ReviewRuntimeClient {
         } else if (grant.source()) {
             brief += " Approved scope: OVERVIEW, then PERFORMANCE and RELIABILITY only, in either order.";
         }
+        return brief;
+    }
+
+    Map<String, Object> start(ReviewGrants.Grant grant) {
         return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
                 "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),
-                "snapshotRef", grant.snapshotRef(), "objective", brief));
+                "snapshotRef", grant.snapshotRef(), "objective", objective(grant)));
     }
 
     Map<String, Object> status(String run) {

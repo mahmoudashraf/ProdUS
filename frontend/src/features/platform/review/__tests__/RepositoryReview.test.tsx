@@ -3,7 +3,12 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 
 import { getJson, postJson } from '../../api';
 import OwnerEvidenceReview from '../OwnerEvidenceReview';
-import type { ReviewOptions, ReviewRepository } from '../reviewModel';
+import {
+  productSkillLabels,
+  reviewAreaLabels,
+  type ReviewOptions,
+  type ReviewRepository,
+} from '../reviewModel';
 import SourceReviewForm from '../SourceReviewForm';
 
 jest.mock('../../api', () => ({ getJson: jest.fn(), postJson: jest.fn() }));
@@ -93,9 +98,9 @@ function show(
 }
 
 async function select(repo: ReviewRepository) {
-  const picker=screen.queryByRole('combobox', { name: /GitHub repository/ });
+  const picker = screen.queryByRole('combobox', { name: /GitHub repository/ });
   if (!picker) {
-    fireEvent.click(await screen.findByRole('button',{name:new RegExp(repo.name)}));
+    fireEvent.click(await screen.findByRole('button', { name: new RegExp(repo.name) }));
     return;
   }
   fireEvent.mouseDown(picker);
@@ -154,7 +159,9 @@ test('connecting GitHub selects the returned commit but requires separate review
   );
   expect(access).toHaveTextContent(/cannot write to the repository/);
   expect(screen.getByText(/LoomAI receives findings and file references/)).toBeVisible();
-  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('3 turns (1 overview + 2 selected topics)');
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent(
+    '3 turns (1 overview + 2 selected topics)'
+  );
   expect(screen.getByText(/Budget reservation: USD 0.30/)).toBeVisible();
   expect(screen.getByText('Start authorization time limit unavailable.')).toBeVisible();
   const disclosure = screen.getByText(
@@ -188,10 +195,10 @@ test('connecting GitHub selects the returned commit but requires separate review
 
 test('connected code and saved findings have separate review paths and neither starts automatically', async () => {
   show([github, second]);
-  expect(await screen.findByRole('button', {name:/example\/orders/})).toBeEnabled();
-  expect(screen.getByRole('button', {name:/example\/invoices/})).toBeEnabled();
+  expect(await screen.findByRole('button', { name: /example\/orders/ })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /example\/invoices/ })).toBeEnabled();
   expect(screen.queryByRole('checkbox')).toBeNull();
-  fireEvent.click(screen.getByRole('button', {name:/Review saved findings/}));
+  fireEvent.click(screen.getByRole('button', { name: /Review saved findings/ }));
   expect(await screen.findByText('Earlier finding')).toBeVisible();
   fireEvent.click(button('All reviews'));
   expect(screen.queryByText('Earlier finding')).toBeNull();
@@ -210,7 +217,10 @@ test('only a granted private repository can be connected and approval is separat
   await screen.findByRole('button', { name: 'Review repository' });
   expect(post).toHaveBeenCalledTimes(1);
   expect(post).toHaveBeenCalledWith(repositories, {
-    productId: 'product', url: 'https://github.com/' + github.name, authorized: true, privateAccess: true,
+    productId: 'product',
+    url: 'https://github.com/' + github.name,
+    authorized: true,
+    privateAccess: true,
   });
 });
 
@@ -236,6 +246,205 @@ test('the review selection binds the order and invalidates approval on changes',
   );
 });
 
+const improvements = [
+  'SQL_QUERIES',
+  'REQUEST_LATENCY',
+  'CODE_SIZE',
+  'FRONTEND_WEIGHT',
+  'DELIVERY_PIPELINE',
+];
+
+test('a single focused check replaces defaults and resets approval, even when the allowance is full', async () => {
+  show(
+    [github],
+    () => base,
+    repo => ({
+      ...sourceOptions(repo),
+      availableAreas: [...areas, ...improvements],
+      maxAreas: 2,
+    })
+  );
+  await select(github);
+  const start = await screen.findByRole('button', { name: 'Review repository' });
+  approve();
+  expect(skill('SQL queries')).toBeDisabled();
+  fireEvent.click(button('Select only SQL queries'));
+  expect(start).toBeDisabled();
+  expect(order()).toEqual(['Overview', 'SQL queries']);
+  expect(screen.getByText(/Budget reservation: USD 0.20/)).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+  post.mockRejectedValueOnce(new Error('offline'));
+  approve();
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({
+      reviewAreas: ['SQL_QUERIES'],
+      approvedReservationMicros: 200_000,
+    })
+  );
+});
+
+test('focused and general skills share one ordered approval and cannot exceed six', async () => {
+  show(
+    [github],
+    () => base,
+    repo => ({
+      ...sourceOptions(repo),
+      availableAreas: [...areas, ...improvements],
+      maxAreas: 11,
+    })
+  );
+  await select(github);
+  const start = await screen.findByRole('button', { name: 'Review repository' });
+  fireEvent.click(button('Clear selection'));
+  const names = [
+    'SQL queries',
+    'Request speed',
+    'Simpler code',
+    'Page download size',
+    'Delivery pipeline',
+  ];
+  for (const name of names) fireEvent.click(skill(name));
+  fireEvent.click(screen.getByRole('tab', { name: /General/ }));
+  fireEvent.click(skill('Reliability'));
+  expect(skill('Performance')).toBeDisabled();
+  fireEvent.click(screen.getByRole('tab', { name: /Focused/ }));
+  expect(order()).toEqual(['Overview', ...names, 'Reliability']);
+  expect(screen.getByText(/Budget reservation: USD 0.70/)).toBeVisible();
+  post.mockRejectedValueOnce(new Error('offline'));
+  approve();
+  fireEvent.click(start);
+  await screen.findByText(/Start not confirmed/);
+  expect(post).toHaveBeenCalledWith(
+    path,
+    expect.objectContaining({
+      reviewAreas: [...improvements, 'RELIABILITY'],
+      approvedReservationMicros: 700_000,
+    })
+  );
+});
+
+const packages: ReviewOptions['reviewPackages'] = [
+  {
+    id: 'product',
+    title: 'Does my product really work?',
+    description: 'From screen to saved data.',
+    areas: ['LIVE_FUNCTIONS', 'FEATURE_GAPS', 'API_CONTRACTS', 'CRITICAL_FLOW', 'DATA_INTEGRITY'],
+  },
+  {
+    id: 'cost',
+    title: 'Reduce running costs',
+    description: 'Review repeated work.',
+    areas: ['RESOURCE_COST', 'SQL_QUERIES', 'INTEGRATIONS'],
+  },
+];
+
+function renderPackages(
+  maxAreas = 6,
+  availableAreas = Object.keys(reviewAreaLabels),
+  presets = packages
+) {
+  const start = jest.fn();
+  render(
+    <SourceReviewForm
+      options={{ ...sourceOptions(github), maxAreas, availableAreas, reviewPackages: presets }}
+      starting={false}
+      refreshing={false}
+      onStart={start}
+    />
+  );
+  return start;
+}
+
+test('package preview, replacement, reorder and approval send only the exact displayed sequence', () => {
+  const start = renderPackages();
+  approve();
+  fireEvent.click(screen.getByRole('button', { name: /Does my product/ }));
+  expect(order()).toEqual(['Overview', 'Performance', 'Reliability']);
+  expect(button('Review repository')).toBeDisabled();
+  fireEvent.click(button('Replace selection'));
+  expect(order()).toEqual([
+    'Overview',
+    'Simulated success',
+    'Feature completeness',
+    'Frontend and API',
+    'Customer journey',
+    'Data integrity',
+  ]);
+  expect(screen.getByText(/Budget reservation: USD 0.60/)).toBeVisible();
+  expect(start).not.toHaveBeenCalled();
+  approve();
+  fireEvent.click(button('Move Data integrity up'));
+  expect(button('Review repository')).toBeDisabled();
+  fireEvent.click(button('Remove Simulated success'));
+  approve();
+  fireEvent.click(button('Review repository'));
+  expect(start).toHaveBeenCalledTimes(1);
+  expect(start).toHaveBeenCalledWith(
+    expect.objectContaining({
+      reviewAreas: ['FEATURE_GAPS', 'API_CONTRACTS', 'DATA_INTEGRITY', 'CRITICAL_FLOW'],
+      approvedReservationMicros: 500000,
+      approvedSourceRevision: github.revision,
+    })
+  );
+  expect(start.mock.calls[0]?.[0]).not.toHaveProperty('reviewPackages');
+});
+
+test('previewing a different package clears approval but keeps the request ID for unchanged work', () => {
+  const start = renderPackages();
+  fireEvent.click(screen.getByRole('button', { name: /Does my product/ }));
+  fireEvent.click(button('Replace selection'));
+  expect(screen.queryByText(/Preview:/)).toBeNull();
+  approve();
+  fireEvent.click(button('Review repository'));
+  Object.defineProperty(crypto, 'randomUUID', { configurable: true, value: () => 'another' });
+  fireEvent.click(screen.getByRole('button', { name: /Reduce running costs/ }));
+  expect(button('Review repository')).toBeDisabled();
+  approve();
+  fireEvent.click(button('Review repository'));
+  expect(start).toHaveBeenCalledTimes(2);
+  expect(start.mock.calls[1][0]).toEqual(start.mock.calls[0][0]);
+});
+
+test('a package cannot silently shrink and search keeps selections outside the filter', () => {
+  const start = renderPackages(2);
+  fireEvent.click(screen.getByRole('button', { name: /Reduce running costs/ }));
+  expect(screen.getByText(/This package needs 3 skills/)).toBeVisible();
+  expect(screen.queryByText('Replace selection')).toBeNull();
+  fireEvent.click(screen.getByRole('tab', { name: 'Choose skills' }));
+  const search = screen.getByRole('searchbox');
+  fireEvent.change(search, { target: { value: 'payment' } });
+  expect(skill('Payment journey')).toBeDisabled();
+  fireEvent.click(button('Select only Payment journey'));
+  fireEvent.change(search, { target: { value: 'integrations' } });
+  fireEvent.click(skill('External integrations'));
+  expect(order()).toEqual(['Overview', 'Payment journey', 'External integrations']);
+  approve();
+  fireEvent.change(search, { target: { value: 'absent' } });
+  expect(screen.getByText('No matching skills.')).toBeVisible();
+  expect(fireEvent.keyDown(search, { key: 'Enter' })).toBe(false);
+  expect(start).not.toHaveBeenCalled();
+});
+
+test('each new skill can run alone, even when no complete package is supported', () => {
+  const start = renderPackages(1, Object.keys(productSkillLabels), packages.slice(1));
+  expect(screen.queryByText('Review packages')).toBeNull();
+  expect(screen.queryByText('SQL queries')).toBeNull();
+  for (const [key, label] of Object.entries(productSkillLabels)) {
+    fireEvent.click(screen.getByLabelText('Select only ' + label));
+    approve();
+    fireEvent.click(button('Review repository'));
+    expect(start).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        reviewAreas: [key],
+        approvedReservationMicros: 200000,
+      })
+    );
+  }
+});
+
 test('full review is opt-in, ordered by skill, and tied to the pinned approval', async () => {
   show(
     [github],
@@ -258,8 +467,10 @@ test('full review is opt-in, ordered by skill, and tied to the pinned approval',
   expect(order()).toEqual(['Overview', ...labels]);
   const warning = screen.getByText(/one hour from approval/);
   expect(warning).toHaveTextContent(/review runs within that hour/i);
-  expect(warning.compareDocumentPosition(screen.getByLabelText(/I approve/)) &
-    Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    warning.compareDocumentPosition(screen.getByLabelText(/I approve/)) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
   expect(screen.getByText('Review order · 7 checks')).toBeVisible();
   expect(screen.getByLabelText('Move Performance up', { selector: 'button' })).toBeDisabled();
   expect(
@@ -321,8 +532,12 @@ test('the owner sees the selection reservation and start ceiling before consent,
   const form = (reservationMicrosPerTurn: number, timeLimitSeconds = 900) => (
     <SourceReviewForm
       options={{
-        ...sourceOptions(github), availableAreas: areas, maxAreas: 6,
-        reservationStarts: 1, reservationMicrosPerTurn, timeLimitSeconds,
+        ...sourceOptions(github),
+        availableAreas: areas,
+        maxAreas: 6,
+        reservationStarts: 1,
+        reservationMicrosPerTurn,
+        timeLimitSeconds,
       }}
       starting={false}
       refreshing={false}
@@ -332,14 +547,20 @@ test('the owner sees the selection reservation and start ceiling before consent,
   const { rerender } = render(form(125000));
   const reservation = screen.getByText(/Budget reservation: USD 0.375/);
   expect(reservation).toHaveTextContent('not a bill');
-  expect(reservation.compareDocumentPosition(screen.getByLabelText(/I approve/)) &
-    Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    reservation.compareDocumentPosition(screen.getByLabelText(/I approve/)) &
+      Node.DOCUMENT_POSITION_FOLLOWING
+  ).toBeTruthy();
   expect(screen.getByText(/up to 900 seconds/)).toHaveTextContent('not a review duration estimate');
   fireEvent.click(skill('Reliability'));
-  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('2 turns (1 overview + 1 selected topic)');
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent(
+    '2 turns (1 overview + 1 selected topic)'
+  );
   expect(reservation).toHaveTextContent('USD 0.25');
   fireEvent.click(button('Select all available'));
-  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent('7 turns (1 overview + 6 selected topics)');
+  expect(screen.getByText(/Allowance: 1 start/)).toHaveTextContent(
+    '7 turns (1 overview + 6 selected topics)'
+  );
   expect(reservation).toHaveTextContent('USD 0.875');
   approve();
   rerender(form(1));
@@ -356,8 +577,14 @@ test.each([undefined, null, 0, -1, 0.2, Number.MAX_SAFE_INTEGER])(
   'an unavailable or invalid rate (%s) blocks repository approval',
   rate => {
     const onStart = jest.fn();
-    render(<SourceReviewForm options={{ ...sourceOptions(github), reservationMicrosPerTurn: rate }}
-      starting={false} refreshing={false} onStart={onStart} />);
+    render(
+      <SourceReviewForm
+        options={{ ...sourceOptions(github), reservationMicrosPerTurn: rate }}
+        starting={false}
+        refreshing={false}
+        onStart={onStart}
+      />
+    );
     expect(screen.getByText(/Budget reservation unavailable/)).toBeVisible();
     expect(screen.getByLabelText(/I approve/)).toBeDisabled();
     fireEvent.submit(button('Review repository').closest('form')!);
@@ -367,11 +594,17 @@ test.each([undefined, null, 0, -1, 0.2, Number.MAX_SAFE_INTEGER])(
 
 test('a stale reservation refreshes the price and requires a new approval, never auto-retries', async () => {
   let rate = 100_000;
-  post.mockImplementationOnce(async () => {
-    rate = 300_000;
-    throw { response: { status: 412 } };
-  }).mockRejectedValueOnce(new Error('Unconfirmed'));
-  show([github], () => base, repo => ({ ...sourceOptions(repo), reservationMicrosPerTurn: rate }));
+  post
+    .mockImplementationOnce(async () => {
+      rate = 300_000;
+      throw { response: { status: 412 } };
+    })
+    .mockRejectedValueOnce(new Error('Unconfirmed'));
+  show(
+    [github],
+    () => base,
+    repo => ({ ...sourceOptions(repo), reservationMicrosPerTurn: rate })
+  );
   await select(github);
   await screen.findByText(/Budget reservation: USD 0.30/);
   approve();
@@ -386,9 +619,13 @@ test('a stale reservation refreshes the price and requires a new approval, never
   approve();
   fireEvent.click(button('Review repository'));
   await screen.findByText(/Start not confirmed/);
-  expect(post).toHaveBeenLastCalledWith(path, expect.objectContaining({
-    requestId: 'updated', approvedReservationMicros: 900_000,
-  }));
+  expect(post).toHaveBeenLastCalledWith(
+    path,
+    expect.objectContaining({
+      requestId: 'updated',
+      approvedReservationMicros: 900_000,
+    })
+  );
 });
 
 test('refreshing capacity blocks submission without claiming a start or keeping stale consent', () => {
@@ -534,9 +771,11 @@ test('only GitHub can be connected or selected, while legacy GitLab snapshots re
   }));
   expect(await screen.findByText('legacy.ts')).toBeVisible();
   expect(screen.getByText(/Codex sends the selected code to OpenAI/)).toBeVisible();
-  expect(screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)
+  ).not.toBeInTheDocument();
   expect(button('Review selected code')).toBeDisabled();
-  expect(screen.queryByRole('button',{name:new RegExp(legacy.name)})).toBeNull();
+  expect(screen.queryByRole('button', { name: new RegExp(legacy.name) })).toBeNull();
   await select(github);
   fireEvent.click(await screen.findByRole('button', { name: 'Connect GitHub repository' }));
   fireEvent.change(screen.getByLabelText(/Public GitHub URL/), {
@@ -599,8 +838,12 @@ test('a fresh scan updates both sets of options and opens its own saved findings
   expect(button('Review repository')).toBeDisabled();
   fireEvent.click(button('Review saved findings'));
   fireEvent.click(await screen.findByText('Slow orders'));
-  expect(screen.getByText(/No source code, files or finding descriptions are shared/)).toBeVisible();
-  expect(screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)).not.toBeInTheDocument();
+  expect(
+    screen.getByText(/No source code, files or finding descriptions are shared/)
+  ).toBeVisible();
+  expect(
+    screen.queryByText(/isolated local checkout|Redaction is not guaranteed/)
+  ).not.toBeInTheDocument();
   expect(screen.queryByText('Earlier finding')).not.toBeInTheDocument();
   expect(button('Start AI review')).toBeDisabled();
   approve();

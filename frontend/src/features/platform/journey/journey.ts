@@ -287,8 +287,12 @@ export function findingSpecialist(suggested?: string, area?: string, service?: s
   if (match) return match;
   const context = [suggested, area, service].join(' ');
   if (/security|secrets|credential|privacy/i.test(context)) return 'Security engineer';
-  if (/performance|latency|load testing/i.test(context)) return 'Performance engineer';
-  if (/devops|release|deployment|reliability|infrastructure/i.test(context))
+  if (area === 'CRITICAL_FLOW') return 'Product designer';
+  if (area === 'BUSINESS_RULES') return 'Business analyst';
+  if (area === 'RESOURCE_COST') return 'Operations specialist';
+  if (area === 'OBSERVABILITY' || area === 'ENV_CONFIG') return 'DevOps engineer';
+  if (/performance|latency|load testing|sql_queries|frontend_weight/i.test(context)) return 'Performance engineer';
+  if (/devops|release|deployment|reliability|infrastructure|delivery_pipeline/i.test(context))
     return 'DevOps engineer';
   return 'Software engineer';
 }

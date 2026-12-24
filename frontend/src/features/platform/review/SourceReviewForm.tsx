@@ -7,10 +7,12 @@ import { useState } from 'react';
 import ReviewAreas from './ReviewAreas';
 import {
   defaultAreas,
+  reviewAreaLabels,
   reviewCapacity,
   type ReviewAllowance,
   type ReviewArea,
   type ReviewOptions,
+  type ReviewPackage,
   type ReviewSelection,
   type ReviewSource,
 } from './reviewModel';
@@ -20,6 +22,7 @@ type FormProps = {
   refreshing: boolean;
   onStart: (selection: ReviewSelection) => void;
   showSource?: boolean;
+  recheckTopic?: ReviewArea;
 };
 
 function reservationTotal(rate: ReviewAllowance['reservationMicrosPerTurn'], topics: number) {
@@ -28,7 +31,11 @@ function reservationTotal(rate: ReviewAllowance['reservationMicrosPerTurn'], top
   return Number.isSafeInteger(total) ? total : null;
 }
 
-function AllowanceImpact({ allowance, topics, micros }: {
+function AllowanceImpact({
+  allowance,
+  topics,
+  micros,
+}: {
   allowance: ReviewAllowance;
   topics: number;
   micros: number | null;
@@ -39,14 +46,17 @@ function AllowanceImpact({ allowance, topics, micros }: {
   return (
     <Box aria-live="polite">
       <Typography variant="body2" fontWeight={600}>
-        Allowance: {starts} {starts === 1 ? 'start' : 'starts'} · {turns} turns (1 overview + {topics}{' '}
-        selected {topics === 1 ? 'topic' : 'topics'})
+        Allowance: {starts} {starts === 1 ? 'start' : 'starts'} · {turns} turns (1 overview +{' '}
+        {topics} selected {topics === 1 ? 'topic' : 'topics'})
       </Typography>
       <Typography variant="body2" color="text.secondary">
         {micros != null
-          ? 'Budget reservation: USD ' + (micros / 1_000_000).toLocaleString('en-US', {
-              minimumFractionDigits: 2, maximumFractionDigits: 6,
-            }) + '. This is a reservation, not a bill.'
+          ? 'Budget reservation: USD ' +
+            (micros / 1_000_000).toLocaleString('en-US', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 6,
+            }) +
+            '. This is a reservation, not a bill.'
           : 'Budget reservation unavailable. Refresh to check the amount before approving.'}
       </Typography>
       <Typography variant="body2" color="text.secondary">
@@ -75,6 +85,8 @@ export default function SourceReviewForm({
         snapshot,
         maxAreas,
         availableAreas,
+        props.recheckTopic,
+        options.reviewPackages,
         options.reservationStarts,
         options.reservationMicrosPerTurn,
         options.timeLimitSeconds,
@@ -84,6 +96,7 @@ export default function SourceReviewForm({
       scanId={scanId}
       snapshot={snapshot}
       availableAreas={availableAreas}
+      packages={options.reviewPackages ?? []}
       maxAreas={maxAreas}
       {...props}
     />
@@ -99,7 +112,9 @@ function SourceSelection({
   refreshing,
   onStart,
   showSource = true,
+  recheckTopic,
   availableAreas,
+  packages,
   maxAreas,
 }: FormProps & {
   allowance: ReviewAllowance;
@@ -107,6 +122,7 @@ function SourceSelection({
   scanId: string | null;
   snapshot: string;
   availableAreas: ReviewArea[];
+  packages: ReviewPackage[];
   maxAreas: number;
 }) {
   const { repositoryId } = source;
@@ -114,7 +130,9 @@ function SourceSelection({
   const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
   const [approved, setApproved] = useState(false);
   const [areas, setAreas] = useState<ReviewArea[]>(() =>
-    defaultAreas.filter(area => availableAreas.includes(area)).slice(0, maxAreas)
+    (recheckTopic ? [recheckTopic] : defaultAreas)
+      .filter(area => availableAreas.includes(area))
+      .slice(0, maxAreas)
   );
   const reservation = reservationTotal(allowance.reservationMicrosPerTurn, areas.length);
   const valid =
@@ -149,11 +167,13 @@ function SourceSelection({
           approveReadOnlyReview: true,
           approvedCodexSnapshot: snapshot,
           approvedSourceRevision: source.revision,
-          ...(repositoryId && reservation !== null ? {
-            approveNativeCheckout: true as const,
-            reviewAreas: areas,
-            approvedReservationMicros: reservation,
-          } : {}),
+          ...(repositoryId && reservation !== null
+            ? {
+                approveNativeCheckout: true as const,
+                reviewAreas: areas,
+                approvedReservationMicros: reservation,
+              }
+            : {}),
         });
       }}
     >
@@ -167,17 +187,23 @@ function SourceSelection({
       )}
       {repositoryId ? (
         <Stack spacing={1}>
-          <ReviewAreas
-            areas={areas}
-            availableAreas={availableAreas}
-            max={maxAreas}
-            disabled={pending}
-            onChange={next => {
-              setAreas(next);
-              setApproved(false);
-              setRequestId('');
-            }}
-          />
+          {recheckTopic ? (
+            <Typography fontWeight={600}>Recheck: {reviewAreaLabels[recheckTopic]}</Typography>
+          ) : (
+            <ReviewAreas
+              areas={areas}
+              packages={packages}
+              availableAreas={availableAreas}
+              max={maxAreas}
+              disabled={pending}
+              onPreview={() => setApproved(false)}
+              onChange={next => {
+                setAreas(next);
+                setApproved(false);
+                setRequestId('');
+              }}
+            />
+          )}
           <Typography color="text.secondary" variant="body2">
             This review covers the pinned commit only. It is not a security assessment or a live
             deployment check.
@@ -191,7 +217,9 @@ function SourceSelection({
           <Typography color="text.secondary" variant="body2">
             LoomAI receives findings and file references for the checks you approve.
           </Typography>
-          {valid && <AllowanceImpact allowance={allowance} topics={areas.length} micros={reservation} />}
+          {valid && (
+            <AllowanceImpact allowance={allowance} topics={areas.length} micros={reservation} />
+          )}
           {areas.includes('CONTROLS') && (
             <Alert severity="info">
               {areas.length === 1

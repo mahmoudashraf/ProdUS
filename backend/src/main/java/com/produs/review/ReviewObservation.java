@@ -35,6 +35,10 @@ public class ReviewObservation {
     }
     public record OwnerSource(UUID repositoryId, String repository, String revision, List<String> topics) {}
 
+    public static boolean canVerifyTopic(String topic) {
+        return topic != null && !"CONTROLS".equals(topic) && ReviewPlan.SUPPORTED.contains(topic);
+    }
+
     private static boolean completed(Map<String,Object> local, UUID product) {
         return local != null && product != null && product.equals(local.get("productId"))
                 && "completed".equals(local.get("outcome")) && "completed".equals(local.get("jobState"));
@@ -67,7 +71,7 @@ public class ReviewObservation {
                 || !(local.get("source") instanceof ReviewSource source) || source.repositoryId() == null
                 || !"GITHUB".equals(source.provider()) || !(local.get("reviewAreas") instanceof List<?> areas)
                 || grants == null || !canPlan(local, review)) return Optional.empty();
-        var topics = ReviewPlan.SUPPORTED.stream().filter(area -> !"CONTROLS".equals(area))
+        var topics = ReviewPlan.SUPPORTED.stream().filter(ReviewObservation::canVerifyTopic)
                 .filter(areas::contains).toList();
         if (topics.isEmpty()) return Optional.empty();
         // ReviewSource omits visibility. Resolve only this evidence ID against the current owner/product binding.

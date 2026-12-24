@@ -128,6 +128,22 @@ function show() {
   return { ...view, ...ctx };
 }
 
+test('a fix recheck keeps its original product skill and requires fresh approval', async () => {
+  j = journal(fix, { ...finding, citations: [{ ...citation, topic: 'DATA_INTEGRITY' }] });
+  available = { ...options, availableAreas: ['RELIABILITY', 'DATA_INTEGRITY', 'PAYMENTS'] };
+  post.mockResolvedValue({ ref: 'checked' });
+  show();
+  expect(await screen.findByText('Recheck: Data integrity')).toBeVisible();
+  expect(screen.queryByText('Choose skills')).toBeNull();
+  expect(screen.getAllByRole('checkbox')).toHaveLength(1);
+  expect(approve()).not.toBeChecked();
+  expect(button('Review repository')).toBeDisabled();
+  start();
+  await waitFor(() => expect(post).toHaveBeenCalledWith(path, expect.objectContaining({
+    verification, reviewAreas: ['DATA_INTEGRITY'], approvedReservationMicros: 250000,
+  })));
+});
+
 test('refreshes only after confirmation, approves exactly two turns and reads the new report before saving', async () => {
   connected = [{ ...pin, id: 'old', revision: baseline }];
   post.mockResolvedValueOnce(pin).mockResolvedValueOnce({ ...report(), outcome: null });

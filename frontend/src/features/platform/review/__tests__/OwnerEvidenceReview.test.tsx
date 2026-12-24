@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { deleteJson, getJson, postJson } from '../../api';
 import OwnerEvidenceReview from '../OwnerEvidenceReview';
 import { reviewProgress, type ReviewArea, type ReviewReport, type SourceUpdate } from '../reviewModel';
@@ -253,6 +253,36 @@ test('a complete repository report counts unique findings and keeps the original
   expect(screen.getByText('Proposal F1 recorded.')).toBeVisible();
 });
 
+test('improvements link to the first matching evidence, with uncertain suggestions last', async () => {
+  const read = {
+    title: 'Repeated reads', path: 'orders.ts', line: 8, reason: 'A read in each loop.',
+    impact: 'Slower orders.', recommendation: 'Fetch all rows once.', verify: 'Compare query counts.',
+    service: 'Query optimization', confidence: 'high', priority: 'high',
+  };
+  const wait = { ...read, confidence: 'low', title: 'Possible delay', line: 2,
+    recommendation: 'Move the call.', verify: 'Measure wait time.' };
+  await openSource({
+    reviewAreas: ['REQUEST_LATENCY', 'SQL_QUERIES'], jobState: 'completed',
+    sourceUpdates: [
+      update('OVERVIEW'),
+      { topic: 'REQUEST_LATENCY', focus: [], findings: [wait, read] },
+      { topic: 'SQL_QUERIES', focus: [], findings: [read] },
+    ],
+    timeline: [{ type: 'final', status: 'completed', cursor: '4' }],
+  });
+  const steps = within(screen.getByRole('region', { name: 'Suggested improvements' })).getAllByRole('listitem');
+  expect(screen.getByText(/Repository orientation/)).toBeVisible();
+  expect(screen.getAllByText(/1 cited file/)).toHaveLength(2);
+  expect(screen.queryByText(/No files cited/)).toBeNull();
+  expect(steps).toHaveLength(2);
+  expect(steps[0]).toHaveTextContent('Fetch all rows once.');
+  expect(steps[1]).toHaveTextContent('Confirm first: Measure wait time.');
+  expect(steps[1]).not.toHaveTextContent('Move the call.');
+  const link = within(steps[0]!).getByRole('link');
+  expect(document.getElementById(link.getAttribute('href')!.slice(1))).toHaveTextContent('Compare query counts.');
+  expect(post).not.toHaveBeenCalled();
+});
+
 test('mixed reviews use the grant expiry for planning, not the worker deadline', async () => {
   const until = Date.now() + 1_200_000;
   const history = await openSource({
@@ -344,7 +374,7 @@ test('history and completed reports show the ordered plan, actual method pins an
 });
 
 test.each([
-  ['CI_DEFINITION', 'Configured CI step'],
+  ['CI_DEFINITION', 'Verification step defined'],
   ['CI_ATTESTATION', 'Recorded CI attestation'],
   ['TEST_DEFINITION', 'Test definition'],
   ['TEST_RESULT', 'Recorded software test result'],
@@ -374,13 +404,31 @@ test.each([
         },
       ],
     });
-    expect(screen.getByText('2 of 2 checks retained')).toBeVisible();
+    expect(screen.getByText('2 of 2 inventory steps retained')).toBeVisible();
+    expect(screen.getByText('No vulnerability scan')).toBeVisible();
     expect(screen.getByText(label)).toBeVisible();
     expect(screen.getByText(/Effectiveness unverified/)).toBeVisible();
     expect(screen.queryByText(/Check the fix|Priority:|Suggested service/)).toBeNull();
     expect(post).not.toHaveBeenCalled();
   }
 );
+
+test('an empty safeguards inventory does not imply that the product passed a security check', async () => {
+  await openSource({
+    reviewAreas: ['CONTROLS'],
+    sourceUpdates: [update('OVERVIEW'), update('CONTROLS')],
+    timeline: [{ type: 'final', cursor: '3', status: 'completed', summary: 'Inventory complete' }],
+  });
+  expect(screen.getByText('Safeguards inventory complete')).toBeVisible();
+  expect(screen.getByText('No vulnerability scan')).toBeVisible();
+  expect(screen.getByText('2 of 2 inventory steps received')).toBeVisible();
+  expect(screen.queryByText(/Code review only|^Review complete$/)).toBeNull();
+  expect(screen.getByText('Original LoomAI summary')).toBeVisible();
+  expect(screen.getByText('The overview returned no observations.')).toBeVisible();
+  expect(screen.getByText('No safeguard evidence was reported for this check.')).toBeVisible();
+  expect(screen.queryByText(/No new issue|Check the fix|Priority:/)).toBeNull();
+  expect(post).not.toHaveBeenCalled();
+});
 
 test('a null historical plan keeps the original pair, even with six available now', async () => {
   const history = await openSource({

@@ -3,6 +3,7 @@ package com.produs.journey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.entity.User;
+import com.produs.review.ReviewObservation;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 
@@ -46,7 +47,8 @@ public class JourneyFixChecks {
                 && baseline.startsWith(label) && baseline.matches("[0-9a-f]{40}")
                 && !baseline.equals(target) && target.matches("[0-9a-f]{40}"));
         var citation = finding.path("citations").path(0);
-        var topic = one(citation,"topic","PERFORMANCE","RELIABILITY","MAINTAINABILITY","DEVOPS","ARCHITECTURE");
+        var topic = text(citation,"topic",32);
+        check(ReviewObservation.canVerifyTopic(topic));
         for (var step : data.path("steps")) {
             if (!taskRef.equals(step.path("ref").asText())) continue;
             // A verdict on one issue cannot close a task that bundles other findings.

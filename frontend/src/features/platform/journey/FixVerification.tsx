@@ -368,6 +368,7 @@ function Review({
       {options.admissionNote && <Alert severity="info">{options.admissionNote}</Alert>}
       <SourceReviewForm
         options={{ ...options, availableAreas: [topic], maxAreas: 1 }}
+        recheckTopic={topic}
         showSource={false}
         starting={false}
         refreshing={refreshing || busy}

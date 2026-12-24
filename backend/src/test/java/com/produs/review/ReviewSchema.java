@@ -28,6 +28,15 @@ final class ReviewSchema {
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+        rename(db, "review_grants", "review_verification_area", "%VERIFICATION_CONTEXT%");
+        for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql")) {
+            try (var migration = new Liquibase("db/changelog/" + file,
+                    new ClassLoaderResourceAccessor(), new JdbcConnection(db.getDataSource().getConnection()))) {
+                migration.update(new Contexts());
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
         // The PostgreSQL-only catalog guard is exercised by ReviewBudgetMigration.sql.
         db.execute("alter table review_pilot_budget drop constraint review_pilot_budget_ceiling_micros_check");
         db.execute("alter table review_pilot_budget add constraint review_pilot_budget_ceiling_micros_check "

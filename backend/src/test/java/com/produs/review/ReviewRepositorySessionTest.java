@@ -17,6 +17,8 @@ import static org.mockito.Mockito.*;
 
 class ReviewRepositorySessionTest {
     static final String FULL_MAP="eb305c078bb85363adf23fac868dad8f8e88c7dd18420f77806f3d79cffbb3af";
+    static final String IMPROVEMENT_MAP="fd57851301214f48a7cf0406ddd41a08f292b163152337697924fdb1a19f9833";
+    static final String PRODUCT_MAP="80276844fd92b93c77d5183db8b9b5b1755b26bfedd7cf4503490b41e7591b9a";
     static final String MAP="76a7b5a19e2b88a01f7af07f8bb0940d543fc94bb849fcc09fefbb3629b3deaa";
 
     private final ReviewRepository target = new ReviewRepository(UUID.randomUUID(), "GITHUB", "team/orders",
@@ -125,14 +127,45 @@ class ReviewRepositorySessionTest {
     }
 
     @Test
-    void everyNonEmptySubsetRetainsItsExplicitOrderAndOnlyThoseTurns() {
+    void legacySubsetsAndEveryNewTopicInEveryPositionRetainTheirOrder() {
         assertThat(ReviewPlan.stored(null)).isEqualTo(ReviewPlan.approved(null, true));
         assertThat(ReviewPlan.stored(null).areas()).containsExactly("PERFORMANCE", "RELIABILITY");
-        assertThat(ReviewPlan.SUPPORTED).containsExactly("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
+        assertThat(ReviewPlan.ENGINEERING).containsExactly("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
                 "DEVOPS", "ARCHITECTURE", "CONTROLS");
-        for (int mask = 1; mask < 64; mask++) {
+        for (int mask = 1; mask < (1 << ReviewPlan.ELEVEN.size()); mask++) {
             var areas = new ArrayList<String>();
-            for (int i = 5; i >= 0; i--) if ((mask & (1 << i)) != 0) areas.add(ReviewPlan.SUPPORTED.get(i));
+            for (int i = ReviewPlan.ELEVEN.size() - 1; i >= 0; i--)
+                if ((mask & (1 << i)) != 0) areas.add(ReviewPlan.ELEVEN.get(i));
+            checkOrder(areas);
+        }
+        var rotated = new ArrayList<>(ReviewPlan.SUPPORTED);
+        for (int i = 0; i < rotated.size(); i++) {
+            java.util.Collections.rotate(rotated, 1);
+            for (int length = 1; length <= 7; length++) checkOrder(rotated.subList(0, length));
+            assertThatThrownBy(() -> ReviewPlan.approved(List.of(rotated.getFirst(), rotated.getFirst()), true))
+                    .isInstanceOf(RuntimeException.class);
+        }
+    }
+
+    @Test
+    void productPackagesAreCompleteOrderedSelectionsOnlyOnTheNewRelease() {
+        for (String digest : List.of(MAP, FULL_MAP, IMPROVEMENT_MAP))
+            assertThat(ReviewPackage.forCatalogue(PhaseMethod.areas(digest))).isEmpty();
+        var packages = ReviewPackage.forCatalogue(PhaseMethod.areas(PRODUCT_MAP));
+        assertThat(packages).hasSize(10).extracting(ReviewPackage::id).doesNotHaveDuplicates();
+        assertThat(packages.stream().flatMap(p -> p.areas().stream()).toList())
+                .containsAll(ReviewPlan.PRODUCT);
+        for (var item : packages) {
+            assertThat(item.areas()).hasSizeBetween(1,6);
+            checkOrder(item.areas());
+        }
+    }
+
+    private static void checkOrder(List<String> areas) {
+            if (areas.size() > 6) {
+                assertThatThrownBy(() -> ReviewPlan.approved(areas, true)).isInstanceOf(RuntimeException.class);
+                return;
+            }
             var plan = ReviewPlan.approved(areas, true);
             assertThat(ReviewPlan.stored(plan.encoded())).isEqualTo(plan);
             assertThat(plan.turns()).isEqualTo(areas.size() + 1);
@@ -142,7 +175,6 @@ class ReviewRepositorySessionTest {
                     assertThat(plan.permits(i + 2, area)).isEqualTo(area.equals(areas.get(i)));
             }
             assertThat(plan.permits(plan.turns() + 1, areas.getFirst())).isFalse();
-        }
     }
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.CsvSource({"b.ts, 2, 2", "b.ts, 9999, 2", "../b.ts, 2, 1", "b.ts, 1, 1"})
@@ -181,9 +213,18 @@ class ReviewRepositorySessionTest {
     }
 
     @Test void verifiesReleaseAndInstalledMethod(@TempDir Path home) throws Exception {
-        assertThat(hash(PhaseMethod.canonical())).isEqualTo(FULL_MAP);
+        assertThat(hash(PhaseMethod.canonical())).isEqualTo(PRODUCT_MAP);
+        assertThat(PhaseMethod.check(PRODUCT_MAP)).isEqualTo(PRODUCT_MAP);
+        assertThat(PhaseMethod.areas(PRODUCT_MAP)).containsExactlyElementsOf(ReviewPlan.SUPPORTED);
+        for (String topic : ReviewPlan.PRODUCT) {
+            assertThatThrownBy(() -> PhaseMethod.select(IMPROVEMENT_MAP, topic)).isInstanceOf(RuntimeException.class);
+            assertThat(PhaseMethod.select(PRODUCT_MAP, topic).instructions()).contains("approved read-only revision");
+        }
+        assertThat(PhaseMethod.check(IMPROVEMENT_MAP)).isEqualTo(IMPROVEMENT_MAP);
+        assertThat(PhaseMethod.areas(IMPROVEMENT_MAP)).containsExactlyElementsOf(ReviewPlan.ELEVEN);
+        assertThatThrownBy(() -> PhaseMethod.select(FULL_MAP,"SQL_QUERIES")).isInstanceOf(RuntimeException.class);
         assertThat(PhaseMethod.check(FULL_MAP)).isEqualTo(FULL_MAP);
-        assertThat(PhaseMethod.areas(FULL_MAP)).containsExactlyElementsOf(ReviewPlan.SUPPORTED);
+        assertThat(PhaseMethod.areas(FULL_MAP)).containsExactlyElementsOf(ReviewPlan.ENGINEERING);
         assertThat(PhaseMethod.areas(MAP)).containsExactly("PERFORMANCE", "RELIABILITY");
         assertThat(PhaseMethod.select(FULL_MAP, "OVERVIEW")).isNull();
         assertThatThrownBy(() -> PhaseMethod.select(MAP, "DEVOPS")).hasMessageContaining("403");
@@ -200,9 +241,13 @@ class ReviewRepositorySessionTest {
         Files.writeString(file,"changed");
         assertThatThrownBy(()->skill.input(home)).isInstanceOf(RuntimeException.class);
     }
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {false, true})
     @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
-    void codexDrivesApprovedReadsAcrossResumedTurns(@TempDir Path root) throws Exception {
+    void codexDrivesApprovedReadsAcrossResumedTurns(boolean focused, @TempDir Path root) throws Exception {
+        var plan = focused ? new ReviewPlan(ReviewPlan.IMPROVEMENTS, true) : ReviewPlan.LEGACY;
+        var topics = new ArrayList<>(List.of("OVERVIEW"));
+        topics.addAll(plan.areas());
         var repo = RepositoryFixture.create(root,"orders");
         var target = repo.target(UUID.randomUUID());
         var homes = Files.createDirectory(root.resolve("homes"));
@@ -216,22 +261,26 @@ class ReviewRepositorySessionTest {
             String current = json(input.stream().filter(i -> i instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
             assertThat(current).contains("brain-directive-"+((attempt-1)/3));
             for (var method : PhaseMethod.ALL) {
-                boolean expected = attempt>3 && method.phase().equals(attempt<=6?"PERFORMANCE":"RELIABILITY");
+                boolean expected = method.phase().equals(topics.get((attempt-1)/3));
                 assertThat(current.contains("name: " + method.name())).isEqualTo(expected);
             }
             if (attempt>3) assertThat(bodyText).contains("brain-directive-0","export const show");
+            if (focused) {
+                if (attempt == 3) return RepositoryFixture.response(RepositoryFixture.finalMessage(List.of()));
+                return repo.respond(bytes, (attempt-1)%3 + 1);
+            }
             return repo.respond(bytes,attempt);
         });
         UUID thread = null;
         var job = UUID.randomUUID();
         var history = new ArrayList<Turn>();
         var ids = List.of(target.source().repositoryId());
-        for (String topic : List.of("OVERVIEW","PERFORMANCE","RELIABILITY")) {
+        for (String topic : topics) {
             var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
             var checkout = new RepositoryCheckout(target,homes,null,repo.path());
             var runner = new RepositoryReadiness(target,session,provider,checkout);
             String instruction = "brain-directive-"+history.size();
-            var task = new Task(job,thread,topic,history,ids,ids,instruction,ReviewPlan.LEGACY,MAP);
+            var task = new Task(job,thread,topic,history,ids,ids,instruction,plan,focused ? IMPROVEMENT_MAP : MAP);
             var result = runner.review(task,()->true).orElseThrow();
             if (thread!=null) assertThat(result.thread()).isEqualTo(thread);
             thread = result.thread();
@@ -240,7 +289,7 @@ class ReviewRepositorySessionTest {
             assertThat(result.finding()).contains(topic).doesNotContain("brain-directive","never-send","data.readAll","rejected draft");
             history.add(new Turn(topic,result.finding(),instruction));
         }
-        assertThat(requests.get()).isEqualTo(9);
+        assertThat(requests.get()).isEqualTo(3 * plan.turns());
         try (var paths = Files.list(homes)) { assertThat(paths.count()).isZero(); }
     }
     @Test

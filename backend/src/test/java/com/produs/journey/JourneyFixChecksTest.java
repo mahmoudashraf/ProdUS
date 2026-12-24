@@ -42,6 +42,20 @@ class JourneyFixChecksTest {
         assertThatThrownBy(() -> JourneyFixChecks.accept(journal,request,report)).isInstanceOf(ResponseStatusException.class);
     }
 
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {"SQL_QUERIES", "REQUEST_LATENCY", "CODE_SIZE",
+            "FRONTEND_WEIGHT", "DELIVERY_PIPELINE",
+            "LIVE_FUNCTIONS", "FEATURE_GAPS", "API_CONTRACTS", "CRITICAL_FLOW", "DATA_INTEGRITY",
+            "BUSINESS_RULES", "TEST_GAPS", "AI_CODE_CLEANUP", "ERROR_RECOVERY", "OBSERVABILITY",
+            "ENV_CONFIG", "INTEGRATIONS", "AI_QUALITY", "PAYMENTS", "RESOURCE_COST"})
+    void focusedChecksRequireTheirOwnCitedSkill(String topic) {
+        ((ObjectNode)note.at("/citations/0")).put("topic",topic);
+        var result = report("supported");
+        reject(result);
+        ((ObjectNode)result.at("/sourceUpdates/1")).put("topic",topic);
+        assertThat(JourneyFixChecks.accept(journal,request,result).path("status").asText()).isEqualTo("fixed");
+    }
+
     @Test void storesTheCheckedRevisionAndOnlyTheActualVerdict() {
         Map.of("supported","fixed","still-open","still-open","inconclusive","unverified").forEach((answer,status) -> {
             var result = JourneyFixChecks.accept(journal,request,report(answer));

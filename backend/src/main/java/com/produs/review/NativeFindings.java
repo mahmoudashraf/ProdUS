@@ -38,7 +38,7 @@ final class NativeFindings {
 
     enum EvidenceKind {
         DOCUMENTED("Documented claim"), OBSERVED_CHECK("Check observed in source"),
-        CI_DEFINITION("Configured CI step"), CI_ATTESTATION("Recorded CI attestation"),
+        CI_DEFINITION("Verification step defined"), CI_ATTESTATION("Recorded CI attestation"),
         TEST_DEFINITION("Test definition"), TEST_RESULT("Recorded test result");
 
         final String label;

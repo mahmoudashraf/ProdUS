@@ -150,6 +150,26 @@
                     <include>devops-review/SKILL.md</include>
                     <include>architecture-review/SKILL.md</include>
                     <include>control-evidence/SKILL.md</include>
+                    <include>sql-query-review/SKILL.md</include>
+                    <include>request-latency-review/SKILL.md</include>
+                    <include>code-size-review/SKILL.md</include>
+                    <include>frontend-weight-review/SKILL.md</include>
+                    <include>delivery-pipeline-review/SKILL.md</include>
+                    <include>live-functions-review/SKILL.md</include>
+                    <include>feature-gaps-review/SKILL.md</include>
+                    <include>api-contracts-review/SKILL.md</include>
+                    <include>critical-flow-review/SKILL.md</include>
+                    <include>data-integrity-review/SKILL.md</include>
+                    <include>business-rules-review/SKILL.md</include>
+                    <include>test-gaps-review/SKILL.md</include>
+                    <include>ai-code-cleanup-review/SKILL.md</include>
+                    <include>error-recovery-review/SKILL.md</include>
+                    <include>observability-review/SKILL.md</include>
+                    <include>env-config-review/SKILL.md</include>
+                    <include>integrations-review/SKILL.md</include>
+                    <include>ai-quality-review/SKILL.md</include>
+                    <include>payments-review/SKILL.md</include>
+                    <include>resource-cost-review/SKILL.md</include>
                 </includes>
             </resource>
         </resources>

@@ -107,3 +107,7 @@ databaseChangeLog:
       file: db/changelog/V053__analysis_scope.sql
   - include:
       file: db/changelog/V054__saved_security_fix.sql
+  - include:
+      file: db/changelog/V055__product_improvement_reviews.sql
+  - include:
+      file: db/changelog/V056__product_review_skills.sql

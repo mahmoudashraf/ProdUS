@@ -145,9 +145,17 @@ final class RepositorySession {
         boolean inventory = "CONTROLS".equals(task.phase());
         var schema = inventory ? NativeFindings.inventorySchema() : NativeFindings.schema();
         String rules = inventory ? INVENTORY : FINDINGS;
+        if (orientationOnly(task)) {
+            schema = NativeFindings.verificationSchema("OVERVIEW");
+            rules = "Orient to relevant entry points for the selected checks only. Leave all findings to their skill turns. Return an empty findings list.\n";
+        }
         if (overview && task.plan().areas().contains("CONTROLS"))
             rules = "Orientation only. Do not seek gaps or evaluate safeguards. Return an empty findings list.\n";
         return new Prompt(BRIEF + rules + json(scope), schema);
+    }
+
+    private static boolean orientationOnly(Task task) {
+        return "OVERVIEW".equals(task.phase()) && task.plan().focused();
     }
 
     private Result run(Path workspace, Task task, ReviewRepository target) throws IOException {
@@ -171,7 +179,7 @@ final class RepositorySession {
         UUID threadId = UUID.fromString((String)thread.get("id"));
         if (task.thread()!=null && !task.thread().equals(threadId)) throw denied();
         var prompt = prompt(task, target);
-        boolean verification = task.verification() != null;
+        boolean verification = task.verification() != null || orientationOnly(task);
         String answer = complete(3, threadId, prompt.text(), prompt.schema());
         String observation;
         try {

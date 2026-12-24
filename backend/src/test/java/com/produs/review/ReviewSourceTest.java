@@ -164,9 +164,13 @@ class ReviewSourceTest {
         }
 
         Map<String,Object> next(int step, List<Map<String,Object>> events) throws IOException {
+            return next(step, events, 3);
+        }
+
+        Map<String,Object> next(int step, List<Map<String,Object>> events, int turns) throws IOException {
             if (runtime != null) {
                 if (step>0) send(events.get(step-1));
-                if (step==3 && events.size()>step) send(events.getLast());
+                if (step==turns && events.size()>step) send(events.getLast());
                 for (String line; (line = runtime.inputReader(UTF_8).readLine()) != null;)
                     if (line.startsWith("COMMAND ")) return object(line.substring(8));
                 throw new IOException("Framework did not issue a command");
@@ -174,7 +178,7 @@ class ReviewSourceTest {
             var cmd = new HashMap<String,Object>(Map.of("version",1,"runId","run","delegationId","delegation",
                     "commandId","c"+step,"deadline",deadline,"reviewGrantRef",ref,"snapshotRef",snapshot));
             if (step==0) cmd.putAll(Map.of("instruction","Overview","evidenceScope",scope));
-            else if (step==3) cmd.putAll(Map.of("jobId",job,"fromSequence",1));
+            else if (step==turns) cmd.putAll(Map.of("jobId",job,"fromSequence",1));
             else cmd.putAll(Map.of("jobId",job,"instruction",step==1?"PERFORMANCE":"RELIABILITY",
                     "expectedJobRevision",step,"evidenceRefs",List.of(scope.getFirst())));
             return cmd;
