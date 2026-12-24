@@ -27,7 +27,16 @@ import { matching } from '../journey/Support';
 import { checkLabels } from '../review/reviewModel';
 
 import { ReviewPage, Split, Row, Next } from './ReviewLayout';
-import { citations, linked, noteStatus, sourceLabel, verified, type Note } from './reviewNotes';
+import {
+  citations,
+  linked,
+  noteStatus,
+  noteHeading,
+  openTasks,
+  sourceLabel,
+  verified,
+  type Note,
+} from './reviewNotes';
 import type { ReviewLinks } from './reviews';
 
 export function NoteRow({ note: n, href }: { note: Note; href: string }) {
@@ -44,7 +53,7 @@ export function NoteRow({ note: n, href }: { note: Note; href: string }) {
           <IconSparkles size={19} />
         )
       }
-      title={n.title}
+      title={noteHeading(n)}
       before={
         <Typography
           component="span"
@@ -199,6 +208,7 @@ export function ReviewNote({
       step,
       from: 'note',
       note: n.id,
+      specialist: role,
       back: href.split('?')[1] || '',
       ...extra,
     });
@@ -216,11 +226,15 @@ export function ReviewNote({
       <Stack key={key} spacing={0.8} sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}>
         <Typography variant="body2" color="text.secondary">
           {target
-            ? target.serviceName + ' · ' + target.workspaceName
+            ? target.serviceName +
+              ' · ' +
+              target.workspaceName +
+              ' · ' +
+              (target.lead ? 'Lead: ' + target.lead : 'No service lead')
             : task.workspace
               ? 'Previous workspace assignment'
               : task.step.kind === 'test'
-                ? 'Owner check'
+                ? 'Owner check · ' + (task.step.assignee || 'Not recorded')
                 : 'Individual task'}
         </Typography>
         <Typography fontWeight={600}>{task.step.title}</Typography>
@@ -231,17 +245,19 @@ export function ReviewNote({
           variant="body2"
           color={status === 'unverified' ? 'warning.dark' : 'success.dark'}
         >
-          {status === 'code'
-            ? 'Verified by code review'
-            : status === 'observation'
-              ? 'Confirmed manually'
-              : proof?.status === 'still-open'
-                ? 'Still open'
-                : proof?.status === 'reopened'
-                  ? 'Reopened'
-                  : proof
-                    ? 'Inconclusive'
-                    : 'Not verified'}
+          {task.stale
+            ? 'Code changed · Check again'
+            : status === 'code'
+              ? 'Verified by code review'
+              : status === 'observation'
+                ? 'Confirmed manually'
+                : proof?.status === 'still-open'
+                  ? 'Still open'
+                  : proof?.status === 'reopened'
+                    ? 'Reopened'
+                    : proof
+                      ? 'Inconclusive'
+                      : 'Not verified'}
         </Typography>
         {task.issue && <Alert severity="info">{task.issue}</Alert>}
         {task.workspace && !target && (
@@ -253,11 +269,22 @@ export function ReviewNote({
         <Stack direction="row" flexWrap="wrap" gap={1}>
           {active && !task.issue && (
             <Button component={Link} variant="outlined" href={journey('proof:' + key)}>
-              {proof ? 'Review check' : 'Verify fix'}
+              {proof
+                ? 'Review check'
+                : task.step.kind === 'test'
+                  ? 'Check the result'
+                  : 'Verify fix'}
             </Button>
           )}
           {ws && target && (
-            <Button component={Link} href={ws.service(target.module)}>
+            <Button
+              component={Link}
+              href={
+                ws.service(target.module) +
+                '&' +
+                new URLSearchParams({ sourceNote: n.id, returnNote: href.split('?')[1] || '' })
+              }
+            >
               View service
             </Button>
           )}
@@ -276,7 +303,7 @@ export function ReviewNote({
   const label = sourceLabel(n) + ' · ' + noteStatus(n);
   if (fix && !n.suggestion)
     return (
-      <ReviewPage parent={href} back="Finding" title="Who will handle this?" sub={n.title}>
+      <ReviewPage parent={href} back="Finding" title="Who will handle this?" sub={noteHeading(n)}>
         <Split
           aside={
             <>
@@ -285,7 +312,7 @@ export function ReviewNote({
               <Typography>
                 {offer
                   ? estimate(offer) + ' · ' + offer.window
-                  : 'No published estimate for this role.'}
+                  : 'No published estimate for this role. Quote needed.'}
               </Typography>
               {offer && <Typography variant="body2">{offer.deliverable}</Typography>}
               <Typography variant="body2" color="text.secondary">
@@ -316,7 +343,15 @@ export function ReviewNote({
               {link && (
                 <Row
                   icon={<IconUsers />}
-                  href={paths(j.product!, link.workspace).service(link.module)}
+                  href={
+                    paths(j.product!, link.workspace).service(link.module) +
+                    '&' +
+                    new URLSearchParams({
+                      sourceNote: n.id,
+                      returnNote: href.split('?')[1] || '',
+                      lead: '1',
+                    })
+                  }
                   title="Choose the service lead"
                   hint="Assign yourself or a workspace teammate. This affects the whole service."
                 />
@@ -355,8 +390,7 @@ export function ReviewNote({
         </Split>
       </ReviewPage>
     );
-  const longNote = n.note && n.title === n.note.data.text && n.title.length > 140;
-  const heading = longNote ? n.tasks[0]?.task.step.title || 'Saved finding' : n.title;
+  const heading = noteHeading(n);
   return (
     <ReviewPage parent={parent} back={back} title={heading} sub={label}>
       <Split
@@ -387,10 +421,30 @@ export function ReviewNote({
                     }
                   />
                 )}
-                {active && (
+                {link && active && (
+                  <Next
+                    href={
+                      paths(j.product!, link.workspace).service(link.module) +
+                      '&' +
+                      new URLSearchParams({
+                        sourceNote: n.id,
+                        returnNote: href.split('?')[1] || '',
+                        lead: '1',
+                      })
+                    }
+                  >
+                    {link.lead ? 'Change service lead' : 'Choose a lead'}
+                  </Next>
+                )}
+                {active && !link && (
                   <Next href={href + '&task=fix'}>
                     {n.tasks.length ? 'Review assignment' : 'Choose who can help'}
                   </Next>
+                )}
+                {link && active && (
+                  <Button component={Link} href={href + '&task=help'}>
+                    Review assignment and expert help
+                  </Button>
                 )}
                 {active &&
                   current &&
@@ -427,14 +481,23 @@ export function ReviewNote({
           </>
         )}
         {n.note && heading !== n.note.data.text && n.source?.reason !== n.note.data.text && (
-          <Typography>
-            <strong>Your note: </strong>
-            {String(n.note.data.text)}
-          </Typography>
+          <details>
+            <summary>Original finding</summary>
+            <Typography>
+              <strong>Your note: </strong>
+              {String(n.note.data.text)}
+            </Typography>
+          </details>
         )}
         {taskList.length > 0 && (
           <>
             <Typography variant="h4">Work and verification</Typography>
+            {openTasks(n).length > 0 && (
+              <Typography color="text.secondary">
+                One finding · {openTasks(n).length} {openTasks(n).length === 1 ? 'check' : 'checks'}{' '}
+                left
+              </Typography>
+            )}
             {taskList}
           </>
         )}

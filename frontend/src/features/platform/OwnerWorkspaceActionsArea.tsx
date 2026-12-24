@@ -11,6 +11,9 @@ type ActionPlanProps = ActionsPaneProps['actionPlan'];
 type DiagnosisProps = ActionsPaneProps['diagnosis'];
 
 interface OwnerWorkspaceActionsAreaProps {
+  reviewsEnabled: boolean;
+  proof: ActionPlanProps['proof'];
+  launch: ActionPlanProps['launch'];
   assistantActions: DiagnosisProps['assistantActions'];
   assistantContext: DiagnosisProps['assistantContext'];
   cartServiceIds: DiagnosisProps['cartServiceIds'];
@@ -34,6 +37,8 @@ interface OwnerWorkspaceActionsAreaProps {
 }
 
 export default function OwnerWorkspaceActionsArea({
+  reviewsEnabled,
+  proof, launch,
   assistantActions,
   assistantContext,
   cartServiceIds,
@@ -62,6 +67,8 @@ export default function OwnerWorkspaceActionsArea({
       view={detailOpen?view:'plan'}
       detailOpen
       actionPlan={{
+        reviewsEnabled,
+        proof, launch,
         productId: selectedProduct.id,
         modules:catalogModules,
         ownerActionGroups,

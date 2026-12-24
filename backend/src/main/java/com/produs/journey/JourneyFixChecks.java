@@ -33,15 +33,18 @@ public class JourneyFixChecks {
         var assignment = j.at(num(selection, "work", 1, j.version()), "apply");
         var taskRef = text(selection, "step", 40);
         var data = assignment.data();
-        var baseline = text(data,"revision",120);
+        var label = text(data,"revision",120);
         current(j.latest("goal").version() == data.path("scope").asInt()
-                && baseline.equals(j.latest("goal").data().path("revision").asText())
-                && baseline.matches("[0-9a-f]{40}") && !baseline.equals(target) && target.matches("[0-9a-f]{40}"));
+                && label.equals(j.latest("goal").data().path("revision").asText()));
         var receipt = data.path("receipts").path(taskRef);
         check(List.of("brief-ready","assigned").contains(receipt.path("state").asText()));
         var note = j.at(num(selection,"note",1,assignment.version()-1),"finding");
         var finding = note.data();
-        current(note.version()>data.path("scope").asInt() && baseline.equals(finding.path("revision").textValue()));
+        // A short owner label can identify the already cited commit, never a branch tip.
+        var baseline = text(finding,"revision",40);
+        current(note.version()>data.path("scope").asInt() && label.matches("[0-9a-f]{7,40}")
+                && baseline.startsWith(label) && baseline.matches("[0-9a-f]{40}")
+                && !baseline.equals(target) && target.matches("[0-9a-f]{40}"));
         var citation = finding.path("citations").path(0);
         var topic = one(citation,"topic","PERFORMANCE","RELIABILITY","MAINTAINABILITY","DEVOPS","ARCHITECTURE");
         for (var step : data.path("steps")) {

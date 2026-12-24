@@ -222,7 +222,7 @@ export const buildOwnerActionGroups = ({
   evidenceCount: number;
 }): OwnerActionGroup[] => [
   {
-    label: 'Do now',
+    label: 'Scanner recommendations',
     accent: appleColors.red,
     items: topOwnerRisks.slice(0, 3).map((risk) => {
       const category = ownerCategoryFromSignal(risk.sourceTool, risk.readinessArea, risk.title);
@@ -236,7 +236,7 @@ export const buildOwnerActionGroups = ({
     }),
   },
   {
-    label: 'Schedule this week',
+    label: 'Suggested services',
     accent: appleColors.purple,
     items: weekItems.slice(0, 3).map((item) => ({
       title: String(item),
@@ -246,19 +246,19 @@ export const buildOwnerActionGroups = ({
     })),
   },
   {
-    label: 'Monitor',
+    label: 'Coverage and exports',
     accent: appleColors.cyan,
     items: [
-      {
-        title: 'Rerun the full evidence check after fixes',
+      ...(latestCompletedTools > 0 ? [{
+        title: 'Review overall scanner coverage',
         detail: `${latestCompletedTools}/${totalTools} checks currently have completed results.`,
-        action: 'Use Scanners to rerun the full suite after remediation.',
-      },
-      {
+        action: 'Choose the checks that match the work you changed.',
+      }] : []),
+      ...(evidenceCount > 0 ? [{
         title: 'Export owner proof before sharing externally',
         detail: `${evidenceCount} evidence item${evidenceCount === 1 ? '' : 's'} available for the report.`,
-        action: 'Use the Scanners proof library to export stored evidence.',
-      },
+        action: 'Use the evidence library to export saved results.',
+      }] : []),
     ],
   },
 ];

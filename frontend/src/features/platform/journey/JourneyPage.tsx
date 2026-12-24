@@ -187,10 +187,12 @@ function View({ owner, product }: { owner: string; product: string }) {
     if (to !== 'home') p.set('step', to);
     if (
       product &&
-      ['dashboard', 'product'].includes(origin) &&
-      (to.startsWith('proof') || to.startsWith('fact:proof'))
+      ['dashboard', 'product','plan'].includes(origin) &&
+      (to.startsWith('proof') || to.startsWith('fact:proof') || to==='decision' || to==='fact:recovery')
     )
       p.set('from', origin);
+    if (product && (page === 'decision' || search?.get('via') === 'decision') &&
+        (to.startsWith('proof:') || to.startsWith('fact:proof:'))) p.set('via', 'decision');
     const topic = isTopic(step) ? step : isTopic(origin) ? origin : '';
     if (topic && ['entry', 'fact', 'assist', 'suggestion'].includes(to.split(':')[0] || ''))
       p.set('from', topic);
@@ -276,7 +278,7 @@ function View({ owner, product }: { owner: string; product: string }) {
     retry: false,
     mutationFn: async ({ kind, data }: { kind: string; data: Fields; after: string }) => {
       const scoped =
-        kind === 'fact' && data.topic === 'recovery' && j?.releaseScope
+        kind === 'fact' && (data.topic === 'recovery' || data.topic === 'delivery') && j?.releaseScope
           ? { ...data, code: j.releaseScope.code }
           : data;
       const body = { command: crypto.randomUUID(), version: j?.version ?? 0, kind, data: scoped };
@@ -414,6 +416,12 @@ function View({ owner, product }: { owner: string; product: string }) {
   const homeReturn =
     returnTo && !proofReturn
       ? { href: returnTo, label: 'Back to finding' }
+      : product && page==='proof' && search?.get('via')==='decision'
+        ? {href:path('decision'),label:'Launch decision'}
+      : product && origin==='plan' && ['decision','proof','suggestion'].includes(page)
+        ? { href:reviewsFor(product).plan,label:'Action plan' }
+      : product && origin==='product' && page==='decision'
+        ? {href:reviewsFor(product).product,label:'Product Details'}
       : page === 'proof' && ['dashboard', 'product'].includes(origin) && product
         ? origin === 'dashboard'
           ? { href: '/dashboard', label: 'Back to Home' }

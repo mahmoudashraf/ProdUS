@@ -127,6 +127,7 @@ function Connection(props: Check) {
         repositories: [pin, ...current.repositories.filter(r => r.name !== pin.name)],
       }));
       void client.invalidateQueries({ queryKey: ['review-options', productId] });
+      void client.invalidateQueries({ queryKey: ['journey'] });
     },
     onSettled: () => setChangePin(false),
   });

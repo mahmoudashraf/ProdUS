@@ -16,7 +16,7 @@ import Link from 'next/link';
 import { FindingRow } from './technical/Findings';
 import { ReviewPage, Split, Focus, Next, Row } from './technical/ReviewLayout';
 import { NoteRow } from './technical/ReviewNote';
-import { nextNote, linked, noteStatus, matchesNote, sourceLabel } from './technical/reviewNotes';
+import { nextNote, linked, noteStatus, noteHeading, matchesNote, sourceLabel } from './technical/reviewNotes';
 import {
   blocker,
   fixed,
@@ -252,7 +252,7 @@ export default function OwnerWorkspaceScannersOverview({
                 {noteStatus(priority)}
               </>
             }
-            title={priority.title}
+            title={noteHeading(priority)}
           >
             <Typography>
               {priority.tasks.length

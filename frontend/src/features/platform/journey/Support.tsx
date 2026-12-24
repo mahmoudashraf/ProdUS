@@ -73,8 +73,8 @@ export function matching(offers: Offer[] | undefined, role: string) {
       ) || []
   );
 }
-export function SupportHint({ j, page, go, question, source }: Context & { question: string }) {
-  const role = roleFor(j, page, question || undefined, source?.version);
+export function SupportHint({ j, page, go, question, source, proofTarget }: Context & { question: string }) {
+  const role = roleFor(j, page, question || undefined, source?.version, proofTarget);
   const match = matching(j.offers, role)[0];
   const reply = j.briefs?.find(
     b =>
@@ -174,7 +174,8 @@ export function Support({
       j,
       ['followup', 'alternative', 'demand'].includes(origin) ? origin : step,
       question || undefined,
-      origin.startsWith('plan:') ? Number(origin.split(':')[1]) : undefined
+      origin.startsWith('plan:') ? Number(origin.split(':')[1]) : undefined,
+      origin.startsWith('proof:') ? origin.slice(6) : undefined
     );
   const style = selection.style || chosen?.mode || matching(j.offers, role)[0]?.mode || 'review';
   const selected = selection.selected || chosen?.recipient;

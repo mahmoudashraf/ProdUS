@@ -10,7 +10,7 @@ import { searchCatalog, outcome, terms, pages, available } from '../services/mod
 import { Estimate } from '../services/ServiceList';
 import { ReviewPage, Split, Row, Next } from '../technical/ReviewLayout';
 import { NoteRow } from '../technical/ReviewNote';
-import { reviewsFor } from '../technical/reviews';
+import { noteReturn, reviewsFor } from '../technical/reviews';
 
 import { Assign, Blocked, ErrorNotice } from './Controls';
 import { Section, ScopeRow, RiskRow } from './Rows';
@@ -24,7 +24,7 @@ export default function Services({ w }: Props) {
   if (w.unavailable('services')) return <Blocked w={w} />;
   if (mode === 'browse') return <Browse w={w} />;
   if (mode === 'add' || mode === 'remove' || mode === 'include') return <ServiceChange w={w} />;
-  if (item) return <Details w={w} />;
+  if (item) return <Details key={item} w={w} />;
   return (
     <ReviewPage
       title="Services"
@@ -189,13 +189,63 @@ function Details({ w }: { w: Work }) {
   const m = item.serviceModule;
   const risks = w.risks.filter(r => r.recommendedModule?.id === m.id);
   const notes = (w.notes ?? []).filter(n => n.tasks.some(t => t.link?.module === item.id));
+  const source = notes.find(n => n.id === w.params.get('sourceNote'));
+  const finding =
+    source &&
+    noteReturn(
+      reviewsFor(w.product.id),
+      source.id,
+      new URLSearchParams(w.params.get('returnNote') || '')
+    );
+  if (w.params.get('lead') === '1')
+    return (
+      <ReviewPage
+        title="Who will lead the fix?"
+        sub={m.name + ' · ' + w.workspace.name}
+        parent={finding || l.service(item.id)}
+        back={finding ? 'Finding' : 'Service details'}
+      >
+        <Typography>
+          This person coordinates the whole service. Separate owner checks stay with their owners.
+        </Typography>
+        {w.manage && !w.unavailable('people') ? (
+          <Stack gap={1.25}>
+            {d.participantList
+              .filter(p => p.active)
+              .map(p => (
+                <Button
+                  key={p.id}
+                  variant={item.owner?.id === p.user.id ? 'outlined' : 'contained'}
+                  sx={{ minHeight: 44, whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+                  disabled={assign.isPending || !!assign.error || item.owner?.id === p.user.id}
+                  onClick={() => assign.mutate(p.user.id)}
+                >
+                  {item.owner?.id === p.user.id ? 'Current lead: ' : 'Choose '}
+                  {p.user.id === w.viewer ? 'yourself' : p.user.email}
+                </Button>
+              ))}
+            <ErrorNotice error={assign.error} />
+            {assign.isSuccess && <Typography role="status">Service lead updated.</Typography>}
+          </Stack>
+        ) : (
+          <Typography>
+            Only an authorized coordinator can change the lead when participants are available.
+          </Typography>
+        )}
+        <Row title="Workspace people" icon={<IconUsers />} href={l.people} />
+        <Row title="View service" icon={<IconBriefcase />} href={l.service(item.id)} />
+        {finding && (
+          <Row title="Explore expert help" icon={<IconUsers />} href={finding + '&task=help'} />
+        )}
+      </ReviewPage>
+    );
   const impact = d.serviceFindingImpactList.find(i => i.serviceModuleId === m.id);
   const more = impact?.findingsWillBeAddedCount || 0,
     removed = impact?.findingsExcludedFromWorkspaceCount || 0;
   return (
     <ReviewPage
-      parent={l.services}
-      back="Services"
+      parent={finding || l.services}
+      back={finding ? 'Finding' : 'Services'}
       title={m.name}
       sub={[formatLabel(item.status), item.required ? 'Required' : 'Optional', m.category?.name]
         .filter(Boolean)
@@ -224,6 +274,11 @@ function Details({ w }: { w: Work }) {
       >
         {outcome(m) && <Typography>{outcome(m)}</Typography>}
         <Estimate item={m} />
+        {notes.length > 0 && (
+          <Typography variant="body2" color="text.secondary">
+            This estimate covers the full service, not a quote for one fix.
+          </Typography>
+        )}
         {item.rationale && <Typography color="text.secondary">{item.rationale}</Typography>}
         {(item.deliverables || m.expectedDeliverables) && (
           <Section title="What to expect">

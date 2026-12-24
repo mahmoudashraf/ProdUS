@@ -12,6 +12,7 @@ import type { OwnerLaunchStatus } from '../ownerWorkspaceModel';
 import type { OwnerScannerProofSummary } from '../OwnerWorkspaceScannerProofAction';
 
 import type { Note } from './reviewNotes';
+import { WorkPriority } from './PlanPriority';
 import { reviewsFor, open } from './reviews';
 export default function ProductDecision({
   work,
@@ -76,9 +77,7 @@ export default function ProductDecision({
               : launch.label === 'Evidence needed'
                 ? 'Launch readiness not confirmed'
                 : launch.headline;
-  const reason = priority
-    ? 'Needs verification: ' + priority.title
-    : pending
+  const reason = pending
       ? ''
       : firstBlocker
         ? firstBlocker.title
@@ -97,6 +96,12 @@ export default function ProductDecision({
                       ? 'Check overall coverage before deciding to launch.'
                       : launch.reason);
   const count = launch.blockerCount;
+  if (priority) return <Stack gap={1}>
+    <WorkPriority product={productId} note={priority} onPlan={plan}/>
+    <Typography variant="body2" color="text.secondary">{verdict}
+      {review && <> · Latest scan: {review.label} · {review.context}</>}
+    </Typography>
+  </Stack>;
   return (
     <Stack
       gap={1.25}

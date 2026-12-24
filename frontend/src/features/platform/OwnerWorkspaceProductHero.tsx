@@ -26,6 +26,7 @@ import ProductReviewPaths from './ProductReviewPaths';
 import ProductWorkLinks from './ProductWorkLinks';
 import ProductDecision from './technical/ProductDecision';
 import { nextNote } from './technical/reviewNotes';
+import { LaunchLink } from './technical/PlanPriority';
 import { useReviewNotes } from './technical/useReviewNotes';
 import type { ProductProfile, ProjectWorkspace } from './types';
 
@@ -86,7 +87,8 @@ export default function OwnerWorkspaceProductHero({
   activeWorkspaceCount,
   totalWorkspaceCount,
 }: OwnerWorkspaceProductHeroProps) {
-  const work = nextNote(useReviewNotes(product.id).notes);
+  const { j, notes, error, reload } = useReviewNotes(product.id);
+  const work = !j?.closed ? nextNote(notes) : undefined;
   return (
     <Surface>
       <Stack spacing={2.5} sx={{ overflowWrap: 'anywhere' }}>
@@ -109,12 +111,14 @@ export default function OwnerWorkspaceProductHero({
           plan={onPrimaryAction}
           risks={topOwnerRisks}
         />
+        {error && <Button onClick={()=>void reload()}>Reload saved work</Button>}
+        <LaunchLink j={j} from="product"/>
         <ProductReviewPaths
           productId={product.id}
           enabled={reviewEnabled}
           secondary={
             !!(
-              scannerProofSummary.review ||
+              work || scannerProofSummary.review ||
               scannerProofSummary.openFindings ||
               launchStatus.blockerCount ||
               scannerProofSummary.active ||
@@ -218,7 +222,7 @@ export default function OwnerWorkspaceProductHero({
               component={NextLink}
               href={`/products/${product.id}?tab=overview&view=decision`}
             >
-              Launch decision
+              Launch assessment
             </Button>
             <Button
               component={NextLink}

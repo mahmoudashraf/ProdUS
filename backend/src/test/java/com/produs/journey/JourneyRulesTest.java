@@ -42,6 +42,18 @@ class JourneyRulesTest {
         fact.put("topic","delivery").put("date","2026-12-21").put("kind","owner-reported");
         assertThatThrownBy(()->ValidationRules.proof(j,proof.put("status","fixed"))).isInstanceOf(ResponseStatusException.class);
     }
+    @Test void checkingNewerCodeNeedsAnObservedPinOnThatProduct(){
+        var work=obj("revision","a".repeat(40),"receipts",obj("fix",obj()),"steps",List.of(obj("ref","fix","kind","fix")));
+        var observation=obj("topic","delivery","direction","supports","date","2026-12-21","kind","observed");
+        var j=new Journal(null,null,java.util.UUID.randomUUID(),2,List.of(
+                new Entry(1,null,"apply",work,1),new Entry(2,null,"fact",observation,2)));
+        var proof=obj("work",1,"step","fix","target","b".repeat(40),"fact",2,"status","fixed","accept",true,"coverage","One row");
+        assertThatThrownBy(()->ValidationRules.proof(j,proof)).isInstanceOf(ResponseStatusException.class);
+        observation.put("code","fingerprint").put("checkedRevision","b".repeat(40));
+        assertThat(ValidationRules.proof(j,proof).path("comparable").asBoolean()).isTrue();
+        proof.put("target","c".repeat(40));
+        assertThatThrownBy(()->ValidationRules.proof(j,proof)).isInstanceOf(ResponseStatusException.class);
+    }
     @Test void rejectsForgedRefsCyclesAndExtraEffects(){
         var step=obj("ref","s","kind","fix","title","Verify","proof","Record","dependsOn",List.of("s"),"evidenceRefs",List.of("e1"));
         var output=obj("nextAction","prepare-plan","why","Test","unknowns",List.of(),"suggestedOutcome","Check",

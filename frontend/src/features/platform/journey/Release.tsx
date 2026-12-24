@@ -55,9 +55,10 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   const blockers = j.releaseScope?.blockers ?? 0;
   const close = outcome === 'stop' || outcome === 'withdraw';
   const options = ['hold', 'narrow', 'stop'];
-  if (recovery) {
+  if (recovery && j.readiness?.pilot !== false) {
     options.push('limited-pilot');
-    if (j.outstanding?.length === 0 && !j.releaseScope?.blockers) options.push('proceed');
+    if (j.outstanding?.length === 0 && !j.releaseScope?.blockers && j.readiness?.proceed !== false)
+      options.push('proceed');
   }
   if (releases.includes(String(previous?.data.outcome))) options.push('withdraw');
 
@@ -106,6 +107,13 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
   };
   return (
     <>
+      <Typography component="h2" variant="h4">
+        {!recovery
+          ? 'Recovery not confirmed'
+          : options.includes('proceed')
+            ? 'Ready for your decision'
+            : 'A limited pilot is possible'}
+      </Typography>
       <Alert severity={blockers || j.scopeChanged || !recovery ? 'warning' : 'info'}>
         {j.scopeChanged && <Typography fontWeight={600}>{j.next}</Typography>}
         {blockers > 0 ? (
@@ -157,6 +165,38 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
           <Button onClick={() => go('goal')}>Change scope</Button>
         </Stack>
       </Stack>
+      <Stack spacing={1} alignItems="flex-start">
+        <Typography variant="body2">
+          A pilot needs a successful recovery check for this version, limits and a responder. Full
+          launch also needs proof for all agreed tasks and no open launch blockers.
+        </Typography>
+        {!recovery && (
+          <Button variant="contained" onClick={() => go('fact:recovery')}>
+            Record a recovery check
+          </Button>
+        )}
+        {!!j.readiness?.staleChecks.length && (
+          <Typography color="warning.dark">
+            Earlier checks no longer match the connected code.
+          </Typography>
+        )}
+        {j.outstanding?.map(key => {
+          const [version, ref] = key.split(':');
+          const entry = j.entries.find(e => e.kind === 'apply' && e.version === Number(version));
+          const task = (entry?.data.steps as Fields[] | undefined)?.find(s => s.ref === ref);
+          return (
+            task && (
+              <Button
+                key={key}
+                onClick={() => go('proof:' + key)}
+                sx={{ textAlign: 'left', whiteSpace: 'normal', overflowWrap: 'anywhere' }}
+              >
+                Check: {String(task.title)}
+              </Button>
+            )
+          );
+        })}
+      </Stack>
       <TextField
         select
         label={previous ? 'Decision for this review' : 'Decision'}
@@ -188,15 +228,6 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
                 Latest recovery check ({String(latest.data.date)}): {String(latest.data.text)}
               </Typography>
             )}
-            {!recovery && (
-              <>
-                <Typography>
-                  Add a successful recovery observation for this version before choosing a pilot or
-                  launch.
-                </Typography>
-                <Button onClick={() => go('fact:recovery')}>Record a recovery check</Button>
-              </>
-            )}
             {!!j.outstanding?.length && (
               <>
                 <Typography>
@@ -205,7 +236,7 @@ function Decision({ j, go, save, busy, previous }: Context & { previous: Entry |
                     : j.outstanding.length + ' tasks still need proof.'}{' '}
                   Proceed is unavailable.
                 </Typography>
-                <Button onClick={() => go('proof')}>Check the work</Button>
+                <Button onClick={() => go('proof')}>All checks and history</Button>
               </>
             )}
           </Stack>

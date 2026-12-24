@@ -57,7 +57,8 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
   });
   const risks = useAssignedFindings(product.id, id);
   const review = useReviewNotes(product.id);
-  const notes = review.notes.filter(n => n.tasks.some(t => t.link?.workspace === id));
+  const notes = review.notes.filter(n => n.tasks.some(t => t.link?.workspace === id))
+    .map(n => ({ ...n, tasks:n.tasks.filter(t=>t.link?.workspace===id || !t.task.workspace) }));
   const progress = useQuery({
     queryKey: ['workspace-check-progress', id],
     retry: false,
@@ -125,6 +126,7 @@ export function useDelivery(product: ProductProfile, workspace: ProjectWorkspace
   const requests = data.supportList.filter(outstanding);
   const disputes = data.disputeList.filter(d => !['RESOLVED', 'CANCELLED'].includes(d.status));
   return {
+    viewer:user?.id,
     workspace,
     product,
     path,

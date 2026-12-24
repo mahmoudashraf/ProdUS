@@ -54,7 +54,7 @@ function utcDate(time: number) {
 type Issue = Omit<FixComparison, 'target'> & { originalReview: unknown };
 
 function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
-  const baseline = entry.data.revision;
+  const label = entry.data.revision;
   const goal = last(j, 'goal');
   const refs = step.evidenceRefs;
   if (
@@ -66,7 +66,9 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
     !goal ||
     entry.data.scope !== goal.version ||
     !Array.isArray(refs) ||
-    !isCommit(baseline)
+    typeof label !== 'string' ||
+    !/^[a-f0-9]{7,40}$/.test(label) ||
+    label !== goal.data.revision
   )
     return;
   const linked = j.entries.filter(e => e.version < entry.version && refs.includes('e' + e.version));
@@ -83,7 +85,8 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
   const citation: SourceCitation | undefined = Array.isArray(citations) ? citations[0] : undefined;
   if (
     (basis != null && basis !== 'owner') ||
-    revision !== baseline ||
+    !isCommit(revision) ||
+    !revision.startsWith(label) ||
     typeof repository !== 'string' ||
     !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(repository) ||
     typeof text !== 'string' ||
@@ -108,7 +111,7 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
     work: entry.version,
     step: step.ref,
     note: note.version,
-    baseline,
+    baseline: revision,
     repository,
     text,
     title: step.title,
@@ -153,6 +156,7 @@ export function baseline(j: Journey, entry: Entry, step: Step) {
           const { date, kind, topic, scope: factScope, revision: factRevision } = e.data;
           return (
             kind === 'observed' &&
+            (!j.releaseScope || !e.data.code || j.releaseScope.code === e.data.code) &&
             topics.includes(String(topic)) &&
             (factScope == null || factScope === scope) &&
             (factRevision == null || factRevision === revision) &&
@@ -183,7 +187,9 @@ export function baseline(j: Journey, entry: Entry, step: Step) {
     receipt,
     workspace,
     revision,
+    pins: j.releaseScope?.revisions,
     assigned,
+    stale: j.readiness?.staleChecks.includes(entry.version + ':' + step.ref) ?? false,
     goal,
     topics,
     issue,
@@ -205,23 +211,34 @@ export function Observation({ fact }: { fact: Entry }) {
 }
 
 export function verificationStatus(task: Task, review = task.reviews[0]) {
-  if (!review || task.issue || review.data.status !== 'fixed' || review.data.comparable !== true)
+  if (
+    !review ||
+    task.issue ||
+    task.stale ||
+    review.data.status !== 'fixed' ||
+    review.data.comparable !== true
+  )
     return 'unverified';
   const { baseline, target, accept, fact } = review.data;
   if (review.data.review != null) {
     return task.step.kind === 'fix' &&
       accept === true &&
       isCommit(baseline) &&
-      baseline === task.revision &&
+      (baseline === task.revision ||
+        (task.revision.length >= 7 && baseline.startsWith(task.revision))) &&
       isCommit(target) &&
       target !== baseline
       ? 'code'
       : 'unverified';
   }
   return task.revision &&
-    target === task.revision &&
     task.facts.some(
-      e => e.version === fact && e.version < review.version && e.data.direction === 'supports'
+      e =>
+        e.version === fact &&
+        e.version < review.version &&
+        e.data.direction === 'supports' &&
+        (target === task.revision ||
+          (isCommit(target) && e.data.checkedRevision === target && !!e.data.code))
     )
     ? 'observation'
     : 'unverified';
@@ -320,11 +337,17 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
   const memory = useContext(FormMemory);
   const key = memory?.step + ':review:' + task.entry.version + ':' + task.step.ref;
   const previous = memory?.drafts.get(key);
-  const [target, setTarget] = useState(String(previous?.target ?? task.revision));
+  const checked = fact?.data.checkedRevision;
+  const current = isCommit(checked) && task.pins?.includes(checked) ? checked : undefined;
+  const [target, setTarget] = useState(String(previous?.target ?? current ?? task.revision));
   const [coverage, setCoverage] = useState(String(previous?.coverage ?? ''));
   const [status, setStatus] = useState('unverified');
   const [agree, setAgree] = useState(false);
-  const same = target.trim() === task.revision;
+  const oldCommit =
+    /^[a-f0-9]{7,40}$/.test(task.revision) &&
+    !!task.pins?.length &&
+    !task.pins.some(pin => pin.startsWith(task.revision));
+  const same = target.trim() === current || (!oldCommit && target.trim() === task.revision);
   const supports = fact?.data.direction === 'supports';
   const fixed = status === 'fixed';
   const blocked =

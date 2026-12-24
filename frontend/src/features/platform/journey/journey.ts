@@ -94,6 +94,7 @@ export type Journey = {
   briefs?: Brief[];
   activity?: { command?: string; time: number; status: string }[];
   outstanding?: string[];
+  readiness?: { staleChecks: string[]; outstanding: number; pilot: boolean; proceed: boolean };
   releaseScope?: { version: string; code: string; blockers: number; revisions: string[] };
   scopeChanged?: boolean;
   recovery?: { version: number; confirmed: boolean };
@@ -291,7 +292,7 @@ export function findingSpecialist(suggested?: string, area?: string, service?: s
     return 'DevOps engineer';
   return 'Software engineer';
 }
-export function roleFor(j: Journey, page: string, question?: string, planVersion?: number) {
+export function roleFor(j: Journey, page: string, question?: string, planVersion?: number, proofTarget?:string) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
   if (page === 'followup') return 'Operations specialist';
   if (page === 'plan') {
@@ -308,6 +309,20 @@ export function roleFor(j: Journey, page: string, question?: string, planVersion
         return findingSpecialist(undefined, String(data.topic ?? first?.topic ?? ''));
       }));
       return roles.size === 1 ? [...roles][0]! : 'Software engineer';
+    }
+  }
+  if (page==='proof' && proofTarget) {
+    const [version,ref]=proofTarget.split(':');
+    const work=j.entries.find(e=>e.kind==='apply' && e.version===Number(version));
+    const step=(work?.data.steps as Fields[]|undefined)?.find(s=>s.ref===ref);
+    const refs=step?.evidenceRefs;
+    const notes=j.entries.filter(e=>e.kind==='finding' && Array.isArray(refs) && refs.includes('e'+e.version)).map(e=>e.data);
+    if (step?.observation) notes.push(step.observation as Fields);
+    const service=j.linkedServices?.[proofTarget]?.serviceName;
+    if(notes.length || service){
+      const specialists=new Set(notes.map(note=>findingSpecialist(undefined,String(note.topic ??
+        (Array.isArray(note.citations)?note.citations[0]?.topic:'') ?? ''),service)));
+      return specialists.size===1 ? [...specialists][0]! : findingSpecialist(undefined,undefined,service);
     }
   }
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';

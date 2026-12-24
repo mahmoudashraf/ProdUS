@@ -198,7 +198,7 @@ export default function OwnerEvidenceReview({
               setScanId(id);
               setMode('evidence');
             }}
-            allowFindings={!!options.data.ownerEvidence || (!source && !codexSnapshot)}
+            allowFindings={choices.length>0 && (!!options.data.ownerEvidence || (!source && !codexSnapshot))}
             onStart={selection => start.mutate(selection)}
           />
         )}
@@ -231,7 +231,7 @@ export default function OwnerEvidenceReview({
                 ],
               ] as const
             )
-              .filter(([value]) => value === 'evidence' || combined)
+              .filter(([value]) => value === 'evidence' ? choices.length>0 : combined)
               .map(([value, Icon, title, detail]) => (
                 <ButtonBase
                   key={value}

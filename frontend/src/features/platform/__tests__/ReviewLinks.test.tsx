@@ -1,7 +1,16 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import Assist from '../journey/Assist';
 import type { Entry, Fields, Journey } from '../journey/journey';
-import { linked, matchesNote, noteStatus, reviewNotes, verified } from '../technical/reviewNotes';
+import {
+  linked,
+  matchesNote,
+  nextNote,
+  taskSummary,
+  noteStatus,
+  reviewNotes,
+  verified,
+} from '../technical/reviewNotes';
+import { LaunchLink, WorkPriority } from '../technical/PlanPriority';
 import { riskGroups } from '../technical/Findings';
 import { noteReturn, reviewsFor } from '../technical/reviews';
 import type { ScannerRiskThread } from '../types';
@@ -85,6 +94,27 @@ test('service and milestone are not proof and replacing a service breaks the ass
   expect(linked(historical)).toBeUndefined();
   expect(noteStatus(historical)).toBe('Check assignment');
 });
+test('one action-plan priority opens the precise finding with its own checks and return route', () => {
+  const j = journal();
+  const n = nextNote(reviewNotes(j))!;
+  expect(taskSummary(n)).toBe('2 checks left · Query help · Pilot · No service lead');
+  render(
+    <>
+      <WorkPriority product="product" note={n} />
+      <LaunchLink j={j} from="plan" />
+    </>
+  );
+  expect(screen.getByRole('link', { name: 'Open finding' })).toHaveAttribute(
+    'href',
+    reviewsFor('product').note('one') + '&origin=plan'
+  );
+  expect(screen.getByRole('link', { name: /Launch decision/ })).toHaveAttribute(
+    'href',
+    '/products/product/journey?step=decision&from=plan'
+  );
+  j.entries.push(saved(4, 'goal', { revision: 'next' }));
+  expect(nextNote(reviewNotes(j))).toBeUndefined();
+});
 test('both tasks need comparable evidence and a later reopened result wins', () => {
   const j = journal();
   const proof = { work: 3, status: 'fixed', target: 'old', fact: 4, comparable: true };
@@ -100,6 +130,10 @@ test('both tasks need comparable evidence and a later reopened result wins', () 
   expect(verified(reviewNotes(j)[0]!)).toBe(false);
   j.entries.push(saved(6, 'proof', { ...proof, step: 't2' }));
   expect(noteStatus(reviewNotes(j)[0]!)).toBe('Confirmed manually');
+  expect(nextNote(reviewNotes(j))).toBeUndefined();
+  j.readiness = { staleChecks: ['3:t2'], outstanding: 1, pilot: false, proceed: false };
+  expect(taskSummary(nextNote(reviewNotes(j))!)).toMatch(/^1 check left/);
+  delete j.readiness;
   j.entries.push(saved(7, 'proof', { ...proof, status: 'reopened', step: 't1' }));
   expect(noteStatus(reviewNotes(j)[0]!)).toBe('Reopened');
   expect(matchesNote(reviewNotes(j)[0]!, 'Fixed')).toBe(false);

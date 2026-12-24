@@ -201,6 +201,8 @@ export default function OwnerWorkspaceFindingsArea({
   const href = findingReturn(selectedProduct.id, finding || '', params);
   const [parent, back] = fromRun
     ? ([links.run(fromRun), 'Review report'] as const)
+    : params.get('origin') === 'plan'
+      ? ([links.plan, 'Action plan'] as const)
     : home
       ? ([links.home, 'Technical reviews'] as const)
       : productOrigin

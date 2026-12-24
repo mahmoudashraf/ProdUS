@@ -35,6 +35,22 @@ class ReleaseDecisionTest {
         return ValidationRules.followUp(journal(),data);
     }
 
+    @Test void changedCodeReopensOnlyTheLatestPositiveChecksInThisScope(){
+        String pin="a".repeat(40);
+        var scope=obj("code","now","revisions",List.of(pin));
+        add("apply",obj("receipts",obj("fix",obj(),"check",obj())));
+        add("proof",obj("work",3,"step","fix","status","fixed","target",pin));
+        add("proof",obj("work",3,"step","check","status","fixed","code","before","target","v1"));
+        assertThat(ReleaseScope.staleChecks(journal(),scope)).containsExactly("3:check");
+        scope.putArray("revisions").add("b".repeat(40));
+        assertThat(ReleaseScope.staleChecks(journal(),scope)).containsExactly("3:fix","3:check");
+        add("proof",obj("work",3,"step","fix","status","reopened"));
+        assertThat(ReleaseScope.staleChecks(journal(),scope)).containsExactly("3:check");
+        assertThat(ValidationRules.outstanding(journal())).containsExactly("3:fix");
+        add("goal",obj("revision","v2"));
+        assertThat(ReleaseScope.staleChecks(journal(),scope)).isEmpty();
+    }
+
     @Test void decisionUsesTheLockedOwnerAndCurrentScopeAndProceedRequiresProof(){
         add("trial",obj("revision","v1","attempts",2,"failed",1));
         add("apply",obj("receipts",obj("a",obj())));

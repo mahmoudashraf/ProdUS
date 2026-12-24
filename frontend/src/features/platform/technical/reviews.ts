@@ -57,7 +57,7 @@ export function findingReturn(
   const run = params.get('fromRun');
   if (run) return href + '&fromRun=' + encodeURIComponent(run);
   const origin = params.get('returnTo') || params.get('origin');
-  return origin && ['product', 'home', 'dashboard'].includes(origin)
+  return origin && ['product', 'home', 'dashboard','plan'].includes(origin)
     ? href + '&origin=' + origin
     : href;
 }
@@ -118,6 +118,7 @@ export function reviewsFor(productId: string) {
     });
   return {
     product: productWorkspaceRoute(productId),
+    plan: productWorkspaceRoute(productId,'actions'),
     note: (id: string, show: Filter = 'All', page = 1) =>
       list(show, page) + '&note=' + encodeURIComponent(id),
     home,
@@ -171,7 +172,7 @@ export function noteReturn(links: ReviewLinks, id: string, params: Pick<URLSearc
       if (value) context.set(key, value);
     }
     if (origin === 'workspace') context.set('origin', origin);
-  } else if (origin === 'product' || origin === 'home') context.set('origin', origin);
+  } else if (origin === 'product' || origin === 'home' || origin === 'plan') context.set('origin', origin);
   const query = context.toString();
   return query ? url + '&' + query : url;
 }

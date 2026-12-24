@@ -58,8 +58,12 @@ final class ValidationRules {
             };
         }
         var assigned=java.time.Instant.ofEpochMilli(baseline.time()).atZone(java.time.ZoneOffset.UTC).toLocalDate();
+        // Only server-stamped observations can extend a manual check to a newer pin.
+        boolean currentPin=j.product()!=null && evidence.data().has("code") && target.matches("[0-9a-f]{40}")
+                && target.equals(evidence.data().path("checkedRevision").textValue());
         boolean same=comparable&&!day(evidence.data(),"date").isBefore(assigned)
-                &&baseline.data().path("revision").asText().equals(target)&&!j.changedSince(baseline.version(),"goal");
+                && (baseline.data().path("revision").asText().equals(target)||currentPin)
+                && !j.changedSince(baseline.version(),"goal");
         var status=one(d,"status","fixed","still-open","new","reopened","unverified");
         if("fixed".equals(status)){
             check(same&&d.path("accept").isBoolean()&&d.path("accept").asBoolean()

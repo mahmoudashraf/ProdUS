@@ -82,10 +82,33 @@ export function matchesNote(n: Note, filter: Filter) {
   }
 }
 
+export function openTasks(n: Note) {
+  return n.tasks.filter(t => !t.task.issue && t.verified === 'unverified');
+}
+
 export function nextNote(notes: Note[]) {
-  return notes.find(
-    n => !verified(n) && n.tasks.some(t => !t.task.issue && t.verified === 'unverified')
-  );
+  return notes.find(n => openTasks(n).length > 0 && !savedForLater(n));
+}
+
+export function noteHeading(n: Note) {
+  if (n.title.length <= 120) return n.title;
+  const sentence = n.title.match(/^.{18,112}?[.!?](?=\s)/)?.[0];
+  return n.source?.title || sentence || n.tasks[0]?.task.step.title || n.title;
+}
+
+export function taskSummary(n: Note) {
+  const pending = openTasks(n);
+  const service = pending.find(t => t.link)?.link ?? linked(n);
+  return [
+    pending.length
+      ? pending.length + (pending.length === 1 ? ' check left' : ' checks left')
+      : noteStatus(n),
+    service?.serviceName,
+    service?.workspaceName,
+    service && (service.lead ? 'Lead: ' + service.lead : 'No service lead'),
+  ]
+    .filter(Boolean)
+    .join(' · ');
 }
 
 // Keep one record for the exact observation; a fix and its separate owner check

@@ -177,6 +177,8 @@ export default function Findings({
           : origin === 'workspace'
             ? [ws.home, 'Workspace']
             : [ws.proof('findings', { show, page: String(page), scope }), 'Workspace findings']
+      : origin === 'plan'
+        ? [links.plan, 'Action plan']
       : origin === 'home'
         ? [links.home, 'Technical reviews']
         : origin === 'product'
@@ -221,8 +223,8 @@ export default function Findings({
     current = Math.min(page, pages);
   return (
     <ReviewPage
-      parent={links.home}
-      back="Technical reviews"
+      parent={origin==='plan'?links.plan:links.home}
+      back={origin==='plan'?'Action plan':'Technical reviews'}
       title="Findings"
       sub="Latest status across reviews"
     >

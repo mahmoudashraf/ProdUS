@@ -78,6 +78,17 @@ class JourneyFixChecksTest {
         reject(report("unknown"));
     }
 
+    @Test void shortGoalOnlyMatchesTheFullImmutableCitation() {
+        journal.latest("goal").data().put("revision","aaaaaaa");
+        apply.put("revision","aaaaaaa");
+        assertThat(context(target).path("baseline").asText()).isEqualTo(base);
+        assertThatThrownBy(() -> context(base)).isInstanceOf(ResponseStatusException.class);
+        note.put("revision","c".repeat(40));
+        assertThatThrownBy(() -> context(target)).isInstanceOf(ResponseStatusException.class);
+        note.put("revision","aaaaaaa");
+        assertThatThrownBy(() -> context(target)).isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void rejectsAnUnchangedPinOrMultipleFindings() {
         assertThatThrownBy(() -> context(base)).isInstanceOf(ResponseStatusException.class);
         ((ObjectNode)apply.at("/steps/0")).putArray("evidenceRefs").add("e2").add("e2");

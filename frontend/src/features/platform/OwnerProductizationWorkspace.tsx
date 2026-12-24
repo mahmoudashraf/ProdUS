@@ -186,7 +186,7 @@ export default function OwnerProductizationWorkspace({
     removeTalentFromCart,
     upsertShortlist,
   } = productActions;
-  const currentRisks = useProductRisks(workspaceTab === 'overview' ? selectedProduct?.id : undefined);
+  const currentRisks = useProductRisks(['overview','actions'].includes(workspaceTab) ? selectedProduct?.id : undefined);
   const {
     canStartProjectWorkspace,
     cartBlockers,
@@ -441,7 +441,7 @@ export default function OwnerProductizationWorkspace({
             onDetailChange={(value) => openWorkspaceDetail(workspaceTab, value)}
             onEditProfile={() => openWorkspaceDetail('overview', 'profile')}
             onExportReport={() => createEvidenceExport.mutate()}
-            onPrimaryAction={() => topOwnerRisks.length ? openActionView('plan') : openServicesView('recommend')}
+            onPrimaryAction={() => openActionView('plan')}
             onOpenAiOpportunities={() => openAiView('opportunities')}
             onOpenWorkspaces={() => openWorkspaceAreaHub('workspaces')}
             onRefreshBrief={() => openWorkspaceDetail('overview', 'refresh')}
@@ -485,6 +485,9 @@ export default function OwnerProductizationWorkspace({
           />
 
           <OwnerWorkspaceActionsArea
+            reviewsEnabled={!!scannerSummary.data?.ownerReviewEnabled}
+            proof={scannerProofSummary}
+            launch={launchStatus}
             assistantActions={assistantActionProps}
             assistantContext={assistantContext('product-diagnosis')}
             cartServiceIds={cartServiceIds}

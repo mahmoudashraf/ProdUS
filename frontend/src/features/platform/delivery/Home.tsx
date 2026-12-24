@@ -6,7 +6,7 @@ import type { ReactNode } from 'react';
 import { formatLabel } from '../PlatformComponents';
 import { ReviewPage, Focus } from '../technical/ReviewLayout';
 import { NoteRow } from '../technical/ReviewNote';
-import { nextNote, noteStatus } from '../technical/reviewNotes';
+import { nextNote, noteStatus, noteHeading, taskSummary } from '../technical/reviewNotes';
 import { reviewsFor } from '../technical/reviews';
 import { open, rank, blocker, when } from '../technical/reviews';
 
@@ -32,11 +32,10 @@ function priority(w: Work, issue: Work['risks'][number] | undefined) {
     ];
   const note = nextNote(w.notes ?? []);
   if (note && !waiting && !w.disputes.length && (!issue || !blocker(issue))) {
-    const task = note.tasks.find(t => t.link?.workspace === wk.id);
     return [
       noteStatus(note),
-      task?.task.step.title || note.title,
-      task?.task.step.proof,
+      noteHeading(note),
+      taskSummary(note),
       'Open finding',
       reviewsFor(w.product.id).note(note.id) +
         '&origin=workspace&space=' +

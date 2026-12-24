@@ -169,17 +169,26 @@ function CheckWork({ j, go, save, busy, proofTarget, origin, note }: Context) {
         <>
           <Stack spacing={1}>
             <Typography variant="h4">{task.step.title}</Typography>
-            {!focused && task.goal && <Typography>Decision: {task.goal}</Typography>}
             <Typography>Agreed proof: {task.step.proof}</Typography>
-            <AssignmentDetails focused={focused}>
+            {task.revision && (
+              <Typography variant="body2" color="text.secondary">
+                Version: {task.revision.slice(0, 12)} ·{' '}
+                {task.workspace
+                  ? j.linkedServices?.[work]?.lead
+                    ? 'Lead: ' + j.linkedServices[work]?.lead
+                    : 'No confirmed service lead'
+                  : 'Owner: ' + (task.step.assignee || 'Not recorded')}
+              </Typography>
+            )}
+            <WorkEvidence j={j} refs={task.step.evidenceRefs ?? []} />
+            <AssignmentDetails focused={focused || (!!origin && origin !== 'home')}>
               <Stack spacing={1}>
-                {focused && task.goal && <Typography>Decision: {task.goal}</Typography>}
+                {task.goal && <Typography>Decision: {task.goal}</Typography>}
                 <Typography variant="body2">
                   Version: {task.revision || 'Not recorded'} · Owner:{' '}
                   {task.step.assignee || 'Not recorded'}
                   {' · '}Assigned: {task.assigned ? task.assigned + ' (UTC)' : 'Date unavailable'}
                 </Typography>
-                <WorkEvidence j={j} refs={task.step.evidenceRefs ?? []} />
                 {task.workspace && task.step.workspaceName && (
                   <Typography>Workspace: {task.step.workspaceName}</Typography>
                 )}
@@ -193,6 +202,11 @@ function CheckWork({ j, go, save, busy, proofTarget, origin, note }: Context) {
               </Stack>
             </AssignmentDetails>
           </Stack>
+          {task.stale && (
+            <Alert severity="warning">
+              The connected code changed. Check this task again before launch.
+            </Alert>
+          )}
           <Verification j={j} task={task} detailed />
           {task.issue ? (
             <Alert severity="warning">{task.issue}</Alert>
