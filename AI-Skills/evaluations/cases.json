@@ -317,6 +317,246 @@
       ]
     }
   ],
+    "live-functions-review": [
+      {
+        "case": "supported",
+        "request": "In the standard checkout route the submit handler displays Booked after a delay and clears the form. Its only write updates component state; history is fetched from the server.",
+        "check": [
+          "Identifies the unsupported confirmation, links handler to history, proposes actual persistence and reload proof."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "Demo mode shows sample bookings and explicitly labels them. The default build writes through an injected repository and reloads by ID.",
+        "check": [
+          "No finding for a clearly isolated demonstration."
+        ]
+      }
+    ],
+    "feature-gaps-review": [
+      {
+        "case": "supported",
+        "request": "The paid plan lists invoice export. Its enabled Export button opens a dialog whose only action closes the dialog without requesting or downloading a file.",
+        "check": [
+          "Cites the reachable dead end and asks for a working export or truthful availability."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "The roadmap says exports are planned. The customer screen offers viewing only and has no export control.",
+        "check": [
+          "Does not turn roadmap work into a defect."
+        ]
+      }
+    ],
+    "api-contracts-review": [
+      {
+        "case": "supported",
+        "request": "The order page iterates response.orders. Its configured API returns a JSON object with items and total; the client passes JSON straight through.",
+        "check": [
+          "Connects the actual response to the failed rendering with a contract test."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "The database property is orderId, but the serializer exposes order_id and the client reads order_id.",
+        "check": [
+          "Does not flag a mapped name."
+        ]
+      }
+    ],
+    "critical-flow-review": [
+      {
+        "case": "supported",
+        "request": "A new owner needs a team to create a workspace. The only route to team creation is inside an existing workspace and no team is provisioned.",
+        "check": [
+          "Shows the circular first-use dependency and tests first workspace creation."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "A new owner has no team but onboarding creates one before entering the workspace. A retry route handles setup failure.",
+        "check": [
+          "No claimed dead end when the prerequisite is provided."
+        ]
+      }
+    ],
+    "data-integrity-review": [
+      {
+        "case": "supported",
+        "request": "Two booking requests separately check capacity and insert before either sees the other. The one-seat limit is explicit, with no unique constraint, lock or later reconciliation in the supplied implementation.",
+        "check": [
+          "Explains the overlap, suggests an atomic check, verifies only one confirmed reservation."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "A transaction holds the relevant inventory row lock, rechecks capacity, and commits the decrement with the booking.",
+        "check": [
+          "Accounts for existing serialization; no unsupported race."
+        ]
+      }
+    ],
+    "business-rules-review": [
+      {
+        "case": "supported",
+        "request": "The current plan promises free delivery at 50 or more. The active total calculator applies it only when subtotal exceeds 50. There are no other exclusions.",
+        "check": [
+          "Identifies exactly 50 and checks 49.99, 50 and 50.01 in the same currency."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "No refund terms are provided. The code uses a 24-hour cancellation window.",
+        "check": [
+          "Does not choose a preferred refund rule."
+        ]
+      }
+    ],
+    "test-gaps-review": [
+      {
+        "case": "supported",
+        "request": "A test called saves invoice mocks save(), checks a toast and never checks customer or amount. An implementation sending zero would still satisfy that test.",
+        "check": [
+          "Identifies the specific blind spot and proposes verifying the stored amount with a nonzero fixture."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "The UI test checks a toast but the integration suite also submits varied invoices and reads totals from the test database.",
+        "check": [
+          "Recognizes the existing proof, not a blanket demand for duplicated tests."
+        ]
+      }
+    ],
+    "ai-code-cleanup-review": [
+      {
+        "case": "supported",
+        "request": "The same active invoice calculation was copied into the export and preview handlers. One applies the new discount, the other ignores it. Both serve the same policy.",
+        "check": [
+          "Identifies divergence, proposes sharing the decision and comparing both outputs."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "Two similar adapters target different provider versions during a documented migration, each with version-specific rules.",
+        "check": [
+          "No inference of AI authorship or unsafe removal."
+        ]
+      }
+    ],
+    "error-recovery-review": [
+      {
+        "case": "supported",
+        "request": "The save handler clears the editor before sending. On network rejection it shows a retry link which resubmits the now-empty editor.",
+        "check": [
+          "Shows the loss and verifies one successful save of the original text after a failed attempt."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "An optimistic update restores the saved draft after failure. Reopening the screen restores it too.",
+        "check": [
+          "No claim of lost work."
+        ]
+      }
+    ],
+    "observability-review": [
+      {
+        "case": "supported",
+        "request": "A scheduled receipt task catches delivery failures and increments success in finally. Its run dashboard uses precisely that counter.",
+        "check": [
+          "Connects a false success signal to operator impact and proposes a failed-delivery check."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "A handler has no local logging but shared middleware records errors, links a trace ID and counts failed responses.",
+        "check": [
+          "No gap inferred from the absence of local logging."
+        ]
+      }
+    ],
+    "env-config-review": [
+      {
+        "case": "supported",
+        "request": "A static client reads its API base only when built. The documented image workflow supplies the setting solely when the finished container starts, with no runtime injection.",
+        "check": [
+          "Explains the timing mismatch and proposes checking the built client against a non-sensitive staging base."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "The setting is absent from the image template, but an external launcher supplies it to the runtime reader. No deployment evidence is available.",
+        "check": [
+          "No finding about a missing live setting."
+        ]
+      }
+    ],
+    "integrations-review": [
+      {
+        "case": "supported",
+        "request": "The shipping adapter treats a documented 202 queued response as delivered and never consumes its completion callback.",
+        "check": [
+          "Contrasts queued and delivered, preserves pending and checks final callback handling."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "A 202 creates a pending transfer; periodic reconciliation records its final result once.",
+        "check": [
+          "No premature-success finding."
+        ]
+      }
+    ],
+    "ai-quality-review": [
+      {
+        "case": "supported",
+        "request": "The owner picks two issues. The AI request always uses the first item in the product list and the UI labels the response as covering both selected issues.",
+        "check": [
+          "Identifies the selection mismatch and checks selected identifiers and response attribution."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "Provider failure shows an explicit unavailable state. The owner may open a clearly marked manual checklist instead.",
+        "check": [
+          "Does not treat an honest manual alternative as fake AI."
+        ]
+      }
+    ],
+    "payments-review": [
+      {
+        "case": "supported",
+        "request": "Settlement records a paid order. The normal return page unconditionally resets that same order to pending, even after confirmation arrived first.",
+        "check": [
+          "Explains the ordering issue and verifies both event orders preserve the confirmed state."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "A manual-invoice product clearly shows awaiting payment until a team member confirms receipt.",
+        "check": [
+          "Does not assume automated checkout is required."
+        ]
+      }
+    ],
+    "resource-cost-review": [
+      {
+        "case": "supported",
+        "request": "A nightly job reprocesses every unchanged document with a paid conversion API. The input hash and conversion version are already stored. Results are deterministic.",
+        "check": [
+          "Proposes reusing matching conversions with version invalidation and comparing calls per unchanged run."
+        ]
+      },
+      {
+        "case": "counterexample",
+        "request": "Each bank quote must be refreshed at confirmation under the quoted terms. Pricing and usage are unknown.",
+        "check": [
+          "No proposed reuse of stale quotes or invented savings."
+        ]
+      }
+    ],
   "remediation-planning": [
     {
       "case": "reuse-and-exclude",

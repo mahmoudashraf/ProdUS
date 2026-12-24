@@ -99,6 +99,126 @@
         "sourcePhase": "DELIVERY_PIPELINE"
       }
     },
+    "live-functions-review": {
+      "path": "live-functions-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "d1b7b345176d3291fe2f042e85ff3f26a214c4aee9d81d57767902909ff256f0",
+      "proposedBinding": {
+        "sourcePhase": "LIVE_FUNCTIONS"
+      }
+    },
+    "feature-gaps-review": {
+      "path": "feature-gaps-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "6bdd10bd366ece51ce50290af91b39a532af4696d41460eea150885699d2dde6",
+      "proposedBinding": {
+        "sourcePhase": "FEATURE_GAPS"
+      }
+    },
+    "api-contracts-review": {
+      "path": "api-contracts-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "7d576b7c509d8c64fb479efcf6cf7ea3f0166640d18d94ac455c93ea3e127637",
+      "proposedBinding": {
+        "sourcePhase": "API_CONTRACTS"
+      }
+    },
+    "critical-flow-review": {
+      "path": "critical-flow-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9decc9d58aef32329d551a4302f00aea6aec87044f4f09b86042d5158faa4527",
+      "proposedBinding": {
+        "sourcePhase": "CRITICAL_FLOW"
+      }
+    },
+    "data-integrity-review": {
+      "path": "data-integrity-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9b93e7333de898fc5f5b158f177df09bcd7d302a63a08bd04e3078b55b6b5943",
+      "proposedBinding": {
+        "sourcePhase": "DATA_INTEGRITY"
+      }
+    },
+    "business-rules-review": {
+      "path": "business-rules-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "97d4d934ecb81815f7286629ec883c682c3691919075a9c47022c82c06e4e84c",
+      "proposedBinding": {
+        "sourcePhase": "BUSINESS_RULES"
+      }
+    },
+    "test-gaps-review": {
+      "path": "test-gaps-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "3c2eb5fe0c9cd16ddb5f8cef7dd16b7114e3251336c1241bc7d80ec882045d46",
+      "proposedBinding": {
+        "sourcePhase": "TEST_GAPS"
+      }
+    },
+    "ai-code-cleanup-review": {
+      "path": "ai-code-cleanup-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "0d837d0fb14f2b58a78371796f0253ef9362cc4ecb0d63f6dc7f6d3937dfbde3",
+      "proposedBinding": {
+        "sourcePhase": "AI_CODE_CLEANUP"
+      }
+    },
+    "error-recovery-review": {
+      "path": "error-recovery-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "f6e9d15f56a3b8c644c11f4ae5213568a8c294f2a87824ef361c801fc0b9fa84",
+      "proposedBinding": {
+        "sourcePhase": "ERROR_RECOVERY"
+      }
+    },
+    "observability-review": {
+      "path": "observability-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "d338b6f09e132e7ed56f4f3bf6bcb8268b680e98ace2cb0eb5899ba4ef51762b",
+      "proposedBinding": {
+        "sourcePhase": "OBSERVABILITY"
+      }
+    },
+    "env-config-review": {
+      "path": "env-config-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "f29761cc99a3f14d55e9173dba84eefb9f491da8211ff6db7acb739666377b51",
+      "proposedBinding": {
+        "sourcePhase": "ENV_CONFIG"
+      }
+    },
+    "integrations-review": {
+      "path": "integrations-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9988fc9dcb0f56be2057eeae9a03c83d31424760474f0a33faae64a2d8502965",
+      "proposedBinding": {
+        "sourcePhase": "INTEGRATIONS"
+      }
+    },
+    "ai-quality-review": {
+      "path": "ai-quality-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "73049e98a0d37720acf6d7b2f080c35bc793479d3571b8d9159d971e7d75c4c7",
+      "proposedBinding": {
+        "sourcePhase": "AI_QUALITY"
+      }
+    },
+    "payments-review": {
+      "path": "payments-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "bcb540ed5f2503b35838c2f39e917947a18b47fcca0916b0e3fcc8e5bcfe9523",
+      "proposedBinding": {
+        "sourcePhase": "PAYMENTS"
+      }
+    },
+    "resource-cost-review": {
+      "path": "resource-cost-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "cc273931f656dc286d010383e98493f09d505d5de838f4eef5517bc10b8d9086",
+      "proposedBinding": {
+        "sourcePhase": "RESOURCE_COST"
+      }
+    },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
       "version": "0.2.7",

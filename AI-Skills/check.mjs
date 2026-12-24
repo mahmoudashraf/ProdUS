@@ -52,7 +52,10 @@ for (const [name, { proposedBinding, version, sha256: digest }] of Object.entrie
   assert.ok(!pins.has(phase), 'Duplicate source phase: ' + phase);
   pins.set(phase, [phase, name, version, digest].join(':'));
 }
-assert.deepEqual([...pins.keys()], improvements);
+const product = [...improvements,
+  'LIVE_FUNCTIONS', 'FEATURE_GAPS', 'API_CONTRACTS', 'CRITICAL_FLOW', 'DATA_INTEGRITY', 'BUSINESS_RULES', 'TEST_GAPS',
+  'AI_CODE_CLEANUP', 'ERROR_RECOVERY', 'OBSERVABILITY', 'ENV_CONFIG', 'INTEGRATIONS', 'AI_QUALITY', 'PAYMENTS', 'RESOURCE_COST'];
+assert.deepEqual([...pins.keys()], product);
 const canonical = phases => ['produs.skills.v1', ...phases.map(phase => pins.get(phase)).sort(), ''].join('\n');
 const historical = canonical(original);
 const complete = canonical(full);
@@ -63,9 +66,12 @@ assert.equal(sha256(complete), 'eb305c078bb85363adf23fac868dad8f8e88c7dd18420f77
 const expanded = canonical(improvements);
 assert.equal(sha256(expanded), 'fd57851301214f48a7cf0406ddd41a08f292b163152337697924fdb1a19f9833',
   'Improvement review map changed');
+const productMap = canonical(product);
+assert.equal(sha256(productMap), '80276844fd92b93c77d5183db8b9b5b1755b26bfedd7cf4503490b41e7591b9a',
+  'Product review map changed');
 // The shared example can pin a complete release, never a selection.
 const map = json('../docs/planning/journey-v1.json').workerMap;
-assert.ok([historical, complete, expanded].includes(map.canonical), 'Unknown journey review map');
+assert.ok([historical, complete, expanded, productMap].includes(map.canonical), 'Unknown journey review map');
 assert.equal(sha256(map.canonical), map.digest, 'Review map digest mismatch');
 for (const [name, ref] of Object.entries(catalog.externalReferences)) {
   assert.ok(!entries.some(e => e.name === name), name + ': must remain external');

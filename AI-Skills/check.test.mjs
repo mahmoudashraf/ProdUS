@@ -25,7 +25,22 @@ test('SOURCE bindings have only their approved phase and retain display order', 
     ['request-latency-review', '0.1.0', { sourcePhase: 'REQUEST_LATENCY' }],
     ['code-size-review', '0.1.0', { sourcePhase: 'CODE_SIZE' }],
     ['frontend-weight-review', '0.1.0', { sourcePhase: 'FRONTEND_WEIGHT' }],
-    ['delivery-pipeline-review', '0.1.0', { sourcePhase: 'DELIVERY_PIPELINE' }]
+    ['delivery-pipeline-review', '0.1.0', { sourcePhase: 'DELIVERY_PIPELINE' }],
+    ['live-functions-review', '0.1.0', { sourcePhase: 'LIVE_FUNCTIONS' }],
+    ['feature-gaps-review', '0.1.0', { sourcePhase: 'FEATURE_GAPS' }],
+    ['api-contracts-review', '0.1.0', { sourcePhase: 'API_CONTRACTS' }],
+    ['critical-flow-review', '0.1.0', { sourcePhase: 'CRITICAL_FLOW' }],
+    ['data-integrity-review', '0.1.0', { sourcePhase: 'DATA_INTEGRITY' }],
+    ['business-rules-review', '0.1.0', { sourcePhase: 'BUSINESS_RULES' }],
+    ['test-gaps-review', '0.1.0', { sourcePhase: 'TEST_GAPS' }],
+    ['ai-code-cleanup-review', '0.1.0', { sourcePhase: 'AI_CODE_CLEANUP' }],
+    ['error-recovery-review', '0.1.0', { sourcePhase: 'ERROR_RECOVERY' }],
+    ['observability-review', '0.1.0', { sourcePhase: 'OBSERVABILITY' }],
+    ['env-config-review', '0.1.0', { sourcePhase: 'ENV_CONFIG' }],
+    ['integrations-review', '0.1.0', { sourcePhase: 'INTEGRATIONS' }],
+    ['ai-quality-review', '0.1.0', { sourcePhase: 'AI_QUALITY' }],
+    ['payments-review', '0.1.0', { sourcePhase: 'PAYMENTS' }],
+    ['resource-cost-review', '0.1.0', { sourcePhase: 'RESOURCE_COST' }],
   ]);
 });
 

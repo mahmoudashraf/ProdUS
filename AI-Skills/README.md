@@ -18,11 +18,27 @@ call or production activation happens on checkout.
 | [Simplify code](code-size-review/SKILL.md) | Find code that makes a real feature harder to change because unnecessary logic or duplication has accumulated. | SOURCE `CODE_SIZE` |
 | [Page download size](frontend-weight-review/SKILL.md) | Identify unnecessary assets or scripts on the first useful screen of a web application. | SOURCE `FRONTEND_WEIGHT` |
 | [Delivery pipeline](delivery-pipeline-review/SKILL.md) | Compare one intended release path with the build, test and deployment automation actually defined for it. | SOURCE `DELIVERY_PIPELINE` |
+| [Simulated success](live-functions-review/SKILL.md) | Find customer actions that report success without doing the work. | SOURCE `LIVE_FUNCTIONS` |
+| [Feature completeness](feature-gaps-review/SKILL.md) | Spot unfinished actions and missing outcomes behind visible features. | SOURCE `FEATURE_GAPS` |
+| [Frontend and API](api-contracts-review/SKILL.md) | Match the data a screen sends and reads against its actual API. | SOURCE `API_CONTRACTS` |
+| [Customer journey](critical-flow-review/SKILL.md) | Follow the main path from the first action to a usable result. | SOURCE `CRITICAL_FLOW` |
+| [Data integrity](data-integrity-review/SKILL.md) | Check whether related records stay consistent when work repeats or stops. | SOURCE `DATA_INTEGRITY` |
+| [Business rules](business-rules-review/SKILL.md) | Check decisions against stated product rules, especially at boundaries. | SOURCE `BUSINESS_RULES` |
+| [Critical test gaps](test-gaps-review/SKILL.md) | Find important regressions that the current tests would miss. | SOURCE `TEST_GAPS` |
+| [AI-built code cleanup](ai-code-cleanup-review/SKILL.md) | Find competing versions of a feature that make the next change harder. | SOURCE `AI_CODE_CLEANUP` |
+| [Error recovery](error-recovery-review/SKILL.md) | Check whether customers can recover from a failed action without losing work. | SOURCE `ERROR_RECOVERY` |
+| [Monitoring and alerts](observability-review/SKILL.md) | Check whether the team could notice and explain a failed customer action. | SOURCE `OBSERVABILITY` |
+| [Environment setup](env-config-review/SKILL.md) | Compare configuration expected by the code with how the app is built and started. | SOURCE `ENV_CONFIG` |
+| [External integrations](integrations-review/SKILL.md) | Check how the app handles delayed, repeated or incomplete replies from another service. | SOURCE `INTEGRATIONS` |
+| [AI response quality](ai-quality-review/SKILL.md) | Trace which facts reach an AI feature and what customers see when it succeeds or fails. | SOURCE `AI_QUALITY` |
+| [Payment journey](payments-review/SKILL.md) | Trace checkout, payment confirmation and fulfilment as one customer promise. | SOURCE `PAYMENTS` |
+| [Resource efficiency](resource-cost-review/SKILL.md) | Find avoidable paid work or resource use per completed customer action. | SOURCE `RESOURCE_COST` |
 | [Remediation planning](remediation-planning/SKILL.md) | Prepare work from accepted, selected findings | Review-to-plan proposal |
 
 ## Repository review
 
-The eleven SOURCE rows above are in catalogue order, not a default grant.
+The 26 SOURCE rows above are in catalogue order, not a default grant.
+See [product review packages](../docs/planning/PRODUCT_REVIEW_PACKAGES_CHANGE_PLAN.md) for the roadmap and evidence requirements.
 Up to six topics may be approved in one repository review. Historical defaults and null method
 grants remain limited to Performance and Reliability. A catalogue update never adds
 topics to an existing approval, changes a saved report or starts a rerun.
@@ -40,8 +56,8 @@ the revision covered by any recorded result and mark effectiveness unverified.
 No gap seeking, vulnerability discovery, scanning, exploit generation, probing
 or secret inspection. No evidence means an empty inventory, not a defect.
 
-The backend packages only the eleven SOURCE manifests under `review/methods`.
-The two-, six- and eleven-method releases have distinct pins. New topics require
+The backend packages only the 26 SOURCE manifests under `review/methods`.
+The 2-, 6-, 11- and 26-method releases have distinct pins. New topics require
 a matched receiver, worker and LoomAI manager; an older deployment never offers them.
 For hashing, sort the `PHASE:name:version:sha256` rows by ASCII phase name
 under `produs.skills.v1`, including the final LF. This order does not set
