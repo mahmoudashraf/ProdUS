@@ -731,6 +731,14 @@ class JourneyTest {
         var status=api.home(owner,product).at(milestonePath);
         var target="/linkedServices/"+receipt.version()+":s1";
         assertThat(api.home(owner,product).at(target+"/module")).isEqualTo(assigned.get("module"));
+        var module=UUID.fromString(assigned.path("module").asText());
+        db.update("update users set first_name='',last_name='' where id=?",owner.getId());
+        db.update("update package_modules set owner_id=? where id=?",owner.getId(),module);
+        assertThat(api.home(owner,product).at(target+"/lead").asText()).isEqualTo("You");
+        db.update("update package_modules set owner_id=? where id=?",peer.getId(),module);
+        assertThat(api.home(owner,product).at(target+"/lead").asText()).isEqualTo("Test Owner");
+        db.update("update package_modules set owner_id=null where id=?",module);
+        assertThat(api.home(owner,product).at(target+"/lead").isNull()).isTrue();
         db.update("update project_workspaces set owner_id=? where id=?",peer.getId(),w.getId());
         assertThat(api.home(owner,product).at(target).isMissingNode()).isTrue();
         db.update("update project_workspaces set owner_id=? where id=?",owner.getId(),w.getId());

@@ -237,7 +237,9 @@ export function ReviewNote({
                 ? 'Owner check · ' + (task.step.assignee || 'Not recorded')
                 : 'Individual task'}
         </Typography>
-        <Typography fontWeight={600}>{task.step.title}</Typography>
+        {(fix || task.step.title !== noteHeading(n)) && (
+          <Typography fontWeight={600}>{task.step.title}</Typography>
+        )}
         {(!n.source || task.step.proof !== n.source.verify || fix) && (
           <Typography variant="body2">{task.step.proof}</Typography>
         )}

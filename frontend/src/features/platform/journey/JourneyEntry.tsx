@@ -73,8 +73,8 @@ export default function JourneyEntry({
         {check && (
           <Row
             icon={<IconClipboardCheck size={20} />}
-            href={check.href + '&from=product'}
-            title={check.title}
+            href={(check.count>1 ? target+'?step=proof' : check.href) + '&from=product'}
+            title={check.count>1 ? 'Review all checks' : check.title}
             before={
               <Typography component="span" variant="body2" color="text.secondary">
                 Verify work{check.count > 1 ? ' · ' + check.count + ' tasks to check' : ''}

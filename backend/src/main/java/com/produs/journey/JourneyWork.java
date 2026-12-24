@@ -72,11 +72,16 @@ class JourneyWork {
             where w.owner_id=? and p.owner_id=? and p.product_profile_id=? and w.status<>'CLOSED'
             """, r -> {
                 var key = new Assignment(r.getString(1),r.getString(2),r.getString(3),r.getString(4));
+                String lead=null;
+                if (r.getString(9)!=null) {
+                    var name=(Objects.toString(r.getString(7),"")+" "+Objects.toString(r.getString(8),"")).strip();
+                    lead=j.owner().toString().equalsIgnoreCase(r.getString(9)) ? "You" :
+                            name.isBlank() ? "Workspace member" : name;
+                }
                 active.put(key, obj("workspace",key.workspace(),"module",key.module(),"service",key.service(),
                         "workspaceName",r.getString(5),"serviceName",r.getString(6),
                         "estimate",r.getString(10),"timeline",r.getString(11),
-                        "lead",r.getString(9)==null?null:(Objects.toString(r.getString(7),"")+" "+
-                                Objects.toString(r.getString(8),"")).strip()));
+                        "lead",lead));
             }, j.owner(),j.owner(),j.product());
         for (var e : j.entries()) if (e.kind().equals("apply")) {
             for (var step : e.data().path("steps")) {

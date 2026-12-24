@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { paths } from './delivery/model';
 import { Alert, Box, Button, Stack } from '@mui/material';
+import { QueryState } from './PlatformComponents';
 import OwnerWorkspaceActionsArea from './OwnerWorkspaceActionsArea';
 import OwnerWorkspaceAiArea from './OwnerWorkspaceAiArea';
 import OwnerWorkspaceFindingsArea from './OwnerWorkspaceFindingsArea';
@@ -382,7 +383,9 @@ export default function OwnerProductizationWorkspace({
     workspaceTab,
   });
 
-  if (productId && !loading && !selectedProduct) {
+  if (productId && loading && !selectedProduct)
+    return <QueryState isLoading={loading} error={error} />;
+  if (productId && !selectedProduct) {
     return <Alert severity="warning" action={<Button component={Link} href="/dashboard">Home</Button>}>
       This product is unavailable. Choose another product from Home.
     </Alert>;
