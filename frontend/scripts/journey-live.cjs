@@ -307,7 +307,7 @@ async function journey(p, config, owner) {
         task === 'journey-plan' ? 'finding' : 'fact';
       const refs = ['e' + latest(kind).version];
       if (kind !== 'fact') check(await button(send).isDisabled());
-      await main.getByRole('checkbox', { name: new RegExp('^' + kind + ' ') }).check();
+      await main.getByRole('checkbox', { name: kind === 'finding' ? /^Saved finding / : /^fact / }).check();
       await visible(/Uses one AI request/);
       const draft = await save(send, 'assistance', d => d.task === task && same(d.refs, refs));
       stage = label + (draft.status === 'input-required' ? ' (input required)' : ' (check draft)');

@@ -9,7 +9,7 @@ function session(root, product) {
   check(token.length > 0 && !/[\r\n]/.test(token));
   const api = root + '/api/journeys';
   const home = root + '/products/' + product + '/journey';
-  const selected = ['fact', 'finding'];
+  const selected = ['fact', 'Saved finding'];
   const refs = ['e3', 'e4'];
   const allowed = [...tasks.keys()].flatMap((task, i) => [
     ['assistance', { task, confirm: true, refs: [refs[i]] }],
