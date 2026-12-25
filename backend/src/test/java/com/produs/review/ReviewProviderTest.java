@@ -74,6 +74,7 @@ class ReviewProviderTest {
     @Test
     void requiresPrivateWorkerWithoutScannerExecutionOrApiIngress() {
         var config = new ReviewProperties();
+        ReviewSchema.specialist(config);
         config.setBindingId("binding");
         config.setApplicationSubject("produs-backend");
         config.setPilotId("test");

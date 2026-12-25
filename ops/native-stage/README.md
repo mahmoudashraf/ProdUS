@@ -102,7 +102,7 @@ listener. Keep the browser outside both namespaces.
   are distinct from the Java roots. Use isolated systemd units as supplied;
   do not enable at boot. Do not inherit deployment environment overrides.
 - Pre-create a fresh PostgreSQL database `produs_native_stage`. Migrate
-  through V048 from the matching Liquibase master as a separate migration
+  through V058 (including both V057 changesets) from the matching Liquibase master as a separate migration
   role, not either runtime. Keep the receiver's application permissions
   separate from `produs_stage_source` (source job claiming, approved
   source lookup, worker accounting, events and heartbeat only). No owner
@@ -127,15 +127,18 @@ runtime settings. systemd supplies only the matching one as stage.properties.
 Keep these input names distinct from /opt/produs/receiver.properties.
 Use only the following keys, no arbitrary Spring overrides:
 
-- Both: stage.pilot, stage.binding, stage.subject (identical staging-only
-  registration), stage.db-password (different per role). DB roles are
-  produs_stage_receiver and produs_stage_source. Both services enable Skill
-  Studio in common.properties. Require REPOSITORY_REVIEW in the published
-  external worker capabilities and verify signed authorization. Do not load
-  a worker method map. The owner approves exact ordered Studio selections.
+- Both: stage.pilot, stage.binding, stage.subject, stage.deployment, stage.tenant,
+  stage.customer, stage.connection, stage.release-id, stage.binding-revision and
+  stage.specialist-id must match the staging registration. Use the exact published
+  EXTERNAL profile ID (not a display name, binding or versioned assertion scope).
+  Use a lowercase hyphen-separated ID up to 48 characters and a positive integer
+  binding revision. The release and binding revision are local admission pins. Read them back
+  together before opening starts. The profile must be authorized for SOURCE.
+  The owner approves exact ordered Studio selections. No provider credentials
+  or assertion keys are shared. Use different stage.db-password values for
+  produs_stage_receiver and produs_stage_source.
 - Receiver only: stage.runtime-origin (registered staging HTTPS origin,
-  no trailing slash or path), stage.deployment, stage.tenant, stage.customer,
-  stage.connection, stage.specialist (versioned), stage.issuer,
+  no trailing slash or path), stage.issuer,
   stage.audience, stage.runtime-key-id, stage.worker-key-id and five
   independent high-entropy values: stage.backend-key, stage.assertion-key,
   stage.mcp-key, stage.runtime-secret, stage.worker-secret. Confirm against
@@ -145,6 +148,30 @@ Use only the following keys, no arbitrary Spring overrides:
   source service only, bound read-only as /run/secrets/produs_review_openai_key.
   No GitHub login or deployment credentials. Do not log credentials,
   command text, raw responses, model history, cookies or checkout contents.
+
+### Specialist cutover (010.88, isolated staging only)
+
+Do not point this stack at the demos receiver or the shared production Runtime.
+Hold starts until the Platform and ProdUS owners confirm a matching release and
+a private non-production route. Test both directions with simulated approvals
+first. The checked-in staging services are SOURCE-only; testing EVIDENCE on
+stage requires a separate authorized evidence worker, not a checkout grant.
+
+1. Confirm the Runtime pins this release and the configured specialist, application
+   and connection. POST /api/worker-runs/v1/runs accepts only specialistId,
+   reviewGrantRef, snapshotRef, objective. Verify worker:start, the selected
+   specialist:workflow-<id>@1, the proposal and four MCP actions. No broad
+   manager permission. Expect 202, not a completed report.
+2. The private callback is https://receiver.produs-stage.test:18444/api/loomai/worker-runs/v1/bindings/<binding>/authorize.
+   Check signed version 2 with exactly version, bindingId, specialistId,
+   applicationSubject, reviewGrantRef and snapshotRef. Check the response has only
+   authorized, specialistId, reviewGrantRef, snapshotRef, evidenceScope and
+   expiresAt (epoch ms). Reject unsigned, old, mixed, mismatched and replayed
+   requests. Signed events and MCP commands retain their existing envelopes.
+3. Verify the fresh, isolated budget heartbeat agrees with the receiver. Never
+   overwrite a mismatched lock or repurpose a prior grant. Stop on drift. Drain
+   commands, deliveries and reservations before reverting the matched release
+   and workers. Preserve the audit trail, reports and all prior usage.
 
 Start only after whole-host clearance. With starts off, verify closed
 registration, owner login, denied cross-owner access, real manager registration,

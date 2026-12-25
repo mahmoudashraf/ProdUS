@@ -74,13 +74,11 @@ public class ReviewCommands {
                 String instruction = instruction(args);
                 if (grant.source() || grant.ownerEvidence()) brief = instruction;
                 var approved = checked.scope();
-                Object scope = args.get("evidenceScope");
-                var selected = List.of(grant.snapshotRef()).equals(scope) ? approved : evidence(scope, approved);
+                var selected = evidence(args.get("evidenceScope"), approved);
                 if (selected.isEmpty()) throw invalid();
                 int prepaid = 0;
                 if (grant.source() || grant.ownerEvidence()) {
-                    if (selected.size() != approved.size()) throw denied();
-                    selected = approved;
+                    if (!selected.equals(approved)) throw denied();
                     // Commit the whole allowance with the job and its immutable start receipt.
                     int budget = config.admissionReservation(grant.mode(), grant.plan());
                     String scopeColumn = grant.source() ? "source_scope_hash" : "scope_hash";

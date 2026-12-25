@@ -54,6 +54,7 @@ class ReviewArchiveTest {
 
     @BeforeEach
     void setUp() {
+        ReviewSchema.specialist(config);
         config.setBindingId("binding");
         config.setApplicationSubject("subject");
         doReturn(true).when(config).ready();
@@ -251,7 +252,6 @@ class ReviewArchiveTest {
         config.setCustomerId("customer");
         config.setTenantId("tenant");
         config.setConnectionId("connection");
-        config.setSpecialist("manager@1");
         config.setIssuer("issuer");
         config.setAudience("audience");
         var client = new ReviewRuntimeClient(config, http);

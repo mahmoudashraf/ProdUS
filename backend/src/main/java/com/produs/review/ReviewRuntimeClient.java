@@ -74,7 +74,7 @@ class ReviewRuntimeClient {
     }
 
     String target() {
-        return target(config.sourceReview() ? config.pilotScope(ReviewProperties.Mode.SOURCE) : null);
+        return target(config.sourceReview() ? config.pilotScope(ReviewProperties.Mode.SOURCE) : null, config.authority());
     }
 
     // e017e2e bound every report on a repository receiver (including saved findings)
@@ -89,13 +89,14 @@ class ReviewRuntimeClient {
             scope.addAll(List.of(config.getSourceOwnerId(), config.getSourceProductId(), ReviewRepository.RANGED_POLICY,
                     CodexReadiness.MODEL, config.getRepository().rangedDigest()));
         }
-        return target(hash(json(scope)));
+        // Historical report key only. Never used to authorize, sign, or resume a run.
+        return target(hash(json(scope)), "manager@1");
     }
 
-    private String target(String sourceScope) {
+    private String target(String sourceScope, String recipient) {
         return hash(json(List.of(config.getRuntimeOrigin().toString(), config.getDeploymentId(), config.getCustomerId(),
                 config.getTenantId(), config.getBindingId(), config.getApplicationSubject(), config.getConnectionId(),
-                config.getSpecialist(), config.getIssuer(), config.getAudience(), targetObjective(false)))
+                recipient, config.getIssuer(), config.getAudience(), targetObjective(false)))
                 + (config.isOwnerEvidenceEnabled() ? config.pilotScope(ReviewProperties.Mode.EVIDENCE) : "")
                 + (sourceScope == null ? "" : targetObjective(true) + sourceScope));
     }
@@ -125,8 +126,9 @@ class ReviewRuntimeClient {
     }
 
     Map<String, Object> start(ReviewGrants.Grant grant) {
+        if (!config.matches(grant)) throw denied();
         return exchange("start", RUNS, "start:" + grant.grantRef(), Map.of(
-                "bindingRef", grant.bindingId(), "reviewGrantRef", grant.grantRef(),
+                "specialistId", grant.specialistId(), "reviewGrantRef", grant.grantRef(),
                 "snapshotRef", grant.snapshotRef(), "objective", objective(grant)));
     }
 
@@ -156,7 +158,7 @@ class ReviewRuntimeClient {
     private String assertion(String operation) {
         var scopes = new TreeSet<>(Set.of("worker:" + operation));
         if (operation.equals("start")) {
-            scopes.add("specialist:" + config.getSpecialist());
+            scopes.add("specialist:workflow-" + config.getSpecialistId() + "@1");
             scopes.add("action:worker_record_proposal");
             for (String tool : List.of("start", "steer", "status", "cancel")) {
                 String digest = hash(config.getConnectionId() + "\nprodus.review." + tool);

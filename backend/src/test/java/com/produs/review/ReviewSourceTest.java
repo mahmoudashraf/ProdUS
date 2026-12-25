@@ -49,6 +49,7 @@ class ReviewSourceTest {
     void repositoryPropertiesRequireAnIndependentPin() {
         var props = new ReviewProperties();
         props.setPilotId("pilot");
+        ReviewSchema.specialist(props);
         props.setBindingId("test");
         props.setApplicationSubject("backend");
         props.setSourceProductId(UUID.randomUUID());

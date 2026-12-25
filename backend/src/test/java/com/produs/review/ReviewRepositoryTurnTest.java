@@ -22,6 +22,7 @@ class ReviewRepositoryTurnTest {
     @Test
     void extendedBudgetRequiresMatchingAdmissionAndReservesTimeForBothTopics() {
         var config = new ReviewProperties();
+        ReviewSchema.specialist(config);
         config.setBindingId("test-review");
         config.setApplicationSubject("owner");
         config.setPilotId("review-test");

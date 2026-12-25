@@ -48,7 +48,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
         "produs.review.application-subject=produs-backend", "produs.review.runtime-origin=https://runtime.invalid",
         "produs.review.owner-enabled=true", "produs.review.connection-id=connection",
-        "produs.review.specialist=workflow-manager@1", "produs.review.issuer=test-issuer",
+        "produs.review.specialist-id=repository-review",
+        "produs.review.binding-revision=1", "produs.review.release-id=rel-test", "produs.review.issuer=test-issuer",
         "produs.review.audience=dep-test", "produs.review.deployment-id=dep-test",
         "produs.review.tenant-id=tenant", "produs.review.customer-id=customer",
         "produs.review.backend-api-key=test-application-backend-key-0000001",
@@ -356,34 +357,38 @@ class ReviewIntegrationTest {
         mvc.perform(as(other, post(OWNER)).contentType("application/json").content(json(approval))).andExpect(status().isForbidden());
         mvc.perform(as(other, get(OWNER + "/" + ref))).andExpect(status().isForbidden());
         var signed = signed(AUTH, authorization());
-        mvc.perform(signed).andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
-                .andExpect(jsonPath("$.workerCapability").value("SAVED_EVIDENCE_REVIEW"))
-                .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist())
-                .andExpect(jsonPath("$.evidenceScope[0]").value(evidence))
-                .andExpect(jsonPath("$.expiresAt").value(grant.get("expiresAt")));
+        var authorized = object(mvc.perform(signed).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        assertThat(authorized).containsExactlyInAnyOrderEntriesOf(Map.of("authorized", true,
+                "specialistId", "repository-review", "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
+                "evidenceScope", grant.get("evidenceScope"), "expiresAt", grant.get("expiresAt")));
         mvc.perform(signed).andExpect(status().isUnauthorized());
         var old = authorization();
-        old.remove("workerCapabilities");
+        old.put("version", 1);
         mvc.perform(signed(AUTH, old)).andExpect(status().isBadRequest());
-        old.put("workerMethodMapDigest", "0".repeat(64));
-        mvc.perform(signed(AUTH, old)).andExpect(status().isBadRequest());
-        for (Object invalid : List.of(List.of(), "SAVED_EVIDENCE_REVIEW", List.of(1),
-                List.of("SAVED_EVIDENCE_REVIEW", "SAVED_EVIDENCE_REVIEW"), List.of("bad-key"),
-                List.of("A".repeat(65)), java.util.stream.IntStream.range(0,65).mapToObj(i -> "A"+i).toList())) {
-            var bad = authorization();
-            bad.put("workerCapabilities", invalid);
-            mvc.perform(signed(AUTH, bad)).andExpect(status().isBadRequest());
+        for (String field : authorization().keySet()) {
+            var missing = authorization();
+            missing.remove(field);
+            mvc.perform(signed(AUTH, missing)).andExpect(status().isBadRequest());
         }
-        var wrong = authorization();
-        wrong.put("workerCapabilities", List.of("REPOSITORY_REVIEW"));
-        mvc.perform(signed(AUTH, wrong)).andExpect(status().isForbidden());
+        for (String profile : List.of("not_a_profile", "UPPERCASE", "a".repeat(49))) {
+            var malformed = authorization();
+            malformed.put("specialistId", profile);
+            mvc.perform(signed(AUTH, malformed)).andExpect(status().isBadRequest());
+        }
+        for (String key : List.of("workerCapabilities", "workerCapability", "requiredCapability",
+                "workerMethodMapDigest", "bindingRef", "evidenceScope", "mode")) {
+            var mixed = authorization();
+            mixed.put(key, "unexpected");
+            mvc.perform(signed(AUTH, mixed)).andExpect(status().isBadRequest());
+        }
         assertThat(grants.lock(ref).methodDigest()).isNull();
         mvc.perform(signed(AUTH, authorization()).content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), WORKER, Instant.now())).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), RUNTIME, Instant.now().minusSeconds(360))).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization()).queryParam("url", "bad")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, Map.of("oversize", "x".repeat(MAX_BODY)))).andExpect(status().isPayloadTooLarge());
-        for (String key : List.of("reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject")) {
+        for (String key : List.of("reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject", "specialistId")) {
             var bad = authorization();
             bad.put(key, "foreign");
             mvc.perform(signed(AUTH, bad)).andExpect(status().isForbidden());
@@ -1033,6 +1038,75 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void signedEvidenceOrderCannotBeReplacedBySnapshotOrAnotherScope() throws Exception {
+        approveEvidenceReview(true);
+        var saved = grants.lock(ref);
+        assertThat(saved.specialistReleaseId()).isEqualTo("rel-test");
+        assertThat(saved.bindingRevision()).isEqualTo(1L);
+        var approved = List.copyOf(grants.verify(saved).ids().keySet());
+        for (var wrong : List.of(List.of(saved.snapshotRef()), approved.reversed(), List.of(approved.getFirst()))) {
+            var command = start();
+            command.put("evidenceScope", wrong);
+            assertThatThrownBy(() -> commands.execute(ReviewTool.START, command)).hasMessageContaining("403");
+        }
+        assertThat(grants.lock(ref).jobId()).isNull();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isZero();
+    }
+
+    @Test
+    void changedRecipientStopsReauthorizationSteeringReopenAndDelivery() throws Exception {
+        var receipt = beginEvidenceReview();
+        var saved = grants.lock(ref);
+        assertThat(saved.specialistId()).isEqualTo("repository-review");
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.specialistId").value(saved.specialistId()))
+                .andExpect(jsonPath("$.evidenceScope[0]").value(evidence));
+        privateWorker().poll();
+        assertThat(grants.lock(ref).watermark()).isOne();
+        var scope = config.admissionScope(ReviewProperties.Mode.EVIDENCE);
+        try {
+            config.setSpecialistId("different-profile");
+            var changed = authorization();
+            changed.put("specialistId", "different-profile");
+            mvc.perform(signed(AUTH, changed)).andExpect(status().isForbidden());
+            assertThat(grants.availableMicros(ReviewProperties.Mode.EVIDENCE)).isZero();
+            config.setSpecialistId(saved.specialistId());
+            config.setBindingRevision(2);
+            mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+            config.setBindingRevision(1);
+            config.setReleaseId("rel-new");
+            assertThat(config.admissionScope(ReviewProperties.Mode.EVIDENCE)).isNotEqualTo(scope);
+            mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+            assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, steer(receipt))).hasMessageContaining("403");
+            mvc.perform(as(owner, post(REVIEWS + "/" + ref + "/recover"))).andExpect(status().isForbidden());
+            outbox.deliverNext();
+            verifyNoInteractions(delivery);
+            assertThat(db.queryForObject("select delivery from review_events where grant_ref=?", String.class, ref))
+                    .isEqualTo("blocked");
+        } finally {
+            config.setSpecialistId("repository-review");
+            config.setBindingRevision(1);
+            config.setReleaseId("rel-test");
+        }
+    }
+
+    @Test
+    void storedEvidenceScopeAndConsentWindowCannotExpandOnResume() throws Exception {
+        beginEvidenceReview();
+        var saved = grants.lock(ref);
+        db.update("update review_grants set scope_refs=? where grant_ref=?", json(List.of(evidence, "extra")), ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        db.update("update review_grants set scope_refs=?, expires_at=? where grant_ref=?",
+                saved.scopeRefs(), saved.expiresAt() + 1, ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        db.update("update review_grants set expires_at=?, specialist_id=null where grant_ref=?", saved.expiresAt(), ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        privateWorker().poll();
+        verify(provider, never()).review(anyList(), anyBoolean(), anyString());
+        assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+    }
+
+    @Test
     void ownerEvidenceUsesRealScopedRowsWithNoFixtureIdsOrSourceConsent() throws Exception {
         var receipt = beginEvidenceReview();
         var stale = steer(receipt);
@@ -1090,7 +1164,7 @@ class ReviewIntegrationTest {
         config.setCodexSnapshot(hash(doc));
         var file = config.source().files().getFirst().id();
         db.update("update review_pilot_budget set source_scope_hash=?,source_last_seen=?",
-                config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+                config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
         mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
                 .andExpect(jsonPath("$.evidenceAvailable").value(true)).andExpect(jsonPath("$.choices.length()").value(1));
@@ -1719,10 +1793,10 @@ class ReviewIntegrationTest {
         assertThat(saved.plan().areas()).isEqualTo(selection);
         assertThat(saved.methodDigest()).isEqualTo(hash(saved.skillSnapshot()));
         mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.workerCapability").value("REPOSITORY_REVIEW"))
+                .andExpect(jsonPath("$.specialistId").value("repository-review"))
                 .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist());
         var wrong = authorization();
-        wrong.put("workerCapabilities", List.of("SAVED_EVIDENCE_REVIEW"));
+        wrong.put("specialistId", "different-profile");
         mvc.perform(signed(AUTH, wrong)).andExpect(status().isForbidden());
         assertThat(saved.sourceBudgetMicros()).isEqualTo(300_000);
         config.setExtendedRepositoryReview(true);
@@ -2236,7 +2310,7 @@ class ReviewIntegrationTest {
             mvc.perform(get(REVIEWS + "/" + ref).header("Authorization", outsider)).andExpect(status().isForbidden());
             var authorized = object(mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
                     .andExpect(jsonPath("$.authorized").value(true))
-                    .andExpect(jsonPath("$.workerCapability").value("REPOSITORY_REVIEW"))
+                    .andExpect(jsonPath("$.specialistId").value("repository-review"))
                     .andReturn().getResponse().getContentAsByteArray());
             var scope = refs(json(authorized.get("evidenceScope")));
             var events = new ArrayList<Map<String,Object>>();
@@ -2590,7 +2664,8 @@ class ReviewIntegrationTest {
 
     private Map<String, Object> authorization() {
         var body = base();
-        body.put("workerCapabilities", List.of("REPOSITORY_REVIEW","SAVED_EVIDENCE_REVIEW"));
+        body.put("version", 2);
+        body.put("specialistId", "repository-review");
         body.put("bindingId", "pilot");
         body.put("applicationSubject", "produs-backend");
         return body;

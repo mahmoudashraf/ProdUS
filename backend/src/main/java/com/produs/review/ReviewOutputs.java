@@ -27,20 +27,17 @@ class ReviewOutputs {
 
     @Transactional
     public Map<String, Object> authorize(Map<String, Object> request) {
-        envelope(request, Set.of("version", "reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject",
-                "workerCapabilities"));
-        if (!(request.get("workerCapabilities") instanceof List<?> capabilities)
-                || capabilities.isEmpty() || capabilities.size() > 64
-                || capabilities.stream().anyMatch(v -> !(v instanceof String s) || s.length() > 64
-                    || !s.matches("[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*"))
-                || capabilities.stream().distinct().count() != capabilities.size()) throw invalid();
+        if (!Integer.valueOf(2).equals(request.get("version")) || !request.keySet().equals(Set.of(
+                "version", "reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject", "specialistId")))
+            throw invalid();
+        String specialist = id(request, "specialistId");
+        if (!ReviewProperties.validSpecialist(specialist)) throw invalid();
         var checked = grants.authorized(request);
         Grant grant = checked.grant();
-        String capability = grant.mode().capability();
-        if (!capabilities.contains(capability) || !grant.bindingId().equals(request.get("bindingId"))
+        if (!specialist.equals(grant.specialistId()) || !grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
         if (grant.jobId() == null) grants.requireAdmission(grant.mode(), grant.plan());
-        return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "workerCapability", capability,
+        return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "specialistId", grant.specialistId(),
                 "snapshotRef", grant.snapshotRef(), "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
     }
 

@@ -33,7 +33,9 @@ public class ReviewProperties {
     private String customerId;
     private String deploymentId;
     private String connectionId;
-    private String specialist;
+    private String specialistId;
+    private String releaseId;
+    private long bindingRevision;
     private boolean progressEnabled;
     private boolean workerEnabled;
     private boolean openaiEnabled;
@@ -74,10 +76,10 @@ public class ReviewProperties {
     }
 
     String admissionScope(Mode mode) {
-        String scope = pilotScope(mode);
+        String scope = ReviewJson.hash(ReviewJson.json(List.of(authority(), mode.name(), pilotScope(mode))));
         // Worker policy, never the list of published or selected skills.
         if (mode == Mode.SOURCE && connectedRepositories)
-            scope = ReviewJson.hash(scope + ":studio-only:" + mode.capability());
+            scope = ReviewJson.hash(scope + ":studio-only");
         // A receiver must never admit a cheaper review against a more expensive worker.
         if (mode == Mode.SOURCE && repositoryBudget() == RepositoryBudget.EXTENDED) {
             var budget = repositoryBudget();
@@ -135,13 +137,7 @@ public class ReviewProperties {
         return connectedRepositories || repository != null;
     }
 
-    enum Mode {
-        LEGACY, EVIDENCE, SOURCE;
-
-        String capability() {
-            return this == SOURCE ? "REPOSITORY_REVIEW" : "SAVED_EVIDENCE_REVIEW";
-        }
-    }
+    enum Mode { LEGACY, EVIDENCE, SOURCE }
 
     Mode workerMode() {
         if (sourceReview() && ownerEvidenceEnabled) throw ReviewJson.denied();
@@ -230,9 +226,30 @@ public class ReviewProperties {
         };
     }
 
+    static boolean validSpecialist(String value) {
+        return value != null && value.length() <= 48 && value.matches("[a-z][a-z0-9]*(?:-[a-z0-9]+)*");
+    }
+
     boolean bound() {
-        return ReviewJson.validId(bindingId) && applicationSubject != null && !applicationSubject.isBlank()
+        return validSpecialist(specialistId) && ReviewJson.validId(releaseId) && bindingRevision > 0
+                && ReviewJson.validId(tenantId) && ReviewJson.validId(customerId) && ReviewJson.validId(deploymentId)
+                && ReviewJson.validId(connectionId) && ReviewJson.validId(bindingId)
+                && applicationSubject != null && !applicationSubject.isBlank()
                 && applicationSubject.length() <= 255;
+    }
+
+    boolean matches(ReviewGrants.Grant grant) {
+        return bound() && specialistId.equals(grant.specialistId()) && releaseId.equals(grant.specialistReleaseId())
+                && grant.bindingRevision() != null && bindingRevision == grant.bindingRevision()
+                && bindingId.equals(grant.bindingId()) && applicationSubject.equals(grant.applicationSubject())
+                && supports(grant.mode());
+    }
+
+    // Freeze the reviewed recipient independently of the owner's per-run selection.
+    String authority() {
+        if (!bound()) throw ReviewJson.denied();
+        return ReviewJson.hash(ReviewJson.json(List.of("external-specialist-v2", tenantId, customerId,
+                deploymentId, releaseId, connectionId, bindingId, bindingRevision, applicationSubject, specialistId)));
     }
 
     // This pilot has one dedicated connection and one issuer per direction, never a shared catalog key.
@@ -254,10 +271,7 @@ public class ReviewProperties {
         return ownerEnabled && !openaiEnabled && (!pilot() || pilotConfigured()) && ready()
                 && backendSecret(backendApiKey) && backendSecret(assertionSigningKey)
                 && !backendApiKey.equals(assertionSigningKey)
-                && ReviewJson.validId(tenantId) && ReviewJson.validId(customerId) && ReviewJson.validId(deploymentId)
-                && ReviewJson.validId(connectionId) && issuer != null && !issuer.isBlank()
-                && audience != null && !audience.isBlank() && specialist != null
-                && specialist.matches("[A-Za-z0-9_.:-]{1,128}@[0-9]{1,10}");
+                && issuer != null && !issuer.isBlank() && audience != null && !audience.isBlank();
     }
 
     private boolean backendSecret(String value) {

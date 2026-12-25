@@ -281,7 +281,7 @@ class PilotReviewWorker {
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
                 update review_pilot_budget set reserved_micros=reserved_micros+?
                 where singleton=1 and scope_hash=? and reserved_micros+?<=ceiling_micros
-                """, reserve, config.pilotScope(grant.mode()), reserve) != 1) {
+                """, reserve, config.admissionScope(grant.mode()), reserve) != 1) {
             fail(grant, "The evidence review budget has been reached.");
             return null;
         }

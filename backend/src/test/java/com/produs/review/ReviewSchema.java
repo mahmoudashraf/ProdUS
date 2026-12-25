@@ -9,6 +9,16 @@ import org.springframework.jdbc.core.JdbcTemplate;
 final class ReviewSchema {
     private ReviewSchema() {}
 
+    static void specialist(ReviewProperties config) {
+        config.setSpecialistId("repository-review");
+        config.setReleaseId("rel-test");
+        config.setBindingRevision(1);
+        config.setTenantId("tenant");
+        config.setCustomerId("customer");
+        config.setDeploymentId("deployment");
+        config.setConnectionId("connection");
+    }
+
     static void engineeringAreas(JdbcTemplate db) {
         // H2 generates opaque names for the inline CHECKs in V037, V043 and V045.
         // Match PostgreSQL's names, then run the same unmodified production migration.
@@ -30,7 +40,7 @@ final class ReviewSchema {
         }
         rename(db, "review_grants", "review_verification_area", "%VERIFICATION_CONTEXT%");
         for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql",
-                "V057__skill_library.sql", "V057__skill_studio.sql")) {
+                "V057__skill_library.sql", "V057__skill_studio.sql", "V058__review_specialist.sql")) {
             try (var migration = new Liquibase("db/changelog/" + file,
                     new ClassLoaderResourceAccessor(), new JdbcConnection(db.getDataSource().getConnection()))) {
                 migration.update(new Contexts());

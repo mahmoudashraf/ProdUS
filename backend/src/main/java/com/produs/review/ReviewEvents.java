@@ -34,10 +34,10 @@ public class ReviewEvents {
         if (!config.isWorkerEnabled() || !config.bound() || config.pilot()) return;
         long now = System.currentTimeMillis();
         // Heartbeat only from the private scheduler; API nodes need no scanner privileges.
-        if (db.update("update review_workers set last_seen=? where binding_id=? and application_subject=?",
-                now, config.getBindingId(), config.getApplicationSubject()) == 0) {
-            db.update("insert into review_workers(binding_id,application_subject,last_seen) values(?,?,?)",
-                    config.getBindingId(), config.getApplicationSubject(), now);
+        if (db.update("update review_workers set last_seen=?,authority_hash=? where binding_id=? and application_subject=?",
+                now, config.authority(), config.getBindingId(), config.getApplicationSubject()) == 0) {
+            db.update("insert into review_workers(binding_id,application_subject,last_seen,authority_hash) values(?,?,?,?)",
+                    config.getBindingId(), config.getApplicationSubject(), now, config.authority());
         }
         var due = db.queryForList("""
                 select grant_ref from review_grants where binding_id=? and application_subject=? and next_step<=?

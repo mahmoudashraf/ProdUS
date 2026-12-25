@@ -133,6 +133,7 @@ $test$;
 \ir ../../../../../main/resources/db/changelog/V047__review_method.sql
 \ir ../../../../../main/resources/db/changelog/V057__skill_library.sql
 \ir ../../../../../main/resources/db/changelog/V057__skill_studio.sql
+\ir ../../../../../main/resources/db/changelog/V058__review_specialist.sql
 DO $test$
 DECLARE bad text;
 BEGIN

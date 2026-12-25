@@ -34,7 +34,7 @@ class ReviewGrants {
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
                  String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros,
                  String reviewAreas, String methodDigest, Integer sourceBudgetMicros, String verificationContext,
-                 String skillSnapshot) {
+                 String skillSnapshot, String specialistId, String specialistReleaseId, Long bindingRevision) {
         ReviewPlan plan() {
             return ReviewPlan.restore(reviewAreas, skillSnapshot);
         }
@@ -90,7 +90,7 @@ class ReviewGrants {
     }
 
     boolean available(Mode mode, ReviewPlan plan) {
-        if (!config.supports(mode)) return false;
+        if (!config.bound() || !config.supports(mode)) return false;
         if (mode == Mode.SOURCE && config.isConnectedRepositories()) {
             if (!plan.ordered() || plan.skills().size() != plan.areas().size()
                     || !StudioCatalog.ready(db, config)) return false;
@@ -98,8 +98,10 @@ class ReviewGrants {
                 || !plan.supportedBy(null))) return false;
         if (config.pilot()) return availableMicros(mode) >= config.admissionReservation(mode, plan);
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
-                select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
-                """, Integer.class, config.getBindingId(), config.getApplicationSubject(), System.currentTimeMillis() - 30_000) == 1;
+                select count(*) from review_workers where binding_id=? and application_subject=?
+                and authority_hash=? and last_seen>?
+                """, Integer.class, config.getBindingId(), config.getApplicationSubject(), config.authority(),
+                System.currentTimeMillis() - 30_000) == 1;
     }
 
     int availableMicros(Mode mode) {
@@ -147,17 +149,20 @@ class ReviewGrants {
                 && !connectedSource(user.getId(), approval.productId(), approval.scanId(), ids).revision().equals(sourceRevision))
             throw denied();
         String ref = UUID.randomUUID().toString();
-        Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance, plan, method, verification);
         long expires = System.currentTimeMillis() + 3_600_000;
+        Snapshot snapshot = resolve(ref, expires, user.getId(), approval.productId(), approval.scanId(), ids,
+                mode, securityGuidance, plan, method, verification);
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros,verification_context,skill_snapshot)
-                values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros,
+                verification_context,skill_snapshot,specialist_id,specialist_release_id,binding_revision)
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
                 approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded(), method,
-                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null, verification, plan.snapshot());
+                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null, verification, plan.snapshot(),
+                config.getSpecialistId(), config.getReleaseId(), config.getBindingRevision());
         return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
-                "expiresAt", expires, "bindingId", config.getBindingId());
+                "expiresAt", expires, "specialistId", config.getSpecialistId());
     }
 
     Grant lock(String ref) {
@@ -260,7 +265,8 @@ class ReviewGrants {
 
     void requireCurrentMethod(Grant grant) {
         if (!grant.source()) {
-            if (grant.methodDigest() != null || grant.skillSnapshot() != null) throw denied();
+            if (grant.methodDigest() != null || grant.skillSnapshot() != null || grant.reviewAreas() != null
+                    || grant.verificationContext() != null || grant.sourceBudgetMicros() != null) throw denied();
             return;
         }
         var plan = grant.plan();
@@ -271,11 +277,19 @@ class ReviewGrants {
     }
 
     Snapshot verify(Grant grant) {
-        if (grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()) throw denied();
-        if (!config.supports(grant.mode()) || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
-        Snapshot snapshot = resolve(grant.grantRef(), grant.ownerId(), grant.productId(), grant.scanId(),
-                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance(), grant.plan(), grant.methodDigest(), grant.verificationContext());
+        if (!config.matches(grant) || grant.revoked() || grant.expiresAt() <= System.currentTimeMillis()
+                || config.pilot() != grant.snapshotRef().startsWith("ai-")) throw denied();
+        Snapshot snapshot = resolve(grant.grantRef(), grant.expiresAt(), grant.ownerId(), grant.productId(), grant.scanId(),
+                refs(grant.evidenceIds()).stream().map(UUID::fromString).toList(), grant.mode(), grant.securityGuidance(),
+                grant.plan(), grant.methodDigest(), grant.verificationContext());
         if (!grant.snapshotRef().equals(snapshot.ref())) throw denied();
+        if ((grant.jobId() == null) != (grant.scopeRefs() == null)) throw denied();
+        if (grant.jobId() != null) {
+            var approved = List.copyOf(snapshot.ids().keySet());
+            if (grant.source() || grant.ownerEvidence()) {
+                if (!approved.equals(grant.scope())) throw denied();
+            } else if (evidence(grant.scope(), approved).isEmpty()) throw denied();
+        }
         return snapshot;
     }
 
@@ -334,8 +348,10 @@ class ReviewGrants {
         return source;
     }
 
-    private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
+    private Snapshot resolve(String ref, long expires, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
                              boolean securityGuidance, ReviewPlan plan, String method, String verification) {
+        // A new release, binding revision or consent window always requires a new approval.
+        String approval = hash(json(List.of(config.authority(), ref, expires, owner, mode, securityGuidance, ids)));
         if (verification != null && (mode != Mode.SOURCE || !config.isConnectedRepositories()
                 || !plan.ordered() || plan.areas().size() != 1 || plan.includesInventory())) throw denied();
         if (mode == Mode.SOURCE) {
@@ -355,7 +371,7 @@ class ReviewGrants {
             if (!plan.skills().isEmpty()) scope = List.of(scope, "studio-source-v1", hash(plan.snapshot()));
             // A checkout approval cannot be replayed as verification of another task.
             if (verification != null) scope = List.of(scope, "fix-check-v1", hash(verification));
-            return new Snapshot("ai-" + hash(json(List.of(ref, product, files, scope))),
+            return new Snapshot("ai-" + hash(json(List.of(approval, product, files, scope))),
                     Map.of(), files);
         }
         if (config.synthetic() && (!config.pilotConfigured() || !config.getSyntheticScanId().equals(scan)
@@ -379,8 +395,8 @@ class ReviewGrants {
         Map<String, Fact> facts = new LinkedHashMap<>();
         for (Fact fact : rows) facts.put("e-" + hash(ref + ":" + fact.id()).substring(0, 32), fact);
         String snapshot = config.pilot()
-                ? (securityGuidance ? "ai-fix-" : "ai-") + hash(json(List.of(ref, product, scan, rows, config.pilotScope(mode))))
-                : "s-" + hash(json(List.of(ref, product, scan, rows)));
+                ? (securityGuidance ? "ai-fix-" : "ai-") + hash(json(List.of(approval, product, scan, rows, config.pilotScope(mode))))
+                : "s-" + hash(json(List.of(approval, product, scan, rows)));
         Map<String,UUID> mapping = new LinkedHashMap<>();
         facts.forEach((key, fact) -> mapping.put(key, fact.id()));
         return new Snapshot(snapshot, facts, mapping);

@@ -67,7 +67,8 @@ or different pricing policy still needs a reviewed engineering change.
 
 ## Implementation sequence and boundaries
 
-1. Apply V057. Add the catalog, an optional per-grant snapshot and a worker compatibility
+1. Apply V057 and V058. Add the catalog, per-grant specialist and release pins, an
+   optional selection snapshot and a worker compatibility
    heartbeat. Preserve old grants, prices, scopes, approvals and receipts. Admin-only
    /api/admin/review-skills handles list, validate, test, draft, publish and disable.
    Server parses the exact bytes again at publish; concurrent writes are conditional.
@@ -81,11 +82,12 @@ or different pricing policy still needs a reviewed engineering change.
    before charging. Retries use the saved request and cannot book twice. Grant snapshotRef
    binds the exact file content, ordered topics, policy, owner, product and connected commit.
    Snapshot copies are execution evidence, not editable versions. They follow grant retention.
-4. Use External Worker Capabilities. The signed /authorize request supplies the Brain's
-   workerCapabilities. ProdUS selects workerCapability from the stored grant only:
-   REPOSITORY_REVIEW for source or SAVED_EVIDENCE_REVIEW for saved evidence. Reject
-   unsigned, empty, duplicate, malformed, legacy or mismatched grants. Neither the owner
-   request nor a model can change capability. The manager receives the
+4. Use the published EXTERNAL specialist selected by the server for this connection.
+   Start with specialistId, reviewGrantRef, snapshotRef and objective only. The signed
+   /authorize v2 callback verifies the specialist, application and binding against
+   the grant. ProdUS binds release, binding revision, owner, expiry, SOURCE or EVIDENCE
+   mode, resource and consent to the snapshot. Recheck before effects, resume and
+   delivery. A saved-evidence approval cannot open a checkout. The manager receives the
    approved sequence, remaining topics and evidence through existing commands. No task
    schema changes, additional tools, or LoomAI registration on publish. Worker validates
    snapshots on resume, injects only that turn's Markdown, enforces normal finding bounds
@@ -98,7 +100,7 @@ or different pricing policy still needs a reviewed engineering change.
 5. Publish UI, admin navigation, owner selection/confirmation, progress, reports and
    follow-up together. Owner inputs never provide a body or introduce an unapproved check.
 
-## Coordinated breaking release
+## Coordinated breaking release (010.88, staging only)
 
 1. Platform-FW-Main owns Platform, Console and Runtime. ProdUS owns the receiver, owner UI
    and workers. Check the exact builds and rehearse the two-way signed authorization
@@ -106,17 +108,15 @@ or different pricing policy still needs a reviewed engineering change.
 2. Close new starts and assisted calls. Drain jobs, deliveries and reservations; wait for
    unexpired grants to close. Back up database, prior releases, client pins, worker policy
    and counters. Do not silently reauthorize a historical grant.
-3. Publish and verify the matched capability-enabled Brain, Runtime and worker binding.
+3. Publish and verify the matched external-specialist Brain, Runtime and worker binding.
    Remove all WORKER_PHASE selections. Keep the five managed tasks, MCP command mappings,
    signed callbacks, owner boundaries, and model and spending limits. Read back the real
    released configuration version, task hash and workflow; never install fixture pins.
-4. With old workers stopped, deploy matching ProdUS components. Remove the repository
-   method digest setting. Transition the source_scope_hash once under operator control
-   using the verified prior value, pilot and binding, with no ledger reset or new grants.
-   Use ops/demos/worker-capabilities.sql only for the exact demos configuration.
-   The new scope binds pilot policy, studio-only:REPOSITORY_REVIEW and the turn budget.
-   Do not overwrite the evidence scope. Check fresh source, Studio and evidence heartbeats.
-5. Before general admission verify missing/wrong capability rejection, old-client
+4. Use a fresh isolated staging database through V058, private receiver and matching
+   workers per [staging setup](../../ops/native-stage/README.md). Pin the specialist,
+   release, connection and binding revision on both sides. Each enabled mode must
+   advertise a matching fresh heartbeat. No demos or shared production target.
+5. Before general admission verify missing/wrong specialist rejection, old-client
    rejection, one Studio publication, ordered execution and receipts after reopen, and
    a separate evidence-only authorization. A new skill must not require a Brain release.
    Only use approved test data and an active allowance for real runs. If any check fails,
@@ -138,7 +138,23 @@ or different pricing policy still needs a reviewed engineering change.
   Disable a bad offer immediately. Cancel affected running jobs separately if necessary.
   Disabling Studio stops connected approvals; it is not a rollback mechanism.
 
-## Capability release qualification (local only)
+## Specialist qualification (010.88, local only)
+
+- Platform-FW-Main paired the signed authorization exchange for both operation
+  modes using the published test fixture and ProdUS receiver. It denied a different
+  specialist and mixed fields. Fixture: repository-review, binding reviews revision 1,
+  subject app:review, grant grant and snapshot snapshot. None are staging credentials.
+- The release and binding revision are local configuration, not new claims or callback
+  fields. Each approval stores specialist_id, specialist_release_id and binding_revision.
+  The snapshot also covers the approved connection, deployment, customer, tenant,
+  subject, owner, expiry, mode and evidence. The Runtime independently pins the release
+  at admission. Neither side can infer the other side's release from callback v2:
+  independent operator readback of both is mandatory.
+- No live qualification yet. Require isolated staging capacity, the reviewed specialist
+  release and matching receiver, worker and approval settings before a coordinated start.
+  A local exchange does not authorize a rollout.
+
+## Historical checks (superseded, not specialist qualification)
 
 - The paired Runtime and ProdUS authorization exchange passed for both capabilities
   with simulated grants. Changing capability on resume was denied. The five managed
@@ -153,7 +169,7 @@ or different pricing policy still needs a reviewed engineering change.
   independent comparison of approval, receipt order and selectionDigest on reopen.
   A successful check of the previous six-method deployment is not evidence for this one.
 
-## Earlier Studio qualification (before the capability change)
+## Earlier Studio qualification
 
 - With the owner page open, an admin imported one SKILL.md, validated, previewed and
   published it. Refresh made it selectable alongside Reliability. Disabling removed it

@@ -19,8 +19,8 @@ public final class ReviewWorkerBootstrapSmoke {
         try (var connection = DriverManager.getConnection(URL, "sa", "");
              var sql = connection.createStatement()) {
             sql.execute("create table review_pilot_budget(singleton int, pilot_id varchar, binding_id varchar, "
-                    + "source_scope_hash varchar, source_last_seen bigint)");
-            sql.execute("insert into review_pilot_budget values (1,'isolated','other',null,null)");
+                    + "source_scope_hash varchar, source_last_seen bigint, studio_seen_at bigint)");
+            sql.execute("insert into review_pilot_budget values (1,'isolated','other',null,null,null)");
             sql.execute("create table review_grants(grant_ref varchar, binding_id varchar, application_subject varchar, "
                     + "next_step bigint, review_mode varchar, snapshot_ref varchar)");
         }
@@ -30,6 +30,10 @@ public final class ReviewWorkerBootstrapSmoke {
                 "--spring.datasource.hikari.minimum-idle=0", "--spring.liquibase.enabled=false", "--server.port=-1",
                 "--app.scanner.scheduler-enabled=false", "--app.scanner.worker-enabled=false",
                 "--produs.review.pilot-id=isolated", "--produs.review.binding-id=approved",
+                "--produs.review.specialist-id=repository-review", "--produs.review.release-id=rel-test",
+                "--produs.review.binding-revision=1", "--produs.review.tenant-id=tenant",
+                "--produs.review.customer-id=customer", "--produs.review.connection-id=connection",
+                "--produs.review.deployment-id=deployment",
                 "--produs.review.application-subject=stage", "--produs.review.connected-repositories=true",
                 "--produs.review.worker-enabled=true", "--produs.review.openai-enabled=true",
                 "--produs.review.poll-ms=250", "--spring.main.banner-mode=off", "--logging.level.root=OFF",
