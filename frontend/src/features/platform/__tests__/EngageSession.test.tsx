@@ -1,5 +1,6 @@
 import { waitFor } from '@testing-library/react';
 import { supabase } from '@/lib/supabase';
+import { privateEngageEnabled } from '@/config/demoCapabilities';
 import { watchPrivateAdapter } from '../engage/privateAdapter';
 
 jest.mock('@/lib/supabase', () => ({
@@ -8,14 +9,31 @@ jest.mock('@/lib/supabase', () => ({
 
 const originalFetch = global.fetch;
 const originalEnvironment = process.env.NEXT_PUBLIC_ENVIRONMENT;
+const originalEnv = process.env;
 const session = (sub = 'owner', session_id = 'original', at = 1) => ({
   access_token: 'fixture.' + btoa(JSON.stringify({ sub, session_id, at })) + '.test',
 });
 
 afterEach(() => {
+  process.env = originalEnv;
   global.fetch = originalFetch;
   if (originalEnvironment === undefined) delete process.env.NEXT_PUBLIC_ENVIRONMENT;
   else process.env.NEXT_PUBLIC_ENVIRONMENT = originalEnvironment;
+});
+
+it('only enables the production build of private chat for the invite-only owner demo', () => {
+  process.env = {
+    ...originalEnv,
+    NEXT_PUBLIC_ENVIRONMENT: 'production',
+    NEXT_PUBLIC_OWNER_DEMO: 'true',
+    NEXT_PUBLIC_INVITE_ONLY: 'true',
+  };
+  expect(privateEngageEnabled()).toBe(true);
+  process.env.NEXT_PUBLIC_INVITE_ONLY = 'false';
+  expect(privateEngageEnabled()).toBe(false);
+  process.env.NEXT_PUBLIC_OWNER_DEMO = 'false';
+  process.env.NEXT_PUBLIC_INVITE_ONLY = 'true';
+  expect(privateEngageEnabled()).toBe(false);
 });
 
 it.each([

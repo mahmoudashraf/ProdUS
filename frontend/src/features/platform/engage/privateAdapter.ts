@@ -1,5 +1,6 @@
 import type { Session } from '@supabase/supabase-js';
 import { jwtDecode } from 'jwt-decode';
+import { privateEngageEnabled } from '@/config/demoCapabilities';
 import { supabase } from '@/lib/supabase';
 
 const base = '/api/engage';
@@ -46,8 +47,7 @@ function loginKey(token?: string) {
 }
 
 async function privateAdapter() {
-  if (process.env.NEXT_PUBLIC_ENVIRONMENT !== 'staging')
-    throw new Error('Private session unavailable');
+  if (!privateEngageEnabled()) throw new Error('Private session unavailable');
   const { data } = await supabase.auth.getSession();
   const token = data?.session?.access_token;
   const login = loginKey(token);

@@ -5,6 +5,7 @@ import axios from 'axios';
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
 
 import { supabase } from '@/lib/supabase';
+import { privateEngageEnabled } from '@/config/demoCapabilities';
 import { AuthContextType, SocialProvider, User, UserRole } from '@/types/auth';
 import { startHint } from '@/utils/founderStart';
 
@@ -112,7 +113,7 @@ export const SupabaseAuthProvider: React.FC<SupabaseAuthProviderProps> = ({ chil
   const signOut = async (): Promise<void> => {
     setIsLoading(true);
     try {
-      if (process.env.NEXT_PUBLIC_ENVIRONMENT === 'staging') {
+      if (privateEngageEnabled()) {
         await import('@/features/platform/engage/privateAdapter')
           .then(({ endEngageSession }) => endEngageSession())
           .catch(() => undefined);
