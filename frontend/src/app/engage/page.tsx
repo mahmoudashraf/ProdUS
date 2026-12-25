@@ -42,7 +42,20 @@ export default function EngagePage() {
           probeShellConfigOnOpen: false,
           runtimeAuth: { probeAuthContextOnOpen: false },
         },
-        features: { conversations: false, attachments: false, debug: false },
+        host: {
+          assistantLabel: 'ProdUS AI',
+          welcomeMessage:
+            'What would you like to improve in your product? We can talk through a problem without reading your code. A repository review needs your approval first.',
+          showUtilityPanel: false,
+        },
+        theme: { stylePreset: 'clarity' },
+        features: {
+          conversations: false,
+          attachments: false,
+          debug: false,
+          cart: false,
+          quickActions: false,
+        },
       });
       widget.open();
       setState('ready');

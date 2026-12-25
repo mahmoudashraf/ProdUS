@@ -100,7 +100,7 @@ or different pricing policy still needs a reviewed engineering change.
 5. Publish UI, admin navigation, owner selection/confirmation, progress, reports and
    follow-up together. Owner inputs never provide a body or introduce an unapproved check.
 
-## Coordinated breaking release (010.88, staging only)
+## Coordinated breaking release (010.88, not active)
 
 1. Platform-FW-Main owns Platform, Console and Runtime. ProdUS owns the receiver, owner UI
    and workers. Check the exact builds and rehearse the two-way signed authorization
@@ -112,10 +112,12 @@ or different pricing policy still needs a reviewed engineering change.
    Remove all WORKER_PHASE selections. Keep the five managed tasks, MCP command mappings,
    signed callbacks, owner boundaries, and model and spending limits. Read back the real
    released configuration version, task hash and workflow; never install fixture pins.
-4. Use a fresh isolated staging database through V058, private receiver and matching
-   workers per [staging setup](../../ops/native-stage/README.md). Pin the specialist,
-   release, connection and binding revision on both sides. Each enabled mode must
-   advertise a matching fresh heartbeat. No demos or shared production target.
+4. For isolated staging use the [staging setup](../../ops/native-stage/README.md).
+   For the approved in-place demo test, use the existing deployment and its own
+   database, not the staging installer or a second Brain. Preserve report history,
+   apply V058 and V059 through normal migrations and grant chat tables only to the
+   receiver. Pin the specialist, release, connection and binding revision on both
+   sides. Each enabled mode must advertise a matching fresh heartbeat.
 5. Before general admission verify missing/wrong specialist rejection, old-client
    rejection, one Studio publication, ordered execution and receipts after reopen, and
    a separate evidence-only authorization. A new skill must not require a Brain release.
@@ -138,7 +140,7 @@ or different pricing policy still needs a reviewed engineering change.
   Disable a bad offer immediately. Cancel affected running jobs separately if necessary.
   Disabling Studio stops connected approvals; it is not a rollback mechanism.
 
-## Specialist qualification (010.88, local only)
+## Specialist qualification (010.88)
 
 - Platform-FW-Main paired the signed authorization exchange for both operation
   modes using the published test fixture and ProdUS receiver. It denied a different
@@ -150,9 +152,38 @@ or different pricing policy still needs a reviewed engineering change.
   subject, owner, expiry, mode and evidence. The Runtime independently pins the release
   at admission. Neither side can infer the other side's release from callback v2:
   independent operator readback of both is mandatory.
-- No live qualification yet. Require isolated staging capacity, the reviewed specialist
-  release and matching receiver, worker and approval settings before a coordinated start.
-  A local exchange does not authorize a rollout.
+- No live specialist qualification yet. The existing demo uses 0.8.75. It cannot
+  run the new contract. No registered compatible image was available at the
+  2026-12-25 preflight. Do not combine the existing Brain with the new receiver.
+- TheBaseRepo 010.88 section 12 (f0bd01ad6) tracks the joint release decision.
+  Prefer a deployment-specific compiler and immutable image for ProdUS. A public
+  Framework release and a change to the shared default require a separate decision.
+  Confirm the supported route, demonstrate drain and rollback, and get bilateral
+  readiness before changing live services or renewing allowances.
+- Local paired check: b4a449259 against eb75c59 accepted a tool-free adviser and
+  repository-review with the same five managed tasks. Replacing the question,
+  release, idempotency key or specialist approval was denied. Desktop and mobile
+  approval checks used a real widget with a simulated adapter, not a live model.
+
+### Owner checks after joint readiness
+
+1. Read back the actual Console installation, assignment, origin, required scopes,
+   version, task hash, worker identity and binding revision. Pin those values on
+   the receiver. Confirm the invite-only build, widget digest, matching worker
+   heartbeats, test owner, remaining spend and time limits. Keep direct starts
+   closed during chat qualification. Never use credentials or grants in a URL.
+2. From the signed-in owner's /engage page, ask the internal adviser for a query
+   performance measurement plan. Confirm INTERNAL execution, no repository grant
+   or worker start and a completed, manager-reviewed answer.
+3. Ask about database work when listing records across teams. Open the approval
+   in the same login. Confirm the exact public ProdUS commit, Team query load
+   digest and order, and the two-turn reservation ($0.60 excluding manager cost).
+   Approval alone must not start work. Send once. Do not repeat via direct review.
+4. Confirm one EXTERNAL assignment, one checkout and one Codex session for the
+   overview and selected skill. Check citations against the exact commit, the
+   suggested change and verification steps, ordered receipts, delivery and final
+   manager review. Check both widths without another send. Record actual spend
+   separately from reservations. If unresolved, reconcile before any new start.
 
 ## Historical checks (superseded, not specialist qualification)
 
