@@ -102,7 +102,7 @@ listener. Keep the browser outside both namespaces.
   are distinct from the Java roots. Use isolated systemd units as supplied;
   do not enable at boot. Do not inherit deployment environment overrides.
 - Pre-create a fresh PostgreSQL database `produs_native_stage`. Migrate
-  through V058 (including both V057 changesets) from the matching Liquibase master as a separate migration
+  through V059 (including both V057 changesets) from the matching Liquibase master as a separate migration
   role, not either runtime. Keep the receiver's application permissions
   separate from `produs_stage_source` (source job claiming, approved
   source lookup, worker accounting, events and heartbeat only). No owner
@@ -189,3 +189,82 @@ Do not retry ambiguous requests. Check cancellation separately only with
 independent authorization. Remove the override, reconcile jobs, verify
 checkout cleanup and preserve receipts. Stop and remove only staging units,
 private forwards and disposable roots per the agreed retention policy.
+
+## Optional private Engage test (010.88, not activated)
+
+The private chat route is **off by default**. It is a separate test from the
+direct worker start above. Neither the owner nor a script should start the same
+review through both paths. Never use the public demo or a production Brain.
+
+1. Recheck the placement, host-wide capacity and release gates above, including
+   the browser and channel. Qualify the matched signed Runtime and Console
+   candidate (local paired reference: TheBaseRepo 7e506a2c8). Require its
+   private specialist-chat profile, assignment/team/worker readiness, conversation
+   database, eligible INTERNAL and EXTERNAL specialist profiles, and no changes
+   to other releases. Register the exact private receiver and callback. Confirm
+   the separately approved manager and worker allowances before opening starts.
+2. Give the receiver only the required SELECT/INSERT/UPDATE/DELETE permissions
+   on the three V059 engage_* tables. Do not grant them to the worker.
+   The receiver must already have access to review_grants, review_events and
+   review_pilot_calls for admission and reconciliation. No session keys, repository
+   text or prompts in access logs. Pin a reviewed local widget asset by digest and
+   mount it read-only at /etc/produs-native-stage/engage/max-mode-widget.iife.js
+   for the private gateway, without a remote script fallback.
+3. Only after a separate GO, allow the following extra receiver-only settings
+   in the private operator file. Do not enable them in common.properties:
+   - produs.engage.enabled=true and produs.engage.origin=https://owner.produs-stage.test:18443
+   - produs.engage.installation-id and produs.engage.assignment-revision:
+     the exact installation strings, not a client-supplied login
+   - produs.engage.owner-id, produs.engage.product-id, produs.engage.source-id:
+     the pre-enrolled staging PRODUCT_OWNER, their isolated product and that
+     product's authorized public GitHub source UUID (not its evidence UUID)
+   - produs.engage.revision: approved 40-character lowercase commit SHA
+   - produs.engage.manager-scopes: exact comma-separated compiled default profile
+     requiredScopes. Stop on unsupported scopes. Do not grant authoring or direct
+     worker authority. Chat scopes and the per-message assignment are added by
+     the receiver. Staging release and binding identifiers come from stage.*.
+4. Log in with staging Auth. The verified JWT must carry session_id and exp.
+   Open /engage. A bearer-authenticated POST /api/engage/session establishes a
+   Secure, HttpOnly, SameSite=Strict cookie, at most 30 minutes and never past
+   the verified token expiry. POST /api/engage/bootstrap serves the private
+   adapter configuration to the same origin. The separate installer must use
+   the same session, origin, installation and assignment. Never pass the owner
+   bearer token to the widget. Require the returned CSRF header for all subsequent
+   calls. Check wrong users, missing CSRF, foreign origins and logout fail closed.
+5. Internal question: explicitly send without approval. Verify the signed empty
+   assignment, manager-reviewed result and no new repository grant or worker
+   reservation. For a separately approved external test, request access and open
+   /engage/review/{conversationId}. Verify exact question, repository, SHA,
+   specialist, selected order, service descriptions and quote. Decline and
+   expiry must not start work. Approval lasts ten minutes at most; it is not Send.
+   Only the original message and opaque approval handle in the same login can
+   consume it. Confirm no grant, snapshot, private objective, assertion or credential
+   reaches browser chat, ordinary owner reports, screenshots or client storage.
+6. After Send verify one parent, its separate child run, ordered receipts,
+   same-key replay and unchanged owner identity and assignment scope on poll
+   and control. Reload restores the active parent. Only a terminal COMPLETE answer
+   reviewed by the manager is displayed. A terminal control clears the active
+   parent; late reads use the last safe result. The receiver retains pinned
+   reauthorization for child cleanup. A claimed but unstarted child, pending
+   delivery, uncertain model attempt or unconfirmed stop must not release the slot
+   early. A confirmed unused grant or fully settled child may free the slot, never
+   refund the reservation or synthesize completion. A timeout with pending_key
+   requires operator reconciliation of the original key, grants and signed
+   Runtime state. Never clear the key, retry a model call or mint another grant.
+7. Close starts and reconcile the parent, child, notifications and usage before
+   removing this temporary setup. Preserve audit receipts. Purge private questions,
+   safe results and test session records under the approved retention policy.
+
+### Reproducible offline checks
+
+- In backend, run `mvn -o -Dtest='EngageRuntimeTest,ReviewRuntimeClientTest,ReviewAllowanceTest,ReviewArchiveTest,ReviewIntegrationTest#engage*' test`.
+  For paired local verification only, set PRODUS_ENGAGE_FIXTURES to a new
+  private temporary directory. EngageRuntimeTest writes engage.json once using
+  only its synthetic key. Verify both signed messages with Runtime before the
+  assertion expires, including changed query, release, key and approval denial.
+  Do not copy this file to staging or commit it.
+- In frontend, run `npm test -- --runInBand EngageSession.test.tsx EngageApproval.test.tsx RepositoryReview.test.tsx`
+  and `node_modules/.bin/tsc --noEmit --incremental false`. A simulated transport
+  or rendered approval screen is not proof of a live worker, answer or charge.
+  Verify that switching back to chat after approval preserves the pending
+  message for the same login, while a different login closes the widget.

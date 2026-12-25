@@ -120,7 +120,7 @@ class ReviewAllowanceTest {
     void applicationCanAdmitButCannotProvision() {
         db.execute("create user review_app password ''");
         db.execute("grant select, update on users to review_app");
-        db.execute("grant select on review_grants, review_allowances to review_app");
+        db.execute("grant select on review_grants, review_allowances, review_pilot_calls, review_events to review_app");
         db.execute("grant select, insert on review_allowance_starts to review_app");
         provision(FEB, 1, 1, COST, COST);
         var source = new DriverManagerDataSource(url, "review_app", "");

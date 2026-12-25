@@ -112,6 +112,11 @@ export const SupabaseAuthProvider: React.FC<SupabaseAuthProviderProps> = ({ chil
   const signOut = async (): Promise<void> => {
     setIsLoading(true);
     try {
+      if (process.env.NEXT_PUBLIC_ENVIRONMENT === 'staging') {
+        await import('@/features/platform/engage/privateAdapter')
+          .then(({ endEngageSession }) => endEngageSession())
+          .catch(() => undefined);
+      }
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
       await applySession(null);

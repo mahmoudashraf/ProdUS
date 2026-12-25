@@ -36,7 +36,12 @@ class ReviewOutputs {
         Grant grant = checked.grant();
         if (!specialist.equals(grant.specialistId()) || !grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
-        if (grant.jobId() == null) grants.requireAdmission(grant.mode(), grant.plan());
+        if (grant.jobId() == null) {
+            grants.requireAdmission(grant.mode(), grant.plan());
+            if (grants.chatClosed(grant.grantRef())) throw denied();
+            db.update("update review_grants set owner_target='engage:claimed' where grant_ref=? and owner_target='engage'",
+                    grant.grantRef());
+        }
         return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "specialistId", grant.specialistId(),
                 "snapshotRef", grant.snapshotRef(), "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
     }

@@ -405,6 +405,7 @@ class ReviewGrants {
     @Transactional
     public void revoke(User owner, String ref) {
         Grant grant = lock(ref);
+        requireDirect(ref);
         if (owner == null || !grant.ownerId().equals(owner.getId())) throw denied();
         db.update("""
                 update review_grants set revoked=true,next_step=null,
@@ -417,6 +418,7 @@ class ReviewGrants {
     @Transactional
     public Map<String, Object> read(User owner, String ref, int after) {
         Grant grant = lock(ref);
+        requireDirect(ref);
         if (owner == null || !grant.ownerId().equals(owner.getId()) || after < 0) throw denied();
         verify(grant);
         List<Map<String, Object>> outputs = db.query("""
@@ -430,5 +432,15 @@ class ReviewGrants {
                         && grant.active() ? "expired" : grant.jobState(),
                 "jobRevision", grant.revision(), "eventWatermark", grant.watermark(), "outputs", outputs,
                 "delivery", delivery, "outcome", grant.outcome() == null ? "pending" : grant.outcome());
+    }
+
+    private void requireDirect(String ref) {
+        if (db.queryForObject("select count(*) from review_grants where grant_ref=? and owner_target like 'engage%'",
+                Integer.class,ref) != 0) throw denied();
+    }
+
+    boolean chatClosed(String ref) {
+        return db.queryForObject("select count(*) from review_grants where grant_ref=? and owner_target in ('engage:terminal','engage:uncertain')",
+                Integer.class,ref) == 1;
     }
 }

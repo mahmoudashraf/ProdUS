@@ -1,0 +1,86 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import ReviewApproval from '@/app/engage/review/[conversationId]/page';
+import { engage, watchPrivateAdapter } from '../engage/privateAdapter';
+
+jest.mock('next/navigation', () => ({ useParams: () => ({ conversationId: 'room' }) }));
+jest.mock('../engage/privateAdapter', () => ({
+  engage: jest.fn(),
+  watchPrivateAdapter: jest.fn(),
+}));
+
+const send = jest.mocked(engage);
+const path = '/conversations/room/specialist-approvals';
+const headers = { 'X-CSRF-Token': 'fixture' };
+
+beforeEach(() => {
+  send.mockReset();
+  jest.mocked(watchPrivateAdapter).mockImplementation(ready => {
+    ready(headers);
+    return jest.fn();
+  });
+  send.mockResolvedValueOnce({
+    decisionId: 'intent',
+    query: 'Will bookings survive?',
+    revision: 'a'.repeat(40),
+    repository: 'acme/booking',
+    specialist: 'repository-review',
+    expiresAt: Date.now() + 300000,
+    maxAreas: 2,
+    perTurn: 100000,
+    skills: [
+      {
+        area: 'SK_LIB_PERFORMANCE',
+        name: 'Performance',
+        category: 'Operations',
+        description: 'Load',
+        digest: 'p',
+      },
+      {
+        area: 'SK_LIB_RELIABILITY',
+        name: 'Reliability',
+        category: 'Operations',
+        description: 'Retry',
+        digest: 'r',
+      },
+    ],
+  });
+});
+
+it('requires fresh consent for each scope change and does not send a message on approval', async () => {
+  render(<ReviewApproval />);
+  const button = await screen.findByRole('button', { name: 'Approve for this message' });
+  expect(button).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Reliability/ }));
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  expect(button).toBeEnabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /Performance/ }));
+  expect(button).toBeDisabled();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  send.mockResolvedValueOnce({ state: 'APPROVED' });
+  fireEvent.click(button);
+  await screen.findByText(/Return to your conversation/);
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(send).toHaveBeenLastCalledWith(path + '/decision', headers, {
+    approve: true,
+    decisionId: 'intent',
+    revision: 'a'.repeat(40),
+    repository: 'acme/booking',
+    specialist: 'repository-review',
+    reservationMicros: 300000,
+    areas: ['SK_LIB_RELIABILITY', 'SK_LIB_PERFORMANCE'],
+    digests: { SK_LIB_RELIABILITY: 'r', SK_LIB_PERFORMANCE: 'p' },
+  });
+});
+
+it('allows declining without selecting or sending any skills', async () => {
+  render(<ReviewApproval />);
+  send.mockResolvedValueOnce({ state: 'DECLINED' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Decline' }));
+  await waitFor(() =>
+    expect(send).toHaveBeenLastCalledWith(path + '/decision', headers, {
+      decisionId: 'intent',
+      approve: false,
+    })
+  );
+  await screen.findByText(/Declined/);
+});

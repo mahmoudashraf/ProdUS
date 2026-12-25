@@ -102,8 +102,14 @@ final class ReviewAllowance {
         long millis = now.toInstant(UTC).toEpochMilli();
         boolean busy = db.queryForObject("""
                 select exists (
-                    select 1 from review_grants where owner_id=? and owner_request_id is not null
+                    select 1 from review_grants g where owner_id=? and owner_request_id is not null
                     and not revoked and outcome is null and expires_at>? and (deadline is null or deadline>?)
+                    and not (coalesce(owner_target,'')='engage:terminal' and (job_id is null or (
+                        job_state in ('completed','failed','cancelled') and next_step is null
+                        and not exists (select 1 from review_pilot_calls c where c.job_id=g.job_id
+                            and c.state not in ('received','discarded'))
+                        and not exists (select 1 from review_events e where e.grant_ref=g.grant_ref and e.delivery<>'stored')
+                    )))
                 ) or exists (
                     select 1 from review_allowance_starts s where s.owner_id=? and s.started_at_utc>?
                     and not exists (select 1 from review_grants g

@@ -117,3 +117,5 @@ databaseChangeLog:
       file: db/changelog/V057__skill_studio.sql
   - include:
       file: db/changelog/V058__review_specialist.sql
+  - include:
+      file: db/changelog/V059__private_engage.sql

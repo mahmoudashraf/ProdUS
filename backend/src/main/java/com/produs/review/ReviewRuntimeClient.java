@@ -177,14 +177,18 @@ class ReviewRuntimeClient {
     }
 
     private Map<String, Object> exchange(String operation, String path, String key, Map<String, Object> body) {
+        return exchange(path, key, body, assertion(operation), body == null ? 200 : 202);
+    }
+
+    Map<String, Object> exchange(String path, String key, Map<String, Object> body, String authorization, int expected) {
         if (!config.ownerReady()) throw denied();
         var request = HttpRequest.newBuilder(config.getRuntimeOrigin().resolve(path))
                 .timeout(Duration.ofSeconds(20)).header("Accept", "application/json")
                 .header("X-AIFABRIC-RUNTIME-API-KEY", config.getBackendApiKey())
-                .header("X-AIFABRIC-RUNTIME-AUTHORIZATION", assertion(operation));
+                .header("X-AIFABRIC-RUNTIME-AUTHORIZATION", authorization);
         if (body != null) {
             byte[] bytes = json(body).getBytes(UTF_8);
-            if (bytes.length > 16384) throw invalid();
+            if (bytes.length > (path.startsWith("/api/chat/") ? 65536 : 16384)) throw invalid();
             request.header("Idempotency-Key", key).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofByteArray(bytes));
         }
@@ -193,7 +197,8 @@ class ReviewRuntimeClient {
             try (var stream = response.body()) {
                 int status = response.statusCode();
                 if (status == 409) throw conflict();
-                if (status != (body == null ? 200 : 202)) throw unavailable();
+                if (status != expected && !(expected == 202 && status == 200 && path.startsWith("/api/chat/")))
+                    throw unavailable();
                 byte[] bytes = stream.readNBytes(MAX_RESPONSE + 1);
                 if (bytes.length > MAX_RESPONSE) throw unavailable();
                 try {

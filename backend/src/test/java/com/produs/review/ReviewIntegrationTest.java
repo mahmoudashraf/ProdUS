@@ -48,6 +48,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
         "produs.review.application-subject=produs-backend", "produs.review.runtime-origin=https://runtime.invalid",
         "produs.review.owner-enabled=true", "produs.review.connection-id=connection",
+        "produs.engage.enabled=true", "produs.engage.origin=https://owner.invalid",
+        "app.cors.allowed-origins=https://owner.invalid",
+        "produs.engage.installation-id=fixture","produs.engage.assignment-revision=1",
+        "produs.engage.manager-scopes=specialist:workflow-manager@1,specialist:workflow-repository-review@1",
         "produs.review.specialist-id=repository-review",
         "produs.review.binding-revision=1", "produs.review.release-id=rel-test", "produs.review.issuer=test-issuer",
         "produs.review.audience=dep-test", "produs.review.deployment-id=dep-test",
@@ -68,7 +72,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
         "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
         "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql",
-        "/db/changelog/V047__review_method.sql"},
+        "/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String IDENTITY = "https://identity.invalid";
@@ -87,6 +91,7 @@ class ReviewIntegrationTest {
     @Autowired ReviewObservation observations;
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
+    @Autowired EngageProperties engage;
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
     @MockBean ReviewDelivery delivery;
@@ -1659,6 +1664,196 @@ class ReviewIntegrationTest {
                     monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
                 values(?,?,?,?,1,1,300000,300000,'method-fixture')
                 """,ownerId,now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+    }
+
+    private static final String ORIGIN = "https://owner.invalid";
+    private static final String CHAT = "/api/engage";
+    private jakarta.servlet.http.Cookie cookie;
+    private String csrf;
+    private String room;
+    private final String question = "Please review this booking.  ";
+
+    private MockHttpServletRequestBuilder chat(String path, Object body) {
+        return (body == null ? get(path).header("Sec-Fetch-Site","same-origin") :
+                post(path).contentType("application/json").content(json(body)).header("Origin",ORIGIN))
+                .cookie(cookie).header("X-CSRF-Token",csrf);
+    }
+
+    private Map<String,Object> ok(MockHttpServletRequestBuilder request) throws Exception {
+        return object(mvc.perform(request).andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    private void openChat() throws Exception {
+        var source = engineeringSource(700000,700000);
+        engage.setOwnerId(owner.getId());
+        engage.setProductId((UUID)approval.get("productId"));
+        engage.setSourceId(source.sourceId());
+        engage.setRevision(source.revision());
+        cookie = mvc.perform(as(owner,post(CHAT+"/session")).contentType("application/json").content("{}")
+                .requestAttr("verifiedLogin",UUID.randomUUID().toString())
+                .requestAttr("verifiedExpiry",new Date(System.currentTimeMillis()+1200000)).header("Origin",ORIGIN))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(EngageSessions.COOKIE);
+        assertThat(cookie).isNotNull();
+        csrf = "unused";
+        var manifest = ok(chat(CHAT+"/bootstrap",Map.of()));
+        assertThat(manifest).containsEntry("schemaVersion","loomai-workspace-private-adapter-v1");
+        csrf = ((Map<?,?>)manifest.get("defaultHeaders")).get("X-CSRF-Token").toString();
+        room = CHAT+"/conversations/"+ok(chat(CHAT+"/conversations", Map.of())).get("conversationId");
+        when(runtime.objective(any(ReviewGrants.Grant.class))).thenReturn("Private test brief");
+        when(runtime.exchange(anyString(),nullable(String.class),nullable(Map.class),anyString(),anyInt()))
+                .thenAnswer(call -> {
+                    String type = call.<String>getArgument(0).endsWith("messages") ? "WORK_ACCEPTED" : "WORK_STATUS";
+                    return Map.of("type",type,"conversationId",room.substring(room.lastIndexOf('/')+1),
+                            "success",true,"workId","parent","goal",Map.of("state","ACTIVE","answer","not reviewed"));
+                });
+    }
+
+    private String approveChat() throws Exception {
+        String path = room+"/specialist-approvals";
+        var request = ok(chat(path,Map.of("query",question)));
+        assertThat(request.get("reviewPath")).isEqualTo("/engage/review/"+room.substring(room.lastIndexOf('/')+1));
+        String handle = request.get("approvalHandle").toString();
+        var preview = ok(chat(path+"/review",null));
+        assertThat(json(preview)).doesNotContain(handle,"reviewGrantRef","snapshotRef");
+        var first = (Map<?,?>)((List<?>)preview.get("skills")).getFirst();
+        var decision = Map.of("approve",true,"decisionId",preview.get("decisionId"),"repository",preview.get("repository"),
+                "revision",preview.get("revision"),"specialist",preview.get("specialist"),
+                "areas",List.of(first.get("area")),"digests",Map.of(first.get("area"),first.get("digest")),
+                "reservationMicros",2*(int)preview.get("perTurn"));
+        ok(chat(path+"/decision",decision));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
+        return handle;
+    }
+
+    @Test
+    void engageOwnerApprovesBeforeSendAndCanRestoreThenControlOnlyThatWork() throws Exception {
+        openChat();
+        var handle = approveChat();
+        String send = room+"/messages";
+        var body = Map.of("query",question,"specialistApprovalHandle",handle);
+        mvc.perform(chat(send,Map.of("query",question.strip(),"specialistApprovalHandle",handle)).header("Idempotency-Key","send"))
+                .andExpect(status().isForbidden());
+        var result = ok(chat(send,body).header("Idempotency-Key","send"));
+        assertThat(result).containsEntry("workId","parent");
+        assertThat(json(result)).doesNotContain("not reviewed","rpa1.","Private test brief",handle);
+        assertThat(ok(chat(send,body).header("Idempotency-Key","send"))).isEqualTo(result);
+        mvc.perform(chat(send,body).header("Idempotency-Key","other")).andExpect(status().isConflict());
+        mvc.perform(chat(send,Map.of("query",question)).header("Idempotency-Key","send")).andExpect(status().isConflict());
+        String ref = db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+        mvc.perform(as(owner,get(OWNER+"/"+ref))).andExpect(status().isForbidden());
+        assertThat(ok(as(owner,get(REVIEWS).param("productId",engage.getProductId().toString())
+                .param("repositoryId",engage.getSourceId().toString()))).get("recent")).isEqualTo(List.of());
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).containsEntry("workId","parent");
+        mvc.perform(chat(room+"/work/wrong",null)).andExpect(status().isForbidden());
+        ok(chat(room+"/work/parent",null));
+        var control = Map.of("command","RESUME","requestRevision",1,"directive",Map.of("query","Different follow up"));
+        ok(chat(room+"/work/parent/control",control).header("Idempotency-Key","control"));
+        ok(chat(room+"/work/parent/control",control).header("Idempotency-Key","control"));
+        var headers = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(runtime,times(3)).exchange(anyString(),nullable(String.class),nullable(Map.class),headers.capture(),anyInt());
+        assertThat(headers.getAllValues().stream().map(header -> object(Base64.getUrlDecoder().decode(
+                header.split("\\.")[1])).get("scopes")).distinct().toList()).hasSize(1);
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isOne();
+        verify(runtime,never()).start(any());
+    }
+
+    @Test
+    void engageTimeoutKeepsOnlyOneGrantAndNoReplayUntilReconciled() throws Exception {
+        openChat();
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        doThrow(ReviewRuntimeClient.unavailable()).when(runtime).exchange(endsWith("/messages"),eq("key"),anyMap(),anyString(),eq(202));
+        mvc.perform(chat(room+"/messages",body).header("Idempotency-Key","key")).andExpect(status().isBadGateway());
+        for (String key : List.of("key","replacement"))
+            mvc.perform(chat(room+"/messages",body).header("Idempotency-Key",key)).andExpect(status().isConflict());
+        verify(runtime,times(1)).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_target='engage'",Integer.class)).isOne();
+    }
+
+    @Test
+    void engageParentFinishAllowsOnlyPinnedCleanupAndNoEarlySlotReuse() throws Exception {
+        openChat();
+        db.update("update review_allowances set monthly_starts=2,daily_starts=2 where owner_id=?",owner.getId());
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        ok(chat(room+"/messages",body).header("Idempotency-Key","send"));
+        ref = db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+        grant = Map.of("snapshotRef", grants.lock(ref).snapshotRef());
+        var allowed = ok(signed(AUTH,authorization()));
+        evidence = (String)((List<?>)allowed.get("evidenceScope")).getFirst();
+        var receipt = sourceTool("start",start());
+        doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent","goal",Map.of("state","CANCELLED","terminal",true,
+                "requestRevision",1),"conversationId",room.substring(room.lastIndexOf('/')+1)))
+                .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        ok(chat(room+"/work/parent",null));
+        ok(chat(room+"/work/parent",null));
+        assertThat(ok(signed(AUTH,authorization()))).isEqualTo(allowed);
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).contains("in progress");
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,steer(receipt))).hasMessageContaining("403");
+        var cancel = args("stop");
+        cancel.put("reason","Parent cancelled");
+        cancel.put("jobId",receipt.get("jobId"));
+        assertThat(sourceTool("cancel",cancel)).containsEntry("status","cancelled");
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).contains("in progress");
+        when(delivery.post(any(),any())).thenReturn(new ReviewDelivery.Result("confirmed",false,0));
+        outbox.deliverNext();
+        assertThat(ok(signed(AUTH,authorization()))).isEqualTo(allowed);
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).isNull();
+        assertThat(grants.lock(ref).outcome()).isNull();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(200000);
+    }
+
+    @Test
+    void engageCancelClosesWorkAndReplaysLateRequestsWithoutStartingAgain() throws Exception {
+        openChat();
+        ok(chat(room+"/messages",Map.of("query",question)).header("Idempotency-Key","send"));
+        String work = room+"/work/parent";
+        var control = Map.of("command","CANCEL","requestRevision",1);
+        doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent","goal",Map.of("state","CANCELLED","terminal",true),
+                "conversationId", room.substring(room.lastIndexOf('/')+1)))
+                .when(runtime).exchange(endsWith("/control"),eq("cancel"),anyMap(),anyString(),eq(200));
+        var done = ok(chat(work+"/control",control).header("Idempotency-Key","cancel"));
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).doesNotContainKey("workId");
+        assertThat(ok(chat(work,null))).isEqualTo(done);
+        assertThat(ok(chat(work+"/control",control).header("Idempotency-Key","cancel"))).isEqualTo(done);
+        verify(runtime,times(2)).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+    }
+
+    @Test
+    void engageStaleOrDeclinedConsentNeverAdmitsWork() throws Exception {
+        openChat();
+        String path = room+"/specialist-approvals";
+        var pending = ok(chat(path, Map.of("query",question)));
+        var preview = ok(chat(path+"/review",null));
+        ok(chat(path+"/decision",Map.of("decisionId",preview.get("decisionId"),"approve",false)));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",pending.get("approvalHandle"))))).containsEntry("state","DECLINED");
+        mvc.perform(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",pending.get("approvalHandle")))
+                .header("Idempotency-Key","no")).andExpect(status().isForbidden());
+        String handle = approveChat();
+        db.update("update engage_approvals set expires_at=0 where handle_hash=?",hash(handle));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","EXPIRED");
+        mvc.perform(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",handle))
+                .header("Idempotency-Key","expired")).andExpect(status().isForbidden());
+        verify(runtime,never()).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+    }
+
+    @Test
+    void engageInternalHasNoGrantAndRequiresPrivateSessionAndCsrf() throws Exception {
+        openChat();
+        String send = room+"/messages";
+        var message = Map.of("query",question);
+        mvc.perform(chat(send,message)).andExpect(status().isBadRequest());
+        mvc.perform(chat(send,Map.of("query",question,"reviewGrantRef","x")).header("Idempotency-Key","k"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(chat(CHAT+"/conversations/other/messages",message).header("Idempotency-Key","k"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(send).cookie(cookie).header("Origin",ORIGIN).contentType("application/json").content(json(message)))
+                .andExpect(status().isForbidden());
+        ok(chat(send,message).header("Idempotency-Key","k"));
+        verify(runtime).exchange(endsWith("/messages"),eq("k"),eq(Map.of("query",question,"applicationTask","CONVERSATION",
+                "specialistApprovals", List.of())),startsWith("Bearer rpa1."),eq(202));
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_target='engage'",Integer.class)).isZero();
+        mvc.perform(chat(CHAT+"/logout",Map.of())).andExpect(status().isOk());
+        mvc.perform(chat(CHAT+"/conversations",Map.of())).andExpect(status().isForbidden());
     }
 
     private ReviewRepository engineeringSource(int allowance, int pool) throws Exception {

@@ -51,6 +51,7 @@ public class SecurityAuditFilter extends OncePerRequestFilter {
         if (path == null) {
             return "";
         }
+        if (path.startsWith("/api/engage/")) return "/api/engage/[redacted]";
         String aiAccessPrefix = "/api/product-attachments/ai-access/";
         if (path.startsWith(aiAccessPrefix)) {
             return aiAccessPrefix + "[redacted]";

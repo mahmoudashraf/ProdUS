@@ -56,6 +56,7 @@ public class ReviewCommands {
             return object(rs.getString(2));
         }, ref, command);
         if (!prior.isEmpty()) return prior.getFirst();
+        if ((tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.chatClosed(ref)) throw denied();
         if (deadline <= System.currentTimeMillis()) throw denied();
         if (grant.jobId() == null && tool != ReviewTool.START) throw conflict();
 
