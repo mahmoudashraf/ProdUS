@@ -29,7 +29,8 @@ final class ReviewSchema {
             throw new IllegalStateException(e);
         }
         rename(db, "review_grants", "review_verification_area", "%VERIFICATION_CONTEXT%");
-        for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql")) {
+        for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql",
+                "V057__skill_library.sql", "V057__skill_studio.sql")) {
             try (var migration = new Liquibase("db/changelog/" + file,
                     new ClassLoaderResourceAccessor(), new JdbcConnection(db.getDataSource().getConnection()))) {
                 migration.update(new Contexts());

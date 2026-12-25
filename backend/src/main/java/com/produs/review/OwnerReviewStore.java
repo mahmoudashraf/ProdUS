@@ -33,7 +33,8 @@ class OwnerReviewStore {
     record Selection(UUID productId, UUID scanId, List<UUID> evidenceIds, boolean approveReadOnlyReview, UUID requestId,
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
                      boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
-                     List<String> reviewAreas, JsonNode approvedReservationMicros, JsonNode verification) {
+                     List<String> reviewAreas, JsonNode approvedReservationMicros, JsonNode verification,
+                     Map<String,String> approvedSkillDigests) {
         // Do not let JSON number coercion truncate a fractional approval or accept a string.
         boolean approves(Integer reservation) {
             return reservation != null && approvedReservationMicros != null
@@ -47,7 +48,7 @@ class OwnerReviewStore {
                    String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
                    boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas,
                    List<String> availableAreas, Integer reservationMicrosPerTurn, Integer reservationStarts,
-                   Integer timeLimitSeconds) {
+                   Integer timeLimitSeconds, List<StudioSkill.Card> skills) {
         @com.fasterxml.jackson.annotation.JsonProperty("maxAreas")
         int maxAreas() { return maxReviewAreas; }
 
@@ -112,6 +113,8 @@ class OwnerReviewStore {
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = archive.recent(owner.getId(), product, runtime.target(), runtime.previousArchiveTarget(), choices, source);
         var areas = source == null || source.repositoryId() == null ? List.<String>of() : config.availableAreas();
+        var skills = areas.isEmpty() ? List.<StudioSkill.Card>of() : StudioCatalog.offers(db, config);
+        if (config.studioEnabled()) areas = skills.stream().map(StudioSkill.Card::area).toList();
         int workerMicros = source == null ? 0 : grants.availableMicros(Mode.SOURCE);
         String codeNote = null;
         if (config.isConnectedRepositories() && source != null) {
@@ -147,7 +150,7 @@ class OwnerReviewStore {
                 source != null || config.synthetic() ? digest : null, source,
                 source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode,
                 canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : config.repositoryBudget().micros,
-                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS);
+                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS, skills);
     }
 
     @Transactional
@@ -168,7 +171,7 @@ class OwnerReviewStore {
                 UUID.class, selection.productId(), owner.getId()).isEmpty()) throw denied();
         String approved = mode == Mode.EVIDENCE ? null : config.getCodexSnapshot();
         boolean verifying = selection.verification()!=null && !selection.verification().isNull();
-        if (verifying && (!connected || !plan.ordered() || plan.areas().size()!=1 || plan.areas().contains("CONTROLS")))
+        if (verifying && (!connected || !plan.ordered() || plan.areas().size()!=1 || plan.includesInventory()))
             throw denied();
         String verification = null;
         if (connected) {
@@ -187,7 +190,9 @@ class OwnerReviewStore {
                 String.class, owner.getId(), selection.requestId());
         if (!existing.isEmpty()) {
             Grant grant = owned(owner, existing.getFirst());
-            if (!Objects.equals(verification,grant.verificationContext()) || grant.mode() != mode || !plan.equals(grant.plan()) || grant.securityGuidance() != selection.approveSecurityGuidance()
+            if (!Objects.equals(verification,grant.verificationContext()) || grant.mode() != mode
+                    || !Objects.equals(plan.encoded(), grant.reviewAreas()) || !StudioCatalog.matches(grant.plan(), selection.approvedSkillDigests())
+                    || grant.securityGuidance() != selection.approveSecurityGuidance()
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             // Older requests had no quote. A retry cannot create another allowance entry.
@@ -195,6 +200,7 @@ class OwnerReviewStore {
                     && !selection.approves(grant.sourceBudgetMicros())) throw conflict();
             return grant;
         }
+        plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests());
         if (config.isConnectedRepositories()) {
             int reservation = config.admissionReservation(mode, plan);
             if (connected && !selection.approves(reservation))
@@ -320,6 +326,7 @@ class OwnerReviewStore {
                 view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());
                 var plan = grant.plan();
                 view.put("reviewAreas", plan.areas());
+                view.put("skills", plan.skills().stream().map(StudioSkill::card).toList());
                 if (grant.active() && grant.revision() > updates.size()) {
                     grants.managerTurn(grant, grant.revision()).ifPresent(turn ->
                             view.put("currentCheck", grant.revision() == 1 ? "OVERVIEW" : turn.phase()));

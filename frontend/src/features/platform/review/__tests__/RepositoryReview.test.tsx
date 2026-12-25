@@ -358,6 +358,35 @@ function renderPackages(
   return start;
 }
 
+test('a newly published skill can join an existing selection and approval binds its current file', () => {
+  const start = jest.fn();
+  const form = (digest: string) => <SourceReviewForm
+    options={{
+      ...sourceOptions(github),
+      availableAreas: [...areas, 'SK_CACHE_POLICY', 'SK_UNPUBLISHED'],
+      maxAreas: 6,
+      skills: [{ area:'SK_CACHE_POLICY', name:'Cache efficiency', category:'Performance',
+        description:'Check repeated reads.', service:'Application performance', digest }],
+    }}
+    starting={false} refreshing={false} onStart={start}
+  />;
+  const { rerender } = render(form('a'.repeat(64)));
+  expect(screen.queryByText('Unpublished')).not.toBeInTheDocument();
+  fireEvent.click(skill('Cache efficiency'));
+  expect(order()).toEqual(['Overview', 'Performance', 'Reliability', 'Cache efficiency']);
+  approve();
+  rerender(form('c'.repeat(64)));
+  expect(button('Review repository')).toBeDisabled();
+  fireEvent.click(button('Select only Cache efficiency'));
+  expect(order()).toEqual(['Overview','Cache efficiency']);
+  approve();
+  fireEvent.click(button('Review repository'));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({
+    reviewAreas:['SK_CACHE_POLICY'], approvedReservationMicros:200000,
+    approvedSkillDigests:{ SK_CACHE_POLICY:'c'.repeat(64) }
+  }));
+});
+
 test('package preview, replacement, reorder and approval send only the exact displayed sequence', () => {
   const start = renderPackages();
   approve();

@@ -118,6 +118,15 @@ const produs: NavItemType = {
       breadcrumbs: true,
     },
     {
+      id: 'skill-studio',
+      title: 'Skill Studio',
+      type: 'item',
+      url: '/admin/skills',
+      icon: icons.IconSettings,
+      roles: [UserRole.ADMIN],
+      breadcrumbs: true,
+    },
+    {
       id: 'admin-catalog',
       title: 'Admin Catalog',
       type: 'item',

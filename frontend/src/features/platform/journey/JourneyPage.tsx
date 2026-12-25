@@ -18,6 +18,7 @@ import {
   reviewPath,
   type ReviewReport,
   type ReviewRepositories,
+  isInventory,
 } from '../review/reviewModel';
 import { inventoryOnlyForPlanning } from '../review/sourceFindings';
 import IdeaServices from '../services/Idea';
@@ -161,7 +162,7 @@ function View({ owner, product }: { owner: string; product: string }) {
     ownerNotes && review && connections.isSuccess ? ownerNoteAreas(review, connections.data) : [];
   const expiresAt = report.data?.archived ? undefined : report.data?.expiresAt;
   useEffect(() => {
-    if (!expiresAt || expiresAt <= Date.now() || !report.data?.reviewAreas?.includes('CONTROLS'))
+    if (!expiresAt || expiresAt <= Date.now() || !report.data?.reviewAreas?.some(isInventory))
       return;
     const timer = window.setTimeout(() => {
       void client.invalidateQueries({ queryKey: ['journey-review', owner, product, ref] });

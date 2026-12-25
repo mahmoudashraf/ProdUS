@@ -100,6 +100,7 @@ class ReviewArchive {
             if (!matches(source, ids)) throw denied();
             view.put("source", source);
             view.put("reviewAreas", grant.plan().areas());
+            view.put("skills", grant.plan().skills().stream().map(StudioSkill::card).toList());
         } else {
             requireEvidence(grant, ids);
         }

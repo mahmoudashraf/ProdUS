@@ -1,4 +1,4 @@
-import { checkLabels, type ReviewReport, type SourceFinding, type SourceUpdate } from './reviewModel';
+import { isInventory, areaLabel, type ReviewReport, type SourceFinding, type SourceUpdate } from './reviewModel';
 
 export type SourceCitation = {
   step: number;
@@ -26,7 +26,7 @@ function exactKey(f: SourceFinding) {
 export function groupSourceFindings(updates: SourceUpdate[]) {
   const groups = new Map<string, FindingGroup>();
   updates.forEach((update, step) => {
-    if (typeof update.topic !== 'string' || update.topic === 'CONTROLS') return;
+    if (typeof update.topic !== 'string' || isInventory(update.topic)) return;
     update.findings.forEach((finding, index) => {
       if ('evidenceKind' in finding) return;
       const id = step + ':' + index;
@@ -42,12 +42,12 @@ export function groupSourceFindings(updates: SourceUpdate[]) {
 }
 
 export function citationLabel(citations: SourceCitation[]) {
-  return citations.map(c => checkLabels[c.topic] + ' · ' + c.path + ':' + c.line).join(' / ');
+  return citations.map(c => areaLabel(c.topic) + ' · ' + c.path + ':' + c.line).join(' / ');
 }
 
 export function hasInventory(review: ReviewReport) {
-  return review.reviewAreas?.includes('CONTROLS') ||
-    review.sourceUpdates?.some(update => update.topic === 'CONTROLS' || update.findings.some(f => 'evidenceKind' in f));
+  return review.reviewAreas?.some(isInventory) ||
+    review.sourceUpdates?.some(update => isInventory(update.topic) || update.findings.some(f => 'evidenceKind' in f));
 }
 
 // Archived assessments cannot attribute their summaries to individual topics.

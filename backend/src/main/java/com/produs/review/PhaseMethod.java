@@ -11,7 +11,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
 /** Release pins select methodology. Never load instructions from a checkout. */
-record PhaseMethod(String phase, String name, String version, String digest) {
+record PhaseMethod(String phase, String name, String version, String digest, String snapshot) {
+    PhaseMethod(String phase, String name, String version, String digest) {
+        this(phase, name, version, digest, null);
+    }
     static final List<PhaseMethod> ALL = List.of(
             new PhaseMethod("PERFORMANCE", "performance-review", "0.3.0",
                     "7cb5caa1bc8401a08914fd335bc535f73ac5c3789fbaed4de39e80df42f49df8"),
@@ -109,6 +112,11 @@ record PhaseMethod(String phase, String name, String version, String digest) {
         return methods.stream().filter(m -> m.phase.equals(phase)).findFirst().orElseThrow(ReviewJson::denied);
     }
     byte[] bytes() {
+        if (snapshot != null) {
+            var data = snapshot.getBytes(UTF_8);
+            if (!StudioSkill.topic(phase) || data.length > 8192 || !hash(data).equals(digest)) throw denied();
+            return data;
+        }
         try (var stream = PhaseMethod.class.getResourceAsStream("/review/methods/" + name + "/SKILL.md")) {
             if (stream == null) throw denied();
             byte[] data = stream.readNBytes(8193);

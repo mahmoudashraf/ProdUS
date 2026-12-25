@@ -5,7 +5,7 @@ import NextLink from 'next/link';
 import JourneyEntry from './journey/JourneyEntry';
 import useCodeAccess from './technical/useCodeAccess';
 import { reviewUrl } from './review/githubAuthorization';
-import { reviewAreaLabels } from './review/reviewModel';
+import { areaLabel } from './review/reviewModel';
 import { reviewsFor } from './technical/reviews';
 import { Row } from './technical/ReviewLayout';
 
@@ -108,7 +108,7 @@ export default function ProductReviewPaths({
                 : 'Latest AI review'
           }
           hint={[
-            report.reviewAreas?.map(area => reviewAreaLabels[area]).join(', '),
+            report.reviewAreas?.map(area => areaLabel(area)).join(', '),
             report.outcome || (report.started ? 'In progress' : 'Start not confirmed'),
             reports.length > 1 ? reports.length + ' saved reviews' : '',
           ]

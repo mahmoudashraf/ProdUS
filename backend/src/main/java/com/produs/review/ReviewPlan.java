@@ -3,8 +3,16 @@ package com.produs.review;
 import java.util.List;
 
 /** Overview always comes first. Only older approvals leave the order to the manager. */
-record ReviewPlan(List<String> areas, boolean ordered) {
+record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills) {
+    ReviewPlan(List<String> areas, boolean ordered) {
+        this(areas, ordered, List.of());
+    }
     static final int MAX_AREAS = 6;
+    static boolean inventory(Object area) {
+        return "CONTROLS".equals(area) || "SK_LIB_CONTROLS".equals(area);
+    }
+
+    boolean includesInventory() { return areas.stream().anyMatch(ReviewPlan::inventory); }
     static final List<String> ENGINEERING = List.of("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
             "DEVOPS", "ARCHITECTURE", "CONTROLS");
     static final List<String> IMPROVEMENTS = List.of("SQL_QUERIES", "REQUEST_LATENCY", "CODE_SIZE",
@@ -23,9 +31,12 @@ record ReviewPlan(List<String> areas, boolean ordered) {
 
     ReviewPlan {
         if (areas == null || areas.isEmpty() || areas.size() > MAX_AREAS || !ordered && !areas.equals(ORIGINAL)
-                || areas.stream().anyMatch(area -> area == null || !SUPPORTED.contains(area))
+                || areas.stream().anyMatch(area -> area == null || !SUPPORTED.contains(area) && !StudioSkill.topic(area))
                 || areas.stream().distinct().count() != areas.size()) throw ReviewJson.invalid();
         areas = List.copyOf(areas);
+        skills = List.copyOf(skills);
+        if (!skills.isEmpty() && !skills.stream().map(s -> s.card().area()).toList()
+                .equals(areas.stream().filter(StudioSkill::topic).toList())) throw ReviewJson.denied();
     }
 
     static ReviewPlan approved(List<String> requested, boolean repository) {
@@ -36,6 +47,34 @@ record ReviewPlan(List<String> areas, boolean ordered) {
 
     static ReviewPlan stored(String value) {
         return value == null ? LEGACY : new ReviewPlan(List.of(value.split(",", -1)), true);
+    }
+
+    static ReviewPlan restore(String value, String snapshot) {
+        var plan = stored(value);
+        if (snapshot == null) {
+            if (plan.areas.stream().anyMatch(StudioSkill::topic)) throw ReviewJson.denied();
+            return plan;
+        }
+        var result = new ReviewPlan(plan.areas, plan.ordered,
+                ReviewJson.refs(snapshot).stream().map(StudioSkill::parse).toList());
+        if (!snapshot.equals(result.snapshot())) throw ReviewJson.denied();
+        return result;
+    }
+
+    String snapshot() {
+        return skills.isEmpty() ? null : ReviewJson.json(skills.stream().map(StudioSkill::markdown).toList());
+    }
+
+    boolean supportedBy(String digest) {
+        var builtin = PhaseMethod.areas(digest);
+        return areas.stream().allMatch(area -> builtin.contains(area) || digest != null
+                && skills.stream().anyMatch(s -> s.card().area().equals(area)));
+    }
+
+    PhaseMethod method(String digest, String phase) {
+        if (!StudioSkill.topic(phase)) return PhaseMethod.select(digest, phase);
+        return skills.stream().filter(s -> s.card().area().equals(phase)).findFirst()
+                .orElseThrow(ReviewJson::denied).method();
     }
 
     String encoded() { return ordered ? String.join(",", areas) : null; }

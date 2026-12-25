@@ -130,4 +130,30 @@ BEGIN
     END LOOP;
 END
 $test$;
+\ir ../../../../../main/resources/db/changelog/V047__review_method.sql
+\ir ../../../../../main/resources/db/changelog/V057__skill_library.sql
+\ir ../../../../../main/resources/db/changelog/V057__skill_studio.sql
+DO $test$
+DECLARE bad text;
+BEGIN
+    IF NOT EXISTS (SELECT FROM review_grants WHERE review_areas LIKE 'DELIVERY_PIPELINE,%' AND skill_snapshot IS NULL)
+    THEN RAISE EXCEPTION 'Existing grant changed'; END IF;
+    BEGIN
+        UPDATE review_grants SET review_areas='SK_CACHE_POLICY';
+        RAISE EXCEPTION 'Missing Studio snapshot';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    UPDATE review_grants SET review_areas='PERFORMANCE,SK_CACHE_POLICY',
+        method_digest=repeat('a',64),skill_snapshot='["sample"]';
+    FOREACH bad IN ARRAY ARRAY['PERFORMANCE','OVERVIEW,SK_CACHE_POLICY','SK_CACHE_POLICY,SK_CACHE_POLICY',
+        'SK_CACHE_POLICY,DEVOPS,MAINTAINABILITY,SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT']
+    LOOP
+        BEGIN
+            UPDATE review_grants SET review_areas=bad;
+            RAISE EXCEPTION 'Accepted bad Studio review: %', bad;
+        EXCEPTION WHEN check_violation THEN NULL;
+        END;
+    END LOOP;
+END
+$test$;
 ROLLBACK;

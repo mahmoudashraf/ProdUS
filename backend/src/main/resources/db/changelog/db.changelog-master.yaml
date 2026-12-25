@@ -111,3 +111,7 @@ databaseChangeLog:
       file: db/changelog/V055__product_improvement_reviews.sql
   - include:
       file: db/changelog/V056__product_review_skills.sql
+  - include:
+      file: db/changelog/V057__skill_library.sql
+  - include:
+      file: db/changelog/V057__skill_studio.sql

@@ -27,7 +27,7 @@ import {
 } from '@mui/material';
 import { useState } from 'react';
 
-import { reviewAreaLabels, type ReviewArea, type ReviewPackage } from './reviewModel';
+import { areaLabel, type SkillCard, type ReviewArea, type ReviewPackage } from './reviewModel';
 
 const icons: Record<string, typeof SourceOutlined> = {
   product: FactCheckOutlined,
@@ -46,7 +46,8 @@ type Props = {
   selected: ReviewArea[];
   available: ReviewArea[];
   packages: ReviewPackage[];
-  explanations: Record<ReviewArea, string>;
+  explanations: Partial<Record<ReviewArea, string>>;
+  skills: SkillCard[];
   disabled: boolean;
   max: number;
   onPreview: () => void;
@@ -58,6 +59,7 @@ export default function ReviewPackages({
   available,
   packages,
   explanations,
+  skills,
   disabled,
   max,
   onPreview,
@@ -82,8 +84,16 @@ export default function ReviewPackages({
   );
   const preview = choices.find(item => item.id === previewId) ?? match;
   const query = search.trim().toLowerCase();
+  const detail = (area: ReviewArea) => skills.find(skill => skill.area === area);
   const visible = available.filter(area =>
-    [reviewAreaLabels[area], area.replaceAll('_', ' '), explanations[area]]
+    [
+      areaLabel(area, skills),
+      area.replaceAll('_', ' '),
+      explanations[area],
+      detail(area)?.category,
+      detail(area)?.description,
+      detail(area)?.service,
+    ]
       .join(' ')
       .toLowerCase()
       .includes(query)
@@ -177,7 +187,7 @@ export default function ReviewPackages({
               <Typography fontWeight={600}>Preview: {preview.title}</Typography>
               <Typography variant="body2">{preview.description}</Typography>
               <Typography color="text.secondary" variant="body2">
-                {preview.areas.map(area => reviewAreaLabels[area]).join(' · ')}
+                {preview.areas.map(area => areaLabel(area, skills)).join(' · ')}
               </Typography>
               {tooLarge && (
                 <Typography role="status" variant="body2">
@@ -282,17 +292,27 @@ export default function ReviewPackages({
                     label={
                       <>
                         <Typography component="span" display="block" fontWeight={600}>
-                          {reviewAreaLabels[area]}
+                          {areaLabel(area, skills)}
                         </Typography>
                         <Typography component="span" variant="body2" color="text.secondary">
-                          {explanations[area]}
+                          {detail(area)?.description ?? explanations[area]}
                         </Typography>
+                        {detail(area) && (
+                          <Typography
+                            component="span"
+                            display="block"
+                            variant="caption"
+                            color="primary.main"
+                          >
+                            {detail(area)?.category} · {detail(area)?.service}
+                          </Typography>
+                        )}
                       </>
                     }
                   />
                   <Button
                     size="small"
-                    aria-label={'Select only ' + reviewAreaLabels[area]}
+                    aria-label={'Select only ' + areaLabel(area, skills)}
                     sx={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                     disabled={disabled || !max || (active && selected.length === 1)}
                     onClick={() => onChange([area])}

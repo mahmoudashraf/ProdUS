@@ -26,6 +26,7 @@ import {
   dateLabel,
   hasPlanningWindow,
   improvementLabels,
+  isStudioArea,
   planningDeadline,
   reviewPath,
   reviewProgress,
@@ -213,7 +214,7 @@ function Assessment({
       ? groupSourceFindings(review.sourceUpdates ?? [])
       : [];
   const findings = groups.length;
-  const focused = review.reviewAreas?.some(area => Object.hasOwn(improvementLabels, area));
+  const focused = review.reviewAreas?.some(area => isStudioArea(area) || Object.hasOwn(improvementLabels, area));
   const planBy =
     !recheck &&
     !readOnly &&
@@ -301,7 +302,7 @@ function Assessment({
           {focused &&
             !review.awaitingFinal &&
             review.jobState === 'completed' &&
-            checks.received === total && <ImprovementSteps groups={groups} />}
+            checks.received === total && <ImprovementSteps groups={groups} skills={review.skills ?? []} />}
           {(findings > 0 || checks.safeguardsOnly) && final.summary ? (
             <Box component="details">
               <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
@@ -430,6 +431,7 @@ function Assessment({
       )}
       {review.source ? (
         <SourceObservations
+          skills={review.skills ?? []}
           orientationOnly={!!focused}
           total={total}
           received={checks.received}

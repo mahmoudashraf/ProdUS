@@ -17,7 +17,7 @@ import {
   isCommit,
   planningDeadline,
   repositoriesPath,
-  reviewAreaLabels,
+  areaLabel,
   reviewCapacity,
   reviewPath,
   reviewProgress,
@@ -64,7 +64,7 @@ export function FixVerification({ task, busy, save }: Actions & { task: Task }) 
             <Typography fontWeight={600}>{fix.title}</Typography>
             <Typography>Original issue: {fix.text}</Typography>
             <Typography variant="body2">
-              {reviewAreaLabels[fix.topic]} · {fix.path}:{fix.line}
+              {areaLabel(fix.topic)} · {fix.path}:{fix.line}
             </Typography>
             <Typography variant="body2">Agreed proof: {fix.proof}</Typography>
             <Typography variant="body2">{fix.repository} · Pinned baseline: {fix.baseline}</Typography>
@@ -267,8 +267,11 @@ function Review({
 }) {
   const client = useQueryClient();
   const { originalReview, ...original } = issue;
-  const { journey, work, step, note, topic } = original;
-  const expected = { ...original, target: repo.revision };
+  const { journey, work, step, note } = original;
+  const migrated = `SK_LIB_${original.topic}` as const;
+  const topic = !original.topic.startsWith('SK_') && options.availableAreas?.includes(migrated)
+    ? migrated : original.topic;
+  const expected = { ...original, topic, target: repo.revision };
   const start = useMutation({
     retry: false,
     mutationFn: async (selection: ReviewSelection) => {
@@ -356,7 +359,7 @@ function Review({
     return (
       <>
         <Alert severity="info" action={<Button disabled={refreshing} onClick={reload}>Reload options</Button>}>
-          {options.admissionNote || reviewAreaLabels[topic] + ' is unavailable for this commit.'}
+          {options.admissionNote || areaLabel(topic) + ' is unavailable for this commit.'}
         </Alert>
         {newer}
       </>

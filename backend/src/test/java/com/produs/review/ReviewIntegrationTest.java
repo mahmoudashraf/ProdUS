@@ -118,6 +118,8 @@ class ReviewIntegrationTest {
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        config.setSkillStudioEnabled(false);
+        db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
         config.setRepositoryMethodDigest(null);
         config.setExtendedRepositoryReview(false);
@@ -1818,6 +1820,100 @@ class ReviewIntegrationTest {
                 target.provider(),target.name(),target.branch(),target.revision(),4,60,12000,10000)));
     }
 
+    private static final String STUDIO = "/api/admin/review-skills";
+
+    private MockHttpServletRequestBuilder studio(User admin, String action, Map<String,?> data) {
+        var role = new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN");
+        return post(STUDIO + "/" + action).with(authentication(
+                UsernamePasswordAuthenticationToken.authenticated(admin, null, List.of(role))))
+                .contentType("application/json").content(json(data));
+    }
+
+    private User administrator() {
+        return users.save(User.builder().role(User.UserRole.ADMIN).email(UUID.randomUUID()+"@example.invalid").build());
+    }
+
+    @Test
+    void publishWithoutRestartPinsOnlySelectedSkillsAndKeepsRunningApprovals() throws Exception {
+        var admin = administrator();
+        var target = engineeringSource(900000,900000);
+        var file = StudioSkillTest.FILE;
+        var selected = List.of("SK_CACHE_POLICY","SK_LIB_RELIABILITY");
+        var draft = new HashMap<String,Object>();
+        draft.put("markdown",file);
+        mvc.perform(as(owner,get(STUDIO))).andExpect(status().isForbidden());
+        mvc.perform(as(owner,post(STUDIO+"/publish")).contentType("application/json").content(json(draft)))
+                .andExpect(status().isForbidden());
+        mvc.perform(studio(admin,"validate",draft)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.card.name").value("Cache efficiency"));
+        mvc.perform(studio(admin,"test",draft)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.prompt").value(org.hamcrest.Matchers.containsString("Trace repeated fetches")));
+        var token = mvc.perform(studio(admin,"draft",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        draft.put("token", ((Map<?,?>)((List<?>)object(token).get("entries")).getFirst()).get("token"));
+        draft.put("area", selected.getFirst());
+        config.setSkillStudioEnabled(true);
+        db.update("update review_pilot_budget set studio_seen_at=source_last_seen");
+        StudioLibrary.seed(db);
+        var library = StudioCatalog.offers(db, config);
+        assertThat(library).hasSize(26);
+        assertThat(ReviewPackage.forCatalogue(library.stream().map(StudioSkill.Card::area).toList())).hasSize(10);
+        var legacy = engineeringRequest(target, List.of("PERFORMANCE"));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(legacy)))
+                .andExpect(status().isForbidden());
+        var published = mvc.perform(studio(admin,"publish",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        mvc.perform(studio(admin,"publish",draft)).andExpect(status().isConflict());
+        config.setSkillStudioEnabled(false);
+        capacity(target, ReviewPlan.ENGINEERING,6);
+        config.setSkillStudioEnabled(true);
+        var body = mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())
+                .param("repositoryId",target.sourceId().toString()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.skills[0].digest").value(hash(file)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("Trace repeated fetches");
+        var request = engineeringRequest(target, selected);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isPreconditionFailed());
+        request.put("approvedSkillDigests", Map.of("SK_CACHE_POLICY",hash(file),
+                "SK_LIB_RELIABILITY", StudioLibrary.convert(PhaseMethod.ALL.get(1)).card().digest()));
+        approvedSource(request);
+        var saved = grants.lock(ref);
+        draft.put("token", ((Map<?,?>)((List<?>)object(published).get("entries")).getFirst()).get("token"));
+        draft.put("markdown",file.replace("Trace repeated fetches","Use new wording"));
+        var edited = mvc.perform(studio(admin,"publish",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        var stale = new HashMap<>(request);
+        stale.put("requestId", UUID.randomUUID());
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(stale)))
+                .andExpect(status().isPreconditionFailed());
+        draft.put("token", ((Map<?,?>)((List<?>)object(edited).get("entries")).getFirst()).get("token"));
+        mvc.perform(studio(admin,"disable",draft)).andExpect(status().isOk());
+        db.update("update review_skill_studio set published=null where area='SK_LIB_RELIABILITY'");
+        StudioLibrary.seed(db);
+        assertThat(StudioCatalog.offers(db,config)).hasSize(25);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(stale)))
+                .andExpect(status().isPreconditionFailed());
+        assertThat(startReview(request)).containsEntry("ref",ref);
+        var active = grants.lock(ref);
+        assertThat(active.plan().method(active.methodDigest(),"SK_CACHE_POLICY").instructions()).isEqualTo(file);
+        assertThat(grants.verify(active).ref()).isEqualTo(saved.snapshotRef());
+        db.update("update review_grants set skill_snapshot=? where grant_ref=?",
+                active.skillSnapshot().replace("Trace repeated fetches","Changed while running"),ref);
+        assertThatThrownBy(() -> grants.verify(grants.lock(ref))).isInstanceOf(ResponseStatusException.class);
+        verify(runtime, times(1)).start(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void studioMixedCli(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        config.setConnectedRepositories(true);
+        config.setSkillStudioEnabled(true);
+        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.FULL_MAP);
+        runRepository(RepositoryFixture.create(root,"orders"), Files.createDirectory(root.resolve("homes")),
+                List.of("SK_CACHE_POLICY","SK_LIB_PERFORMANCE"), true);
+    }
+
     private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas, boolean connected) throws Exception {
         int turns = areas == null ? 3 : areas.size() + 1;
         boolean focused = ReviewPlan.approved(areas, true).focused();
@@ -1844,6 +1940,8 @@ class ReviewIntegrationTest {
             if (connected) {
                 var current = (List<?>)object(payload).get("input");
                 var rules = json(current.stream().filter(item -> item instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
+                if (config.isSkillStudioEnabled())
+                    assertThat(rules.contains("Trace repeated fetches")).isEqualTo(index / 3 == 1);
                 for (var method:PhaseMethod.ALL) {
                     boolean expected = config.getRepositoryMethodDigest()!=null && index>=3
                             && areas.get(index/3-1).equals(method.phase());
@@ -1874,6 +1972,11 @@ class ReviewIntegrationTest {
             worker.poll();
         };
         poll.run();
+        if (config.isSkillStudioEnabled()) {
+            StudioLibrary.seed(db);
+            mvc.perform(studio(administrator(),"publish",Map.of("markdown", StudioSkillTest.FILE)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.workerReady").value(true));
+        }
         var options=get(REVIEWS).param("productId",product.toString());
         if (connected) options.param("repositoryId",source.toString());
         else {
@@ -1898,6 +2001,8 @@ class ReviewIntegrationTest {
         old.put("approvedCodexSnapshot",previousRepositoryDigest(target));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
         if (areas != null) request.put("reviewAreas", areas);
+        if (config.isSkillStudioEnabled()) request.put("approvedSkillDigests",Map.of("SK_CACHE_POLICY",hash(StudioSkillTest.FILE),
+                "SK_LIB_PERFORMANCE",StudioLibrary.convert(PhaseMethod.ALL.getFirst()).card().digest()));
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
             ref = saved.grantRef();
@@ -1971,7 +2076,10 @@ class ReviewIntegrationTest {
                 }
                 if (connected && config.getRepositoryMethodDigest()!=null) {
                     var pins=areas.subList(0,i).stream().map(area ->
-                            PhaseMethod.select(config.getRepositoryMethodDigest(),area).pin()).toList();
+                            area.equals("SK_CACHE_POLICY") ? "SK_CACHE_POLICY:studio-cache-policy:1:"+hash(StudioSkillTest.FILE)
+                                    : area.equals("SK_LIB_PERFORMANCE") ? "SK_LIB_PERFORMANCE:studio-lib-performance:1:"
+                                            + hash(StudioLibrary.convert(PhaseMethod.ALL.getFirst()).markdown())
+                                    : PhaseMethod.select(config.getRepositoryMethodDigest(),area).pin()).toList();
                     report.andExpect(jsonPath("$.methodDigest").value(config.getRepositoryMethodDigest()))
                             .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
                 } else report.andExpect(jsonPath("$.deliveredMethods").doesNotExist());

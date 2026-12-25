@@ -148,6 +148,26 @@ class ReviewRepositorySessionTest {
     }
 
     @Test
+    void productFocusSeparatesOverlappingSkillsOnlyWhenTheOwnerSelectedThem() {
+        var areas = List.of("CRITICAL_FLOW","ERROR_RECOVERY","LIVE_FUNCTIONS","PAYMENTS","INTEGRATIONS","DATA_INTEGRITY");
+        var together = ReviewPlan.approved(areas, true);
+        var ids = List.of(target.source().repositoryId());
+        java.util.function.BiFunction<ReviewPlan,String,String> prompt = (scope,phase) ->
+                RepositorySession.prompt(new Task(job,null,phase,List.of(),ids,ids,
+                        "Review the selected area",scope,PRODUCT_MAP),target).text();
+        assertThat(prompt.apply(together,"CRITICAL_FLOW")).contains("first-use route","Leave retry-only failures");
+        assertThat(prompt.apply(together,"LIVE_FUNCTIONS")).contains("Leave charge and settlement decisions");
+        assertThat(prompt.apply(together,"INTEGRATIONS")).contains("external contract or adapter");
+        assertThat(prompt.apply(together,"DATA_INTEGRITY")).contains("not telemetry");
+        for (var phase : areas) {
+            var single = ReviewPlan.approved(List.of(phase), true);
+            assertThat(prompt.apply(single,phase)).doesNotContain("Leave charge","Leave retry-only");
+        }
+        assertThat(prompt.apply(together,"OVERVIEW")).doesNotContain("strongest issue");
+        assertThat(prompt.apply(plan,"PERFORMANCE")).doesNotContain("strongest issue");
+    }
+
+    @Test
     void productPackagesAreCompleteOrderedSelectionsOnlyOnTheNewRelease() {
         for (String digest : List.of(MAP, FULL_MAP, IMPROVEMENT_MAP))
             assertThat(ReviewPackage.forCatalogue(PhaseMethod.areas(digest))).isEmpty();

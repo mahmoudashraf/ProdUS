@@ -25,9 +25,15 @@ public class JourneyFixChecks {
         var journal = store.lock(owner, id(selection, "journey"));
         allow(product.equals(journal.product()) && store.flags.isDrafts() && store.flags.isExecution()
                 && !JourneyTasks.optedOut(journal) && !JourneyOutcomes.stopped(journal));
-        var context = task(journal, selection, target);
+        var context = forTopic(task(journal, selection, target), topic);
         allow(repository.equals(context.path("repository").textValue()) && topic.equals(context.path("topic").textValue()));
         return context;
+    }
+
+    private static ObjectNode forTopic(ObjectNode baseline, String selected) {
+        if (ReviewObservation.migratedTopic(baseline.path("topic").asText(), selected))
+            baseline.put("topic", selected);
+        return baseline;
     }
 
     static ObjectNode task(Journal j, JsonNode selection, String target) {
@@ -72,7 +78,8 @@ public class JourneyFixChecks {
         check(request.path("accept").isBoolean() && request.path("accept").booleanValue());
         allow(j.id().equals(id(context,"journey")) && Objects.equals(j.product(),id(report,"productId"))
                 && review.equals(id(report,"ref")) && context.path("work").equals(request.path("work"))
-                && context.path("step").equals(request.path("step")) && task(j,context,target).equals(context));
+                && context.path("step").equals(request.path("step"))
+                && forTopic(task(j,context,target), context.path("topic").asText()).equals(context));
         // Only the current, complete, attributed result can be accepted. Neither the manager's
         // prose nor an empty list of findings establishes that a change fixed the issue.
         var turns = report.path("sourceUpdates");

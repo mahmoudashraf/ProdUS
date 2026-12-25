@@ -6,8 +6,10 @@ import { useState } from 'react';
 
 import ReviewAreas from './ReviewAreas';
 import {
+  isInventory,
   defaultAreas,
-  reviewAreaLabels,
+  areaLabel,
+  type SkillCard,
   reviewCapacity,
   type ReviewAllowance,
   type ReviewArea,
@@ -87,6 +89,7 @@ export default function SourceReviewForm({
         availableAreas,
         props.recheckTopic,
         options.reviewPackages,
+        options.skills,
         options.reservationStarts,
         options.reservationMicrosPerTurn,
         options.timeLimitSeconds,
@@ -97,6 +100,7 @@ export default function SourceReviewForm({
       snapshot={snapshot}
       availableAreas={availableAreas}
       packages={options.reviewPackages ?? []}
+      skills={options.skills ?? []}
       maxAreas={maxAreas}
       {...props}
     />
@@ -115,6 +119,7 @@ function SourceSelection({
   recheckTopic,
   availableAreas,
   packages,
+  skills,
   maxAreas,
 }: FormProps & {
   allowance: ReviewAllowance;
@@ -123,6 +128,7 @@ function SourceSelection({
   snapshot: string;
   availableAreas: ReviewArea[];
   packages: ReviewPackage[];
+  skills: SkillCard[];
   maxAreas: number;
 }) {
   const { repositoryId } = source;
@@ -130,10 +136,13 @@ function SourceSelection({
   const [selected, setSelected] = useState<string[]>(repositoryId ? [repositoryId] : []);
   const [approved, setApproved] = useState(false);
   const [areas, setAreas] = useState<ReviewArea[]>(() =>
-    (recheckTopic ? [recheckTopic] : defaultAreas)
+    (recheckTopic ? [recheckTopic] : defaultAreas.map(area =>
+      availableAreas.includes(area) ? area : (`SK_LIB_${area}` as ReviewArea)
+    ))
       .filter(area => availableAreas.includes(area))
       .slice(0, maxAreas)
   );
+  const chosenSkills = skills.filter(skill => areas.includes(skill.area));
   const reservation = reservationTotal(allowance.reservationMicrosPerTurn, areas.length);
   const valid =
     !!selected.length &&
@@ -172,6 +181,13 @@ function SourceSelection({
                 approveNativeCheckout: true as const,
                 reviewAreas: areas,
                 approvedReservationMicros: reservation,
+                ...(chosenSkills.length
+                  ? {
+                      approvedSkillDigests: Object.fromEntries(
+                        chosenSkills.map(skill => [skill.area, skill.digest])
+                      ),
+                    }
+                  : {}),
               }
             : {}),
         });
@@ -188,11 +204,12 @@ function SourceSelection({
       {repositoryId ? (
         <Stack spacing={1}>
           {recheckTopic ? (
-            <Typography fontWeight={600}>Recheck: {reviewAreaLabels[recheckTopic]}</Typography>
+            <Typography fontWeight={600}>Recheck: {areaLabel(recheckTopic, skills)}</Typography>
           ) : (
             <ReviewAreas
               areas={areas}
               packages={packages}
+              skills={skills}
               availableAreas={availableAreas}
               max={maxAreas}
               disabled={pending}
@@ -220,7 +237,7 @@ function SourceSelection({
           {valid && (
             <AllowanceImpact allowance={allowance} topics={areas.length} micros={reservation} />
           )}
-          {areas.includes('CONTROLS') && (
+          {areas.some(isInventory) && (
             <Alert severity="info">
               {areas.length === 1
                 ? 'Documented safeguards are for reference only. They cannot become tasks.'

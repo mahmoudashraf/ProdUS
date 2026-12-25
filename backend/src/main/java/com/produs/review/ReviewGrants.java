@@ -33,9 +33,10 @@ class ReviewGrants {
                  UUID scanId, String evidenceIds, String snapshotRef, long expiresAt, boolean revoked,
                  String runId, String delegationId, String jobId, Long deadline, String jobState, int revision,
                  String scopeRefs, int watermark, String outcome, String reviewMode, int evidenceReservedMicros,
-                 String reviewAreas, String methodDigest, Integer sourceBudgetMicros, String verificationContext) {
+                 String reviewAreas, String methodDigest, Integer sourceBudgetMicros, String verificationContext,
+                 String skillSnapshot) {
         ReviewPlan plan() {
-            return ReviewPlan.stored(reviewAreas);
+            return ReviewPlan.restore(reviewAreas, skillSnapshot);
         }
 
         Mode mode() {
@@ -90,7 +91,9 @@ class ReviewGrants {
 
     boolean available(Mode mode, ReviewPlan plan) {
         if (!config.supports(mode)) return false;
-        if (plan.ordered() && (mode != Mode.SOURCE || !config.availableAreas().containsAll(plan.areas()))) return false;
+        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
+                || !plan.supportedBy(config.methodDigest(mode))
+                || !plan.skills().isEmpty() && !StudioCatalog.ready(db, config))) return false;
         if (config.pilot()) return availableMicros(mode) >= config.admissionReservation(mode, plan);
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
@@ -127,7 +130,11 @@ class ReviewGrants {
     Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
                               boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan, String verification) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
-        if (plan.ordered() && (mode != Mode.SOURCE || !config.availableAreas().containsAll(plan.areas()))) throw denied();
+        // This applies to new grants only. Historic grants still resolve their original pins.
+        if (mode == Mode.SOURCE && config.studioEnabled() && plan.skills().size() != plan.areas().size())
+            throw denied();
+        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
+                || !plan.supportedBy(config.methodDigest(mode)))) throw denied();
         if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
         requireAdmission(mode, plan);
@@ -144,11 +151,11 @@ class ReviewGrants {
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
                 insert into review_grants(grant_ref,binding_id,application_subject,owner_id,product_id,scan_id,
-                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros,verification_context)
-                values(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                evidence_ids,snapshot_ref,expires_at,review_mode,review_areas,method_digest,source_budget_micros,verification_context,skill_snapshot)
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """, ref, config.getBindingId(), config.getApplicationSubject(), user.getId(), approval.productId(),
                 approval.scanId(), json(ids), snapshot.ref(), expires, mode.name(), plan.encoded(), method,
-                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null, verification);
+                mode == Mode.SOURCE ? config.admissionReservation(mode, plan) : null, verification, plan.snapshot());
         return Map.of("reviewGrantRef", ref, "snapshotRef", snapshot.ref(), "evidenceScope", snapshot.ids().keySet(),
                 "expiresAt", expires, "bindingId", config.getBindingId());
     }
@@ -237,7 +244,7 @@ class ReviewGrants {
             String phase = rs.getString(2);
             if (rs.getInt(1) != i + 1 || !plan.permits(i + 1, phase) || !"received".equals(rs.getString(3))
                     || rs.getString(4) == null || !phase.equals(object(rs.getString(4)).get("topic"))) return null;
-            var method = PhaseMethod.select(grant.methodDigest(), phase);
+            var method = plan.method(grant.methodDigest(), phase);
             return java.util.Objects.equals(method == null ? null : method.pin(), rs.getString(5)) ? phase : null;
         }, grant.jobId());
         return phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
@@ -257,7 +264,7 @@ class ReviewGrants {
         // Execution must use the methods and per-plan cost the owner actually approved.
         if (!grant.source()) return;
         var plan = grant.plan();
-        if (!PhaseMethod.areas(grant.methodDigest()).containsAll(plan.areas())
+        if (!plan.supportedBy(grant.methodDigest()) || !plan.skills().isEmpty() && !config.studioEnabled()
                 || grant.sourceBudgetMicros() != null
                 && grant.sourceBudgetMicros() != config.admissionReservation(grant.mode(), plan)) throw denied();
     }
@@ -329,7 +336,7 @@ class ReviewGrants {
     private Snapshot resolve(String ref, UUID owner, UUID product, UUID scan, List<UUID> ids, Mode mode,
                              boolean securityGuidance, ReviewPlan plan, String method, String verification) {
         if (verification != null && (mode != Mode.SOURCE || !config.isConnectedRepositories()
-                || !plan.ordered() || plan.areas().size() != 1 || plan.areas().contains("CONTROLS"))) throw denied();
+                || !plan.ordered() || plan.areas().size() != 1 || plan.includesInventory())) throw denied();
         if (mode == Mode.SOURCE) {
             ReviewRepository connection = config.isConnectedRepositories() ? connectedSource(owner, product, scan, ids) : null;
             var source = connection == null ? authorizedSource(owner, product, scan) : connection.source();
@@ -344,6 +351,7 @@ class ReviewGrants {
             Object scope = connection == null ? config.pilotScope(mode) : List.of(config.pilotScope(mode), owner, connection.digest());
             if (plan.ordered()) scope = List.of(scope, plan.areas());
             if (method != null) scope = List.of(scope, method);
+            if (!plan.skills().isEmpty()) scope = List.of(scope, "studio-source-v1", hash(plan.snapshot()));
             // A checkout approval cannot be replayed as verification of another task.
             if (verification != null) scope = List.of(scope, "fix-check-v1", hash(verification));
             return new Snapshot("ai-" + hash(json(List.of(ref, product, files, scope))),

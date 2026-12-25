@@ -41,6 +41,11 @@ public class ReviewProperties {
     private boolean connectedRepositories;
     private String repositoryMethodDigest;
     private boolean extendedRepositoryReview;
+    private boolean skillStudioEnabled;
+
+    boolean studioEnabled() {
+        return skillStudioEnabled && connectedRepositories && repositoryReview() && methodDigest(Mode.SOURCE) != null;
+    }
 
     static final class RepositoryBudget {
         static final RepositoryBudget STANDARD = new RepositoryBudget(SourceReadiness.RESERVATION, 62);

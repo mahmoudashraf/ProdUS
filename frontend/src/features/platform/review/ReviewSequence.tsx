@@ -2,7 +2,7 @@ import CheckCircleOutline from '@mui/icons-material/CheckCircleOutline';
 import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked';
 import { Box, CircularProgress, Stack, Typography } from '@mui/material';
 
-import { checkLabels, type reviewChecks, type ReviewReport } from './reviewModel';
+import { areaLabel, type reviewChecks, type ReviewReport } from './reviewModel';
 
 export default function ReviewSequence({
   review,
@@ -20,7 +20,7 @@ export default function ReviewSequence({
   if (readOnly && !received) {
     return (
       <Typography variant="body2">
-        Approved checks: {plan.map(topic => checkLabels[topic]).join(' / ')}
+        Approved checks: {plan.map(topic => areaLabel(topic, review.skills)).join(' / ')}
       </Typography>
     );
   }
@@ -55,13 +55,16 @@ export default function ReviewSequence({
               {done ? (
                 <CheckCircleOutline color="success" fontSize="small" />
               ) : running ? (
-                <CircularProgress size={18} aria-label={checkLabels[topic] + ' in progress'} />
+                <CircularProgress
+                  size={18}
+                  aria-label={areaLabel(topic, review.skills) + ' in progress'}
+                />
               ) : (
                 <RadioButtonUnchecked color="disabled" fontSize="small" />
               )}
               <Box>
                 <Typography variant="body2" fontWeight={600}>
-                  {checkLabels[topic]}
+                  {areaLabel(topic, review.skills)}
                 </Typography>
                 <Typography variant="caption" color="text.secondary">
                   {done

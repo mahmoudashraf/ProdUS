@@ -141,7 +141,7 @@ final class SourceReadiness {
         var data = object(answer.finding());
         if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
         List<Map<String,Object>> findings = new ArrayList<>();
-        boolean inventory = "CONTROLS".equals(phase);
+        boolean inventory = ReviewPlan.inventory(phase);
         var prose = inventory ? INVENTORY_FIELDS : FIELDS;
         boolean unusableCitation = false;
         for (var row : rows) {

@@ -256,7 +256,7 @@ export default function RepositoryReview({
       )}
       {repository && (
         <>
-          <Typography variant="body2" color="text.secondary" role="status">
+          <Typography variant="body2" color="text.secondary" role="status" sx={{ overflowWrap: 'anywhere' }}>
             {repository.privateRepositoryId ? 'Private · ' : ''}Pinned commit {repository.revision}{' '}
             · Updated {dateLabel(repository.updatedAt)}
           </Typography>
@@ -299,7 +299,19 @@ export default function RepositoryReview({
       <Divider />
       {repository && (
         <>
-          <Typography variant="h3">Read-only AI review</Typography>
+          <Stack direction="row" alignItems="center" flexWrap="wrap" justifyContent="space-between">
+            <Typography variant="h3">Read-only AI review</Typography>
+            {ready && (
+              <Button
+                size="small"
+                disabled={pending || options.isFetching || scan.isPending}
+                startIcon={<RefreshOutlined />}
+                onClick={() => options.refetch()}
+              >
+                Refresh skills
+              </Button>
+            )}
+          </Stack>
           {ready && admissionNote && <Alert severity="info">{admissionNote}</Alert>}
           {options.isLoading ? (
             <LinearProgress aria-label="Loading repository review" />

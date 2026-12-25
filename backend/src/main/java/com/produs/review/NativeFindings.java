@@ -14,7 +14,7 @@ import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 /** Verify final citations against the pinned checkout, without claiming which files Codex read. */
 final class NativeFindings {
     // Keep space for all six remaining topics and the signed command receipt.
-    private static final int MAX_OBSERVATION = 4096 - 224;
+    private static final int MAX_OBSERVATION = 4096 - 288;
     private static final Set<String> METADATA = Set.of(".git", ".hg", ".svn", ".codex", ".agents", ".env");
     private static final List<String> OUTCOMES = List.of("supported", "still-open", "inconclusive");
     private static final int PROOF_PATH_LIMIT = 512;
@@ -130,7 +130,7 @@ final class NativeFindings {
                                   Map<String,Object> data) throws IOException {
         // A signed verification requires an explicit decision and one checkable source citation.
         // Neither missing findings nor the wording of the rationale is a verdict.
-        if (!ReviewPlan.SUPPORTED.contains(phase) || "CONTROLS".equals(phase)
+        if (!ReviewObservation.canVerifyTopic(phase)
                 || data.size() != 1 || !(data.get("verification") instanceof Map<?,?> row)) throw invalid();
         var fields = object(json(row));
         if (fields.size() != 4 || !OUTCOMES.contains(id(fields, "outcome"))) throw invalid();

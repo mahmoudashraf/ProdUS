@@ -36,7 +36,13 @@ public class ReviewObservation {
     public record OwnerSource(UUID repositoryId, String repository, String revision, List<String> topics) {}
 
     public static boolean canVerifyTopic(String topic) {
-        return topic != null && !"CONTROLS".equals(topic) && ReviewPlan.SUPPORTED.contains(topic);
+        return topic != null && !ReviewPlan.inventory(topic) &&
+                (ReviewPlan.SUPPORTED.contains(topic) || StudioSkill.topic(topic));
+    }
+
+    public static boolean migratedTopic(String previous, String current) {
+        return canVerifyTopic(previous) && ReviewPlan.SUPPORTED.contains(previous)
+                && StudioLibrary.area(previous).equals(current);
     }
 
     private static boolean completed(Map<String,Object> local, UUID product) {
@@ -71,8 +77,8 @@ public class ReviewObservation {
                 || !(local.get("source") instanceof ReviewSource source) || source.repositoryId() == null
                 || !"GITHUB".equals(source.provider()) || !(local.get("reviewAreas") instanceof List<?> areas)
                 || grants == null || !canPlan(local, review)) return Optional.empty();
-        var topics = ReviewPlan.SUPPORTED.stream().filter(ReviewObservation::canVerifyTopic)
-                .filter(areas::contains).toList();
+        var topics = areas.stream().filter(String.class::isInstance).map(String.class::cast)
+                .filter(ReviewObservation::canVerifyTopic).toList();
         if (topics.isEmpty()) return Optional.empty();
         // ReviewSource omits visibility. Resolve only this evidence ID against the current owner/product binding.
         try {
@@ -117,7 +123,7 @@ public class ReviewObservation {
     private static Map<Position,Group> assessments(Map<String,Object> local, UUID product, UUID review) {
         // Retained summaries have no per-topic provenance. A mixed archive cannot prove
         // that an assessment excludes inventory, and cannot be used to bypass that boundary.
-        if (local.get("reviewAreas") instanceof List<?> areas && areas.contains("CONTROLS")
+        if (local.get("reviewAreas") instanceof List<?> areas && areas.stream().anyMatch(ReviewPlan::inventory)
                 || !(local.get("timeline") instanceof List<?> timeline)) return Map.of();
         Map<Position,Group> result = new HashMap<>();
         for (int index = 0; index < timeline.size(); index++) {
@@ -138,7 +144,7 @@ public class ReviewObservation {
         Map<Object,List<Occurrence>> matches = new LinkedHashMap<>();
         for (int step = 0; step < rows.size(); step++) {
             if (!(rows.get(step) instanceof Map<?,?> row) || !(row.get("topic") instanceof String topic)
-                    || "CONTROLS".equals(topic) || !(row.get("findings") instanceof List<?> findings)) continue;
+                    || ReviewPlan.inventory(topic) || !(row.get("findings") instanceof List<?> findings)) continue;
             for (int index = 0; index < findings.size(); index++) {
                 if (!(findings.get(index) instanceof Map<?,?> item) || item.containsKey("evidenceKind")) continue;
                 var position = new Position(step, index, false);

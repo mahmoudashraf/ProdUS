@@ -131,7 +131,7 @@ final class JourneyFindings {
         if (!entry.kind().equals("finding") || journal.changedSince(entry.version(),"goal")
                 || !entry.data().hasNonNull("identity")) return false;
         for (var citation : entry.data().path("citations"))
-            if ("CONTROLS".equals(citation.path("topic").asText())) return false;
+            if (java.util.Set.of("CONTROLS","SK_LIB_CONTROLS").contains(citation.path("topic").asText())) return false;
         // Only the actual approved note, never an alias or a legacy inventory item.
         for (var applied : journal.entries()) if (applied.kind().equals("apply") && applied.version()>entry.version())
             for (var step : applied.data().path("steps"))

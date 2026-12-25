@@ -37,6 +37,11 @@ record ReviewPackage(String id, String title, String description, List<String> a
                     List.of("PAYMENTS", "BUSINESS_RULES", "DATA_INTEGRITY", "INTEGRATIONS", "TEST_GAPS")));
 
     static List<ReviewPackage> forCatalogue(List<String> available) {
+        if (available != null && available.stream().anyMatch(StudioSkill::topic)
+                && available.stream().noneMatch(ReviewPlan.SUPPORTED::contains))
+            return PRESETS.stream().map(p -> new ReviewPackage(p.id, p.title, p.description,
+                            p.areas.stream().map(StudioLibrary::area).toList()))
+                    .filter(p -> available.containsAll(p.areas())).toList();
         if (available == null || !available.containsAll(ReviewPlan.PRODUCT)) return List.of();
         return PRESETS.stream().filter(p -> available.containsAll(p.areas())).toList();
     }

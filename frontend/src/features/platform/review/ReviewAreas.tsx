@@ -22,7 +22,8 @@ import { useState } from 'react';
 
 import {
   productSkillLabels,
-  reviewAreaLabels,
+  areaLabel,
+  type SkillCard,
   type ReviewArea,
   type ReviewPackage,
 } from './reviewModel';
@@ -37,7 +38,7 @@ const icons = {
 };
 const focused = (area: ReviewArea): area is keyof typeof icons => Object.hasOwn(icons, area);
 
-const explanations: Record<ReviewArea, string> = {
+const explanations: Partial<Record<ReviewArea, string>> = {
   LIVE_FUNCTIONS: 'Check for mock data or success messages that hide unfinished work.',
   FEATURE_GAPS: 'Find visible actions that stop before doing what they promise.',
   API_CONTRACTS: 'Compare what screens send and expect with what the server accepts and returns.',
@@ -78,6 +79,7 @@ export default function ReviewAreas({
   areas,
   availableAreas,
   packages = [],
+  skills = [],
   max,
   disabled,
   onPreview,
@@ -86,6 +88,7 @@ export default function ReviewAreas({
   onPreview: () => void;
   availableAreas: ReviewArea[];
   packages?: ReviewPackage[];
+  skills?: SkillCard[];
   max: number;
 }) {
   const limited = availableAreas.length > max;
@@ -100,7 +103,7 @@ export default function ReviewAreas({
   const toggle = (area: ReviewArea) =>
     onChange(areas.includes(area) ? areas.filter(value => value !== area) : [...areas, area]);
 
-  if (availableAreas.some(area => Object.hasOwn(productSkillLabels, area))) {
+  if (skills.length || availableAreas.some(area => Object.hasOwn(productSkillLabels, area))) {
     return (
       <Stack spacing={1.5} sx={{ minWidth: 0 }}>
         <ReviewPackages
@@ -109,11 +112,18 @@ export default function ReviewAreas({
           disabled={disabled}
           max={max}
           packages={packages}
+          skills={skills}
           explanations={explanations}
           onPreview={onPreview}
           onChange={onChange}
         />
-        <ReviewOrder areas={areas} disabled={disabled} onChange={onChange} removable />
+        <ReviewOrder
+          areas={areas}
+          skills={skills}
+          disabled={disabled}
+          onChange={onChange}
+          removable
+        />
       </Stack>
     );
   }
@@ -163,7 +173,7 @@ export default function ReviewAreas({
       )}
       {split && otherSelections.length > 0 && (
         <Typography variant="body2" color="text.primary">
-          Also selected: {otherSelections.map(area => reviewAreaLabels[area]).join(' · ')}
+          Also selected: {otherSelections.map(area => areaLabel(area, skills)).join(' · ')}
         </Typography>
       )}
       {split && (
@@ -206,7 +216,7 @@ export default function ReviewAreas({
                       />
                       <Box component="span">
                         <Typography component="span" display="block" fontWeight={600}>
-                          {reviewAreaLabels[area]}
+                          {areaLabel(area, skills)}
                         </Typography>
                         <Typography component="span" variant="body2" color="text.secondary">
                           {explanations[area]}
@@ -217,7 +227,7 @@ export default function ReviewAreas({
                 />
                 <Button
                   size="small"
-                  aria-label={'Select only ' + reviewAreaLabels[area]}
+                  aria-label={'Select only ' + areaLabel(area, skills)}
                   disabled={disabled || unavailable || (checked && areas.length === 1)}
                   onClick={() => onChange([area])}
                   sx={{ flexShrink: 0, whiteSpace: 'nowrap' }}
@@ -262,7 +272,7 @@ export default function ReviewAreas({
                 label={
                   <>
                     <Typography component="span" display="block" fontWeight={600}>
-                      {reviewAreaLabels[area]}
+                      {areaLabel(area, skills)}
                     </Typography>
                     <Typography component="span" variant="body2" color="text.secondary">
                       {explanations[area]}
@@ -284,7 +294,8 @@ function ReviewOrder({
   disabled,
   onChange,
   removable,
-}: SelectionProps & { removable?: boolean }) {
+  skills,
+}: SelectionProps & { removable?: boolean; skills?: SkillCard[] }) {
   const move = (area: ReviewArea, to: number) => {
     const next = areas.filter(value => value !== area);
     next.splice(to, 0, area);
@@ -310,12 +321,12 @@ function ReviewOrder({
           <Box component="li" key={area} sx={{ borderTop: 1, borderColor: 'divider' }}>
             <Stack direction="row" alignItems="center" gap={0.5} minHeight={36}>
               <Box component="span" flex={1}>
-                {reviewAreaLabels[area]}
+                {areaLabel(area, skills)}
               </Box>
               {areas.length > 1 &&
                 [-1, 1].map(delta => {
                   const to = index + delta;
-                  const label = `Move ${reviewAreaLabels[area]} ${delta < 0 ? 'up' : 'down'}`;
+                  const label = `Move ${areaLabel(area, skills)} ${delta < 0 ? 'up' : 'down'}`;
                   return (
                     <Tooltip title={label} key={delta} describeChild>
                       <span>
@@ -335,11 +346,11 @@ function ReviewOrder({
                   );
                 })}
               {removable && (
-                <Tooltip title={'Remove ' + reviewAreaLabels[area]} describeChild>
+                <Tooltip title={'Remove ' + areaLabel(area, skills)} describeChild>
                   <span>
                     <IconButton
                       disabled={disabled}
-                      aria-label={'Remove ' + reviewAreaLabels[area]}
+                      aria-label={'Remove ' + areaLabel(area, skills)}
                       onClick={() => onChange(areas.filter(value => value !== area))}
                     >
                       <RemoveCircleOutline fontSize="small" />

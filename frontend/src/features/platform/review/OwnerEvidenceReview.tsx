@@ -13,7 +13,7 @@ import { Surface } from '../PlatformComponents';
 
 import RepositoryReview from './RepositoryReview';
 import {
-  checkLabels,
+  areaLabel,
   dateLabel,
   hasPlanningWindow,
   planningDeadline,
@@ -317,7 +317,7 @@ export default function OwnerEvidenceReview({
                     {(item.mode === 'SOURCE' || !!item.reviewAreas?.length) && (
                       <Typography variant="body2">
                         {reviewPlan(item.reviewAreas)
-                          .map(topic => checkLabels[topic])
+                          .map(topic => areaLabel(topic))
                           .join(' / ')}
                       </Typography>
                     )}
@@ -338,7 +338,7 @@ export default function OwnerEvidenceReview({
         {start.isError && (
           <Alert severity="warning">
             {reservationChanged
-              ? 'No review started. Check the updated reservation and approve it again.'
+              ? 'No review started. Check the updated reservation and selected skills, then approve again.'
               : 'Start not confirmed. Check recent reviews or retry the same selection.'}
           </Alert>
         )}

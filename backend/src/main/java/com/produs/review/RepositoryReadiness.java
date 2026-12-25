@@ -44,7 +44,7 @@ final class RepositoryReadiness {
         if (!"GITHUB".equals(target.provider()) || target.privateRepositoryId() != null
                 || !target.name().equals(brief.get("repository"))
                 || !target.revision().equals(brief.get("target")) || !baseline.matches("[0-9a-f]{40}")
-                || baseline.equals(target.revision()) || "CONTROLS".equals(topic)
+                || baseline.equals(target.revision()) || ReviewPlan.inventory(topic)
                 || !task.plan().areas().equals(List.of(topic))) throw denied();
         String journey = text(brief, "journey", 36);
         if (!journey.matches("[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
@@ -60,7 +60,7 @@ final class RepositoryReadiness {
 
     Set<String> remainingTopics(Task task) {
         var scope = List.of(target.source().repositoryId());
-        if (!PhaseMethod.areas(PhaseMethod.check(task.methodDigest())).containsAll(task.plan().areas())
+        if (!task.plan().supportedBy(PhaseMethod.check(task.methodDigest()))
                 || !scope.equals(task.files()) || !scope.equals(task.focus())
                 || task.previous().isEmpty() != (task.thread() == null)
                 || !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();

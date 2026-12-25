@@ -191,10 +191,11 @@ public class ReviewCommands {
         }, grant.jobId(), grant.grantRef(), grant.revision(), turn.commandId()).stream().filter(Objects::nonNull).toList();
         if (rows.size() != 1) throw conflict();
         String area = instruction.strip().toUpperCase(Locale.ROOT);
-        if (ReviewPlan.SUPPORTED.contains(area) && !plan.areas().contains(area)) throw conflict();
+        boolean explicit = ReviewPlan.SUPPORTED.contains(area) || StudioSkill.topic(area);
+        if (explicit && !plan.areas().contains(area)) throw conflict();
         if (plan.ordered()) {
             String next = plan.areas().get(grant.revision() - 1);
-            if (ReviewPlan.SUPPORTED.contains(area) && !area.equals(next)) throw conflict();
+            if (explicit && !area.equals(next)) throw conflict();
             return next;
         }
         // Only an exact legacy topic can change the order. Prose guides the turn, not its permissions.

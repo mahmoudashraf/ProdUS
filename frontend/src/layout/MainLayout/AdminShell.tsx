@@ -9,6 +9,7 @@ import {
   IconScan,
   IconSparkles,
   IconListCheck,
+  IconFilePencil,
   IconBriefcase,
   IconBooks,
   IconUsers,
@@ -34,6 +35,7 @@ const groups = [
     'Reviews',
     [
       ['Scanners', '/admin/scanners', IconScan],
+      ['Skill Studio', '/admin/skills', IconFilePencil],
       ['AI suggestions', '/admin/recommendations', IconSparkles],
       ['Diagnosis quality', '/admin/diagnosis-quality', IconListCheck],
     ],

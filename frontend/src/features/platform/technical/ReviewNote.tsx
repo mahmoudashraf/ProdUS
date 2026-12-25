@@ -24,7 +24,7 @@ import {
   type Journey,
 } from '../journey/journey';
 import { matching } from '../journey/Support';
-import { checkLabels } from '../review/reviewModel';
+import { areaLabel } from '../review/reviewModel';
 
 import { ReviewPage, Split, Row, Next } from './ReviewLayout';
 import {
@@ -521,7 +521,7 @@ export function ReviewNote({
           )}
           {citations(n).map(c => (
             <Typography key={c.step + ':' + c.index} variant="body2" mt={1}>
-              {checkLabels[c.topic]} · {c.path}:{c.line}
+              {areaLabel(c.topic)} · {c.path}:{c.line}
             </Typography>
           ))}
           {scope && (

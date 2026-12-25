@@ -1,5 +1,6 @@
 import {
-  reviewAreaLabels,
+  isInventory,
+  isReviewArea,
   type ReviewReport,
   type ReviewRepositories,
 } from '../review/reviewModel';
@@ -178,7 +179,7 @@ export function ownerNoteAreas(review: ReviewReport, connections?: ReviewReposit
   )
     return [];
   return (review.reviewAreas ?? []).filter(
-    area => area !== 'CONTROLS' && Object.hasOwn(reviewAreaLabels, area)
+    area => !isInventory(area) && isReviewArea(area)
   );
 }
 

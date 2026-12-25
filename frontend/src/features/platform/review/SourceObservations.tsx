@@ -1,7 +1,10 @@
 import { Alert, Box, Divider, Link, Stack, Typography } from '@mui/material';
 
 import {
-  checkLabels,
+  isInventory,
+  areaLabel,
+  type SkillCard,
+  isStudioArea,
   evidenceKindLabels,
   improvementLabels,
   type ReviewSource,
@@ -20,7 +23,13 @@ const rank = (finding: SourceFinding) =>
         ? 1
         : 2;
 
-export function ImprovementSteps({ groups }: { groups: ReturnType<typeof groupSourceFindings> }) {
+export function ImprovementSteps({
+  groups,
+  skills,
+}: {
+  skills?: SkillCard[];
+  groups: ReturnType<typeof groupSourceFindings>;
+}) {
   // Keep the approved order within a priority. The report and its citation coordinates never move.
   const steps = groups
     .filter(group => group.citations.length && group.finding.recommendation)
@@ -52,7 +61,7 @@ export function ImprovementSteps({ groups }: { groups: ReturnType<typeof groupSo
                   variant="body2"
                   underline="always"
                 >
-                  {checkLabels[first.topic]}: {first.path}:{first.line}
+                  {areaLabel(first.topic, skills)}: {first.path}:{first.line}
                 </Link>
               </Stack>
             </Box>
@@ -72,6 +81,7 @@ export default function SourceObservations({
   received,
   archived,
   orientationOnly = false,
+  skills,
 }: {
   source: ReviewSource;
   updates: SourceUpdate[];
@@ -81,10 +91,14 @@ export default function SourceObservations({
   received: number;
   archived: boolean;
   orientationOnly?: boolean;
+  skills?: SkillCard[];
 }) {
   const files = source.files.filter(file => selected.includes(file.id));
   const focused =
-    orientationOnly || updates.some(update => Object.hasOwn(improvementLabels, update.topic));
+    orientationOnly ||
+    updates.some(
+      update => isStudioArea(update.topic) || Object.hasOwn(improvementLabels, update.topic)
+    );
   const repeats = new Map<string, number>();
   for (const { citations } of groupSourceFindings(updates)) {
     const [first, ...others] = citations;
@@ -129,7 +143,7 @@ export default function SourceObservations({
           <Stack key={step} spacing={1}>
             <Divider />
             <Typography variant="body2" fontWeight={600} color="text.secondary">
-              {step}. {checkLabels[update.topic] ?? update.topic} ·{' '}
+              {step}. {areaLabel(update.topic, skills)} ·{' '}
               {source.repositoryId
                 ? update.reviewedLines != null && update.eligibleFiles != null && update.paths
                   ? `${update.reviewedLines} lines across ${update.paths.length} of ${update.eligibleFiles} eligible files`
@@ -153,7 +167,7 @@ export default function SourceObservations({
               ))}
             {!update.findings.length && !orientation && (
               <Typography>
-                {update.topic === 'CONTROLS'
+                {isInventory(update.topic)
                   ? 'No safeguard evidence was reported for this check.'
                   : update.topic === 'OVERVIEW'
                     ? 'The overview returned no observations.'

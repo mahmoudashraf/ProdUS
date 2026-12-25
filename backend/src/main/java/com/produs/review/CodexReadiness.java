@@ -121,7 +121,7 @@ final class CodexReadiness {
              String instruction, ReviewPlan plan) {
             this(job, thread, phase, previous, files, focus, instruction, plan, null);
         }
-        PhaseMethod method() { return PhaseMethod.select(methodDigest, phase); }
+        PhaseMethod method() { return plan.method(methodDigest, phase); }
         Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
              String instruction) {
             this(job, thread, phase, previous, files, focus, instruction, ReviewPlan.LEGACY);

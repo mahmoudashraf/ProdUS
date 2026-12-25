@@ -142,16 +142,39 @@ final class RepositorySession {
                     NativeFindings.verificationSchema(task.phase()));
         }
         scope.put("instruction", task.instruction());
-        boolean inventory = "CONTROLS".equals(task.phase());
+        boolean inventory = ReviewPlan.inventory(task.phase());
         var schema = inventory ? NativeFindings.inventorySchema() : NativeFindings.schema();
         String rules = inventory ? INVENTORY : FINDINGS;
         if (orientationOnly(task)) {
             schema = NativeFindings.verificationSchema("OVERVIEW");
             rules = "Orient to relevant entry points for the selected checks only. Leave all findings to their skill turns. Return an empty findings list.\n";
         }
-        if (overview && task.plan().areas().contains("CONTROLS"))
+        if (overview && task.plan().includesInventory())
             rules = "Orientation only. Do not seek gaps or evaluate safeguards. Return an empty findings list.\n";
-        return new Prompt(BRIEF + rules + json(scope), schema);
+        return new Prompt(focus(task) + BRIEF + rules + json(scope), schema);
+    }
+
+    // In a mixed review, a broad early check can otherwise consume a later skill's only example.
+    private static String focus(Task task) {
+        String phase = StudioLibrary.original(task.phase());
+        if (!ReviewPlan.PRODUCT.contains(phase)) return "";
+        var areas = task.plan().areas().stream().map(StudioLibrary::original).toList();
+        String lens = switch (phase) {
+            case "CRITICAL_FLOW" -> "Trace the normal first-use route from entry to completion, including prerequisites and alternative exits."
+                    + (areas.contains("ERROR_RECOVERY") ? " Leave retry-only failures to ERROR_RECOVERY." : "");
+            case "ERROR_RECOVERY" -> "Trace what the user can do after a failed operation. Check retry and recovery state.";
+            case "INTEGRATIONS" -> "Use an explicit external contract or adapter. Do not treat every internal asynchronous call as a provider.";
+            case "DATA_INTEGRITY" -> "Trace changes to the underlying customer or business records, not telemetry. Trace whether interrupted changes conserve the state required by the application.";
+            case "OBSERVABILITY" -> "Compare success and failure signals with actual outcomes, not the underlying business records.";
+            case "ENV_CONFIG" -> "Compare each documented setting and unit with how the runtime actually consumes it.";
+            case "LIVE_FUNCTIONS" -> areas.contains("PAYMENTS")
+                    ? "Focus on whether the promised product action actually occurs. Leave charge and settlement decisions to PAYMENTS." : "";
+            default -> "";
+        };
+        if (lens.isEmpty()) return "";
+        return "Find the strongest issue specific to this method. Before returning no findings, trace a distinct relevant path "
+                + "instead of repeating a prior issue. A different skill may cover related code. Do not infer a defect from missing context. "
+                + lens + "\n";
     }
 
     private static boolean orientationOnly(Task task) {

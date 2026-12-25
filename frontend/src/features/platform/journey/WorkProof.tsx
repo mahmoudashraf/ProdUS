@@ -9,7 +9,7 @@ import {
 } from '@mui/material';
 import { useContext, useState } from 'react';
 
-import { isCommit, reviewAreaLabels, type FixComparison } from '../review/reviewModel';
+import { isInventory, isCommit, isReviewArea, type FixComparison } from '../review/reviewModel';
 import type { SourceCitation } from '../review/sourceFindings';
 
 import { FormMemory } from './Controls';
@@ -100,9 +100,9 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
     citation.line < 1 ||
     typeof citation.path !== 'string' ||
     !citation.path.trim() ||
-    citation.topic === 'CONTROLS' ||
+    isInventory(citation.topic) ||
     citation.topic === 'OVERVIEW' ||
-    !Object.hasOwn(reviewAreaLabels, citation.topic)
+    !isReviewArea(citation.topic)
   )
     return;
   return {

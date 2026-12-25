@@ -80,13 +80,16 @@ class PilotReviewWorker {
         long now = System.currentTimeMillis();
         String scope = config.admissionScope(config.workerMode());
         String heartbeat = config.sourceReview() ? """
-                update review_pilot_budget set source_scope_hash=?,source_last_seen=? where singleton=1 and pilot_id=?
+                update review_pilot_budget set source_scope_hash=?,source_last_seen=?,studio_seen_at=? where singleton=1 and pilot_id=?
                 and binding_id=? and (source_scope_hash is null or source_scope_hash=?)
                 """ : """
                 update review_pilot_budget set scope_hash=?,last_seen=? where singleton=1 and pilot_id=?
                 and binding_id=? and (scope_hash is null or scope_hash=?)
                 """;
-        if (db.update(heartbeat, scope, now, config.getPilotId(), config.getBindingId(), scope) != 1) return;
+        int updated = config.sourceReview()
+                ? db.update(heartbeat, scope, now, config.studioEnabled() ? now : null, config.getPilotId(), config.getBindingId(), scope)
+                : db.update(heartbeat, scope, now, config.getPilotId(), config.getBindingId(), scope);
+        if (updated != 1) return;
         Call call = tx.execute(status -> claim());
         if (call == null) return;
         // The transaction must commit before any outbound call. Never poll from an enclosing transaction.

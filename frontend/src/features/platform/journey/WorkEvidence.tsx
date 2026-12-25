@@ -1,7 +1,7 @@
 import { Link, Stack, Typography } from '@mui/material';
 import NextLink from 'next/link';
 
-import { reviewAreaLabels, type ReviewReport } from '../review/reviewModel';
+import { isInventory, isReviewArea, type ReviewReport } from '../review/reviewModel';
 import { citationLabel } from '../review/sourceFindings';
 
 import { appliedFindings, last, pathFor, savedFindings, title, type Entry, type Fields, type Journey } from './journey';
@@ -21,8 +21,8 @@ export function availableEvidence(j: Journey, review?: ReviewReport) {
       if (
         !j.product || data.planningEligible !== true || !data.identity || !data.review ||
         !data.repository || !data.revision || data.revision !== goal?.data.revision ||
-        typeof data.topic !== 'string' || data.topic === 'CONTROLS' ||
-        !Object.hasOwn(reviewAreaLabels, data.topic)
+        typeof data.topic !== 'string' || isInventory(data.topic) ||
+        !isReviewArea(data.topic)
       ) return false;
       if (review && data.review === review.ref && (
         j.product !== review.productId || data.repository !== review.source?.repository ||

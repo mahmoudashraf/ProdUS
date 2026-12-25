@@ -22,7 +22,7 @@ final class RepositoryRecap {
         var engineering = new LinkedHashMap<String,List<Map<String,Object>>>();
         event.put("earlierEngineeringFindings", engineering);
         for (var area : earlier.entrySet()) {
-            boolean inventory = "CONTROLS".equals(area.getKey());
+            boolean inventory = ReviewPlan.inventory(area.getKey());
             var findings = new ArrayList<Map<String,Object>>();
             if (inventory) event.put("earlierSafeguardsEffectivenessUnverified", findings);
             else engineering.put(area.getKey(), findings);

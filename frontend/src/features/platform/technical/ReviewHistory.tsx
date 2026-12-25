@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { getJson } from '../api';
 import { formatLabel } from '../PlatformComponents';
-import { reviewAreaLabels } from '../review/reviewModel';
+import { areaLabel } from '../review/reviewModel';
 import useReviewOptions from '../review/useReviewOptions';
 import type {
   ProductScannerSummary,
@@ -129,7 +129,7 @@ export default function ReviewHistory(props: Props) {
                     href={links.aiReport(report.ref) + '&origin=history'}
                     icon={<IconSparkles size={18} />}
                     title={
-                      report.reviewAreas?.map(area => reviewAreaLabels[area]).join(', ') ||
+                      report.reviewAreas?.map(area => areaLabel(area)).join(', ') ||
                       (report.mode === 'SOURCE' ? 'Code review' : 'Saved findings')
                     }
                     hint={[

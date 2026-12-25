@@ -12,7 +12,7 @@ import {
 import Link from 'next/link';
 import { useState } from 'react';
 
-import { reviewAreaLabels, type ReviewArea } from '../review/reviewModel';
+import { areaLabel, type ReviewArea } from '../review/reviewModel';
 import { citationLabel, hasInventory } from '../review/sourceFindings';
 
 import { Form } from './Controls';
@@ -86,7 +86,7 @@ function OwnerNoteForm({
       >
         {areas.map(area => (
           <MenuItem key={area} value={area}>
-            {reviewAreaLabels[area]}
+            {areaLabel(area)}
           </MenuItem>
         ))}
       </TextField>

@@ -77,6 +77,9 @@ type SafeguardEvidence = Citation & {
   effectiveness: 'unverified';
 };
 
+export const isInventory = (area: unknown): area is 'CONTROLS' | 'SK_LIB_CONTROLS' =>
+  area === 'CONTROLS' || area === 'SK_LIB_CONTROLS';
+
 export type SourceUpdate = {
   revision?: string;
   verification?: {
@@ -90,9 +93,9 @@ export type SourceUpdate = {
   reviewedLines?: number;
   focus: number[];
 } & (
-  | { topic: 'CONTROLS'; effectiveness: 'unverified'; findings: SafeguardEvidence[] }
+  | { topic: 'CONTROLS' | 'SK_LIB_CONTROLS'; effectiveness: 'unverified'; findings: SafeguardEvidence[] }
   | {
-      topic: Exclude<keyof typeof checkLabels, 'CONTROLS'>;
+      topic: Exclude<ReviewArea | 'OVERVIEW', 'CONTROLS'>;
       findings: (SourceFinding | SafeguardEvidence)[];
     }
 );
@@ -142,7 +145,38 @@ export const reviewAreaLabels = {
   CONTROLS: 'Documented safeguards',
   ...improvementLabels,
 } as const;
-export type ReviewArea = keyof typeof reviewAreaLabels;
+export type StudioArea = `SK_${string}`;
+export type ReviewArea = keyof typeof reviewAreaLabels | StudioArea;
+export type SkillCard = {
+  area: StudioArea;
+  name: string;
+  category: string;
+  description: string;
+  service: string;
+  digest: string;
+};
+
+export function isStudioArea(area: string): area is StudioArea {
+  return area.length >= 5 && area.length <= 31 && /^SK_[A-Z]+(?:_[A-Z]+)*$/.test(area);
+}
+
+export function areaLabel(area: string, skills?: SkillCard[]): string {
+  if (area.startsWith('SK_LIB_') && Object.hasOwn(reviewAreaLabels, area.slice(7)))
+    return skills?.find(skill => skill.area === area)?.name ?? areaLabel(area.slice(7));
+  if (isStudioArea(area))
+    return (
+      skills?.find(skill => skill.area === area)?.name ??
+      area
+        .slice(3)
+        .toLowerCase()
+        .replaceAll('_', ' ')
+        .replace(/^./, c => c.toUpperCase())
+    );
+  return Object.hasOwn(checkLabels, area) ? checkLabels[area as keyof typeof checkLabels] : area;
+}
+
+export const isReviewArea = (area: string): area is ReviewArea =>
+  Object.hasOwn(reviewAreaLabels, area) || isStudioArea(area);
 export type FixSelection = {
   journey: string;
   work: number;
@@ -185,6 +219,7 @@ export type ReviewPackage = {
 };
 
 export type ReviewOptions = ReviewAllowance & {
+  skills?: SkillCard[];
   reviewPackages?: ReviewPackage[];
   availableAreas?: string[] | null;
   maxAreas?: number;
@@ -214,7 +249,19 @@ export type ReviewOptions = ReviewAllowance & {
 
 export function reviewCapacity(options: ReviewOptions) {
   const offered = options.availableAreas ?? defaultAreas;
-  const availableAreas = supportedAreas.filter(area => offered.includes(area));
+  const published = (options.skills ?? []).filter(
+    skill =>
+      isStudioArea(skill.area) &&
+      offered.includes(skill.area) &&
+      !!skill.name?.trim() &&
+      /^[0-9a-f]{64}$/.test(skill.digest)
+  );
+  const availableAreas = [
+    ...new Set([
+      ...published.map(skill => skill.area),
+      ...supportedAreas.filter(area => offered.includes(area)),
+    ]),
+  ];
   const limit = options.maxAreas ?? options.maxReviewAreas ?? defaultAreas.length;
   const maxAreas =
     Number.isInteger(limit) && limit > 0 ? Math.min(6, availableAreas.length, limit) : 0;
@@ -222,6 +269,7 @@ export function reviewCapacity(options: ReviewOptions) {
 }
 
 export type ReviewSelection = {
+  approvedSkillDigests?: Record<string, string>;
   verification?: FixSelection;
   reviewAreas?: ReviewArea[];
   approvedReservationMicros?: number;
@@ -253,6 +301,7 @@ type ReviewEvent = {
 };
 
 export type ReviewReport = {
+  skills?: SkillCard[];
   verification?: FixComparison;
   verificationReview?: boolean;
   reviewAreas?: ReviewArea[] | null;
@@ -309,7 +358,7 @@ export function hasPlanningWindow(
     !review.archived &&
     review.expiresAt > Date.now() &&
     (!review.outcome || review.outcome === 'completed') &&
-    review.reviewAreas?.includes('CONTROLS') &&
+    review.reviewAreas?.some(isInventory) &&
     review.reviewAreas.length > 1
   );
 }
@@ -335,7 +384,7 @@ export function reviewChecks(review: ReviewReport) {
   const plan = reviewPlan(review.reviewAreas);
   const topics = new Set(review.sourceUpdates?.map(update => update.topic));
   const received = plan.filter(topic => topics.has(topic)).length;
-  const safeguardsOnly = review.reviewAreas?.length === 1 && review.reviewAreas[0] === 'CONTROLS';
+  const safeguardsOnly = review.reviewAreas?.length === 1 && isInventory(review.reviewAreas[0]);
   return { plan, topics, received, safeguardsOnly };
 }
 
