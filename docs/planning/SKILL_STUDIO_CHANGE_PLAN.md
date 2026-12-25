@@ -31,8 +31,8 @@ No version numbers, separate metadata forms, file watcher, object store, cache i
 repository-side discovery, skill bundles or external downloads. No version picker or release
 history to manage. On first receiver startup, import the 26 digest-checked built-in methods
 as editable LIB_ files. Existing rows, including disabled or edited ones, are never replaced.
-Only Studio publications are offered for new connected approvals when enabled; the legacy
-resources remain for prior approvals, reports and the deployment handshake. New packages
+Only Studio publications are offered for connected approvals. The packaged files seed
+the library, never authorize a grant. A disabled Studio offers no fallback. Packages
 resolve to published Studio IDs only. Disable hides every affected package. Historical
 verification may select the corresponding migrated topic, never an unrelated one.
 Documented safeguards remain an inventory only. Existing EVIDENCE and TASK flows do not migrate.
@@ -73,7 +73,7 @@ or different pricing policy still needs a reviewed engineering change.
    Server parses the exact bytes again at publish; concurrent writes are conditional.
 2. Enable produs.review.skill-studio-enabled on both the connected SOURCE worker and
    receiver once. Only advertise to owners when the active worker advertises the same
-   capability on its current heartbeat and a deployed method map is present.
+   capability on its current heartbeat and both agree on the source policy and turn budget.
    Never grant this to EVIDENCE, legacy exports, tasks, or an unpinned receiver.
 3. /api/scanner/reviews options returns metadata and SHA-256 for published skills,
    not instructions. Approval includes approvedSkillDigests for exactly the chosen Studio
@@ -81,36 +81,79 @@ or different pricing policy still needs a reviewed engineering change.
    before charging. Retries use the saved request and cannot book twice. Grant snapshotRef
    binds the exact file content, ordered topics, policy, owner, product and connected commit.
    Snapshot copies are execution evidence, not editable versions. They follow grant retention.
-4. Maintain the registered deployment digest in workerMethodMapDigest and methodDigest.
-   It attests only the built-ins. Dynamic topics use SK_ + ID. The independent approval,
-   not that deployment digest or model prose, authorizes them. The manager receives the
+4. Use External Worker Capabilities. The signed /authorize request supplies the Brain's
+   workerCapabilities. ProdUS selects workerCapability from the stored grant only:
+   REPOSITORY_REVIEW for source or SAVED_EVIDENCE_REVIEW for saved evidence. Reject
+   unsigned, empty, duplicate, malformed, legacy or mismatched grants. Neither the owner
+   request nor a model can change capability. The manager receives the
    approved sequence, remaining topics and evidence through existing commands. No task
    schema changes, additional tools, or LoomAI registration on publish. Worker validates
    snapshots on resume, injects only that turn's Markdown, enforces normal finding bounds
    and stores SK_ID:studio-id:1:sha256 in deliveredMethods (1 is the receipt format).
    Completion requires matching receipts in order. Keep historical display metadata.
+   For new connected grants, method_digest in storage is SHA-256 of skill_snapshot
+   (ordered, normalized Markdown files serialized as a JSON array). The owner report
+   exposes selectionDigest. Neither this digest nor the Markdown travels in /authorize.
+   Recheck the snapshot, skill order, owner, commit, budget and CLI job identity on resume.
 5. Publish UI, admin navigation, owner selection/confirmation, progress, reports and
    follow-up together. Owner inputs never provide a body or introduce an unapproved check.
+
+## Coordinated breaking release
+
+1. Platform-FW-Main owns Platform, Console and Runtime. ProdUS owns the receiver, owner UI
+   and workers. Check the exact builds and rehearse the two-way signed authorization
+   exchange, including negative cases, before scheduling a single maintenance window.
+2. Close new starts and assisted calls. Drain jobs, deliveries and reservations; wait for
+   unexpired grants to close. Back up database, prior releases, client pins, worker policy
+   and counters. Do not silently reauthorize a historical grant.
+3. Publish and verify the matched capability-enabled Brain, Runtime and worker binding.
+   Remove all WORKER_PHASE selections. Keep the five managed tasks, MCP command mappings,
+   signed callbacks, owner boundaries, and model and spending limits. Read back the real
+   released configuration version, task hash and workflow; never install fixture pins.
+4. With old workers stopped, deploy matching ProdUS components. Remove the repository
+   method digest setting. Transition the source_scope_hash once under operator control
+   using the verified prior value, pilot and binding, with no ledger reset or new grants.
+   Use ops/demos/worker-capabilities.sql only for the exact demos configuration.
+   The new scope binds pilot policy, studio-only:REPOSITORY_REVIEW and the turn budget.
+   Do not overwrite the evidence scope. Check fresh source, Studio and evidence heartbeats.
+5. Before general admission verify missing/wrong capability rejection, old-client
+   rejection, one Studio publication, ordered execution and receipts after reopen, and
+   a separate evidence-only authorization. A new skill must not require a Brain release.
+   Only use approved test data and an active allowance for real runs. If any check fails,
+   keep admission closed, reconcile work and restore the previous components, binding,
+   scope and client pins as a matched set. Preserve all spending and audit history.
 
 ## Qualification and operations
 
 - Test malformed and duplicate fields, unsupported directives, oversize and reserved IDs,
   role denial, stale edits, publish with no restart, edit while approved, disable, stale
-  approval, request replay, tampered snapshots, method receipt mismatches, legacy jobs,
+  approval, request replay, tampered snapshots, method receipt mismatches, old grant rejection,
   mixed and single checks. Check desktop and narrow-screen layouts.
-- Before rollout: back up the database, drain old receivers/workers, migrate once, grant
-  the source worker UPDATE on review_pilot_budget.studio_seen_at only, deploy
-  compatible components, verify heartbeats, pins, quotas, admin access and owner consent.
+- On a new installation, grant the source worker UPDATE on review_pilot_budget.studio_seen_at
+  alongside its existing heartbeat columns. Verify quotas, admin access and owner consent.
   Test with a harmless review on an authorized fixture. Compare the chosen file's digest,
   command order, one thread, cited findings and persisted receipts after reopening.
   Local simulated transport and prompt preview do not qualify live model behavior.
 - Monitor failed validations, stale approvals, rejected receipts and worker health.
   Disable a bad offer immediately. Cancel affected running jobs separately if necessary.
-  To roll back: close admission, drain/reconcile, retain compatible readers for Studio
-  history, disable the opt-in on both sides. Do not roll back usage or delete history;
-  older binaries cannot read SK_ grants. No shared deployment change in local qualification.
+  Disabling Studio stops connected approvals; it is not a rollback mechanism.
 
-## Local qualification record
+## Capability release qualification (local only)
+
+- The paired Runtime and ProdUS authorization exchange passed for both capabilities
+  with simulated grants. Changing capability on resume was denied. The five managed
+  task exchanges passed separately. This is not a test of live permissions.
+- Local browser and backend checks covered publishing, selection, a disabled catalog,
+  stale approvals, and receipt validation. The CLI checks used a local repository,
+  a simulated manager and a test model provider. No hosted inference was requested.
+- Rehearsed the scope change in a disposable PostgreSQL 16 database. A duplicate
+  transition and reversal with pending work were refused. A drained reversal passed
+  and the guard still rejected a decrease in recorded spending.
+- Still required: the joint release above, real authorization and delivery, and an
+  independent comparison of approval, receipt order and selectionDigest on reopen.
+  A successful check of the previous six-method deployment is not evidence for this one.
+
+## Earlier Studio qualification (before the capability change)
 
 - With the owner page open, an admin imported one SKILL.md, validated, previewed and
   published it. Refresh made it selectable alongside Reliability. Disabling removed it

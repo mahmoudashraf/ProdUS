@@ -157,7 +157,8 @@ class ReviewArchive {
     static void methods(JdbcTemplate db, Grant grant, Map<String,Object> view) {
         if (grant.methodDigest()==null) return;
         String saved = db.queryForObject("select archived_methods from review_grants where grant_ref=?",String.class,grant.grantRef());
-        view.put("methodDigest",grant.methodDigest());
+        if (grant.skillSnapshot() != null && grant.methodDigest().equals(hash(grant.skillSnapshot())))
+            view.put("selectionDigest", grant.methodDigest());
         view.put("deliveredMethods",saved==null ? delivered(db,grant.grantRef()) : refs(saved));
     }
 

@@ -219,7 +219,7 @@ export type ReviewPackage = {
 };
 
 export type ReviewOptions = ReviewAllowance & {
-  skills?: SkillCard[];
+  skills?: SkillCard[] | null;
   reviewPackages?: ReviewPackage[];
   availableAreas?: string[] | null;
   maxAreas?: number;
@@ -256,12 +256,10 @@ export function reviewCapacity(options: ReviewOptions) {
       !!skill.name?.trim() &&
       /^[0-9a-f]{64}$/.test(skill.digest)
   );
-  const availableAreas = [
-    ...new Set([
-      ...published.map(skill => skill.area),
-      ...supportedAreas.filter(area => offered.includes(area)),
-    ]),
-  ];
+  // A Studio catalogue is authoritative, even when every skill is disabled.
+  const availableAreas: ReviewArea[] = Array.isArray(options.skills)
+    ? [...new Set(published.map(skill => skill.area))]
+    : supportedAreas.filter(area => offered.includes(area));
   const limit = options.maxAreas ?? options.maxReviewAreas ?? defaultAreas.length;
   const maxAreas =
     Number.isInteger(limit) && limit > 0 ? Math.min(6, availableAreas.length, limit) : 0;
@@ -319,7 +317,7 @@ export type ReviewReport = {
   source?: ReviewSource;
   sourceUpdates?: SourceUpdate[];
   deliveredMethods?: string[];
-  methodDigest?: string;
+  selectionDigest?: string;
   codexSnapshot?: string;
   readinessUpdates?: string[];
   productId: string;

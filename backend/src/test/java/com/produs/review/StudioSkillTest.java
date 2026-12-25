@@ -30,11 +30,17 @@ class StudioSkillTest {
         assertThat(skill.markdown()).isEqualTo(FILE);
         assertThat(skill.method().pin()).isEqualTo("SK_CACHE_POLICY:studio-cache-policy:1:" + ReviewJson.hash(FILE));
         assertThat(skill.preview()).contains("Trace repeated fetches", "SK_CACHE_POLICY");
-        var plan = new ReviewPlan(List.of("RELIABILITY","SK_CACHE_POLICY"),true,List.of(skill));
+        var other = StudioLibrary.convert(PhaseMethod.ALL.get(1));
+        var plan = new ReviewPlan(List.of("SK_LIB_RELIABILITY","SK_CACHE_POLICY"),true,List.of(other,skill));
         assertThat(ReviewPlan.restore(plan.encoded(),plan.snapshot())).isEqualTo(plan);
         assertThat(plan.supportedBy(null)).isFalse();
-        assertThat(plan.method(ReviewRepositorySessionTest.MAP,"OVERVIEW")).isNull();
-        assertThat(plan.method(ReviewRepositorySessionTest.MAP,"RELIABILITY").instructions()).doesNotContain("SK_CACHE_POLICY");
+        var digest = plan.selectionDigest();
+        assertThat(plan.method(digest, "OVERVIEW")).isNull();
+        assertThat(plan.method(digest, "SK_LIB_RELIABILITY").instructions()).doesNotContain("SK_CACHE_POLICY");
+        var reordered = new ReviewPlan(List.of("SK_CACHE_POLICY","SK_LIB_RELIABILITY"),true,List.of(skill,other));
+        assertThat(reordered.supportedBy(digest)).isFalse();
+        assertThatThrownBy(() -> reordered.method(digest,"SK_CACHE_POLICY")).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> plan.method(digest,"SK_OTHER")).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> ReviewPlan.restore("SK_OTHER",plan.snapshot())).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> ReviewPlan.restore(plan.encoded(),null)).isInstanceOf(ResponseStatusException.class);
     }

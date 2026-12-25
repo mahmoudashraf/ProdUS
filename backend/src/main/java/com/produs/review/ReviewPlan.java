@@ -65,14 +65,22 @@ record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills)
         return skills.isEmpty() ? null : ReviewJson.json(skills.stream().map(StudioSkill::markdown).toList());
     }
 
+    // Identifies only this selection, including order and full frozen Markdown.
+    String selectionDigest() {
+        if (skills.isEmpty()) return null;
+        if (!ordered || skills.size() != areas.size()) throw ReviewJson.denied();
+        return ReviewJson.hash(snapshot());
+    }
+
     boolean supportedBy(String digest) {
-        var builtin = PhaseMethod.areas(digest);
-        return areas.stream().allMatch(area -> builtin.contains(area) || digest != null
-                && skills.stream().anyMatch(s -> s.card().area().equals(area)));
+        if (skills.isEmpty()) return digest == null && ORIGINAL.containsAll(areas);
+        return ordered && skills.size() == areas.size() && selectionDigest().equals(digest);
     }
 
     PhaseMethod method(String digest, String phase) {
-        if (!StudioSkill.topic(phase)) return PhaseMethod.select(digest, phase);
+        if (!supportedBy(digest)) throw ReviewJson.denied();
+        if ("OVERVIEW".equals(phase)) return null;
+        if (skills.isEmpty() && areas.contains(phase)) return null;
         return skills.stream().filter(s -> s.card().area().equals(phase)).findFirst()
                 .orElseThrow(ReviewJson::denied).method();
     }

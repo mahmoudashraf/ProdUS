@@ -74,6 +74,7 @@ final class RepositorySession {
 
     static String binding(Task task, ReviewRepository target, Path checkout) {
         var identity = new ArrayList<Object>(List.of(task.job(), target.digest(), checkout.toString()));
+        if (task.methodDigest() != null) identity.add(task.methodDigest());
         // A resume must not change the accepted note, task or criteria, or switch review modes.
         if (task.verification() != null) identity.add(task.verification());
         return hash(json(identity));

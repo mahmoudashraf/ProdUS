@@ -91,9 +91,11 @@ class ReviewGrants {
 
     boolean available(Mode mode, ReviewPlan plan) {
         if (!config.supports(mode)) return false;
-        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
-                || !plan.supportedBy(config.methodDigest(mode))
-                || !plan.skills().isEmpty() && !StudioCatalog.ready(db, config))) return false;
+        if (mode == Mode.SOURCE && config.isConnectedRepositories()) {
+            if (!plan.ordered() || plan.skills().size() != plan.areas().size()
+                    || !StudioCatalog.ready(db, config)) return false;
+        } else if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
+                || !plan.supportedBy(null))) return false;
         if (config.pilot()) return availableMicros(mode) >= config.admissionReservation(mode, plan);
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=? and last_seen>?
@@ -130,11 +132,10 @@ class ReviewGrants {
     Map<String, Object> issue(User user, Approval approval, boolean approveSyntheticReview, String sourceRevision,
                               boolean approveOwnerEvidence, boolean securityGuidance, ReviewPlan plan, String verification) {
         Mode mode = config.approvalMode(approveOwnerEvidence, approveSyntheticReview, sourceRevision);
-        // This applies to new grants only. Historic grants still resolve their original pins.
-        if (mode == Mode.SOURCE && config.studioEnabled() && plan.skills().size() != plan.areas().size())
-            throw denied();
-        if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
-                || !plan.supportedBy(config.methodDigest(mode)))) throw denied();
+        boolean connected = mode == Mode.SOURCE && config.isConnectedRepositories();
+        String method = plan.selectionDigest();
+        if (connected != (method != null) || plan.ordered() && (mode != Mode.SOURCE
+                || !config.repositoryReview() || !plan.supportedBy(method))) throw denied();
         if (securityGuidance && mode != Mode.EVIDENCE) throw denied();
         if (user == null || !approval.approveReadOnlyReview()) throw denied();
         requireAdmission(mode, plan);
@@ -146,7 +147,6 @@ class ReviewGrants {
                 && !connectedSource(user.getId(), approval.productId(), approval.scanId(), ids).revision().equals(sourceRevision))
             throw denied();
         String ref = UUID.randomUUID().toString();
-        String method = config.methodDigest(mode);
         Snapshot snapshot = resolve(ref, user.getId(), approval.productId(), approval.scanId(), ids, mode, securityGuidance, plan, method, verification);
         long expires = System.currentTimeMillis() + 3_600_000;
         db.update("""
@@ -169,7 +169,6 @@ class ReviewGrants {
     }
 
     record Authorized(Grant grant, List<String> scope) {}
-    String deploymentMethods() { return PhaseMethod.check(config.getRepositoryMethodDigest()); }
 
     record ManagerTurn(String commandId, String phase, String instruction) {}
 
@@ -260,12 +259,14 @@ class ReviewGrants {
     }
 
     void requireCurrentMethod(Grant grant) {
-        if (!java.util.Objects.equals(grant.methodDigest(), config.methodDigest(grant.mode()))) throw denied();
-        // Execution must use the methods and per-plan cost the owner actually approved.
-        if (!grant.source()) return;
+        if (!grant.source()) {
+            if (grant.methodDigest() != null || grant.skillSnapshot() != null) throw denied();
+            return;
+        }
         var plan = grant.plan();
-        if (!plan.supportedBy(grant.methodDigest()) || !plan.skills().isEmpty() && !config.studioEnabled()
-                || grant.sourceBudgetMicros() != null
+        if (config.isConnectedRepositories() && (!config.studioEnabled() || plan.skills().isEmpty()
+                || grant.sourceBudgetMicros() == null)) throw denied();
+        if (!plan.supportedBy(grant.methodDigest()) || grant.sourceBudgetMicros() != null
                 && grant.sourceBudgetMicros() != config.admissionReservation(grant.mode(), plan)) throw denied();
     }
 

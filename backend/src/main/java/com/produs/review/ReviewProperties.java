@@ -39,12 +39,11 @@ public class ReviewProperties {
     private boolean openaiEnabled;
     private boolean ownerEvidenceEnabled;
     private boolean connectedRepositories;
-    private String repositoryMethodDigest;
     private boolean extendedRepositoryReview;
     private boolean skillStudioEnabled;
 
     boolean studioEnabled() {
-        return skillStudioEnabled && connectedRepositories && repositoryReview() && methodDigest(Mode.SOURCE) != null;
+        return skillStudioEnabled && connectedRepositories;
     }
 
     static final class RepositoryBudget {
@@ -74,17 +73,11 @@ public class ReviewProperties {
         return connectedRepositories && extendedRepositoryReview ? RepositoryBudget.EXTENDED : RepositoryBudget.STANDARD;
     }
 
-    String methodDigest(Mode mode) {
-        return mode == Mode.SOURCE && connectedRepositories ? PhaseMethod.check(repositoryMethodDigest) : null;
-    }
-
-    List<String> availableAreas() {
-        return repositoryReview() ? PhaseMethod.areas(methodDigest(Mode.SOURCE)) : List.of();
-    }
-
     String admissionScope(Mode mode) {
-        String method = methodDigest(mode);
-        String scope = method == null ? pilotScope(mode) : ReviewJson.hash(pilotScope(mode) + ":" + method);
+        String scope = pilotScope(mode);
+        // Worker policy, never the list of published or selected skills.
+        if (mode == Mode.SOURCE && connectedRepositories)
+            scope = ReviewJson.hash(scope + ":studio-only:" + mode.capability());
         // A receiver must never admit a cheaper review against a more expensive worker.
         if (mode == Mode.SOURCE && repositoryBudget() == RepositoryBudget.EXTENDED) {
             var budget = repositoryBudget();
@@ -142,7 +135,13 @@ public class ReviewProperties {
         return connectedRepositories || repository != null;
     }
 
-    enum Mode { LEGACY, EVIDENCE, SOURCE }
+    enum Mode {
+        LEGACY, EVIDENCE, SOURCE;
+
+        String capability() {
+            return this == SOURCE ? "REPOSITORY_REVIEW" : "SAVED_EVIDENCE_REVIEW";
+        }
+    }
 
     Mode workerMode() {
         if (sourceReview() && ownerEvidenceEnabled) throw ReviewJson.denied();

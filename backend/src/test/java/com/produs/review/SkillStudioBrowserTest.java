@@ -38,7 +38,7 @@ import static org.mockito.Mockito.*;
         "produs.review.worker-secret=" + ReviewIntegrationTest.WORKER,
         "produs.review.mcp-key=" + ReviewIntegrationTest.MCP,
         "produs.review.pilot-id=repo", "produs.review.connected-repositories=true",
-        "produs.review.skill-studio-enabled=true", "produs.review.repository-method-digest=" + ReviewRepositorySessionTest.FULL_MAP
+        "produs.review.skill-studio-enabled=true"
 })
 @ActiveProfiles("test")
 @Sql({"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",

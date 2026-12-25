@@ -112,9 +112,10 @@ class OwnerReviewStore {
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = archive.recent(owner.getId(), product, runtime.target(), runtime.previousArchiveTarget(), choices, source);
-        var areas = source == null || source.repositoryId() == null ? List.<String>of() : config.availableAreas();
-        var skills = areas.isEmpty() ? List.<StudioSkill.Card>of() : StudioCatalog.offers(db, config);
-        if (config.studioEnabled()) areas = skills.stream().map(StudioSkill.Card::area).toList();
+        boolean repository = source != null && source.repositoryId() != null;
+        var skills = repository ? StudioCatalog.offers(db, config) : List.<StudioSkill.Card>of();
+        var areas = repository && !config.isConnectedRepositories() ? ReviewPlan.ORIGINAL
+                : skills.stream().map(StudioSkill.Card::area).toList();
         int workerMicros = source == null ? 0 : grants.availableMicros(Mode.SOURCE);
         String codeNote = null;
         if (config.isConnectedRepositories() && source != null) {
@@ -150,7 +151,8 @@ class OwnerReviewStore {
                 source != null || config.synthetic() ? digest : null, source,
                 source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode,
                 canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : config.repositoryBudget().micros,
-                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS, skills);
+                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS,
+                config.isConnectedRepositories() ? skills : null);
     }
 
     @Transactional
@@ -160,6 +162,7 @@ class OwnerReviewStore {
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;
         var plan = ReviewPlan.approved(selection.reviewAreas(), mode == Mode.SOURCE && config.repositoryReview());
+        if (connected && (!plan.ordered() || !plan.areas().stream().allMatch(StudioSkill::topic))) throw denied();
         if (selection.approveNativeCheckout() != (mode == Mode.SOURCE && config.repositoryReview())
                 || !selection.approveReadOnlyReview()) throw denied();
         if (selection.requestId() == null || selection.productId() == null || mode != Mode.SOURCE && selection.scanId() == null
@@ -195,9 +198,7 @@ class OwnerReviewStore {
                     || grant.securityGuidance() != selection.approveSecurityGuidance()
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
-            // Older requests had no quote. A retry cannot create another allowance entry.
-            if (connected && selection.approvedReservationMicros() != null && !selection.approvedReservationMicros().isNull()
-                    && !selection.approves(grant.sourceBudgetMicros())) throw conflict();
+            if (connected && !selection.approves(grant.sourceBudgetMicros())) throw conflict();
             return grant;
         }
         plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests());

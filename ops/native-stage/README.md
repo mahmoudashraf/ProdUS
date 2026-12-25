@@ -129,10 +129,10 @@ Use only the following keys, no arbitrary Spring overrides:
 
 - Both: stage.pilot, stage.binding, stage.subject (identical staging-only
   registration), stage.db-password (different per role). DB roles are
-  produs_stage_receiver and produs_stage_source. Both services load the
-  same reviewed skill map from common.properties. Match that digest to
-  the manager release and signed grant before allowing starts. Never
-  change a grant or override the map for an active review.
+  produs_stage_receiver and produs_stage_source. Both services enable Skill
+  Studio in common.properties. Require REPOSITORY_REVIEW in the published
+  external worker capabilities and verify signed authorization. Do not load
+  a worker method map. The owner approves exact ordered Studio selections.
 - Receiver only: stage.runtime-origin (registered staging HTTPS origin,
   no trailing slash or path), stage.deployment, stage.tenant, stage.customer,
   stage.connection, stage.specialist (versioned), stage.issuer,

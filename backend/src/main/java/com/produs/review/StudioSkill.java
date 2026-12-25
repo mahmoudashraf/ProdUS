@@ -77,7 +77,7 @@ record StudioSkill(Card card, String markdown) {
         var plan = new ReviewPlan(List.of(card.area()), true, List.of(this));
         var task = new CodexReadiness.Task(new UUID(0,2), new UUID(0,3), card.area(), List.of(),
                 List.of(target.source().repositoryId()), List.of(target.source().repositoryId()),
-                "Review the approved topic only.", plan, null);
+                "Review the approved topic only.", plan, plan.selectionDigest());
         return RepositorySession.prompt(task, target).text();
     }
 }

@@ -60,7 +60,7 @@ final class RepositoryReadiness {
 
     Set<String> remainingTopics(Task task) {
         var scope = List.of(target.source().repositoryId());
-        if (!task.plan().supportedBy(PhaseMethod.check(task.methodDigest()))
+        if (!task.plan().supportedBy(task.methodDigest())
                 || !scope.equals(task.files()) || !scope.equals(task.focus())
                 || task.previous().isEmpty() != (task.thread() == null)
                 || !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();

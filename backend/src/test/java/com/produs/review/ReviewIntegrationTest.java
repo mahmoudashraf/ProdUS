@@ -121,7 +121,6 @@ class ReviewIntegrationTest {
         config.setSkillStudioEnabled(false);
         db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
-        config.setRepositoryMethodDigest(null);
         config.setExtendedRepositoryReview(false);
         config.setConnectedRepositories(false);
         config.setSyntheticScanId(null);
@@ -358,16 +357,27 @@ class ReviewIntegrationTest {
         mvc.perform(as(other, get(OWNER + "/" + ref))).andExpect(status().isForbidden());
         var signed = signed(AUTH, authorization());
         mvc.perform(signed).andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
+                .andExpect(jsonPath("$.workerCapability").value("SAVED_EVIDENCE_REVIEW"))
                 .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist())
                 .andExpect(jsonPath("$.evidenceScope[0]").value(evidence))
                 .andExpect(jsonPath("$.expiresAt").value(grant.get("expiresAt")));
         mvc.perform(signed).andExpect(status().isUnauthorized());
-        String pin = hash(PhaseMethod.canonical());
-        config.setRepositoryMethodDigest(pin);
-        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
-                .andExpect(jsonPath("$.workerMethodMapDigest").value(pin));
+        var old = authorization();
+        old.remove("workerCapabilities");
+        mvc.perform(signed(AUTH, old)).andExpect(status().isBadRequest());
+        old.put("workerMethodMapDigest", "0".repeat(64));
+        mvc.perform(signed(AUTH, old)).andExpect(status().isBadRequest());
+        for (Object invalid : List.of(List.of(), "SAVED_EVIDENCE_REVIEW", List.of(1),
+                List.of("SAVED_EVIDENCE_REVIEW", "SAVED_EVIDENCE_REVIEW"), List.of("bad-key"),
+                List.of("A".repeat(65)), java.util.stream.IntStream.range(0,65).mapToObj(i -> "A"+i).toList())) {
+            var bad = authorization();
+            bad.put("workerCapabilities", invalid);
+            mvc.perform(signed(AUTH, bad)).andExpect(status().isBadRequest());
+        }
+        var wrong = authorization();
+        wrong.put("workerCapabilities", List.of("REPOSITORY_REVIEW"));
+        mvc.perform(signed(AUTH, wrong)).andExpect(status().isForbidden());
         assertThat(grants.lock(ref).methodDigest()).isNull();
-        config.setRepositoryMethodDigest(null);
         mvc.perform(signed(AUTH, authorization()).content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), WORKER, Instant.now())).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), RUNTIME, Instant.now().minusSeconds(360))).andExpect(status().isUnauthorized());
@@ -1535,7 +1545,7 @@ class ReviewIntegrationTest {
     }
 
     @org.junit.jupiter.params.ParameterizedTest
-    @org.junit.jupiter.params.provider.ValueSource(strings={"unbound","PERFORMANCE,RELIABILITY","RELIABILITY,PERFORMANCE",
+    @org.junit.jupiter.params.provider.ValueSource(strings={"PERFORMANCE","PERFORMANCE,RELIABILITY","RELIABILITY,PERFORMANCE",
             "RESOURCE_COST,SQL_QUERIES,INTEGRATIONS",
             "LIVE_FUNCTIONS,FEATURE_GAPS,API_CONTRACTS,CRITICAL_FLOW,DATA_INTEGRITY",
             "BUSINESS_RULES,TEST_GAPS,AI_CODE_CLEANUP,ERROR_RECOVERY,OBSERVABILITY",
@@ -1544,12 +1554,9 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
     @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
     void connectedOwnerSeesOnlyDeliveredMethods(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
-        boolean enabled = !"unbound".equals(selection);
-        var areas = enabled ? List.of(selection.split(",")) : ReviewPlan.ORIGINAL;
+        var areas = Arrays.stream(selection.split(",")).map(StudioLibrary::area).toList();
         config.setConnectedRepositories(true);
-        if (enabled) config.setRepositoryMethodDigest(areas.stream().anyMatch(ReviewPlan.PRODUCT::contains)
-                ? ReviewRepositorySessionTest.PRODUCT_MAP : areas.equals(ReviewPlan.IMPROVEMENTS)
-                ? ReviewRepositorySessionTest.IMPROVEMENT_MAP : ReviewRepositorySessionTest.MAP);
+        config.setSkillStudioEnabled(true);
         var homes = Files.createDirectory(root.resolve("homes"));
         runRepository(RepositoryFixture.create(root,"orders"),homes,areas,true);
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
@@ -1581,13 +1588,9 @@ class ReviewIntegrationTest {
     }
 
     private ReviewRepository engineeringSource(int allowance, int pool) throws Exception {
-        return engineeringSource(allowance, pool, ReviewRepositorySessionTest.FULL_MAP);
-    }
-
-    private ReviewRepository engineeringSource(int allowance, int pool, String digest) throws Exception {
         config.setPilotId("repo");
         config.setConnectedRepositories(true);
-        config.setRepositoryMethodDigest(digest);
+        config.setSkillStudioEnabled(true);
         var target = connectFixture((UUID) approval.get("productId"), "team/orders", "a".repeat(40),
                 as(owner, post(REVIEWS + "/repositories")));
         db.update("update review_allowances set monthly_worker_micros=?,daily_worker_micros=? where owner_id=?",
@@ -1596,10 +1599,27 @@ class ReviewIntegrationTest {
                 insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
                 values(1,'repo','pilot',?,?,?)
                 """, pool, config.admissionScope(ReviewProperties.Mode.SOURCE), System.currentTimeMillis());
+        publishLibrary();
         var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1);
         when(runtime.start(any())).thenReturn(summary);
         when(runtime.status("run")).thenReturn(summary);
         return target;
+    }
+
+    private void publishLibrary() {
+        config.setSkillStudioEnabled(true);
+        StudioLibrary.seed(db);
+        db.update("update review_pilot_budget set studio_seen_at=source_last_seen");
+    }
+
+    private static final List<String> LIBRARY = ReviewPlan.SUPPORTED.stream().map(StudioLibrary::area).sorted().toList();
+
+    private void selectPublished(Map<String,Object> request, List<String> areas) {
+        request.put("reviewAreas", areas);
+        var digests = new HashMap<String,String>();
+        for (var skill : StudioCatalog.offers(db,config))
+            if (areas.contains(skill.area())) digests.put(skill.area(), skill.digest());
+        request.put("approvedSkillDigests", digests);
     }
 
     private Map<String,Object> engineeringRequest(ReviewRepository target, List<String> areas) {
@@ -1609,7 +1629,7 @@ class ReviewIntegrationTest {
         request.put("approvedCodexSnapshot", target.digest());
         request.put("approvedSourceRevision", target.revision());
         request.put("approveNativeCheckout", true);
-        if (areas != null) request.put("reviewAreas", areas);
+        if (areas != null) selectPublished(request, areas);
         request.put("approvedReservationMicros", config.admissionReservation(ReviewProperties.Mode.SOURCE,
                 ReviewPlan.approved(areas, true)));
         return request;
@@ -1620,8 +1640,12 @@ class ReviewIntegrationTest {
                 .param("repositoryId", target.sourceId().toString());
         mvc.perform(as(owner, options)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.availableAreas").value(org.hamcrest.Matchers.equalTo(areas)))
-                .andExpect(jsonPath("$.reviewPackages.length()").value(areas.containsAll(ReviewPlan.PRODUCT) ? 10 : 0))
+                .andExpect(jsonPath("$.reviewPackages.length()").value(ReviewPackage.forCatalogue(areas).size()))
                 .andExpect(jsonPath("$.maxReviewAreas").value(max)).andExpect(jsonPath("$.maxAreas").value(max))
+                .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
+        if (areas.isEmpty()) return;
+        mvc.perform(as(owner, get(REVIEWS).param("productId", approval.get("productId").toString())
+                        .param("repositoryId", target.sourceId().toString())))
                 .andExpect(jsonPath("$.reservationMicrosPerTurn").value(config.isExtendedRepositoryReview() ? 300000 : 100000))
                 .andExpect(jsonPath("$.reservationStarts").value(1)).andExpect(jsonPath("$.timeLimitSeconds").value(900))
                 .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
@@ -1637,7 +1661,7 @@ class ReviewIntegrationTest {
     @Test
     void connectedReviewRequiresTheExactDisplayedReservationBeforeAdmission() throws Exception {
         var target = engineeringSource(2_100_000, 2_100_000);
-        var request = engineeringRequest(target, List.of("CONTROLS", "DEVOPS"));
+        var request = engineeringRequest(target, List.of("SK_LIB_CONTROLS", "SK_LIB_DEVOPS"));
         assertThat(request.remove("approvedReservationMicros")).isEqualTo(300_000);
         config.setExtendedRepositoryReview(true);
         db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
@@ -1658,10 +1682,9 @@ class ReviewIntegrationTest {
         request.put("approvedReservationMicros", 300_000);
         mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isConflict());
-        // A pre-consent client can still recover its existing grant, never obtain a new one.
         request.remove("approvedReservationMicros");
-        db.update("update review_grants set source_budget_micros=null where grant_ref=?", key);
-        assertThat(startReview(request)).containsEntry("ref", key);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
         assertThat(db.queryForList("select worker_micros from review_allowance_starts where owner_id=?",
                 Integer.class, owner.getId())).containsExactly(900_000);
         verify(runtime).start(any());
@@ -1670,38 +1693,42 @@ class ReviewIntegrationTest {
     @Test
     void areaCapacityHonorsBothBudgetsAndMethodScopeWithoutExpandingNullSelections() throws Exception {
         var target = engineeringSource(500_000, 700_000);
-        capacity(target, ReviewPlan.ENGINEERING, 4);
+        capacity(target, LIBRARY, 4);
         db.update("update review_pilot_budget set reserved_micros=300001");
-        capacity(target, ReviewPlan.ENGINEERING, 2);
-        var three = engineeringRequest(target, List.of("DEVOPS", "CONTROLS", "MAINTAINABILITY"));
+        capacity(target, LIBRARY, 2);
+        var three = engineeringRequest(target, List.of("SK_LIB_DEVOPS", "SK_LIB_CONTROLS", "SK_LIB_MAINTAINABILITY"));
         mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
                 .andExpect(status().isServiceUnavailable());
         db.update("update review_pilot_budget set reserved_micros=0");
         db.update("update review_allowances set daily_worker_micros=399999 where owner_id=?", owner.getId());
         mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
                 .andExpect(status().isTooManyRequests());
-        for (String digest : Arrays.asList(ReviewRepositorySessionTest.MAP, null)) {
-            config.setRepositoryMethodDigest(digest);
-            capacity(target, ReviewPlan.ORIGINAL, 0);
-            db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
-            capacity(target, ReviewPlan.ORIGINAL, 2);
+        db.update("update review_pilot_budget set source_scope_hash=?", "0".repeat(64));
+        capacity(target, List.of(), 0);
+        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+        capacity(target, LIBRARY, 2);
+        for (var areas : Arrays.asList(null, List.of("PERFORMANCE"), List.of("SK_LIB_DEVOPS", "CONTROLS")))
             mvc.perform(as(owner, post(REVIEWS)).contentType("application/json")
-                    .content(json(engineeringRequest(target, List.of("CONTROLS"))))).andExpect(status().isForbidden());
-        }
+                    .content(json(engineeringRequest(target, areas)))).andExpect(status().isForbidden());
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?", Integer.class,
                 owner.getId())).isZero();
         verify(runtime, never()).start(any());
-        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.FULL_MAP);
-        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
-        approvedSource(engineeringRequest(target, null));
+        var selection = List.of("SK_LIB_PERFORMANCE","SK_LIB_RELIABILITY");
+        approvedSource(engineeringRequest(target, selection));
         var saved = grants.lock(ref);
-        assertThat(saved.reviewAreas()).isNull();
-        assertThat(saved.plan().areas()).containsExactly("PERFORMANCE", "RELIABILITY");
+        assertThat(saved.plan().areas()).isEqualTo(selection);
+        assertThat(saved.methodDigest()).isEqualTo(hash(saved.skillSnapshot()));
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.workerCapability").value("REPOSITORY_REVIEW"))
+                .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist());
+        var wrong = authorization();
+        wrong.put("workerCapabilities", List.of("SAVED_EVIDENCE_REVIEW"));
+        mvc.perform(signed(AUTH, wrong)).andExpect(status().isForbidden());
         assertThat(saved.sourceBudgetMicros()).isEqualTo(300_000);
         config.setExtendedRepositoryReview(true);
         assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
         config.setExtendedRepositoryReview(false);
-        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+        db.update("update review_grants set method_digest=? where grant_ref=?", "0".repeat(64), ref);
         assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
         mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isForbidden());
         verify(runtime, never()).status(any());
@@ -1717,14 +1744,13 @@ class ReviewIntegrationTest {
             "SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT,DELIVERY_PIPELINE",
             "CONTROLS,ARCHITECTURE,DEVOPS,MAINTAINABILITY", "DEVOPS"})
     void eachApprovedTurnNeedsItsOwnCommandObservationAndMethodBeforeCompletion(String selection) throws Exception {
-        var areas = List.of(selection.split(","));
+        var expected = ReviewRepositorySessionTest.selection(List.of(selection.split(",")));
+        var areas = expected.areas();
         int turns = areas.size() + 1;
         config.setExtendedRepositoryReview(true);
-        var digest = areas.stream().anyMatch(ReviewPlan.PRODUCT::contains)
-                ? ReviewRepositorySessionTest.PRODUCT_MAP : areas.stream().anyMatch(ReviewPlan.IMPROVEMENTS::contains)
-                ? ReviewRepositorySessionTest.IMPROVEMENT_MAP : ReviewRepositorySessionTest.FULL_MAP;
-        var target = engineeringSource(2_100_000, 2_100_000, digest);
-        capacity(target, PhaseMethod.areas(digest), 6);
+        var digest = expected.selectionDigest();
+        var target = engineeringSource(2_100_000, 2_100_000);
+        capacity(target, LIBRARY, 6);
         var request = engineeringRequest(target, areas);
         approvedSource(request);
         assertThat(db.queryForObject("select worker_micros from review_allowance_starts where owner_id=?",
@@ -1786,7 +1812,7 @@ class ReviewIntegrationTest {
         }
         assertThat(executed).containsExactlyElementsOf(java.util.stream.Stream.concat(
                 java.util.stream.Stream.of("OVERVIEW"), areas.stream()).toList());
-        var pins = areas.stream().map(a -> PhaseMethod.select(digest, a).pin()).toList();
+        var pins = expected.skills().stream().map(s -> s.method().pin()).toList();
         db.update("update review_pilot_calls set delivered_method=null where step=2");
         assertThat(commands.execute(ReviewTool.STATUS, args("read"))).containsEntry("coverage", List.of())
                 .containsEntry("jobState", "failed");
@@ -1798,13 +1824,17 @@ class ReviewIntegrationTest {
         verify(runtime).start(any());
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isEqualTo(turns * 300_000);
         assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls", Integer.class)).isEqualTo(turns * 300_000);
-        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+        db.update("update review_skill_studio set published=null");
         mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.outcome").value("completed"))
                 .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
+        when(delivery.post(any(), any())).thenReturn(new ReviewDelivery.Result("stored",false,0));
         outbox.deliverNext();
-        verifyNoInteractions(delivery);
-        db.update("update review_grants set expires_at=0 where grant_ref=?", ref);
+        verify(delivery).post(any(), any());
+        db.update("update review_grants set method_digest=? where grant_ref=?", "0".repeat(64), ref);
+        outbox.deliverNext();
+        verifyNoMoreInteractions(delivery);
+        db.update("update review_grants set method_digest=?,expires_at=0 where grant_ref=?", digest, ref);
         outbox.purge();
         var archived = mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
                 .andExpect(jsonPath("$.archived").value(true))
@@ -1865,7 +1895,7 @@ class ReviewIntegrationTest {
                 .andReturn().getResponse().getContentAsByteArray();
         mvc.perform(studio(admin,"publish",draft)).andExpect(status().isConflict());
         config.setSkillStudioEnabled(false);
-        capacity(target, ReviewPlan.ENGINEERING,6);
+        capacity(target, List.of(), 0);
         config.setSkillStudioEnabled(true);
         var body = mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())
                 .param("repositoryId",target.sourceId().toString()))).andExpect(status().isOk())
@@ -1873,6 +1903,7 @@ class ReviewIntegrationTest {
                 .andReturn().getResponse().getContentAsString();
         assertThat(body).doesNotContain("Trace repeated fetches");
         var request = engineeringRequest(target, selected);
+        request.remove("approvedSkillDigests");
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isPreconditionFailed());
         request.put("approvedSkillDigests", Map.of("SK_CACHE_POLICY",hash(file),
@@ -1909,7 +1940,6 @@ class ReviewIntegrationTest {
     void studioMixedCli(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         config.setConnectedRepositories(true);
         config.setSkillStudioEnabled(true);
-        config.setRepositoryMethodDigest(ReviewRepositorySessionTest.FULL_MAP);
         runRepository(RepositoryFixture.create(root,"orders"), Files.createDirectory(root.resolve("homes")),
                 List.of("SK_CACHE_POLICY","SK_LIB_PERFORMANCE"), true);
     }
@@ -1940,13 +1970,11 @@ class ReviewIntegrationTest {
             if (connected) {
                 var current = (List<?>)object(payload).get("input");
                 var rules = json(current.stream().filter(item -> item instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
-                if (config.isSkillStudioEnabled())
-                    assertThat(rules.contains("Trace repeated fetches")).isEqualTo(index / 3 == 1);
-                for (var method:PhaseMethod.ALL) {
-                    boolean expected = config.getRepositoryMethodDigest()!=null && index>=3
-                            && areas.get(index/3-1).equals(method.phase());
-                    assertThat(rules.contains("name: " + method.name())).isEqualTo(expected);
-                }
+                String phase = index < 3 ? "OVERVIEW" : areas.get(index / 3 - 1);
+                assertThat(rules.contains("Trace repeated fetches")).isEqualTo(phase.equals("SK_CACHE_POLICY"));
+                for (var method : PhaseMethod.ALL)
+                    assertThat(rules.contains("id: LIB_" + method.phase()))
+                            .isEqualTo(phase.equals(StudioLibrary.area(method.phase())));
             }
             if (focused) {
                 if (index == 2) return RepositoryFixture.response(RepositoryFixture.finalMessage(List.of()));
@@ -2001,8 +2029,7 @@ class ReviewIntegrationTest {
         old.put("approvedCodexSnapshot",previousRepositoryDigest(target));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
         if (areas != null) request.put("reviewAreas", areas);
-        if (config.isSkillStudioEnabled()) request.put("approvedSkillDigests",Map.of("SK_CACHE_POLICY",hash(StudioSkillTest.FILE),
-                "SK_LIB_PERFORMANCE",StudioLibrary.convert(PhaseMethod.ALL.getFirst()).card().digest()));
+        if (connected) selectPublished(request, areas);
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
             ref = saved.grantRef();
@@ -2074,13 +2101,10 @@ class ReviewIntegrationTest {
                     report.andExpect(jsonPath(path + ".path").value("b.ts"))
                           .andExpect(jsonPath(path + ".line").value(2));
                 }
-                if (connected && config.getRepositoryMethodDigest()!=null) {
-                    var pins=areas.subList(0,i).stream().map(area ->
-                            area.equals("SK_CACHE_POLICY") ? "SK_CACHE_POLICY:studio-cache-policy:1:"+hash(StudioSkillTest.FILE)
-                                    : area.equals("SK_LIB_PERFORMANCE") ? "SK_LIB_PERFORMANCE:studio-lib-performance:1:"
-                                            + hash(StudioLibrary.convert(PhaseMethod.ALL.getFirst()).markdown())
-                                    : PhaseMethod.select(config.getRepositoryMethodDigest(),area).pin()).toList();
-                    report.andExpect(jsonPath("$.methodDigest").value(config.getRepositoryMethodDigest()))
+                if (connected) {
+                    var frozen = grants.lock(ref).plan();
+                    var pins = frozen.skills().subList(0, i).stream().map(s -> s.method().pin()).toList();
+                    report.andExpect(jsonPath("$.selectionDigest").value(hash(frozen.snapshot())))
                             .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
                 } else report.andExpect(jsonPath("$.deliveredMethods").doesNotExist());
             }
@@ -2175,7 +2199,7 @@ class ReviewIntegrationTest {
             }
             config.setPilotId("public");
             config.setConnectedRepositories(true);
-            config.setRepositoryMethodDigest(ReviewRepositorySessionTest.MAP);
+            publishLibrary();
             var product = (UUID)approval.get("productId");
             var target = connectFixture(product, "team/orders", revision,
                     post(REVIEWS + "/repositories").header("Authorization", bearer));
@@ -2195,7 +2219,7 @@ class ReviewIntegrationTest {
             var request = selection();
             request.remove("scanId");
             request.put("evidenceIds", List.of(target.source().repositoryId()));
-            request.put("reviewAreas", ReviewPlan.ORIGINAL);
+            selectPublished(request, ReviewPlan.ORIGINAL.stream().map(StudioLibrary::area).toList());
             request.put("approvedSourceRevision", revision);
             request.put("approvedCodexSnapshot", target.digest());
             mvc.perform(reviewPost(bearer, request)).andExpect(status().isForbidden());
@@ -2212,7 +2236,7 @@ class ReviewIntegrationTest {
             mvc.perform(get(REVIEWS + "/" + ref).header("Authorization", outsider)).andExpect(status().isForbidden());
             var authorized = object(mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
                     .andExpect(jsonPath("$.authorized").value(true))
-                    .andExpect(jsonPath("$.workerMethodMapDigest").value(ReviewRepositorySessionTest.MAP))
+                    .andExpect(jsonPath("$.workerCapability").value("REPOSITORY_REVIEW"))
                     .andReturn().getResponse().getContentAsByteArray());
             var scope = refs(json(authorized.get("evidenceScope")));
             var events = new ArrayList<Map<String,Object>>();
@@ -2224,9 +2248,9 @@ class ReviewIntegrationTest {
                     .andExpect(jsonPath("$.disposition").value("stored"));
             var report = stagingReport(bearer, ref);
             assertThat(report).containsEntry("outcome", "completed").containsEntry("sourceUpdates", updates)
-                    .containsEntry("reviewAreas", ReviewPlan.ORIGINAL).containsEntry("codexSnapshot", target.digest())
-                    .containsEntry("deliveredMethods", ReviewPlan.ORIGINAL.stream()
-                            .map(area -> PhaseMethod.select(ReviewRepositorySessionTest.MAP, area).pin()).toList())
+                    .containsEntry("reviewAreas", request.get("reviewAreas")).containsEntry("codexSnapshot", target.digest())
+                    .containsEntry("deliveredMethods", grants.lock(ref).plan().skills().stream()
+                            .map(s -> s.method().pin()).toList())
                     .containsEntry("timeline", List.of(Map.of("cursor", "done", "type", "final", "status", "completed",
                             "coverage", scope, "gaps", List.of(), "summary", summary)));
 
@@ -2281,7 +2305,7 @@ class ReviewIntegrationTest {
             return ReviewDelivery.receipt(id, Map.of("eventId", id, "receiptId", UUID.randomUUID().toString(),
                     "disposition", "stored", "contiguousThrough", events.size()));
         });
-        var phases = List.of("OVERVIEW", "PERFORMANCE", "RELIABILITY");
+        var phases = List.of("OVERVIEW", "SK_LIB_PERFORMANCE", "SK_LIB_RELIABILITY");
         var receipts = new ArrayList<Map<String,Object>>();
         var history = new ArrayList<CodexReadiness.Turn>();
         UUID thread = null;
@@ -2304,7 +2328,7 @@ class ReviewIntegrationTest {
                 var job = UUID.fromString(id(receipt, "jobId"));
                 var files = List.of(target.source().repositoryId());
                 var expected = new CodexReadiness.Task(job, thread, phase, List.copyOf(history), files, files,
-                        instruction, new ReviewPlan(ReviewPlan.ORIGINAL, true), ReviewRepositorySessionTest.MAP);
+                        instruction, grants.lock(ref).plan(), grants.lock(ref).methodDigest());
                 var result = stagingPoll(session, pilot, target, expected);
                 if (thread != null) assertThat(result.thread()).isEqualTo(thread);
                 thread = result.thread();
@@ -2398,7 +2422,8 @@ class ReviewIntegrationTest {
             db.update("""
                     insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
                     values(1,'public','pilot',300000,?,?)
-                    """,config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+                    """,config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+            publishLibrary();
             var repository = target.source().repositoryId();
             var snapshot = hash(json(List.of("repository-native-checkout-v2", repository,
                     target.provider(), target.name(), target.branch(), target.revision())));
@@ -2412,7 +2437,7 @@ class ReviewIntegrationTest {
             var requestId = (UUID)request.get("requestId");
             request.remove("scanId");
             request.put("evidenceIds", List.of(repository));
-            request.put("reviewAreas", List.of("PERFORMANCE", "RELIABILITY"));
+            selectPublished(request, List.of("SK_LIB_PERFORMANCE", "SK_LIB_RELIABILITY"));
             request.put("approvedSourceRevision", target.revision());
             request.put("approvedCodexSnapshot", snapshot);
             mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
@@ -2494,7 +2519,8 @@ class ReviewIntegrationTest {
         db.update("""
                 insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
                 values(1,'public','pilot',300000,?,?)
-                """,config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+                """,config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+        publishLibrary();
         var options = get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString());
         mvc.perform(as(owner,options)).andExpect(status().isOk())
                 .andExpect(jsonPath("$.sourceAvailable").value(false));
@@ -2527,15 +2553,15 @@ class ReviewIntegrationTest {
         db.update("update review_pilot_budget set ceiling_micros=200000");
         mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.maxReviewAreas").value(1));
-        request.put("reviewAreas",List.of("RELIABILITY"));
+        selectPublished(request, List.of("SK_LIB_RELIABILITY"));
         request.put("approvedReservationMicros",200_000);
         when(runtime.start(any())).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
         var report = startReview(request);
         var key = (String)report.get("ref");
         assertThat(startReview(request)).containsEntry("ref",key);
-        assertThat(report).containsEntry("reviewAreas", List.of("RELIABILITY"));
-        request.put("reviewAreas",List.of("PERFORMANCE"));
+        assertThat(report).containsEntry("reviewAreas", List.of("SK_LIB_RELIABILITY"));
+        selectPublished(request, List.of("SK_LIB_PERFORMANCE"));
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
                 .andExpect(status().isConflict());
         verify(runtime,times(1)).start(any());
@@ -2564,6 +2590,7 @@ class ReviewIntegrationTest {
 
     private Map<String, Object> authorization() {
         var body = base();
+        body.put("workerCapabilities", List.of("REPOSITORY_REVIEW","SAVED_EVIDENCE_REVIEW"));
         body.put("bindingId", "pilot");
         body.put("applicationSubject", "produs-backend");
         return body;

@@ -6,6 +6,7 @@ import OwnerEvidenceReview from '../OwnerEvidenceReview';
 import {
   productSkillLabels,
   reviewAreaLabels,
+  reviewCapacity,
   type ReviewOptions,
   type ReviewRepository,
 } from '../reviewModel';
@@ -358,20 +359,32 @@ function renderPackages(
   return start;
 }
 
+test('an empty Studio catalogue never offers built-in defaults', () => {
+  expect(reviewCapacity({ ...sourceOptions(github), skills: [], availableAreas: areas, maxAreas: 6 }))
+    .toEqual({ availableAreas: [], maxAreas: 0 });
+});
+
 test('a newly published skill can join an existing selection and approval binds its current file', () => {
   const start = jest.fn();
   const form = (digest: string) => <SourceReviewForm
     options={{
       ...sourceOptions(github),
-      availableAreas: [...areas, 'SK_CACHE_POLICY', 'SK_UNPUBLISHED'],
+      availableAreas: [...areas, 'SK_LIB_PERFORMANCE', 'SK_LIB_RELIABILITY', 'SK_CACHE_POLICY', 'SK_UNPUBLISHED'],
       maxAreas: 6,
-      skills: [{ area:'SK_CACHE_POLICY', name:'Cache efficiency', category:'Performance',
-        description:'Check repeated reads.', service:'Application performance', digest }],
+      skills: [
+        { area: 'SK_LIB_PERFORMANCE', name: 'Performance', category: 'Performance',
+          description: 'Check work.', service: 'Performance', digest: 'b'.repeat(64) },
+        { area: 'SK_LIB_RELIABILITY', name: 'Reliability', category: 'Reliability',
+          description: 'Check errors.', service: 'Reliability', digest: 'd'.repeat(64) },
+        { area: 'SK_CACHE_POLICY', name: 'Cache efficiency', category: 'Performance',
+          description: 'Check repeated reads.', service: 'Application performance', digest },
+      ],
     }}
     starting={false} refreshing={false} onStart={start}
   />;
   const { rerender } = render(form('a'.repeat(64)));
   expect(screen.queryByText('Unpublished')).not.toBeInTheDocument();
+  expect(screen.queryByText('Architecture')).not.toBeInTheDocument();
   fireEvent.click(skill('Cache efficiency'));
   expect(order()).toEqual(['Overview', 'Performance', 'Reliability', 'Cache efficiency']);
   approve();

@@ -2,7 +2,6 @@ package com.produs.review;
 
 import java.io.IOException;
 import java.nio.file.*;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 
@@ -10,7 +9,7 @@ import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Release pins select methodology. Never load instructions from a checkout. */
+/** Seed files bootstrap Studio; connected reviews use only the frozen owner selection. */
 record PhaseMethod(String phase, String name, String version, String digest, String snapshot) {
     PhaseMethod(String phase, String name, String version, String digest) {
         this(phase, name, version, digest, null);
@@ -68,49 +67,7 @@ record PhaseMethod(String phase, String name, String version, String digest, Str
                     "bcb540ed5f2503b35838c2f39e917947a18b47fcca0916b0e3fcc8e5bcfe9523"),
             new PhaseMethod("RESOURCE_COST", "resource-cost-review", "0.1.0",
                     "cc273931f656dc286d010383e98493f09d505d5de838f4eef5517bc10b8d9086"));
-    private static final List<PhaseMethod> ELEVEN = ALL.stream()
-            .filter(method -> ReviewPlan.ELEVEN.contains(method.phase)).toList();
-    private static final List<PhaseMethod> ENGINEERING = ALL.stream()
-            .filter(method -> ReviewPlan.ENGINEERING.contains(method.phase)).toList();
-    private static final List<PhaseMethod> ORIGINAL = ALL.stream()
-            .filter(method -> ReviewPlan.ORIGINAL.contains(method.phase)).toList();
-    private static final String ORIGINAL_DIGEST = hash(canonical(ORIGINAL));
-    private static final String ENGINEERING_DIGEST = hash(canonical(ENGINEERING));
-    private static final String ELEVEN_DIGEST = hash(canonical(ELEVEN));
-    private static final String FULL_DIGEST = hash(canonical());
-
     String pin() { return String.join(":", phase, name, version, digest); }
-    static String canonical() {
-        return canonical(ALL);
-    }
-    private static String canonical(List<PhaseMethod> methods) {
-        return "produs.skills.v1\n" + String.join("\n", methods.stream()
-                .sorted(Comparator.comparing(PhaseMethod::phase)).map(PhaseMethod::pin).toList()) + "\n";
-    }
-    private static List<PhaseMethod> release(String digest) {
-        if (ORIGINAL_DIGEST.equals(digest)) return ORIGINAL;
-        if (ENGINEERING_DIGEST.equals(digest)) return ENGINEERING;
-        if (ELEVEN_DIGEST.equals(digest)) return ELEVEN;
-        if (FULL_DIGEST.equals(digest)) return ALL;
-        throw denied();
-    }
-    static List<String> areas(String digest) {
-        return digest == null ? ReviewPlan.ORIGINAL : release(digest).stream().map(PhaseMethod::phase).toList();
-    }
-    static String check(String expected) {
-        if (expected == null || expected.isBlank()) return null;
-        release(expected).forEach(PhaseMethod::bytes);
-        return expected;
-    }
-    static PhaseMethod select(String expected, String phase) {
-        if (expected == null || expected.isBlank()) {
-            if (!"OVERVIEW".equals(phase) && !ReviewPlan.ORIGINAL.contains(phase)) throw denied();
-            return null;
-        }
-        var methods = release(expected);
-        if ("OVERVIEW".equals(phase)) return null;
-        return methods.stream().filter(m -> m.phase.equals(phase)).findFirst().orElseThrow(ReviewJson::denied);
-    }
     byte[] bytes() {
         if (snapshot != null) {
             var data = snapshot.getBytes(UTF_8);
