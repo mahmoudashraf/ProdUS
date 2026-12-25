@@ -2753,6 +2753,7 @@ class ReviewIntegrationTest {
             verify(runtime).status("run");
             verify(runtime, atLeastOnce()).target();
             verify(runtime).previousArchiveTarget();
+            verify(runtime).nativeArchiveTarget();
             verifyNoMoreInteractions(runtime);
             record Debit(UUID ownerId, UUID requestId, int micros) {}
             assertThat(db.query("""

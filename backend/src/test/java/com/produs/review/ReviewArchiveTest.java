@@ -177,6 +177,7 @@ class ReviewArchiveTest {
         assertThat(db.queryForObject("select worker_micros from review_allowance_starts", Integer.class)).isEqualTo(25000);
         verify(runtime, atLeastOnce()).target();
         verify(runtime, atLeastOnce()).previousArchiveTarget();
+        verify(runtime, atLeastOnce()).nativeArchiveTarget();
         verifyNoMoreInteractions(runtime);
     }
 
@@ -242,6 +243,7 @@ class ReviewArchiveTest {
         verifyNoInteractions(github);
         verify(runtime, atLeastOnce()).target();
         verify(runtime, atLeastOnce()).previousArchiveTarget();
+        verify(runtime, atLeastOnce()).nativeArchiveTarget();
         verifyNoMoreInteractions(runtime);
     }
 
@@ -290,14 +292,18 @@ class ReviewArchiveTest {
         verifyNoInteractions(http, github);
     }
 
-    @Test
-    void previousCombinedReceiverAllowsArchivedEvidenceButNotAnIssuedGrant() {
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "4b253907e8e7204936fb5171a3d1d56f6087bb2d19a20ebcb8cade79665d814d",
+            "59f2f0ac19f607260206bd4d89da38fcdf4088cbf64e6bf4fd810470576e0c9f"
+    })
+    void previousCombinedReceiverAllowsArchivedEvidenceButNotAnIssuedGrant(String target) {
         config.setConnectedRepositories(true);
         config.setOwnerEvidenceEnabled(true);
         config.setPilotId("pilot");
         db.update("update review_grants set review_mode='EVIDENCE'");
         var http = mock(HttpClient.class);
-        var reader = previousRelease("4b253907e8e7204936fb5171a3d1d56f6087bb2d19a20ebcb8cade79665d814d", http);
+        var reader = previousRelease(target, http);
         assertThat(reader.options(owner, product, null).recent()).hasSize(1);
         assertThat(reader.read(owner, "ref")).containsEntry("archived", true);
         db.update("update review_grants set outcome='partial'");
@@ -325,6 +331,7 @@ class ReviewArchiveTest {
         }
         verify(runtime, atLeastOnce()).target();
         verify(runtime, atLeastOnce()).previousArchiveTarget();
+        verify(runtime, atLeastOnce()).nativeArchiveTarget();
         verifyNoMoreInteractions(runtime);
     }
 

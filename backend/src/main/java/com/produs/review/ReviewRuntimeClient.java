@@ -77,6 +77,13 @@ class ReviewRuntimeClient {
         return target(config.sourceReview() ? config.pilotScope(ReviewProperties.Mode.SOURCE) : null, config.authority());
     }
 
+    // The last native worker used the workflow manager, not the new specialist.
+    // This key is only for local, expired reports, never for an active grant.
+    String nativeArchiveTarget() {
+        if (!config.isConnectedRepositories() || !config.pilotConfigured()) return null;
+        return target(config.pilotScope(ReviewProperties.Mode.SOURCE), "workflow-manager@1");
+    }
+
     // e017e2e bound every report on a repository receiver (including saved findings)
     // to the ranged-read source scope. Keep all other deployment and binding inputs exact.
     String previousArchiveTarget() {
