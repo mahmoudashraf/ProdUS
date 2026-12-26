@@ -409,8 +409,15 @@ class PilotReviewWorker {
         remaining.remove(call.task().phase());
         if (remaining.size() != grant.plan().turns() - call.step()) throw ReviewJson.conflict();
         var data = ReviewJson.object(text);
-        // An orientation has no findings by design. The manager sees this event, not the CLI prompt.
+        // Keep the phase and approved remainder ahead of the deliberately empty findings.
         if (call.repository() != null && call.task().verification() == null && RepositorySession.orientationOnly(call.task())) {
+            var priority = List.of("coveragePhase", "remainingTopics", "findingsExpected", "completedTopics", "nextOperation");
+            var orientation = new TreeMap<String,Object>(Comparator.<String>comparingInt(key -> {
+                int rank = priority.indexOf(key);
+                return rank < 0 ? priority.size() : rank;
+            }).thenComparing(Comparator.naturalOrder()));
+            orientation.putAll(data);
+            data = orientation;
             data.put("coveragePhase", "ORIENTATION");
             data.put("findingsExpected", false);
             data.put("completedTopics", List.of());

@@ -2103,6 +2103,7 @@ class ReviewIntegrationTest {
                 var update = object((String)data.get("text"));
                 assertThat(update).containsEntry("remainingTopics", areas.subList(i, areas.size()));
                 if (i == 0 && expected.focused()) {
+                    assertThat((String)data.get("text")).startsWith("{\"coveragePhase\":\"ORIENTATION\",\"remainingTopics\":");
                     assertThat(data.get("decisionRequired")).isEqualTo(true);
                     assertThat(data.get("evidenceRefs")).isEqualTo(List.of(evidence));
                     assertThat(update).containsEntry("topic", "OVERVIEW").containsEntry("findings", List.of())
