@@ -101,6 +101,15 @@ class ScannerFindingClassifierTest {
     }
 
     @Test
+    void distinguishesMissingPrivacyTestsFromReportedPrivacyIssues() {
+        var missing = finding("JUnit", "coverage-gap", "No account visibility tests", "Privacy flow lacks coverage");
+        var reported = finding("JUnit", "privacy-check", "Data privacy test failed", "Unexpected personal data");
+
+        assertThat(classifier.classify(missing).serviceModuleCode()).isEqualTo("quality.test_strategy");
+        assertThat(classifier.classify(reported).serviceModuleCode()).isEqualTo("security.data_privacy_review");
+    }
+
+    @Test
     void mapsLaunchSignalsToReadinessReview() {
         NormalizedFinding finding = finding("Runbook", "launch-checklist", "Go-live runbook is missing rollback steps", "Support handoff documentation is incomplete");
 

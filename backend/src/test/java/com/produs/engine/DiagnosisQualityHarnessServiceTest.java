@@ -61,7 +61,9 @@ class DiagnosisQualityHarnessServiceTest {
     void scoresAllFixturesAgainstClassifierAndCatalog() {
         DiagnosisQualityHarnessService.HarnessRunResponse response = service.run(new DiagnosisQualityHarnessService.HarnessRunRequest(null, true));
 
-        assertThat(response.status()).isEqualTo(DiagnosisQualityHarnessService.HarnessStatus.PASS);
+        assertThat(response.status()).as("Non-passing fixtures: %s", response.fixtures().stream()
+                .filter(f -> f.status() != DiagnosisQualityHarnessService.HarnessStatus.PASS)
+                .map(f -> f.fixtureId()).toList()).isEqualTo(DiagnosisQualityHarnessService.HarnessStatus.PASS);
         assertThat(response.averageScore()).isGreaterThanOrEqualTo(86);
         assertThat(response.totalExpectedServices()).isGreaterThan(0);
         assertThat(response.totalMatchedServices()).isEqualTo(response.totalExpectedServices());

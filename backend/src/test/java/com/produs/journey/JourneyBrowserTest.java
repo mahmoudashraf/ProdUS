@@ -28,11 +28,12 @@ import static com.produs.journey.JourneyData.*;
     "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=offline",
     "produs.journey.task-hash=offline","produs.journey.assessment=true"})
 @ActiveProfiles("test")
-@Sql("/db/changelog/V048__owner_journey.sql")
+@Sql({"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql"})
 class JourneyBrowserTest {
     @LocalServerPort int port;
     @Autowired MockUserService login;
     @Autowired ExpertProfileRepository experts;
+    @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @MockBean S3Service s3;
     @MockBean JourneyRuntime runtime;
 
@@ -43,6 +44,7 @@ class JourneyBrowserTest {
         expert.setUser(login.getAuthenticatedUser(peer));
         expert.setDisplayName("Maya (test analyst)");
         experts.save(expert);
+        com.produs.talent.TalentFixture.vetted(db,expert.getUser().getId(),expert.getId(),false,UUID.randomUUID());
         when(runtime.ready()).thenReturn(false);
         browser(owner,peer,"manual");
         verify(runtime,never()).execute(any(),any(),any());

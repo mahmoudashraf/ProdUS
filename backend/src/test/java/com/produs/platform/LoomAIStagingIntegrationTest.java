@@ -59,6 +59,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItems;
@@ -345,21 +346,20 @@ class LoomAIStagingIntegrationTest {
                 .andExpect(jsonPath("$.records[0].deleted").value(false))
                 .andExpect(jsonPath("$.records[0].metadata.sourceRecordVersion").exists())
                 .andExpect(jsonPath("$.hasMore").value(true))
-                .andExpect(jsonPath("$.totalEstimate").value(20))
+                .andExpect(jsonPath("$.records.length()").value(1))
                 .andExpect(jsonPath("$.exportVersion").value("produs-safe-knowledge-v1"))
                 .andReturn();
 
-        String nextCursor = objectMapper.readTree(firstExport.getResponse().getContentAsString())
-                .path("nextCursor")
-                .asText();
-        mockMvc.perform(get("/api/ai/loomai/knowledge-export")
-                        .param("cursor", nextCursor)
+        var first = objectMapper.readTree(firstExport.getResponse().getContentAsByteArray());
+        MvcResult remainder = mockMvc.perform(get("/api/ai/loomai/knowledge-export")
+                        .param("cursor", first.path("nextCursor").asText())
                         .param("limit", "250")
                         .header("Authorization", "Bearer test-safe-knowledge-export-token"))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.hasMore").value(false));
+                .andExpect(jsonPath("$.hasMore").value(false))
+                .andReturn();
 
-        mockMvc.perform(get("/api/ai/loomai/knowledge-export")
+        MvcResult fullExport = mockMvc.perform(get("/api/ai/loomai/knowledge-export")
                         .param("limit", "250")
                         .header("Authorization", "Bearer test-safe-knowledge-export-token"))
                 .andExpect(status().isOk())
@@ -372,10 +372,21 @@ class LoomAIStagingIntegrationTest {
                         "acceptance-criteria-template",
                         "evidence-template",
                         "scanner-tool-description",
-                        "case-pattern",
-                        "team-profile",
-                        "solo-expert-profile"
-                )));
+                        "case-pattern"
+                )))
+                .andReturn();
+        var rest = objectMapper.readTree(remainder.getResponse().getContentAsByteArray());
+        var full = objectMapper.readTree(fullExport.getResponse().getContentAsByteArray());
+        var ids = full.path("records").findValuesAsText("id");
+        var pagedIds = first.path("records").findValuesAsText("id");
+        pagedIds.addAll(rest.path("records").findValuesAsText("id"));
+        assertThat(pagedIds).doesNotHaveDuplicates().containsExactlyElementsOf(ids);
+        for (var page : List.of(first, rest, full)) {
+            assertThat(page.path("totalEstimate").asInt()).isEqualTo(full.path("records").size());
+        }
+        assertThat(full.path("records").findValuesAsText("vectorSpace"))
+                .doesNotContain("team-profile", "solo-expert-profile");
+        assertThat(full.toString()).doesNotContain("Northstar LoomAI Team", "Priya LoomAI");
     }
 
     @Test

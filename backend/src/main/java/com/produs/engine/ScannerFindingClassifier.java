@@ -29,6 +29,10 @@ public class ScannerFindingClassifier {
                     0.94
             );
         }
+        // A JUnit coverage report names the flow missing tests, not a defect in that flow.
+        if ("junit".equals(normalize(finding.getSourceTool())) && "coverage gap".equals(normalize(finding.getSourceRuleId()))) {
+            return testingGap();
+        }
         if (contains(signal, "bearer", "personal data", "pii", "privacy", "sensitive data", "data leak", "third party", "gdpr", "cookie", "tracking")) {
             return classification(
                     "DATA_PRIVACY_RISK",
@@ -96,15 +100,7 @@ public class ScannerFindingClassifier {
             );
         }
         if (contains(signal, "test", "coverage", "junit", "playwright", "cypress", "flaky", "assertion", "qa")) {
-            return classification(
-                    "TESTING_GAP",
-                    "Testing and quality",
-                    "quality.test_strategy",
-                    "Testing gaps make release decisions fragile because critical flows lack proof.",
-                    "Attach test strategy, critical-path coverage, automation results, and release acceptance evidence.",
-                    "Testing and quality terms matched.",
-                    0.8
-            );
+            return testingGap();
         }
         if (contains(signal, "ci/cd", "pipeline", "workflow", "github actions", "gitlab ci", "build failed", "release gate")) {
             return classification(
@@ -159,6 +155,18 @@ public class ScannerFindingClassifier {
                 "Record the affected area, decide whether it blocks launch, and map it to a lifecycle service or risk exception.",
                 "No catalog mapping rule matched with enough confidence.",
                 0.35
+        );
+    }
+
+    private static ScannerFindingClassification testingGap() {
+        return classification(
+                "TESTING_GAP",
+                "Testing and quality",
+                "quality.test_strategy",
+                "Testing gaps make release decisions fragile because critical flows lack proof.",
+                "Attach test strategy, critical-path coverage, automation results, and release acceptance evidence.",
+                "Testing and quality terms matched.",
+                0.8
         );
     }
 

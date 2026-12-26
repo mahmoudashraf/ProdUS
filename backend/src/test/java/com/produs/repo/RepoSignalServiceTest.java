@@ -98,9 +98,12 @@ class RepoSignalServiceTest {
         finding.setBusinessRisk("Prototype may leak credentials before production launch.");
 
         when(productRepository.findById(product.getId())).thenReturn(Optional.of(product));
-        when(scanSourceRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())).thenReturn(List.of(source));
-        when(scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())).thenReturn(List.of(run));
-        when(findingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(product.getId())).thenReturn(List.of(finding));
+        when(scanSourceRepository.findTop6ByProductProfileIdOrderByCreatedAtDesc(product.getId())).thenReturn(List.of(source));
+        when(scanRunRepository.findTop8ByProductProfileIdOrderByCreatedAtDesc(product.getId())).thenReturn(List.of(run));
+        when(findingRepository.findByProductProfileIdAndStatusInOrderBySeverityDescCreatedAtDesc(
+                product.getId(), List.of(NormalizedFinding.FindingStatus.NEW, NormalizedFinding.FindingStatus.OPEN,
+                        NormalizedFinding.FindingStatus.REGRESSED, NormalizedFinding.FindingStatus.INSUFFICIENT_EVIDENCE),
+                org.springframework.data.domain.PageRequest.of(0, 12))).thenReturn(List.of(finding));
         when(repoSignalRepository.saveAll(any())).thenAnswer(invocation -> invocation.getArgument(0));
 
         RepoSignalService.RepoSignalSummaryResponse response = service.refreshProductSignals(owner, product.getId());
