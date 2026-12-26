@@ -65,6 +65,7 @@ class EngageController {
                 || !(input.get("browserSessionId") instanceof String browser) || browser.isBlank() || browser.length()>256))
             throw denied();
         return Map.of("schemaVersion","loomai-workspace-private-adapter-v1","chatBaseUrl",settings.getOrigin(),
+                "productId",settings.getProductId(),
                 "fetchCredentials","include","features",Map.of("conversations",false,"specialistConversations",true),
                 "defaultHeaders",Map.of("X-CSRF-Token",req.getAttribute("engageCsrf")),
                 "routes",Map.of("conversationsUrl","/api/engage/conversations",

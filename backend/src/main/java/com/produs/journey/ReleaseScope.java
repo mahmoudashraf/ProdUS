@@ -18,7 +18,7 @@ class ReleaseScope {
     private final JdbcTemplate db;
     private final ConnectedRepositories repositories;
 
-    private ObjectNode snapshot(Journal j) {
+    ObjectNode snapshot(Journal j) {
         var pins = repositories.releaseRevisions(j.owner(), j.product());
         var blockers = db.query("""
                 select id, severity, current_state, updated_at from scanner_risk_threads

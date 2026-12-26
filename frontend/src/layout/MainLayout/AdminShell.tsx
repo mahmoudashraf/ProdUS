@@ -46,6 +46,7 @@ const groups = [
       ['Portfolio', '/dashboard?view=pipeline', IconBriefcase],
       ['Service catalog', '/admin/catalog', IconBooks],
       ['Teams', '/admin/teams', IconUsers],
+      ['Provider review', '/experts', IconListCheck],
       ['Network', '/expert-network', IconWorld],
     ],
   ],

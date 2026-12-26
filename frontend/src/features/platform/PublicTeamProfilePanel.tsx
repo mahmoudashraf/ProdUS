@@ -14,7 +14,6 @@ import {
   DotLabel,
   PageHeader,
   PastelChip,
-  ProgressRing,
   SectionTitle,
   StatusChip,
   Surface,
@@ -23,7 +22,7 @@ import {
   formatLabel,
 } from './PlatformComponents';
 import { PROJECT_START_PLAN_HREF } from './projectStartPlanLinks';
-import { splitProfileTags, teamReadinessScore } from './publicProfileUtils';
+import { splitProfileTags } from './publicProfileUtils';
 import type { Team, TeamCapability } from './types';
 
 export default function PublicTeamProfilePanel({
@@ -179,12 +178,12 @@ export default function PublicTeamProfilePanel({
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '0.8fr 1.2fr' }, gap: 2.5 }}>
           <Surface>
             <Stack spacing={2} alignItems="center" textAlign="center">
-              <ProgressRing value={teamReadinessScore(team)} size={110} color={appleColors.purple} label="match" />
               <Box>
-                <Typography variant="h4">Public Readiness Score</Typography>
+                <Typography variant="h4">Delivery fit</Typography>
                 <Typography color="text.secondary" sx={{ mt: 0.75 }}>
-                  Based on verification status, capability coverage, and profile completeness.
+                  Scope, availability and a quote are still needed for your project.
                 </Typography>
+                <Button component={NextLink} href="/experts">Check a service brief</Button>
               </Box>
             </Stack>
           </Surface>

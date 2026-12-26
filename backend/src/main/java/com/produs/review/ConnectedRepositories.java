@@ -142,7 +142,15 @@ public class ConnectedRepositories {
                 }
                 db.update("delete from connected_review_repositories where source_id=?", pin.sourceId());
             }
-            return insert(owner, product, head, now, privateId);
+            var next = insert(owner, product, head, now, privateId);
+            if (previous != null && previous.authorized() && previous.pin().name().equals(next.name())
+                    && Objects.equals(previous.pin().privateRepositoryId(), privateId) && config.isOwnerEnabled()) {
+                // Refresh changes the authorization pointer only. Never repoint past citations.
+                db.update("""
+                        update product_review_runs set source_id=? where owner_id=? and product_id=? and source_id=?
+                        """, next.id(), owner, product, previous.pin().sourceId());
+            }
+            return next;
         });
     }
 

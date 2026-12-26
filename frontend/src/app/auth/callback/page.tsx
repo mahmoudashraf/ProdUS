@@ -33,7 +33,13 @@ export default function AuthCallback() {
     // Wait for the app profile, not just an OAuth redirect or a cached session.
     if (!isLoading && isAuthenticated) {
       redirected.current = true;
-      router.replace(startDestination(user?.role));
+      let applying = false;
+      try {
+        const started = Number(sessionStorage.getItem('provider-sign-in'));
+        sessionStorage.removeItem('provider-sign-in');
+        applying = started > Date.now()-600000 && started <= Date.now();
+      } catch { /* An ordinary sign-in does not require browser storage. */ }
+      router.replace(applying?'/experts?view=apply':startDestination(user?.role));
       return;
     }
     const timer = window.setTimeout(() => setFailed(true), 15000);

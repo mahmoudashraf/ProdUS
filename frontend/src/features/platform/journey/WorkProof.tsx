@@ -67,7 +67,6 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
     entry.data.scope !== goal.version ||
     !Array.isArray(refs) ||
     typeof label !== 'string' ||
-    !/^[a-f0-9]{7,40}$/.test(label) ||
     label !== goal.data.revision
   )
     return;
@@ -82,11 +81,19 @@ function fixIssue(j: Journey, entry: Entry, step: Step): Issue | undefined {
   )
     return;
   const { repository, revision, text, citations, basis } = note.data;
+  const matches =
+    'findingRevision' in entry.data
+      ? entry.data.findingRevision === revision &&
+        typeof note.data.identity === 'string' &&
+        entry.data.findingIdentity === note.data.identity
+      : /^[a-f0-9]{7,40}$/.test(label) &&
+        typeof revision === 'string' &&
+        revision.startsWith(label);
   const citation: SourceCitation | undefined = Array.isArray(citations) ? citations[0] : undefined;
   if (
     (basis != null && basis !== 'owner') ||
     !isCommit(revision) ||
-    !revision.startsWith(label) ||
+    !matches ||
     typeof repository !== 'string' ||
     !/^[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*$/.test(repository) ||
     typeof text !== 'string' ||
@@ -224,7 +231,8 @@ export function verificationStatus(task: Task, review = task.reviews[0]) {
     return task.step.kind === 'fix' &&
       accept === true &&
       isCommit(baseline) &&
-      (baseline === task.revision ||
+      (baseline === task.entry.data.findingRevision ||
+        baseline === task.revision ||
         (task.revision.length >= 7 && baseline.startsWith(task.revision))) &&
       isCommit(target) &&
       target !== baseline
@@ -348,6 +356,7 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
     !!task.pins?.length &&
     !task.pins.some(pin => pin.startsWith(task.revision));
   const same = target.trim() === current || (!oldCommit && target.trim() === task.revision);
+  const missingCommit = !!task.product && isCommit(target.trim()) && task.pins?.length === 0;
   const supports = fact?.data.direction === 'supports';
   const fixed = status === 'fixed';
   const blocked =
@@ -356,7 +365,7 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
     !coverage.trim() ||
     !target.trim() ||
     (!same && status !== 'unverified') ||
-    (fixed && (!supports || !agree));
+    (fixed && (missingCommit || !supports || !agree));
   return (
     <Stack
       component="form"
@@ -385,7 +394,11 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
           setTarget(e.target.value);
           memory?.drafts.set(key, { target: e.target.value, coverage });
         }}
-        helperText={!same && 'A different version can only be recorded as unverified.'}
+        helperText={
+          missingCommit
+            ? 'Reconnect this commit before confirming a fix.'
+            : !same && 'A different version can only be recorded as unverified.'
+        }
         slotProps={{ htmlInput: { maxLength: 120 } }}
       />
       <TextField
@@ -411,7 +424,11 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
           setStatus(e.target.value);
           setAgree(false);
         }}
-        helperText={fact && !supports && 'Only a supporting observation can confirm a fix.'}
+        helperText={
+          !fact
+            ? 'Add or select an observation above to record a result.'
+            : !supports && 'Only a supporting observation can confirm a fix.'
+        }
       >
         {['unverified', 'still-open', 'fixed', 'new', 'reopened'].map(value => (
           <MenuItem key={value} value={value}>
@@ -423,7 +440,7 @@ function ManualProof({ task, fact, save, busy }: ProofProps) {
         label="I checked the same version and accept this evidence as proof of the fix"
         control={
           <Checkbox
-            disabled={!fixed || !same || !supports}
+            disabled={!fixed || !same || missingCommit || !supports}
             checked={agree}
             onChange={(_, v) => setAgree(v)}
           />

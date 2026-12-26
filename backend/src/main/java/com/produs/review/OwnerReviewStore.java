@@ -34,7 +34,7 @@ class OwnerReviewStore {
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
                      boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
                      List<String> reviewAreas, JsonNode approvedReservationMicros, JsonNode verification,
-                     Map<String,String> approvedSkillDigests) {
+                     Map<String,String> approvedSkillDigests, boolean retainFindings) {
         // Do not let JSON number coercion truncate a fractional approval or accept a string.
         boolean approves(Integer reservation) {
             return reservation != null && approvedReservationMicros != null
@@ -175,6 +175,7 @@ class OwnerReviewStore {
                 UUID.class, selection.productId(), owner.getId()).isEmpty()) throw denied();
         String approved = mode == Mode.EVIDENCE ? null : config.getCodexSnapshot();
         boolean verifying = selection.verification()!=null && !selection.verification().isNull();
+        if (selection.retainFindings() && (!connected || verifying)) throw invalid();
         if (verifying && (!connected || !plan.ordered() || plan.areas().size()!=1 || plan.includesInventory()))
             throw denied();
         String verification = null;
@@ -200,6 +201,9 @@ class OwnerReviewStore {
                     || !grant.productId().equals(selection.productId()) || !Objects.equals(grant.scanId(), selection.scanId())
                     || !json(ids).equals(grant.evidenceIds())) throw conflict();
             if (connected && !selection.approves(grant.sourceBudgetMicros())) throw conflict();
+            if (connected && selection.retainFindings() != (db.queryForObject(
+                    "select count(*) from product_review_runs where grant_ref=?", Integer.class, grant.grantRef()) == 1))
+                throw conflict();
             return grant;
         }
         plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests());
@@ -216,7 +220,10 @@ class OwnerReviewStore {
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);
-        return grants.lock(ref);
+        var grant = grants.lock(ref);
+        if (selection.retainFindings())
+            ProductReviewFindings.register(db, config, grant, grants.connectedSource(grant));
+        return grant;
     }
 
     @Transactional
@@ -326,6 +333,8 @@ class OwnerReviewStore {
                 if (config.isConnectedRepositories()) {
                     ReviewRepository target = grants.connectedSource(grant);
                     view.put("source", target.source());
+                    if (db.queryForObject("select count(*) from product_review_runs where grant_ref=?",
+                            Integer.class,ref)==1) view.put("retainsFindings",true);
                     view.put("codexSnapshot", target.digest());
                 } else view.put("source", config.source());
                 view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());

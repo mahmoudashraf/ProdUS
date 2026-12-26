@@ -111,6 +111,10 @@ class ReviewOutputs {
                 values(?,?,?,?,?,?,?)
                 """, ref, cursor, ordinal, proposal, revision, status, payload);
         if ("final".equals(type)) {
+            if (grant.source() && grant.methodDigest() != null)
+                db.update("""
+                        update product_review_runs set result=? where grant_ref=? and origin='review' and result='pending'
+                        """, "completed".equals(status) ? "complete" : "incomplete", ref);
             // A manager stop can overtake its cancel command. Acknowledge the local stop
             // through the signed outbox so the manager can retire the remote job.
             if (grant.active()) events.append(grant, "cancelled", "Review stopped.", List.of());

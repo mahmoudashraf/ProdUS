@@ -147,6 +147,10 @@ class JourneyTasks {
         current(store.replay(j,c)==null);
         if(code.equals("journey-next") && technical(j)) check(!refs.isEmpty());
         check(c.data().path("confirm").isBoolean()&&c.data().path("confirm").asBoolean());
+        reserveAllowance(j,c.command(),hash(c));
+        return new Attempt(code,input,null);
+    }
+    void reserveAllowance(Journal j,UUID command,String fingerprint){
         db.queryForObject("select id from users where id=? for update",UUID.class,j.owner());
         long day=LocalDate.now(ZoneOffset.UTC).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli();
         int count=db.queryForObject("""
@@ -157,8 +161,7 @@ class JourneyTasks {
         current(db.queryForObject("select count(*) from journey_attempts where journey_id=? and status='pending' and created_ms>?",
                 Integer.class,j.id(),now()-180000)==0);
         db.update("insert into journey_attempts(journey_id,trigger_id,fingerprint,status,created_ms) values(?,?,?,'pending',?)",
-                j.id(),c.command(),hash(c),now());
-        return new Attempt(code,input,null);
+                j.id(),command,fingerprint,now());
     }
     ObjectNode execute(User u,UUID journey,Command c){
         c.validate();check("assistance".equals(c.kind()));

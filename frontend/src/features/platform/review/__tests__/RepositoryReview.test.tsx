@@ -396,7 +396,7 @@ test('a newly published skill can join an existing selection and approval binds 
   fireEvent.click(button('Review repository'));
   expect(start).toHaveBeenCalledWith(expect.objectContaining({
     reviewAreas:['SK_CACHE_POLICY'], approvedReservationMicros:200000,
-    approvedSkillDigests:{ SK_CACHE_POLICY:'c'.repeat(64) }
+    approvedSkillDigests:{ SK_CACHE_POLICY:'c'.repeat(64) }, retainFindings:true
   }));
 });
 

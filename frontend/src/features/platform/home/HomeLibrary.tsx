@@ -33,6 +33,10 @@ export function HelpHome({ data }: { data: HomeData }) {
   return (
     <>
       <Heading title="Find help">Choose who can help, or start with the work you need.</Heading>
+      <Group title="For your product">
+        <Row title="Find an expert or team" href="/experts" icon={IconUsers} detail="Match a service brief with available, verified providers." />
+        <Row title="Service requests" href="/experts?view=requests" icon={IconListCheck} detail="Review quotes, delivery and evidence." />
+      </Group>
       {data.flags?.help && data.idea?.flags.help && !data.idea.closed && (
         <Group title="For your private idea">
           <Row
@@ -48,6 +52,7 @@ export function HelpHome({ data }: { data: HomeData }) {
         </Group>
       )}
       <Group title="Explore">
+        <Row title="Offer your services" href="/experts?view=apply" icon={IconBriefcase} detail="Manage your application and availability." />
         <Row
           title="Independent experts"
           href="/solo-experts"

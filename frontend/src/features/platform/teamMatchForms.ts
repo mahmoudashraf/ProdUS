@@ -1,6 +1,5 @@
 import type { Team, TeamMember, TeamReputationEvent, TeamShortlist } from './types';
 
-export const teamVerificationStatuses: Team['verificationStatus'][] = ['APPLIED', 'VERIFIED', 'CERTIFIED', 'SPECIALIST', 'OPERATIONS_READY'];
 export const memberRoles: TeamMember['role'][] = ['LEAD', 'DELIVERY_MANAGER', 'SPECIALIST', 'ADVISOR', 'QUALITY_REVIEWER'];
 
 export interface TeamPayload {

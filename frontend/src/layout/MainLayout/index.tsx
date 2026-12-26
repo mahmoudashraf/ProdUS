@@ -80,7 +80,7 @@ interface Props {
 const MainLayout: FC<Props> = ({ children }) => {
   const {user}=useAuth();
   const path = usePathname();
-  if (user?.role === 'ADMIN' && (path === '/dashboard' || path?.startsWith('/admin/'))) return <AdminShell>{children}</AdminShell>;
+  if (user?.role === 'ADMIN' && (path === '/dashboard' || path === '/experts' || path?.startsWith('/admin/'))) return <AdminShell>{children}</AdminShell>;
   return user?.role==='PRODUCT_OWNER'?<OwnerShell>{children}</OwnerShell>:<StandardLayout>{children}</StandardLayout>;
 };
 

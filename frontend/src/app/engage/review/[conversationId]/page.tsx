@@ -85,6 +85,7 @@ export default function ReviewApproval() {
         approve
           ? {
               approve,
+              retainFindings: true,
               decisionId,
               repository,
               revision,
@@ -180,7 +181,7 @@ export default function ReviewApproval() {
                   onChange={event => setChecked(event.target.checked)}
                 />
               }
-              label="I approve one read-only review of this entire repository at this commit, limited to the overview and selected skills in order."
+              label="I approve one read-only review of this entire repository at this commit, limited to the overview and selected skills in order. Save suggestions and citations in product findings after the review. No work will be assigned."
             />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Button

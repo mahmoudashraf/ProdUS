@@ -25,6 +25,9 @@ export function useReviewNotes(product: string, withReports = false) {
     queryKey: ['journey', user?.id, product],
     queryFn: () => getJson<Journey>(apiFor(product)),
     enabled,
+    refetchInterval: q => q.state.data?.improvement?.advice?.status === 'pending'
+      ? 3000
+      : q.state.data?.savedReviews?.some(r => r.result === 'pending') ? 8000 : false,
     retry: false,
     gcTime: 0,
   });
@@ -36,7 +39,11 @@ export function useReviewNotes(product: string, withReports = false) {
   const recent =
     withReports && j && !options.isError
       ? (options.data?.recent?.filter(
-          r => r.outcome === 'completed' && !r.archived && r.expiresAt > Date.now()
+          r =>
+            r.outcome === 'completed' &&
+            !r.archived &&
+            r.expiresAt > Date.now() &&
+            !j.savedReviews?.some(saved => saved.ref === r.ref)
         ) ?? [])
       : [];
   const [, refresh] = useState(0);

@@ -23,12 +23,15 @@ import static com.produs.dto.PlatformDtos.toExpertProfileResponse;
 @RequestMapping("/api/expert-profiles")
 @RequiredArgsConstructor
 public class ExpertProfileController {
+    private final com.produs.talent.TalentPolicy policy;
 
     private final ExpertProfileRepository expertProfileRepository;
 
     @GetMapping
     public List<ExpertProfileResponse> list() {
+        var listed=policy.listedIds();
         return expertProfileRepository.findByActiveTrueOrderByUpdatedAtDesc().stream()
+                .filter(p->listed.contains(p.getId()))
                 .map(profile -> toExpertProfileResponse(profile))
                 .toList();
     }
@@ -36,6 +39,7 @@ public class ExpertProfileController {
     @GetMapping("/{id}")
     public ExpertProfileResponse get(@PathVariable UUID id) {
         return toExpertProfileResponse(expertProfileRepository.findByIdAndActiveTrue(id)
+                .filter(policy::listed)
                 .orElseThrow(() -> new IllegalArgumentException("Expert profile not found")));
     }
 
@@ -46,9 +50,11 @@ public class ExpertProfileController {
     }
 
     @PutMapping("/me")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("hasAnyRole('SPECIALIST','TEAM_MANAGER','ADVISOR','ADMIN')")
     public ExpertProfileResponse update(@AuthenticationPrincipal User user, @Valid @RequestBody ExpertProfileRequest request) {
         ExpertProfile profile = profileOrDraft(user);
+        policy.edited(profile.getId());
         profile.setDisplayName(request.displayName());
         profile.setHeadline(request.headline());
         profile.setBio(request.bio());

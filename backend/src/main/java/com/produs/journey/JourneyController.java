@@ -22,6 +22,7 @@ public class JourneyController {
     private final ReleaseScope release;
     private final JourneyHelp help;
     private final JourneyTasks tasks;
+    private final ImprovementOverview improvement;
     private final JourneyRuntime runtime;
     private final ProductProfileController products;
     private final EntityManager em;
@@ -42,8 +43,15 @@ public class JourneyController {
         ObjectNode response=obj("id",id,"product",product,"flags",capabilities(u),"version",0,"entries",List.of());
         if(product!=null)response.put("name",db.queryForObject("select name from product_profiles where id=? and owner_id=?",String.class,product,u.getId()));
         if(store.flags.isHelp())response.set("offers",JSON.valueToTree(help.offers(u)));
-        if(id==null)return response;
-        var j=store.lock(u,id);
+        var reports=product==null?List.<Map<String,Object>>of():work.productFindings(u,product,response);
+        var j=id==null?new Journal(null,u.getId(),product,0,List.of()):store.lock(u,id);
+        // An overview request reserves a metered attempt, not an owner goal.
+        if(j.version()==0){
+            response.putNull("id");
+            if(!reports.isEmpty())response.set("choices",work.choices(j));
+            improvement.describe(j,reports,response);
+            return response;
+        }
         response.put("optedOut",JourneyTasks.optedOut(j));
         response.put("version",j.version()).put("next",ValidationRules.next(j));
         var history=JSON.createArrayNode();
@@ -78,7 +86,13 @@ public class JourneyController {
         response.set("linkedServices",work.linkedServices(j));
         JourneyOutcomes.summarize(j,response);
         release.describe(j,response);
+        improvement.describe(j,reports,response);
         return response;
+    }
+    @PostMapping("/products/{product}/prioritize")
+    public ObjectNode prioritize(@AuthenticationPrincipal User owner,@PathVariable UUID product,
+                                 @RequestBody ImprovementOverview.Request request) {
+        return improvement.ask(owner,product,request);
     }
     @PostMapping @Transactional
     public ObjectNode open(@AuthenticationPrincipal User u,@RequestParam(required=false) UUID product,@RequestBody Command c){
@@ -158,6 +172,10 @@ public class JourneyController {
     @PostMapping("/{journey}/assist")
     public ObjectNode assist(@AuthenticationPrincipal User u,@PathVariable UUID journey,@RequestBody Command c){
         return tasks.execute(u,journey,c);
+    }
+    @PostMapping("/products/{product}/fix") @Transactional
+    public Entry fix(@AuthenticationPrincipal User owner,@PathVariable UUID product,@RequestBody Command command) {
+        return new FindingFix(store,work).assign(owner,product,command);
     }
     @GetMapping("/inbox")
     public List<ObjectNode> inbox(@AuthenticationPrincipal User u){return help.inbox(u);}

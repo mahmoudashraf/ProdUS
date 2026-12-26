@@ -1,0 +1,226 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+module.exports = async function run({
+  browser,
+  page,
+  api,
+  owner,
+  peer,
+  admin,
+  desktop,
+  phone,
+  errors,
+}) {
+  const dir = process.env.TALENT_OUTPUT || path.resolve('../tmp/talent');
+  fs.mkdirSync(dir, { recursive: true });
+  const product = process.env.TALENT_PRODUCT;
+  const open = async (actor, view) => {
+    const p = await page(browser, actor, desktop);
+    await p.route('https://example.org/maya.png', route =>
+      route.fulfill({ path: path.resolve('public/assets/images/users/avatar-2.png') })
+    );
+    await p.goto('/experts?view=' + view + '&product=' + product);
+    return p;
+  };
+  const text = (p, name) => p.getByText(name, { exact: true }).first();
+  const button = (p, name) => p.getByRole('button', { name, exact: true });
+  const field = (p, label) => p.getByLabel(label, { exact: false }).first();
+  const fill = (p, label, value) => field(p, label).fill(value);
+  const select = async p => {
+    await p.getByRole('combobox', { name: /Services/ }).fill('Query optimization');
+    await p.getByRole('option', { name: 'Query optimization', exact: true }).click();
+  };
+  const snap = async (p, name) => {
+    for (const [label, size] of [
+      ['desktop', desktop],
+      ['mobile', phone],
+      ['small', { width: 320, height: 812 }],
+    ]) {
+      await p.setViewportSize(size);
+      await p.evaluate(() => {
+        document.activeElement?.blur();
+        scrollTo(0, 0);
+      });
+      await p.waitForTimeout(350);
+      assert(
+        await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+        name + ' overflow ' + size.width
+      );
+      if (label !== 'small') {
+        await p.setViewportSize({
+          ...size,
+          height: Math.max(
+            size.height,
+            await p.evaluate(() => document.documentElement.scrollHeight)
+          ),
+        });
+        await p.waitForTimeout(150);
+        await p.screenshot({ path: path.join(dir, name + '-' + label + '.png'), fullPage: true });
+      }
+    }
+    await p.setViewportSize(phone);
+  };
+  let p;
+  try {
+    p = await open(peer, 'apply');
+    await button(p, 'Create expert profile').click();
+    await fill(p, 'Display name', 'Maya Lawson');
+    await fill(p, 'Headline', 'Database performance engineer');
+    await fill(p, 'Profile photo URL', 'https://example.org/maya.png');
+    await button(p, 'Continue').click();
+    await select(p);
+    await fill(p, 'Skills', 'PostgreSQL, Spring, query planning');
+    await fill(
+      p,
+      'Relevant delivery',
+      'Reduced report loading time by replacing a full table read with an indexed query.'
+    );
+    await fill(p, 'Portfolio', 'https://example.org/work');
+    await button(p, 'Continue').click();
+    await fill(p, 'Starting price', '750');
+    await p.getByRole('checkbox', { name: /Show my profile/ }).check();
+    await snap(p, 'provider');
+    await button(p, 'Submit for review').click();
+    await text(p, 'Under review').waitFor();
+    assert.equal((await api(owner, '/expert-profiles')).length, 0);
+    await p.close();
+    p = await open(admin, 'vetting');
+    await fill(p, 'Decision note', 'Portfolio and database experience reviewed.');
+    await button(p, 'Verify').click();
+    await button(p, 'Add to pool').waitFor();
+    assert.equal((await api(owner, '/expert-profiles')).length, 0);
+    await snap(p, 'admin');
+    await button(p, 'Add to pool').click();
+    await text(p, 'Launch pool').waitFor();
+    await p.close();
+    p = await open(owner, 'find');
+    await select(p);
+    await fill(p, 'Desired outcome', 'Reduce report loading time for large teams.');
+    await fill(
+      p,
+      'How to verify',
+      'Confirm that the first page reads 20 rows and returns the newest reports first.'
+    );
+    await fill(p, 'Budget limit', '1000');
+    await snap(p, 'brief');
+    await button(p, 'Find a match').click();
+    await text(p, 'Best fit').waitFor();
+    await snap(p, 'match');
+    await button(p, 'Choose Maya Lawson').click();
+    await button(p, 'Send brief').click();
+    await text(p, 'Track request').waitFor();
+    await p.close();
+    for (const [key, label] of [
+      ['workspace', 'Your work'],
+      ['opportunities', 'Awaiting your quote'],
+      ['rates', 'Edit rates and dates'],
+    ]) {
+      p = await open(peer, key);
+      await text(p, label).waitFor();
+      await snap(p, key);
+      await p.close();
+    }
+    p = await open(peer, 'requests');
+    await fill(
+      p,
+      'Scope and deliverables',
+      'Optimize the reports query and provide before and after query plans.'
+    );
+    await fill(p, 'Total (USD)', '900');
+    await snap(p, 'quote');
+    await button(p, 'Offer to deliver').click();
+    await text(p, 'Quote ready').waitFor();
+    await p.close();
+    p = await open(owner, 'requests');
+    await p.getByRole('combobox', { name: 'Workspace' }).click();
+    await p.getByRole('option', { name: 'Create a workspace' }).click();
+    await fill(p, 'Workspace name', 'Pilot readiness');
+    await snap(p, 'agreement');
+    await button(p, 'Agree and assign').click();
+    await text(p, 'In delivery').waitFor();
+    await p.close();
+    p = await open(peer, 'requests');
+    await fill(
+      p,
+      'Evidence of delivery',
+      'The updated query reads 20 rows. Checked the newest reports against a 100,000-row test set.'
+    );
+    await snap(p, 'deliver');
+    await button(p, 'Submit evidence').click();
+    await text(p, 'Evidence ready').waitFor();
+    await p.close();
+    p = await open(owner, 'requests');
+    await fill(
+      p,
+      'What did you check',
+      'Compared the result order and confirmed the execution plan reads 20 rows.'
+    );
+    await snap(p, 'verify');
+    await button(p, 'Accept delivery').click();
+    await text(p, 'Delivery accepted').waitFor();
+    await p.reload();
+    await text(p, 'Delivery accepted').waitFor();
+    await text(p, 'Accepted by owner').waitFor();
+    await snap(p, 'history');
+    await p.close();
+    p = await open(peer, 'reputation');
+    await text(p, '1 accepted').waitFor();
+    await snap(p, 'reputation');
+    await p.close();
+    p = await open(peer, 'apply');
+    await button(p, 'Apply as a team').click();
+    await fill(p, 'Team name', 'Fieldwork Studio');
+    await fill(p, 'Headline', 'Data engineering and platform delivery');
+    await button(p, 'Continue').click();
+    await select(p);
+    await fill(p, 'Skills', 'PostgreSQL, data pipelines, Spring');
+    await fill(
+      p,
+      'Relevant delivery',
+      'Built a reporting platform with nightly imports and live product metrics.'
+    );
+    await fill(p, 'Portfolio', 'https://example.org/studio');
+    await snap(p, 'team-apply');
+    await button(p, 'Continue').click();
+    await fill(p, 'Starting price', '950');
+    await p.getByRole('checkbox', { name: /Show my profile/ }).check();
+    await button(p, 'Submit for review').click();
+    await text(p, 'Under review').waitFor();
+    await p.close();
+    p = await open(admin, 'vetting');
+    await fill(p, 'Name, lead or skill', 'Fieldwork');
+    await fill(p, 'Decision note', 'Verified delivery lead and reviewed team portfolio.');
+    await button(p, 'Verify').click();
+    await button(p, 'Add to pool').click();
+    await button(p, 'Remove from pool').waitFor();
+    await p.close();
+    p = await open(peer, 'teams');
+    await fill(p, 'Teammate email', owner.user.email);
+    await fill(p, 'Invitation note', 'Help us review database changes for our reporting projects.');
+    await button(p, 'Send invitation').click();
+    await button(p, 'Cancel invitation').waitFor();
+    await snap(p, 'team');
+    await p.close();
+    p = await open(owner, 'teams');
+    await button(p, 'Accept invitation').waitFor();
+    await snap(p, 'invitation');
+    await button(p, 'Accept invitation').click();
+    await text(p, 'Your membership').waitFor();
+    await text(p, owner.user.email).waitFor();
+    await snap(p, 'member');
+    assert.deepEqual(errors, []);
+    console.log(
+      'PASS expert enrollment fixture, application, vetting, curation, match, agreement, delivery, history and team membership'
+    );
+  } catch (error) {
+    console.log(
+      'Browser failure',
+      error.message,
+      (await p.locator('body').innerText()).slice(-1000)
+    );
+    throw error;
+  } finally {
+    await p?.close();
+  }
+};

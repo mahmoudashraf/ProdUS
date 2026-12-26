@@ -60,6 +60,7 @@ import static com.produs.dto.PlatformDtos.toTeamReputationEventResponse;
 @RequiredArgsConstructor
 public class CommerceController {
 
+    private final com.produs.talent.TalentPolicy talent;
     private final QuoteProposalRepository proposalRepository;
     private final ContractAgreementRepository contractRepository;
     private final InvoiceRecordRepository invoiceRepository;
@@ -99,6 +100,7 @@ public class CommerceController {
     }
 
     @PostMapping("/packages/{packageId}/proposals")
+    @org.springframework.transaction.annotation.Transactional
     public QuoteProposalResponse createProposal(
             @AuthenticationPrincipal User user,
             @PathVariable UUID packageId,
@@ -109,6 +111,11 @@ public class CommerceController {
         Team team = teamRepository.findById(request.teamId())
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireTeamWriter(user, team);
+        if(request.status()!=null && request.status()!=QuoteProposal.ProposalStatus.DRAFT
+                && request.status()!=QuoteProposal.ProposalStatus.SUBMITTED)
+            throw new IllegalArgumentException("A new proposal must be a draft or a submission");
+        if(request.status()!=QuoteProposal.ProposalStatus.DRAFT)
+            requireNewEngagement(team,packageInstance.getOwner());
 
         QuoteProposal proposal = new QuoteProposal();
         proposal.setPackageInstance(packageInstance);
@@ -128,6 +135,7 @@ public class CommerceController {
     }
 
     @PutMapping("/proposals/{proposalId}/status")
+    @org.springframework.transaction.annotation.Transactional
     public QuoteProposalResponse updateProposalStatus(
             @AuthenticationPrincipal User user,
             @PathVariable UUID proposalId,
@@ -135,6 +143,15 @@ public class CommerceController {
     ) {
         QuoteProposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new IllegalArgumentException("Proposal not found"));
+        if(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED || request.status()==QuoteProposal.ProposalStatus.SUBMITTED) {
+            if(!isAdmin(user) && !(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED
+                    ? isPackageOwner(user,proposal.getPackageInstance()) : isTeamManager(user,proposal.getTeam())))
+                throw new AccessDeniedException("Proposal status cannot be changed by this user");
+            if(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED
+                    && proposal.getStatus()!=QuoteProposal.ProposalStatus.SUBMITTED)
+                throw new IllegalArgumentException("Only a submitted proposal can be accepted");
+            requireNewEngagement(proposal.getTeam(),proposal.getPackageInstance().getOwner());
+        }
         if (isAdmin(user)) {
             proposal.setStatus(request.status());
             QuoteProposal saved = proposalRepository.save(proposal);
@@ -164,6 +181,7 @@ public class CommerceController {
     }
 
     @PostMapping("/proposals/{proposalId}/contract")
+    @org.springframework.transaction.annotation.Transactional
     public ContractAgreementResponse createContract(
             @AuthenticationPrincipal User user,
             @PathVariable UUID proposalId,
@@ -173,11 +191,16 @@ public class CommerceController {
                 .orElseThrow(() -> new IllegalArgumentException("Proposal not found"));
         requirePackageOwnerOrAdmin(user, proposal.getPackageInstance());
 
+        talent.lock();
         ContractAgreement existing = contractRepository.findByProposalId(proposalId).orElse(null);
         if (existing != null) {
             return toContractAgreementResponse(existing);
         }
 
+        if(proposal.getStatus()!=QuoteProposal.ProposalStatus.SUBMITTED
+                && proposal.getStatus()!=QuoteProposal.ProposalStatus.OWNER_ACCEPTED)
+            throw new IllegalArgumentException("A submitted proposal is required");
+        requireNewEngagement(proposal.getTeam(),proposal.getPackageInstance().getOwner());
         ProjectWorkspace workspace = resolveWorkspace(request.workspaceId());
         if (workspace != null) {
             requireWorkspaceMatchesProposal(workspace, proposal);
@@ -292,6 +315,7 @@ public class CommerceController {
     }
 
     @PostMapping("/workspaces/{workspaceId}/support-subscriptions")
+    @org.springframework.transaction.annotation.Transactional
     public SupportSubscriptionResponse createSupportSubscription(
             @AuthenticationPrincipal User user,
             @PathVariable UUID workspaceId,
@@ -305,6 +329,7 @@ public class CommerceController {
             throw new AccessDeniedException("Support subscription cannot be created by this user");
         }
 
+        requireNewEngagement(team,workspace.getOwner());
         SupportSubscription subscription = new SupportSubscription();
         subscription.setWorkspace(workspace);
         subscription.setOwner(workspace.getOwner());
@@ -803,6 +828,13 @@ public class CommerceController {
 
     private boolean isTeamManager(User user, Team team) {
         return team.getManager().getId().equals(user.getId());
+    }
+
+    // Do not gate the owner's own team, or re-check listings to read or service existing contracts.
+    private void requireNewEngagement(Team team,User owner) {
+        if(isTeamManager(owner,team))return;
+        talent.lock();
+        talent.require(team.getId());
     }
 
     private void requirePackageOwnerOrAdmin(User user, PackageInstance packageInstance) {

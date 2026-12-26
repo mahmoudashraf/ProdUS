@@ -25,7 +25,8 @@ it('opens the product conversation without commerce defaults or an automatic sen
   try {
     const { unmount } = render(<EngagePage />);
     expect(screen.queryByText('Widget ready')).not.toBeInTheDocument();
-    act(() => onReady({ 'X-CSRF-Token': 'fixture' }));
+    act(() => onReady({ 'X-CSRF-Token': 'fixture' }, 'demo'));
+    expect(screen.getByText('Open product findings')).toHaveAttribute('href','/products/demo?tab=findings&view=risks');
     act(() => screen.getByText('Widget ready').click());
     expect(widget.init).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -41,6 +42,7 @@ it('opens the product conversation without commerce defaults or an automatic sen
     expect(widget.open).toHaveBeenCalledTimes(1);
     expect(widget.sendMessage).not.toHaveBeenCalled();
     act(() => onClose());
+    expect(screen.queryByText('Open product findings')).not.toBeInTheDocument();
     expect(widget.destroy).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toHaveTextContent('unavailable');
     unmount();

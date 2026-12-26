@@ -81,6 +81,7 @@ export const isInventory = (area: unknown): area is 'CONTROLS' | 'SK_LIB_CONTROL
   area === 'CONTROLS' || area === 'SK_LIB_CONTROLS';
 
 export type SourceUpdate = {
+  identities?: string[];
   revision?: string;
   verification?: {
     outcome: 'supported' | 'still-open' | 'inconclusive';
@@ -267,6 +268,7 @@ export function reviewCapacity(options: ReviewOptions) {
 }
 
 export type ReviewSelection = {
+  retainFindings?: true;
   approvedSkillDigests?: Record<string, string>;
   verification?: FixSelection;
   reviewAreas?: ReviewArea[];
@@ -298,7 +300,14 @@ type ReviewEvent = {
   gaps?: string[];
 };
 
+export type SavedReview = Pick<ReviewReport, 'ref' | 'productId' | 'skills' | 'sourceUpdates' | 'source'> & {
+  origin: 'chat' | 'review';
+  result: 'pending' | 'complete' | 'incomplete';
+  startedAt: number;
+};
+
 export type ReviewReport = {
+  retainsFindings?: boolean;
   skills?: SkillCard[];
   verification?: FixComparison;
   verificationReview?: boolean;

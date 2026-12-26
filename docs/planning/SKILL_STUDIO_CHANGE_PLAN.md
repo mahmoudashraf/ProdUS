@@ -100,7 +100,7 @@ or different pricing policy still needs a reviewed engineering change.
 5. Publish UI, admin navigation, owner selection/confirmation, progress, reports and
    follow-up together. Owner inputs never provide a body or introduce an unapproved check.
 
-## Coordinated breaking release (010.88, not active)
+## Coordinated breaking release (010.88, deployed on demos with starts held)
 
 1. Platform-FW-Main owns Platform, Console and Runtime. ProdUS owns the receiver, owner UI
    and workers. Check the exact builds and rehearse the two-way signed authorization
@@ -122,8 +122,9 @@ or different pricing policy still needs a reviewed engineering change.
    rejection, one Studio publication, ordered execution and receipts after reopen, and
    a separate evidence-only authorization. A new skill must not require a Brain release.
    Only use approved test data and an active allowance for real runs. If any check fails,
-   keep admission closed, reconcile work and restore the previous components, binding,
-   scope and client pins as a matched set. Preserve all spending and audit history.
+   keep admission closed and reconcile work before a coordinated correction or
+   rollback. Roll back components, binding, scope and client pins as a matched set.
+   Preserve all spending and audit history.
 
 ## Qualification and operations
 
@@ -152,18 +153,67 @@ or different pricing policy still needs a reviewed engineering change.
   subject, owner, expiry, mode and evidence. The Runtime independently pins the release
   at admission. Neither side can infer the other side's release from callback v2:
   independent operator readback of both is mandatory.
-- No live specialist qualification yet. The existing demo uses 0.8.75. It cannot
-  run the new contract. No registered compatible image was available at the
-  2026-12-25 preflight. Do not combine the existing Brain with the new receiver.
-- TheBaseRepo 010.88 section 12 (f0bd01ad6) tracks the joint release decision.
-  Prefer a deployment-specific compiler and immutable image for ProdUS. A public
-  Framework release and a change to the shared default require a separate decision.
-  Confirm the supported route, demonstrate drain and rollback, and get bilateral
-  readiness before changing live services or renewing allowances.
 - Local paired check: b4a449259 against eb75c59 accepted a tool-free adviser and
   repository-review with the same five managed tasks. Replacing the question,
   release, idempotency key or specialist approval was denied. Desktop and mobile
   approval checks used a real widget with a simulated adapter, not a live model.
+
+### Demo results (2026-12-26 UTC)
+
+- The approved shared Framework 0.8.82 release replaced 0.8.75 on the existing
+  deployment. ProdUS 3c29980, both workers and the private chat installation
+  matched rel-bf8abddf / ver-762c4ee2, binding revision 2. The five managed
+  tasks were unchanged. The first release had incorrectly assigned zero capacity
+  for delegation. The corrected manager still has no local write tools.
+- **Internal passed.** The signed-in owner's adviser answered how to measure
+  team-list scaling. The manager reviewed the result and an authenticated reread
+  matched. No repository grant or worker job. One run viewed at both widths.
+- **External stopped before checkout.** The owner selected Team query load on
+  public ProdUS 7795546 and approved the ordered two-turn review. The signed
+  authorization succeeded. The launch configuration allowed only the proposal
+  action, not the four external commands. No START receipt, worker job, Codex
+  session, finding or worker reservation. The previous archived two-step report
+  was still readable and is not evidence of this run.
+- Platform-FW-Main released the action correction in Platform 1.0.0. The existing
+  deployment on rel-87b74a03 / ver-762c4ee2 uses Runtime 0.8.82 and exactly
+  start, status, steer, cancel and worker_record_proposal for external review.
+  No local tools on the adviser or manager. The assignment, release and both
+  worker heartbeats matched. Earlier grants and usage were not reset.
+- **Internal passed again.** At 02:04 UTC, the fresh owner message received a
+  manager-reviewed answer about page rendering and backend cost. The same saved
+  answer was read back on the authenticated session. No external access.
+- **External reached Codex but not the skill.** A fresh approval of the same
+  selection led to one START and one real OVERVIEW. It included one approved
+  repository reference. The manager asked for findings before the skill turn.
+  No STEER was sent. The worker stopped, both events were acknowledged, and the
+  parent expired at 02:11 UTC. This is incomplete, not a clean result.
+- For focused, connected repository reviews, the signed decision now distinguishes
+  ORIENTATION from skill coverage. It carries the approved remaining topics first,
+  findingsExpected=false, completedTopics=[], nextOperation=STEER and the original
+  observation references. These describe state, not permission. Never infer a
+  finding, issue a local steer or widen the grant. No changes to verification,
+  saved evidence, the CLI transcript, the signed envelope or task configuration.
+  Only a fresh approval and separate explicit send may start another review.
+  Never reuse uncertain or expired grants or erase a charged attempt.
+- **External passed on the corrected repository worker.** [Build b018f5c](https://github.com/mahmoudashraf/ProdUS/actions/runs/51882552614)
+  passed all four CI jobs. The demo switched only the Git-enabled worker;
+  receiver, evidence worker, Studio, release, scopes and skill stayed unchanged.
+  The signed-in owner approved public ProdUS 7795546 and Team query load again,
+  then sent one message at 02:24:48 UTC. One job, one Codex thread, one START
+  and one STEER produced two acknowledged observations including completion.
+  The approved Markdown, frozen snapshot and delivered method digest matched.
+  The manager reviewed and completed the answer at 02:27:20. The authenticated
+  reread and persisted answer matched. Desktop and mobile displayed the same
+  result. Allow about a minute for the observed decision delay in this run;
+  no user input or second send was needed.
+- Both cited calls were checked against CommerceController.java at that commit:
+  proposals (84) and support requests (362) load records per active membership.
+  Batch visible team IDs, preserve ordering and deduplication, and test query
+  counts with one and several teams. These are source findings in chat, not
+  measurements, applied fixes or automatically accepted workspace assignments.
+- At 02:27 UTC the test entry points were closed again. Signed callbacks were
+  retained. No pending worker call, command or delivery. No general rollout
+  or qualification of other skills is implied by this one approved example.
 
 ### Owner checks after joint readiness
 
@@ -196,8 +246,8 @@ or different pricing policy still needs a reviewed engineering change.
 - Rehearsed the scope change in a disposable PostgreSQL 16 database. A duplicate
   transition and reversal with pending work were refused. A drained reversal passed
   and the guard still rejected a decrease in recorded spending.
-- Still required: the joint release above, real authorization and delivery, and an
-  independent comparison of approval, receipt order and selectionDigest on reopen.
+- Still required for the new specialist: real delivery and an independent
+  comparison of approval, receipt order and selectionDigest on reopen.
   A successful check of the previous six-method deployment is not evidence for this one.
 
 ## Earlier Studio qualification

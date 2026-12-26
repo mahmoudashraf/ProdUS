@@ -96,6 +96,7 @@ export function Split({
       sx={{
         display: 'grid',
         gridTemplateColumns: { xs: 'minmax(0,1fr)', md: 'minmax(0,1.8fr) minmax(240px,1fr)' },
+        ...(intro && { gridTemplateRows: { md: 'max-content 1fr' } }),
         gap: { xs: 2, md: 3 },
       }}
     >

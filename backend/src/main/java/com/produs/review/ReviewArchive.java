@@ -139,6 +139,10 @@ class ReviewArchive {
     // ownership row for withdrawal and request deduplication. A null run_id marks compaction.
     static void purge(JdbcTemplate db, TransactionTemplate transactions, String binding, long cutoff) {
         db.update("""
+                delete from review_finding_handoff where grant_ref in
+                (select grant_ref from review_grants where binding_id=? and expires_at<?)
+                """,binding,cutoff);
+        db.update("""
                 delete from review_grants where binding_id=? and expires_at<?
                     and (revoked or owner_target is null or outcome is null
                         or outcome<>'completed' or job_state<>'completed')

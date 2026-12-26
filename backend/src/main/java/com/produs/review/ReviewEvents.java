@@ -131,16 +131,16 @@ public class ReviewEvents {
         db.update("update review_grants set job_state=?,next_step=null where grant_ref=?", state, ref);
     }
 
-    void append(Grant grant, String type, String text, List<String> evidenceRefs) {
-        append(grant, type, Map.of("text", text, "evidenceRefs", evidenceRefs));
+    String append(Grant grant, String type, String text, List<String> evidenceRefs) {
+        return append(grant, type, Map.of("text", text, "evidenceRefs", evidenceRefs));
     }
 
-    void decisionNeeded(Grant grant, String text, List<String> evidenceRefs, String commandId) {
-        append(grant, "observation", Map.of("text", text, "evidenceRefs", evidenceRefs,
+    String decisionNeeded(Grant grant, String text, List<String> evidenceRefs, String commandId) {
+        return append(grant, "observation", Map.of("text", text, "evidenceRefs", evidenceRefs,
                 "decisionRequired", true, "respondingToCommandId", commandId));
     }
 
-    private void append(Grant grant, String type, Map<String, Object> data) {
+    private String append(Grant grant, String type, Map<String, Object> data) {
         int sequence = grant.watermark() + 1;
         String eventId = UUID.randomUUID().toString();
         String body = json(Map.ofEntries(entry("version", 1), entry("runId", grant.runId()),
@@ -151,5 +151,6 @@ public class ReviewEvents {
         db.update("insert into review_events(grant_ref,event_id,seq,payload,due_at) values(?,?,?,?,?)",
                 grant.grantRef(), eventId, sequence, body, System.currentTimeMillis());
         db.update("update review_grants set watermark=? where grant_ref=?", sequence, grant.grantRef());
+        return eventId;
     }
 }

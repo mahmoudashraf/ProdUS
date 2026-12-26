@@ -65,7 +65,7 @@ export function useOwnerLocation() {
   const help =
     focus === 'help' ||
     catalog ||
-    /^\/(teams|solo-experts)(\/|$)/.test(pathname) ||
+    /^\/(teams|solo-experts|experts)(\/|$)/.test(pathname) ||
     params?.get('from') === 'find-help';
   const records =
     focus === 'records' ||

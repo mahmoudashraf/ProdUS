@@ -2,6 +2,7 @@ import {
   isInventory,
   isReviewArea,
   type ReviewReport,
+  type SavedReview,
   type ReviewRepositories,
 } from '../review/reviewModel';
 import {
@@ -24,6 +25,8 @@ export type Flags = {
 export type Fields = Record<string, unknown>;
 export type Entry = { version: number; command: string; kind: string; time: number; data: Fields };
 export type Option = {
+  slug?: string;
+  stamp?: string;
   id: string;
   name: string;
   service?: string;
@@ -82,6 +85,19 @@ export type ServiceLink = {
   timeline?: string | null;
 };
 export type Journey = {
+  improvement?: {
+    candidates: string[];
+    shortlist?: string[];
+    snapshot?: string;
+    advice?: {
+      status: 'draft' | 'pending' | 'stale' | 'question' | 'unconfirmed';
+      finding?: string;
+      why?: string;
+      outcome?: string;
+      unknowns?: string[];
+      question?: string;
+    };
+  };
   linkedServices?: Record<string, ServiceLink>;
   id: string | null;
   product: string | null;
@@ -90,7 +106,13 @@ export type Journey = {
   next?: string;
   flags: Flags;
   entries: Entry[];
-  choices?: { risks: Option[]; services: Option[]; workspaces: Option[] };
+  savedReviews?: SavedReview[];
+  choices?: {
+    risks: Option[];
+    services: Option[];
+    workspaces: Option[];
+    modules?: { workspace: string; service: string; module: string }[];
+  };
   offers?: Offer[];
   briefs?: Brief[];
   activity?: { command?: string; time: number; status: string }[];
@@ -178,12 +200,22 @@ export function ownerNoteAreas(review: ReviewReport, connections?: ReviewReposit
     )
   )
     return [];
-  return (review.reviewAreas ?? []).filter(
-    area => !isInventory(area) && isReviewArea(area)
-  );
+  return (review.reviewAreas ?? []).filter(area => !isInventory(area) && isReviewArea(area));
 }
 
-function planningItems(review: ReviewReport): PlanningItem[] {
+type FindingSource = Pick<
+  ReviewReport,
+  | 'ref'
+  | 'verification'
+  | 'verificationReview'
+  | 'archived'
+  | 'sourceUpdates'
+  | 'evidenceUpdates'
+  | 'timeline'
+  | 'reviewAreas'
+>;
+
+function planningItems(review: FindingSource): PlanningItem[] {
   if (review.verification || review.verificationReview) return [];
   if (review.archived && inventoryOnlyForPlanning(review)) return [];
   // Keep the report's original positions: the API checks these against the saved review.
@@ -229,7 +261,7 @@ function planningItems(review: ReviewReport): PlanningItem[] {
   }));
 }
 
-export function savedFindings(j: Journey, review?: ReviewReport) {
+export function savedFindings(j: Journey, review?: FindingSource) {
   if (!review) return [];
   const goal = last(j, 'goal')?.version ?? 0;
   const applied = appliedFindings(j);
@@ -239,13 +271,29 @@ export function savedFindings(j: Journey, review?: ReviewReport) {
   return planningItems(review).map(item => {
     // Pre-grouping notes and direct work may reference any original step, not just the first.
     const ids = new Set([item.id, ...(item.citations ?? []).map(c => c.step + ':' + c.index)]);
+    const identities = new Set<string>();
+    if ('result' in review && review.result === 'complete') {
+      for (const id of ids) {
+        const [step, index] = id.split(':').map(Number);
+        const stable = review.sourceUpdates?.[step!]?.identities?.[index!];
+        if (stable) identities.add(stable);
+      }
+    }
     const matches = (s: Fields) =>
-      s.review === review.ref &&
-      (s.basis === 'assessment') === !!review.archived &&
-      ids.has(s.step + ':' + s.index);
+      (typeof s.identity === 'string' && identities.has(s.identity)) ||
+      (s.review === review.ref &&
+        (s.basis === 'assessment') === !!review.archived &&
+        ids.has(s.step + ':' + s.index));
     const accepted = notes.filter(e => matches(e.data));
     const note = accepted.find(e => e.data.planningEligible !== false) ?? accepted[0];
-    return { ...item, matches, note, accepted: !!note, planned: applied.some(matches) };
+    return {
+      ...item,
+      identity: [...identities][0],
+      matches,
+      note,
+      accepted: !!note,
+      planned: applied.some(matches),
+    };
   });
 }
 export const money = (cents: unknown, currency = 'USD') =>
@@ -292,42 +340,66 @@ export function findingSpecialist(suggested?: string, area?: string, service?: s
   if (area === 'BUSINESS_RULES') return 'Business analyst';
   if (area === 'RESOURCE_COST') return 'Operations specialist';
   if (area === 'OBSERVABILITY' || area === 'ENV_CONFIG') return 'DevOps engineer';
-  if (/performance|latency|load testing|sql_queries|frontend_weight/i.test(context)) return 'Performance engineer';
+  if (/performance|latency|load testing|sql_queries|frontend_weight/i.test(context))
+    return 'Performance engineer';
   if (/devops|release|deployment|reliability|infrastructure|delivery_pipeline/i.test(context))
     return 'DevOps engineer';
   return 'Software engineer';
 }
-export function roleFor(j: Journey, page: string, question?: string, planVersion?: number, proofTarget?:string) {
+export function roleFor(
+  j: Journey,
+  page: string,
+  question?: string,
+  planVersion?: number,
+  proofTarget?: string
+) {
   const goal = String(question ?? last(j, 'goal')?.data.goal ?? '');
   if (page === 'followup') return 'Operations specialist';
   if (page === 'plan') {
     const draft = j.entries.find(e => e.version === planVersion && e.data.task === 'journey-plan');
     const refs = draft?.data.refs;
     const since = last(j, 'goal')?.version ?? 0;
-    const findings = j.entries.filter(e =>
-      e.kind === 'finding' && e.version > since &&
-      (!Array.isArray(refs) || refs.includes('e' + e.version))
+    const findings = j.entries.filter(
+      e =>
+        e.kind === 'finding' &&
+        e.version > since &&
+        (!Array.isArray(refs) || refs.includes('e' + e.version))
     );
     if (findings.length) {
-      const roles = new Set(findings.map(({ data }) => {
-        const first = Array.isArray(data.citations) ? data.citations[0] : undefined;
-        return findingSpecialist(undefined, String(data.topic ?? first?.topic ?? ''));
-      }));
+      const roles = new Set(
+        findings.map(({ data }) => {
+          const first = Array.isArray(data.citations) ? data.citations[0] : undefined;
+          return findingSpecialist(undefined, String(data.topic ?? first?.topic ?? ''));
+        })
+      );
       return roles.size === 1 ? [...roles][0]! : 'Software engineer';
     }
   }
-  if (page==='proof' && proofTarget) {
-    const [version,ref]=proofTarget.split(':');
-    const work=j.entries.find(e=>e.kind==='apply' && e.version===Number(version));
-    const step=(work?.data.steps as Fields[]|undefined)?.find(s=>s.ref===ref);
-    const refs=step?.evidenceRefs;
-    const notes=j.entries.filter(e=>e.kind==='finding' && Array.isArray(refs) && refs.includes('e'+e.version)).map(e=>e.data);
+  if (page === 'proof' && proofTarget) {
+    const [version, ref] = proofTarget.split(':');
+    const work = j.entries.find(e => e.kind === 'apply' && e.version === Number(version));
+    const step = (work?.data.steps as Fields[] | undefined)?.find(s => s.ref === ref);
+    const refs = step?.evidenceRefs;
+    const notes = j.entries
+      .filter(e => e.kind === 'finding' && Array.isArray(refs) && refs.includes('e' + e.version))
+      .map(e => e.data);
     if (step?.observation) notes.push(step.observation as Fields);
-    const service=j.linkedServices?.[proofTarget]?.serviceName;
-    if(notes.length || service){
-      const specialists=new Set(notes.map(note=>findingSpecialist(undefined,String(note.topic ??
-        (Array.isArray(note.citations)?note.citations[0]?.topic:'') ?? ''),service)));
-      return specialists.size===1 ? [...specialists][0]! : findingSpecialist(undefined,undefined,service);
+    const service = j.linkedServices?.[proofTarget]?.serviceName;
+    if (notes.length || service) {
+      const specialists = new Set(
+        notes.map(note =>
+          findingSpecialist(
+            undefined,
+            String(
+              note.topic ?? (Array.isArray(note.citations) ? note.citations[0]?.topic : '') ?? ''
+            ),
+            service
+          )
+        )
+      );
+      return specialists.size === 1
+        ? [...specialists][0]!
+        : findingSpecialist(undefined, undefined, service);
     }
   }
   if (['proof', 'decision'].includes(page)) return 'DevOps engineer';

@@ -27,6 +27,7 @@ export async function engage<T>(
 }
 
 type Bootstrap = {
+  productId?: string;
   schemaVersion: string;
   chatBaseUrl: string;
   fetchCredentials: string;
@@ -64,11 +65,11 @@ async function privateAdapter() {
     !config.defaultHeaders['X-CSRF-Token']
   )
     throw new Error('Private session unavailable');
-  return { login, headers: { 'X-CSRF-Token': config.defaultHeaders['X-CSRF-Token'] } };
+  return { login, product: config.productId, headers: { 'X-CSRF-Token': config.defaultHeaders['X-CSRF-Token'] } };
 }
 
 export function watchPrivateAdapter(
-  ready: (headers: Record<string, string>) => void,
+  ready: (headers: Record<string, string>, product?: string) => void,
   close: () => void
 ) {
   let active = true;
@@ -92,7 +93,8 @@ export function watchPrivateAdapter(
       if (!active) return;
       if (login && adapter.login !== login) return stop();
       login = adapter.login;
-      ready(adapter.headers);
+      if (adapter.product) ready(adapter.headers, adapter.product);
+      else ready(adapter.headers);
     })
     .catch(stop);
   return () => {

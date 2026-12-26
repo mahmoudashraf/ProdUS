@@ -49,6 +49,13 @@ public class JourneyFixChecks {
         var finding = note.data();
         // A short owner label can identify the already cited commit, never a branch tip.
         var baseline = text(finding,"revision",40);
+        // A single-finding assignment carries its own server-resolved baseline.
+        // The enclosing goal can still have an owner label rather than a SHA.
+        if (data.has("findingRevision")) {
+            current(text(data,"findingIdentity",128).equals(text(finding,"identity",128))
+                    && baseline.equals(text(data,"findingRevision",40)));
+            label=baseline;
+        }
         current(note.version()>data.path("scope").asInt() && label.matches("[0-9a-f]{7,40}")
                 && baseline.startsWith(label) && baseline.matches("[0-9a-f]{40}")
                 && !baseline.equals(target) && target.matches("[0-9a-f]{40}"));

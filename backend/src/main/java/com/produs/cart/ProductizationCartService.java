@@ -24,8 +24,6 @@ import com.produs.product.AiAssistedProductCreationService.ServiceModuleRecommen
 import com.produs.shortlist.TeamShortlist;
 import com.produs.shortlist.TeamShortlistRepository;
 import com.produs.teams.Team;
-import com.produs.teams.TeamMember;
-import com.produs.teams.TeamMemberRepository;
 import com.produs.teams.TeamRepository;
 import com.produs.workspace.Milestone;
 import com.produs.workspace.Deliverable;
@@ -72,7 +70,7 @@ public class ProductizationCartService {
     private final MilestoneRepository milestoneRepository;
     private final DeliverableRepository deliverableRepository;
     private final TeamShortlistRepository shortlistRepository;
-    private final TeamMemberRepository teamMemberRepository;
+    private final com.produs.talent.TalentPolicy policy;
 
     @Transactional
     public ProductizationCart current(User owner) {
@@ -243,6 +241,7 @@ public class ProductizationCartService {
                 throw new IllegalArgumentException("Team is required");
             }
             Team team = teamRepository.findByIdAndActiveTrue(request.teamId())
+                    .filter(policy::listed)
                     .orElseThrow(() -> new IllegalArgumentException("Team not found"));
             ProductizationCartTalentItem item = talentItemRepository
                     .findByCartIdAndTeamId(cart.getId(), team.getId())
@@ -259,6 +258,7 @@ public class ProductizationCartService {
                 throw new IllegalArgumentException("Expert profile is required");
             }
             ExpertProfile expert = expertProfileRepository.findByIdAndActiveTrue(request.expertProfileId())
+                    .filter(policy::listed)
                     .orElseThrow(() -> new IllegalArgumentException("Expert profile not found"));
             ProductizationCartTalentItem item = talentItemRepository
                     .findByCartIdAndExpertProfileId(cart.getId(), expert.getId())
@@ -340,10 +340,7 @@ public class ProductizationCartService {
         List<ProductizationCartTalentItem> talent = talent(cart);
         for (ProductizationCartTalentItem talentItem : talent) {
             if (talentItem.getItemType() == ProductizationCartTalentItem.TalentItemType.TEAM && talentItem.getTeam() != null) {
-                addTeamToProject(owner, packageInstance, workspace, talentItem.getTeam(), talentItem.getNotes());
-            }
-            if (talentItem.getItemType() == ProductizationCartTalentItem.TalentItemType.EXPERT && talentItem.getExpertProfile() != null) {
-                ensureParticipant(workspace, talentItem.getExpertProfile().getUser(), owner, WorkspaceParticipant.ParticipantRole.SPECIALIST);
+                addTeamToProject(owner, packageInstance, talentItem.getTeam(), talentItem.getNotes());
             }
         }
         createMilestones(workspace, plannedModules);
@@ -360,7 +357,9 @@ public class ProductizationCartService {
     }
 
     public List<ProductizationCartTalentItem> talent(ProductizationCart cart) {
-        return talentItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId());
+        return talentItemRepository.findByCartIdOrderByCreatedAtAsc(cart.getId()).stream()
+                .filter(i -> i.getTeam()!=null ? policy.listed(i.getTeam()) :
+                        i.getExpertProfile()!=null && policy.listed(i.getExpertProfile())).toList();
     }
 
     private ProductizationCart createDraftCart(User owner) {
@@ -370,7 +369,7 @@ public class ProductizationCartService {
         return cartRepository.save(cart);
     }
 
-    private void addTeamToProject(User owner, PackageInstance packageInstance, ProjectWorkspace workspace, Team team, String notes) {
+    private void addTeamToProject(User owner, PackageInstance packageInstance, Team team, String notes) {
         TeamShortlist shortlist = shortlistRepository
                 .findByOwnerIdAndPackageInstanceIdAndTeamId(owner.getId(), packageInstance.getId(), team.getId())
                 .orElseGet(TeamShortlist::new);
@@ -381,20 +380,7 @@ public class ProductizationCartService {
         shortlist.setNotes(notes == null || notes.isBlank() ? "Selected in the product plan before delivery start." : notes);
         shortlistRepository.save(shortlist);
 
-        ensureParticipant(workspace, team.getManager(), owner, WorkspaceParticipant.ParticipantRole.TEAM_LEAD);
-        teamMemberRepository.findByTeamIdOrderByCreatedAtAsc(team.getId()).stream()
-                .filter(TeamMember::isActive)
-                .forEach(member -> ensureParticipant(workspace, member.getUser(), owner, toParticipantRole(member.getRole())));
-    }
-
-    private WorkspaceParticipant.ParticipantRole toParticipantRole(TeamMember.MemberRole role) {
-        if (role == TeamMember.MemberRole.LEAD || role == TeamMember.MemberRole.DELIVERY_MANAGER) {
-            return WorkspaceParticipant.ParticipantRole.TEAM_LEAD;
-        }
-        if (role == TeamMember.MemberRole.ADVISOR) {
-            return WorkspaceParticipant.ParticipantRole.ADVISOR;
-        }
-        return WorkspaceParticipant.ParticipantRole.SPECIALIST;
+        // A shortlist is not a workspace invitation or an agreement to deliver.
     }
 
     private void ensureParticipant(ProjectWorkspace workspace, User user, User addedBy, WorkspaceParticipant.ParticipantRole role) {

@@ -45,12 +45,14 @@ export function citationLabel(citations: SourceCitation[]) {
   return citations.map(c => areaLabel(c.topic) + ' · ' + c.path + ':' + c.line).join(' / ');
 }
 
-export function hasInventory(review: ReviewReport) {
+type InventorySource = Pick<ReviewReport, 'reviewAreas' | 'sourceUpdates' | 'archived'>;
+
+export function hasInventory(review: InventorySource) {
   return review.reviewAreas?.some(isInventory) ||
     review.sourceUpdates?.some(update => isInventory(update.topic) || update.findings.some(f => 'evidenceKind' in f));
 }
 
 // Archived assessments cannot attribute their summaries to individual topics.
-export function inventoryOnlyForPlanning(review: ReviewReport) {
+export function inventoryOnlyForPlanning(review: InventorySource) {
   return hasInventory(review) && (review.archived || !groupSourceFindings(review.sourceUpdates ?? []).length);
 }

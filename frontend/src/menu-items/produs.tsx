@@ -100,6 +100,15 @@ const produs: NavItemType = {
       breadcrumbs: true,
     },
     {
+      id: 'expert-matching',
+      title: 'Experts & teams',
+      type: 'item',
+      url: '/experts',
+      icon: icons.IconUsers,
+      roles: [UserRole.PRODUCT_OWNER, UserRole.ADMIN, UserRole.TEAM_MANAGER, UserRole.SPECIALIST, UserRole.ADVISOR],
+      breadcrumbs: true,
+    },
+    {
       id: 'expert-network',
       title: 'Network home',
       type: 'item',

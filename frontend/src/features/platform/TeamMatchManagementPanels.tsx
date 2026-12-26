@@ -17,13 +17,11 @@ import {
   type TeamMemberPayload,
   type TeamPayload,
   memberRoles,
-  teamVerificationStatuses,
 } from './teamMatchForms';
 import type {
   ProjectWorkspace,
   ServiceCategory,
   ServiceModule,
-  Team,
   TeamMember,
 } from './types';
 
@@ -155,11 +153,7 @@ export function TeamCreatePanel({
           <TextInput label="Location / timezone" value={form.values.timezone} onChange={(timezone) => form.setValue('timezone', timezone)} />
           <TextInput label="Capabilities" value={form.values.capabilitiesSummary} onChange={(capabilitiesSummary) => form.setValue('capabilitiesSummary', capabilitiesSummary)} multiline />
           <TextInput label="Typical project size" value={form.values.typicalProjectSize} onChange={(typicalProjectSize) => form.setValue('typicalProjectSize', typicalProjectSize)} />
-          <TextField select fullWidth label="Verification" value={form.values.verificationStatus} onChange={(event) => form.setValue('verificationStatus', event.target.value as Team['verificationStatus'])}>
-            {teamVerificationStatuses.map((status) => (
-              <MenuItem key={status} value={status}>{formatLabel(status)}</MenuItem>
-            ))}
-          </TextField>
+          <Button href="/experts?view=apply">Expert applications</Button>
           <SaveButton disabled={!form.values.name || isSaving} label="Create team" />
         </Stack>
       </Box>

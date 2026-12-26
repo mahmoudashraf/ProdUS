@@ -20,6 +20,7 @@ class ReviewOutbox {
     private final ReviewGrants grants;
     private final ReviewProperties config;
     private final ReviewDelivery delivery;
+    private final ProductReviewFindings productFindings;
 
     private record Attempt(String id, String payload, int attempt, long deadline) {}
 
@@ -88,6 +89,7 @@ class ReviewOutbox {
                 and (revoked or expires_at<=? or deadline<=?))
                 """, config.getBindingId(), config.getApplicationSubject(), now, now);
         long cutoff = now - 86_400_000;
+        if (config.isConnectedRepositories()) productFindings.receiveBeforeCleanup(cutoff);
         db.update("""
                 update review_pilot_calls set finding=null where finding is not null and job_id in
                 (select job_id from review_grants where binding_id=? and expires_at<?)

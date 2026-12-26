@@ -429,6 +429,7 @@ class PilotReviewWorker {
         if (observation.length() > 4096) throw ReviewJson.conflict();
         // One wake for the last check: a separate terminal event could overtake
         // the manager's final decision and leave it without reconciled coverage.
+        String event;
         if (remaining.isEmpty() && config.repositoryReview()) {
             if (!grants.sourceCallsComplete(grant)) {
                 fail(grant, "The final check could not be confirmed.");
@@ -436,9 +437,18 @@ class PilotReviewWorker {
             }
             if (grant.plan().areas().size() > 2)
                 observation = RepositoryRecap.terminal(data, call.task().previous());
-            events.append(grant, "completed", observation, call.keys());
-        } else if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
-        else events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
+            event = events.append(grant, "completed", observation, call.keys());
+        } else if (remaining.isEmpty()) {
+            events.append(grant, "observation", observation, call.keys());
+            return true;
+        } else event = events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
+        if (call.repository() != null && call.step() > 1 && call.task().verification() == null) {
+            db.update("""
+                    insert into review_finding_handoff(grant_ref,step,job_id,command_id,event_id,observation_digest,created_ms)
+                    values(?,?,?,?,?,?,?)
+                    """, grant.grantRef(), call.step(), call.job(), receipt.commandId(), event,
+                    ReviewJson.hash(text), System.currentTimeMillis());
+        }
         return true;
     }
 

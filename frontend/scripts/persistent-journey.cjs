@@ -44,7 +44,7 @@ async function page(browser, actor, viewport) {
     reducedMotion: 'reduce',
   });
   // A cold local Next compilation can outlast the first navigation.
-  p.setDefaultTimeout(45000);
+  p.setDefaultTimeout(60000);
   p.on('requestfailed', r => {
     if (new URL(r.url()).pathname.startsWith('/api/'))
       console.log('Failed', r.method(), new URL(r.url()).pathname, r.failure().errorText);
@@ -116,6 +116,10 @@ async function run() {
   const browser = await chromium.launch({ channel: 'chrome' });
   let p;
   try {
+    if (process.env.TALENT_PRODUCT)
+      return await require('./talent-flow.cjs')({browser, page, api, owner, peer, admin, desktop, phone, errors});
+    if (process.env.INBOX_PRODUCT)
+      await require('./finding-delivery.cjs')({browser, page, api, owner, peer, desktop, phone, errors});
     if (process.env.GROUP14)
       return await require('./review-flow.cjs')({browser, page, api, owner, desktop, phone, errors});
     if (process.env.DELIVERY) {
@@ -427,12 +431,6 @@ async function run() {
     }
     await capture(p, 'decision-history');
     console.log('PASS controlled assessment and read-only history for retired links');
-    await api(
-      peer,
-      '/expert-profiles/me',
-      { displayName: 'Maya Bell', availability: 'AVAILABLE', active: true },
-      'PUT'
-    );
     const own = await api(peer, '/journeys/offers/me');
     await api(peer, '/journeys/offers', {
       revision: own.revision,

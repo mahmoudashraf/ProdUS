@@ -96,6 +96,7 @@ export function HomeReplies({ data }: { data: HomeData }) {
         Find help <IconArrowRight size={18} />
       </Link>
       <Group>
+        <Row title="Service requests" href="/experts?view=requests" icon={IconInbox} detail="Quotes, assignments and delivery evidence" />
         <Row
           title="Requests sent to me"
           href="/journey/inbox"

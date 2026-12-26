@@ -78,11 +78,14 @@ class JourneyStore {
         current(j.version()==c.version());return null;
     }
     Entry append(Journal j,Command c,ObjectNode data){
+        return append(j,c,data,c.kind());
+    }
+    Entry append(Journal j,Command c,ObjectNode data,String kind){
         int v=j.version()+1; long time=now();
         current(db.update("update owner_journeys set revision=? where id=? and revision=?",v,j.id(),j.version())==1);
         db.update("insert into journey_entries(journey_id,revision,command_id,fingerprint,actor,kind,body,created_ms) values(?,?,?,?,?,?,?,?)",
-                j.id(),v,c.command(),hash(c),j.owner(),c.kind(),data.toString(),time);
-        return new Entry(v,c.command(),c.kind(),data,time);
+                j.id(),v,c.command(),hash(c),j.owner(),kind,data.toString(),time);
+        return new Entry(v,c.command(),kind,data,time);
     }
     void attach(Journal j,UUID product){
         check(j.product()==null);product(j.owner(),product);

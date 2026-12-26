@@ -96,8 +96,9 @@ class EngageApprovals {
             db.update("update engage_approvals set decision='DECLINED',question=null where conversation_id=?",id);
             return Map.of("state","DECLINED");
         }
-        if (!Boolean.TRUE.equals(body.get("approve")) || !body.keySet().equals(Set.of(
-                "decisionId","approve","repository","revision","specialist","areas","digests","reservationMicros")))
+        var fields = new HashSet<>(Set.of("decisionId","approve","repository","revision","specialist","areas","digests","reservationMicros"));
+        if (Boolean.TRUE.equals(body.get("retainFindings"))) fields.add("retainFindings");
+        if (!Boolean.TRUE.equals(body.get("approve")) || !body.keySet().equals(fields))
             throw invalid();
         var choice = selection(body);
         var approved = StudioCatalog.bind(db,review,new ReviewPlan(choice.reviewAreas(),true),choice.approvedSkillDigests());
@@ -125,7 +126,7 @@ class EngageApprovals {
         if (!Integer.valueOf(quote).equals(body.get("reservationMicros"))) throw conflict();
         return new OwnerReviewStore.Selection(settings.getProductId(), null, List.of(target.source().repositoryId()),
                 true, UUID.randomUUID(), false, target.digest(), target.revision(), false, true, false,
-                areas, IntNode.valueOf(quote), null, digests);
+                areas, IntNode.valueOf(quote), null, digests, Boolean.TRUE.equals(body.get("retainFindings")));
     }
 
     // The caller holds the conversation lock. Issue and debit only at explicit send.
@@ -136,6 +137,8 @@ class EngageApprovals {
         var grant = store.approve(user, selection(object(intent.selection())));
         if (!review.matches(grant) || !grant.source()) throw denied();
         db.update("update review_grants set owner_target='engage' where grant_ref=?",grant.grantRef());
+        db.update("update product_review_runs set origin='chat',review_id=? where grant_ref=?",
+                UUID.randomUUID(),grant.grantRef());
         db.update("update engage_approvals set bound_key=? where conversation_id=?",key,id);
         return grant.grantRef();
     }

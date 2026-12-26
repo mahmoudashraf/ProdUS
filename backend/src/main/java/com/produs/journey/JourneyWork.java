@@ -20,6 +20,18 @@ class JourneyWork {
     private final WorkspaceController workspaces;
     private final EntityManager em;
 
+    List<Map<String,Object>> productFindings(User owner, UUID product, ObjectNode response) {
+        var reports = observations.saved(owner,product);
+        if (!reports.isEmpty()) response.set("savedReviews",JSON.valueToTree(reports));
+        return reports;
+    }
+
+    UUID createWorkspace(User owner, UUID product, String name) {
+        var created=workspaces.create(owner,new WorkspaceController.WorkspaceRequest(null,product,name,null));
+        em.flush();
+        return created.id();
+    }
+
     ObjectNode acceptCheck(User user, Journal journal, ObjectNode data) {
         allow(journal.product()!=null);
         var report=observations.completedRecheck(user,journal.product(),id(data,"review"));
@@ -100,17 +112,29 @@ class JourneyWork {
     ObjectNode choices(Journal j){
         if(j.product()==null)return obj();
         var ws=db.query("""
-            select w.id,w.name from project_workspaces w join package_instances p on w.package_instance_id=p.id
+            select w.id,w.name,w.updated_at,p.id from project_workspaces w join package_instances p on w.package_instance_id=p.id
             where w.owner_id=? and p.owner_id=? and p.product_profile_id=? and w.status<>'CLOSED' order by w.name
-            """,(r,i)->obj("id",r.getString(1),"name",r.getString(2)),j.owner(),j.owner(),j.product());
-        var services=db.query("select id,name from service_modules where active and visible order by name",
-                (r,i)->obj("id",r.getString(1),"name",r.getString(2)));
+            """,(r,i)->obj("id",r.getString(1),"name",r.getString(2),"stamp",
+                    hash(Arrays.asList(r.getString(1),r.getString(2),r.getString(3),r.getString(4)))),
+                j.owner(),j.owner(),j.product());
+        var services=db.query("""
+                select id,name,slug,updated_at,expected_deliverables,acceptance_criteria
+                from service_modules where active and visible order by name
+                """,(r,i)->obj("id",r.getString(1),"name",r.getString(2),"slug",r.getString(3),"stamp",
+                    hash(Arrays.asList(r.getString(1),r.getString(2),r.getString(4),r.getString(5),r.getString(6)))));
+        var modules = db.query("""
+                select w.id,m.service_module_id,m.id from project_workspaces w
+                join package_instances p on p.id=w.package_instance_id
+                join package_modules m on m.package_instance_id=p.id
+                where w.owner_id=? and p.owner_id=? and p.product_profile_id=? and w.status<>'CLOSED'
+                """,(r,i)->obj("workspace",r.getString(1),"service",r.getString(2),"module",r.getString(3)),
+                j.owner(),j.owner(),j.product());
         var findings=db.query("""
             select id,title,recommended_module_id,workspace_id,current_state from scanner_risk_threads
             where product_profile_id=? and current_state not in ('FIXED_BY_LATEST_SCAN','ACCEPTED_RISK','FALSE_POSITIVE') order by title
             """,(r,i)->obj("id",r.getString(1),"name",r.getString(2),"service",r.getString(3),
                 "workspace",r.getString(4),"state",r.getString(5)),j.product());
-        return obj("workspaces",ws,"services",services,"risks",findings);
+        return obj("workspaces",ws,"services",services,"modules",modules,"risks",findings);
     }
 
     JourneyFindings findings(User u, Journal j){
@@ -128,7 +152,7 @@ class JourneyWork {
 
     // Only committed work claims an observation. Resolve historical refs from the
     // locked journal, without reopening old reports or treating a new ref as new work.
-    private Set<String> appliedIdentities(Journal j){
+    static Set<String> appliedIdentities(Journal j){
         var identities=new HashSet<String>();
         for(var entry:j.entries()){
             if(!entry.kind().equals("apply"))continue;

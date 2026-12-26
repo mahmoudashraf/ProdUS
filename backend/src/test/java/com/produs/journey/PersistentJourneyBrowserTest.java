@@ -35,6 +35,7 @@ class PersistentJourneyBrowserTest extends com.produs.review.LocalRepositoryFixt
     @Autowired com.produs.scanner.ScannerRiskThreadRepository risks;
     @Autowired com.produs.product.ProductProfileRepository products;
     @Autowired com.produs.catalog.ServiceModuleRepository services;
+    @Autowired com.produs.experts.ExpertProfileRepository experts;
     @Autowired JourneyController journal;
     @Autowired org.springframework.jdbc.core.JdbcTemplate db;
     @LocalServerPort int port;
@@ -58,6 +59,13 @@ class PersistentJourneyBrowserTest extends com.produs.review.LocalRepositoryFixt
             var session = login.quickLogin(role);
             String token = (String)session.get("token");
             var user = login.getAuthenticatedUser(token);
+            if (role==User.UserRole.SPECIALIST) {
+                var person=experts.findByUserId(user.getId()).orElseGet(com.produs.experts.ExpertProfile::new);
+                person.setUser(user);
+                person.setDisplayName("Maya Bell");
+                var service=services.findByActiveTrueAndVisibleTrueOrderBySortOrderAscNameAsc().getFirst();
+                com.produs.talent.TalentFixture.vetted(db,user.getId(),experts.saveAndFlush(person).getId(),false,service.getId());
+            }
             builder.environment().put(role.name(), obj("user",obj("firstName", user.getFirstName(),
                     "lastName",user.getLastName(),"email",user.getEmail(),"role",role),
                     "token",token,"id",user.getId()).toString());

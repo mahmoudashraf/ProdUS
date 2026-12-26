@@ -25,8 +25,6 @@ import com.produs.engine.ProductDiagnosisRepository;
 import com.produs.engine.ProductFinding;
 import com.produs.engine.ProductFindingRepository;
 import com.produs.exception.ResourceNotFoundException;
-import com.produs.experts.ExpertProfile;
-import com.produs.experts.ExpertProfileRepository;
 import com.produs.packages.PackageInstance;
 import com.produs.packages.PackageInstanceRepository;
 import com.produs.packages.PackageModule;
@@ -43,10 +41,6 @@ import com.produs.scanner.ScanRunRepository;
 import com.produs.scanner.ScannerEvidenceItem;
 import com.produs.scanner.ScannerEvidenceItemRepository;
 import com.produs.scanner.ScannerProperties;
-import com.produs.teams.Team;
-import com.produs.teams.TeamCapability;
-import com.produs.teams.TeamCapabilityRepository;
-import com.produs.teams.TeamRepository;
 import com.produs.workspace.Deliverable;
 import com.produs.workspace.DeliverableRepository;
 import com.produs.workspace.Milestone;
@@ -137,9 +131,7 @@ public class LoomAIIntegrationService {
             "acceptance-criteria-template",
             "evidence-template",
             "scanner-tool-description",
-            "case-pattern",
-            "team-profile",
-            "solo-expert-profile"
+            "case-pattern"
     );
     private static final Pattern SECRET_PATTERN = Pattern.compile(
             "(?is)(api[_-]?key|secret|token|password|authorization|bearer|private[_-]?key)\\s*[:=]\\s*[^\\s,;]+"
@@ -172,9 +164,6 @@ public class LoomAIIntegrationService {
     private final CatalogTemplateDefinitionRepository templateDefinitionRepository;
     private final AICapabilityConfigRepository capabilityConfigRepository;
     private final ScannerProperties scannerProperties;
-    private final TeamRepository teamRepository;
-    private final TeamCapabilityRepository teamCapabilityRepository;
-    private final ExpertProfileRepository expertProfileRepository;
     private final RepoSignalService repoSignalService;
     private volatile RuntimeAssignmentCache runtimeAssignmentCache;
     private final HttpClient publicLinkHttpClient = HttpClient.newBuilder()
@@ -793,72 +782,7 @@ public class LoomAIIntegrationService {
                         "source", "SCANNER_CONFIGURATION"
                 )
         )));
-        for (Team team : teamRepository.findByActiveTrueOrderByCreatedAtDesc()) {
-            if (team.getVerificationStatus() == Team.VerificationStatus.SUSPENDED) {
-                continue;
-            }
-            List<TeamCapability> capabilities = teamCapabilityRepository.findByTeamId(team.getId());
-            List<String> capabilityCategories = capabilities.stream()
-                    .map(capability -> capability.getServiceCategory() == null ? "" : capability.getServiceCategory().getSlug())
-                    .filter(value -> !value.isBlank())
-                    .distinct()
-                    .toList();
-            List<String> serviceModules = capabilities.stream()
-                    .map(capability -> capability.getServiceModule() == null ? "" : capability.getServiceModule().getSlug())
-                    .filter(value -> !value.isBlank())
-                    .distinct()
-                    .toList();
-            records.add(record(
-                    "team-profile:" + team.getId(),
-                    "TEAM_PROFILE",
-                    team.getName(),
-                    joinText(
-                            team.getHeadline(),
-                            team.getDescription(),
-                            team.getBio(),
-                            team.getCapabilitiesSummary(),
-                            safeCapabilityText(capabilities)
-                    ),
-                    Map.of(
-                            "teamId", team.getId().toString(),
-                            "verificationStatus", team.getVerificationStatus().name(),
-                            "timezone", nullToEmpty(team.getTimezone()),
-                            "typicalProjectSize", nullToEmpty(team.getTypicalProjectSize()),
-                            "capabilityCategories", capabilityCategories,
-                            "serviceModules", serviceModules,
-                            "profilePhotoAvailable", !blank(team.getProfilePhotoUrl()),
-                            "coverPhotoAvailable", !blank(team.getCoverPhotoUrl()),
-                            "websiteAvailable", !blank(team.getWebsiteUrl())
-                    )
-            ));
-        }
-        for (ExpertProfile profile : expertProfileRepository.findByActiveTrueOrderByUpdatedAtDesc()) {
-            if (!profile.isSoloMode()) {
-                continue;
-            }
-            records.add(record(
-                    "solo-expert-profile:" + profile.getId(),
-                    "SOLO_EXPERT_PROFILE",
-                    profile.getDisplayName(),
-                    joinText(
-                            profile.getHeadline(),
-                            profile.getBio(),
-                            profile.getSkills()
-                    ),
-                    Map.of(
-                            "expertProfileId", profile.getId().toString(),
-                            "availability", profile.getAvailability().name(),
-                            "location", nullToEmpty(profile.getLocation()),
-                            "timezone", nullToEmpty(profile.getTimezone()),
-                            "preferredProjectSize", nullToEmpty(profile.getPreferredProjectSize()),
-                            "skills", nullToEmpty(profile.getSkills()),
-                            "profilePhotoAvailable", !blank(profile.getProfilePhotoUrl()),
-                            "coverPhotoAvailable", !blank(profile.getCoverPhotoUrl()),
-                            "websiteAvailable", !blank(profile.getWebsiteUrl()),
-                            "portfolioAvailable", !blank(profile.getPortfolioUrl())
-                    )
-            ));
-        }
+        // Live provider eligibility is not a retrievable fact. Never index personal profiles.
         return records;
     }
 
@@ -966,8 +890,6 @@ public class LoomAIIntegrationService {
             case "EVIDENCE_TEMPLATE" -> "evidence-template";
             case "SCANNER_TOOL_DESCRIPTION" -> "scanner-tool-description";
             case "CASE_PATTERN" -> "case-pattern";
-            case "TEAM_PROFILE" -> "team-profile";
-            case "SOLO_EXPERT_PROFILE" -> "solo-expert-profile";
             default -> throw new IllegalArgumentException("Unsupported safe knowledge record type: " + recordType);
         };
     }
@@ -1187,20 +1109,6 @@ public class LoomAIIntegrationService {
         };
     }
 
-    private String safeCapabilityText(List<TeamCapability> capabilities) {
-        if (capabilities == null || capabilities.isEmpty()) {
-            return "";
-        }
-        List<String> values = capabilities.stream()
-                .map(capability -> {
-                    String category = capability.getServiceCategory() == null ? "" : capability.getServiceCategory().getName();
-                    String module = capability.getServiceModule() == null ? "" : capability.getServiceModule().getName();
-                    return joinText(category, module, capability.getNotes());
-                })
-                .filter(value -> !value.isBlank())
-                .toList();
-        return values.isEmpty() ? "" : "Verified public capabilities: " + String.join("; ", values);
-    }
 
     private String joinInline(String... parts) {
         List<String> values = new ArrayList<>();

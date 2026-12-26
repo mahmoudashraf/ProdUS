@@ -62,6 +62,7 @@ it('requires fresh consent for each scope change and does not send a message on 
   expect(send).toHaveBeenCalledTimes(2);
   expect(send).toHaveBeenLastCalledWith(path + '/decision', headers, {
     approve: true,
+    retainFindings: true,
     decisionId: 'intent',
     revision: 'a'.repeat(40),
     repository: 'acme/booking',

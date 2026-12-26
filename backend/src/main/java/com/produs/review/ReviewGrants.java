@@ -413,6 +413,10 @@ class ReviewGrants {
                 where grant_ref=?
                 """, ref);
         db.update("update review_events set delivery='blocked',due_at=null where grant_ref=? and due_at is not null", ref);
+        if (grant.source() && grant.methodDigest()!=null) {
+            db.update("delete from review_finding_handoff where grant_ref=?", ref);
+            db.update("delete from product_review_runs where grant_ref=?", ref);
+        }
     }
 
     @Transactional

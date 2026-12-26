@@ -45,6 +45,7 @@ import static com.produs.dto.PlatformDtos.toTeamResponse;
 @RequestMapping("/api/expert-network")
 @RequiredArgsConstructor
 public class ExpertNetworkController {
+    private final com.produs.talent.TalentPolicy policy;
 
     private final ExpertProfileRepository expertProfileRepository;
     private final TeamRepository teamRepository;
@@ -111,11 +112,14 @@ public class ExpertNetworkController {
         }
 
         List<SearchResultResponse> results = new ArrayList<>();
+        var listed=policy.listedIds();
         expertProfileRepository.searchActive(normalized).stream()
+                .filter(p->listed.contains(p.getId()))
                 .limit(8)
                 .map(this::toSearchResult)
                 .forEach(results::add);
         teamRepository.searchActive(normalized).stream()
+                .filter(t->listed.contains(t.getId()))
                 .limit(8)
                 .map(this::toSearchResult)
                 .forEach(results::add);
@@ -332,6 +336,7 @@ public class ExpertNetworkController {
     }
 
     @PostMapping("/conversations")
+    @org.springframework.transaction.annotation.Transactional
     public ConversationThreadResponse createConversation(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody ConversationCreateRequest request
@@ -416,6 +421,7 @@ public class ExpertNetworkController {
         trial.setInitiatedBy(user);
         if (request.teamId() != null) {
             trial.setTeam(teamRepository.findByIdAndActiveTrue(request.teamId())
+                    .filter(t->t.getManager().getId().equals(user.getId()) || policy.listed(t))
                     .orElseThrow(() -> new IllegalArgumentException("Team not found")));
         }
         trial.setTitle(request.title());
@@ -560,7 +566,12 @@ public class ExpertNetworkController {
 
     private List<User> resolveParticipants(User currentUser, ConversationCreateRequest request) {
         List<User> participants = new ArrayList<>();
-        if (request.targetUserId() != null && !request.targetUserId().equals(currentUser.getId())) {
+        boolean profile=switch(request.scopeType()){
+            case TEAM_PROFILE,TEAM_OPENING,EXPERT_PROFILE -> true;
+            default -> false;
+        };
+        if (profile)policy.require(request.scopeId());
+        if (!profile && request.targetUserId() != null && !request.targetUserId().equals(currentUser.getId())) {
             participants.add(resolveUserById(request.targetUserId()));
             return participants;
         }
@@ -635,9 +646,11 @@ public class ExpertNetworkController {
     private List<User> networkAudience(User actor) {
         LinkedHashMap<UUID, User> users = new LinkedHashMap<>();
         expertProfileRepository.findByActiveTrueOrderByUpdatedAtDesc().stream()
+                .filter(policy::listed)
                 .map(ExpertProfile::getUser)
                 .forEach(user -> users.putIfAbsent(user.getId(), user));
         teamRepository.findByActiveTrueOrderByCreatedAtDesc().stream()
+                .filter(policy::listed)
                 .map(Team::getManager)
                 .forEach(user -> users.putIfAbsent(user.getId(), user));
         if (actor != null) {

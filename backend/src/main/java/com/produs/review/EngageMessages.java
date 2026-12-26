@@ -101,6 +101,16 @@ class EngageMessages {
     }
 
     private void finish(String id, Map<String,Object> response) {
+        var goal = (Map<?,?>) response.get("goal");
+        boolean complete = "COMPLETE".equals(goal.get("state")) && Boolean.TRUE.equals(goal.get("reviewedByManager"))
+                && goal.containsKey("answer") && goal.get("assignments") instanceof List<?> assignments
+                && assignments.stream().anyMatch(item -> item instanceof Map<?,?> step
+                    && review.getSpecialistId().equals(step.get("profile")) && "EXTERNAL".equals(step.get("execution"))
+                    && "COMPLETE".equals(step.get("state")));
+        db.update("""
+                update product_review_runs set result=? where origin='chat' and result='pending'
+                and grant_ref=(select work_grant from engage_conversations where conversation_id=?)
+                """, complete ? "complete" : "incomplete",id);
         // Mark the parent only. Keep child authorization and its real receipts for late delivery
         // and cleanup. An authorization without a corresponding START remains ambiguous.
         db.update("""

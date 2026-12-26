@@ -15,6 +15,9 @@ import { riskGroups } from '../technical/Findings';
 import { noteReturn, reviewsFor } from '../technical/reviews';
 import type { ScannerRiskThread } from '../types';
 import type { ReviewReport } from '../review/reviewModel';
+import { suggestedService } from '../technical/FixAssignment';
+import { improvementPlan } from '../technical/improvement';
+import type { Work } from '../talent/model';
 
 const saved = (version: number, kind: string, data: Fields): Entry => ({
   version,
@@ -128,15 +131,72 @@ test('both tasks need comparable evidence and a later reopened result wins', () 
     saved(5, 'proof', { ...proof, step: 't1' })
   );
   expect(verified(reviewNotes(j)[0]!)).toBe(false);
+  expect(improvementPlan(j, reviewNotes(j)).done).toHaveLength(0);
   j.entries.push(saved(6, 'proof', { ...proof, step: 't2' }));
+  expect(improvementPlan(j, reviewNotes(j)).done).toHaveLength(1);
   expect(noteStatus(reviewNotes(j)[0]!)).toBe('Confirmed manually');
   expect(nextNote(reviewNotes(j))).toBeUndefined();
   j.readiness = { staleChecks: ['3:t2'], outstanding: 1, pilot: false, proceed: false };
+  expect(improvementPlan(j, reviewNotes(j)).done).toHaveLength(0);
   expect(taskSummary(nextNote(reviewNotes(j))!)).toMatch(/^1 check left/);
   delete j.readiness;
   j.entries.push(saved(7, 'proof', { ...proof, status: 'reopened', step: 't1' }));
   expect(noteStatus(reviewNotes(j)[0]!)).toBe('Reopened');
+  expect(improvementPlan(j, reviewNotes(j)).first?.id).toBe('one');
   expect(matchesNote(reviewNotes(j)[0]!, 'Fixed')).toBe(false);
+});
+test('overview uses only a current owned request and never counts delivery acceptance as proof', () => {
+  const j = journal();
+  const notes = reviewNotes(j);
+  const work = {
+    mine: true,
+    product: 'product',
+    finding: 'one',
+    state: 'ACCEPTED',
+    workspace: 'w',
+  } as Work;
+  expect(
+    improvementPlan(j, notes, [
+      { ...work, mine: false },
+      { ...work, product: 'elsewhere' },
+      { ...work, state: 'CANCELLED' },
+    ]).requestByNote.size
+  ).toBe(0);
+  const result = improvementPlan(j, notes, [work]);
+  expect(result.requestByNote.get('one')).toBe(work);
+  expect(result.active).toHaveLength(1);
+  expect(result.done).toHaveLength(0);
+  j.entries.push(saved(4, 'goal', { revision: 'new' }));
+  expect(improvementPlan(j, reviewNotes(j)).current).toHaveLength(0);
+});
+test('use a LoomAI selection only from this shortlist, never after deferral or opt-out', () => {
+  const j = journal();
+  const suggestion = (id: string) =>
+    ({
+      id,
+      record: {},
+      title: id,
+      tasks: [],
+      suggestion: {},
+      saved: { result: 'complete' },
+    }) as unknown as ReturnType<typeof reviewNotes>[number];
+  const first = suggestion('a'),
+    second = suggestion('b');
+  j.improvement = {
+    snapshot: 'local',
+    candidates: ['a', 'b'],
+    shortlist: ['a', 'b'],
+    advice: { status: 'draft', finding: 'b' },
+  };
+  expect(improvementPlan(j, [first, second]).first).toBe(second);
+  j.optedOut = true;
+  expect(improvementPlan(j, [first, second]).first).toBe(first);
+  j.optedOut = false;
+  second.disposition = 'later';
+  expect(improvementPlan(j, [first, second]).recommended).toBe(false);
+  delete second.disposition;
+  j.improvement.advice = { status: 'draft', finding: 'unrelated' };
+  expect(improvementPlan(j, [first, second]).first).toBe(first);
 });
 test('retained evidence does not imply access to an expired, pending or unrelated report', () => {
   const j = journal();
@@ -160,6 +220,81 @@ test('retained evidence does not imply access to an expired, pending or unrelate
     expect(reviewNotes(j, [{ ...report, ...change }])[0]?.title).toBe('One slow link');
   }
 });
+test('the saved review supersedes its live report and never crosses a product boundary', () => {
+  const j = journal();
+  j.entries = [];
+  const retained = {
+    productId: 'product',
+    ref: 'r',
+    origin: 'chat' as const,
+    result: 'complete' as const,
+    startedAt: 12,
+    sourceUpdates: [
+      {
+        topic: 'SK_TEAM_QUERY_LOAD' as const,
+        focus: [],
+        identities: ['one'],
+        findings: [
+          {
+            file: 1,
+            path: 'api/Teams.java',
+            line: 21,
+            title: 'Missing limit',
+            recommendation: 'Page the list',
+            confidence: 'high',
+            priority: 'medium',
+            service: 'Query optimization',
+            reason: 'All rows',
+            impact: 'Slow',
+            verify: 'Count rows',
+          },
+        ],
+      },
+    ],
+  };
+  j.savedReviews = [retained, { ...retained, productId: 'other', ref: 'private' }];
+  const report = {
+    ...retained,
+    expiresAt: Date.now() + 60000,
+    outcome: 'completed',
+  } as unknown as ReviewReport;
+  const items = reviewNotes(j, [report]);
+  expect(items).toHaveLength(1);
+  const item = items[0]!;
+  expect(matchesNote(item, 'AI suggestions')).toBe(true);
+  expect(item.saved?.origin).toBe('chat');
+  const service = { id: 'query', slug: 'query-optimization', name: 'SQL' };
+  expect(suggestedService(item, [service])).toEqual(service);
+  expect(suggestedService(item, [service, { ...service, id: 'second' }])).toBeUndefined();
+  const nextCommit = {
+    ...retained,
+    ref: 'new',
+    sourceUpdates: [{ ...retained.sourceUpdates[0]!, identities: ['two'] }],
+  };
+  j.savedReviews = [retained, { ...retained, ref: 'repeat' }, nextCommit];
+  expect(reviewNotes(j).map(n => n.id)).toEqual(['one', 'two']);
+  j.entries.push(
+    saved(1, 'finding', {
+      identity: 'one',
+      text: 'Accepted limit',
+      review: 'repeat',
+      step: 0,
+      index: 0,
+    })
+  );
+  const accepted = reviewNotes(j)[0]!;
+  expect(accepted.title).toBe('Missing limit');
+  expect(accepted.note?.data.text).toBe('Accepted limit');
+  expect(accepted.suggestion).toBeUndefined();
+  j.entries = [];
+  j.savedReviews = [];
+  expect(reviewNotes(j, [{ ...report, retainsFindings: true }])).toHaveLength(0);
+  j.savedReviews = [{ ...retained, result: 'pending' }];
+  expect(noteStatus(reviewNotes(j, [report])[0]!)).toBe('Awaiting final review');
+  j.savedReviews = [{ ...retained, result: 'incomplete' }];
+  expect(noteStatus(reviewNotes(j)[0]!)).toBe('Incomplete review');
+});
+
 test('a grouped scanner summary never merges underlying rows or different priorities and assignments', () => {
   const risk = {
     sourceRuleId: 'size',

@@ -43,6 +43,12 @@ final class JourneyFindings {
         return link;
     }
 
+    String revision(JsonNode data) {
+        var group=resolve(data);
+        allow(group!=null && group.revision()!=null && group.revision().matches("[a-f0-9]{40}"));
+        return group.revision();
+    }
+
     private void unique(Set<String> aliases) {
         int goal = journal.latest("goal").version();
         check(journal.entries().stream().noneMatch(e -> e.kind().equals("finding") && e.version() > goal

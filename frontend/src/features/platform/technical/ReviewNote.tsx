@@ -24,9 +24,11 @@ import {
   type Journey,
 } from '../journey/journey';
 import { matching } from '../journey/Support';
+import { FindingHelp } from '../talent/FindingHelp';
 import { areaLabel } from '../review/reviewModel';
 
 import { ReviewPage, Split, Row, Next } from './ReviewLayout';
+import FixAssignment, { suggestedService } from './FixAssignment';
 import {
   citations,
   linked,
@@ -65,6 +67,8 @@ export function NoteRow({ note: n, href }: { note: Note; href: string }) {
         </Typography>
       }
       hint={[
+        n.saved?.origin === 'chat' && 'From chat',
+        !link && n.source?.service,
         link?.serviceName,
         link?.workspaceName,
         n.tasks.length > 1 ? n.tasks.length + ' tasks' : '',
@@ -118,6 +122,7 @@ function Suggestion({
       }
     },
   });
+  if (n.saved && (!j.id || j.closed || !j.flags.drafts)) return null;
   if (!j.id || j.closed || !j.flags.drafts)
     return (
       <Next
@@ -154,7 +159,7 @@ function Suggestion({
         </>
       ) : (
         <>
-          <Button variant="contained" disabled={change.isPending} onClick={() => edit(true)}>
+          <Button variant="outlined" disabled={change.isPending} onClick={() => edit(true)}>
             Review and accept
           </Button>
           {n.disposition !== 'later' && (
@@ -179,6 +184,7 @@ function Suggestion({
 }
 
 export function ReviewNote({
+  assign,
   n,
   j,
   links,
@@ -194,12 +200,28 @@ export function ReviewNote({
   parent: string;
   back: string;
   fix: boolean;
+  assign?: boolean;
 }) {
   const current = !!n.note && n.note.version > (last(j, 'goal')?.version ?? 0);
   const canPlan = current && n.note?.data.planningEligible === true && !n.tasks.length;
   const active = !j.closed && j.flags.drafts;
+  const [assigning, setAssigning] = useState(!!assign);
+  const canAssign = !!(
+    active &&
+    j.product &&
+    j.flags.execution &&
+    j.choices?.services?.length &&
+    (n.suggestion || canPlan) &&
+    n.source &&
+    citations(n).length &&
+    (!n.saved || n.saved.result === 'complete') &&
+    !['later', 'dismissed'].includes(n.disposition ?? '')
+  );
+  const suggested = canAssign && suggestedService(n, j.choices!.services);
   const link = linked(n);
   const role = findingSpecialist(undefined, citations(n)[0]?.topic, link?.serviceName);
+  const done = verified(n);
+  const check = n.tasks.length === 1 ? n.tasks[0] : undefined;
   const offer = matching(j.offers, role)[0];
   const journey = (step: string, extra: Record<string, string> = {}) =>
     pathFor(j.product) +
@@ -218,6 +240,9 @@ export function ReviewNote({
     encodeURIComponent(href.split('?')[1] || '');
   const scope = String(n.record.revision || n.tasks[0]?.task.revision || '');
   const help = journey('help', { specialist: role });
+  const experts = j.product && (!n.saved || n.saved.result === 'complete') && !done
+    ? <FindingHelp product={j.product} service={link?.service || (suggested ? suggested.id : undefined)} note={n} />
+    : null;
   const taskList = n.tasks.map(({ task, key, link: target, verified: status }) => {
     const ws = target && paths(j.product!, target.workspace);
     const milestone = task.receipt?.milestones?.[0];
@@ -269,7 +294,7 @@ export function ReviewNote({
           </Alert>
         )}
         <Stack direction="row" flexWrap="wrap" gap={1}>
-          {active && !task.issue && (
+          {active && !task.issue && (!check || fix) && (
             <Button component={Link} variant="outlined" href={journey('proof:' + key)}>
               {proof
                 ? 'Review check'
@@ -310,6 +335,7 @@ export function ReviewNote({
           aside={
             <>
               <Typography variant="h4">Expert help</Typography>
+              {experts}
               <Typography>{role}</Typography>
               <Typography>
                 {offer
@@ -406,11 +432,73 @@ export function ReviewNote({
         }
         aside={
           <>
-            <Typography variant="h4">{n.suggestion ? 'Your decision' : 'Next step'}</Typography>
-            {n.suggestion ? (
+            <Typography variant="h4">
+              {done
+                ? 'Verification'
+                : assigning && canAssign
+                  ? 'Assign fix'
+                  : n.suggestion
+                    ? 'Your decision'
+                    : 'Next step'}
+            </Typography>
+            {canAssign && !assigning && (
+              <>
+                {suggested && (
+                  <Typography variant="body2">
+                    Suggested service: <strong>{suggested.name}</strong>
+                  </Typography>
+                )}
+                <Button variant="contained" onClick={() => setAssigning(true)}>
+                  Assign fix
+                </Button>
+              </>
+            )}
+            {assigning && canAssign ? (
+              <FixAssignment
+                key={n.id}
+                note={n}
+                j={j}
+                href={href}
+                cancel={() => setAssigning(false)}
+              />
+            ) : n.saved && n.saved.result !== 'complete' ? (
+              <Alert severity="info">
+                {n.saved.result === 'pending'
+                  ? 'The final review is pending. This suggestion is not ready to assign.'
+                  : 'This review did not finish. Its evidence is available for reference only.'}
+              </Alert>
+            ) : n.suggestion ? (
               <Suggestion n={n} j={j} links={links} href={href} />
             ) : (
               <>
+                {done &&
+                  n.tasks.map(({ key, task, verified: status }) => {
+                    const result = task.reviews[0]?.data;
+                    const short = (value: unknown) =>
+                      String(value).replace(/^([0-9a-f]{10})[0-9a-f]{30}$/, '$1');
+                    return (
+                      result && (
+                        <Stack spacing={0.5} key={key}>
+                          <Typography color="success.dark" fontWeight={600}>
+                            {status === 'code' ? 'Code check passed' : 'Confirmed manually'}
+                          </Typography>
+                          <Typography>{String(result.coverage)}</Typography>
+                          <Typography variant="body2" color="text.secondary">
+                            {short(result.baseline || task.revision)} → {short(result.target)}
+                          </Typography>
+                        </Stack>
+                      )
+                    );
+                  })}
+                {active && check && !check.task.issue && (
+                  <Next href={journey('proof:' + check.key)}>
+                    {check.task.reviews.length
+                      ? 'Review check'
+                      : check.task.step.kind === 'test'
+                        ? 'Check the result'
+                        : 'Verify fix'}
+                  </Next>
+                )}
                 {link && (
                   <Row
                     icon={<IconBriefcase size={20} />}
@@ -423,7 +511,7 @@ export function ReviewNote({
                     }
                   />
                 )}
-                {link && active && (
+                {link && active && !done && (
                   <Next
                     href={
                       paths(j.product!, link.workspace).service(link.module) +
@@ -449,6 +537,7 @@ export function ReviewNote({
                   </Button>
                 )}
                 {active &&
+                  !done &&
                   current &&
                   n.note?.data.adviceEligible === true &&
                   j.flags.assistance &&
@@ -468,18 +557,21 @@ export function ReviewNote({
                 )}
               </>
             )}
-            <Button component={Link} href={report} endIcon={<IconArrowRight size={16} />}>
-              Source review
-            </Button>
+            {n.saved?.origin !== 'chat' && (
+              <Button component={Link} href={report} endIcon={<IconArrowRight size={16} />}>
+                Source review
+              </Button>
+            )}
           </>
         }
       >
-        {n.source && (
+        {n.source && (!assigning || !canAssign) && (
           <>
             <Typography variant="h4">Suggested fix</Typography>
             <Typography>{n.source.recommendation}</Typography>
             <Typography variant="h4">How to check it</Typography>
             <Typography>{n.source.verify}</Typography>
+            {experts}
           </>
         )}
         {n.note && heading !== n.note.data.text && n.source?.reason !== n.note.data.text && (
@@ -521,12 +613,18 @@ export function ReviewNote({
           )}
           {citations(n).map(c => (
             <Typography key={c.step + ':' + c.index} variant="body2" mt={1}>
-              {areaLabel(c.topic)} · {c.path}:{c.line}
+              {areaLabel(c.topic, n.saved?.skills)} · {c.path}:{c.line}
             </Typography>
           ))}
           {scope && (
             <Typography variant="body2" mt={1} color="text.secondary">
               {String(n.record.repository || 'Version')} · {scope}
+            </Typography>
+          )}
+          {n.saved && (
+            <Typography variant="body2" color="text.secondary">
+              {n.saved.origin === 'chat' ? 'Specialist chat' : 'Repository review'} ·{' '}
+              {new Date(n.saved.startedAt).toLocaleDateString()}
             </Typography>
           )}
         </Box>

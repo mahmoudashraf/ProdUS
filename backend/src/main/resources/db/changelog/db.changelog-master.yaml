@@ -119,3 +119,11 @@ databaseChangeLog:
       file: db/changelog/V058__review_specialist.sql
   - include:
       file: db/changelog/V059__private_engage.sql
+  - include:
+      file: db/changelog/V060__product_review_findings.sql
+  - include:
+      file: db/changelog/V061__expert_network.sql
+  - include:
+      file: db/changelog/V062__talent_finding_fix.sql
+  - include:
+      file: db/changelog/V063__talent_activity.sql

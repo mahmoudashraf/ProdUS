@@ -7,6 +7,8 @@ import { getJson, postJson } from '../api';
 import type { Context, Entry, Fields, Journey } from '../journey/journey';
 import JourneyPage from '../journey/JourneyPage';
 import { Work } from '../journey/Work';
+import { baseline as assignedTask } from '../journey/WorkProof';
+import type { Step } from '../journey/PlanEditor';
 import type { ReviewOptions, ReviewReport, ReviewRepository } from '../review/reviewModel';
 
 jest.mock('../api', () => ({ getJson: jest.fn(), postJson: jest.fn() }));
@@ -127,6 +129,21 @@ function show() {
   open();
   return { ...view, ...ctx };
 }
+
+test('a named goal can recheck a quick assignment only against its own cited commit', () => {
+  j.entries[0]!.data.revision = 'Pilot';
+  j.entries[1]!.data.identity = 'team-query';
+  const applied = j.entries[3]!;
+  Object.assign(applied.data, {
+    revision: 'Pilot',
+    findingRevision: baseline,
+    findingIdentity: 'team-query',
+  });
+  const task = () => assignedTask(j, applied, fix as Step);
+  expect(task().fix?.baseline).toBe(baseline);
+  applied.data.findingIdentity = 'another';
+  expect(task().fix).toBeUndefined();
+});
 
 test('a fix recheck keeps its original product skill and requires fresh approval', async () => {
   j = journal(fix, { ...finding, citations: [{ ...citation, topic: 'DATA_INTEGRITY' }] });

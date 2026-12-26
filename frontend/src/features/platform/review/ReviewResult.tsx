@@ -20,6 +20,7 @@ import { deleteJson, getJson, postJson } from '../api';
 import { ownerNoteAreas } from '../journey/journey';
 import JourneyEntry from '../journey/JourneyEntry';
 import { Surface } from '../PlatformComponents';
+import { reviewsFor } from '../technical/reviews';
 
 import EvidencePriorities from './EvidencePriorities';
 import {
@@ -216,6 +217,7 @@ function Assessment({
   const findings = groups.length;
   const focused = review.reviewAreas?.some(area => isStudioArea(area) || Object.hasOwn(improvementLabels, area));
   const planBy =
+    !review.retainsFindings &&
     !recheck &&
     !readOnly &&
     hasPlanningWindow(review) &&
@@ -293,7 +295,14 @@ function Assessment({
       )}
       {final && (
         <Stack spacing={1}>
-          {findings > 0 && (
+          {findings > 0 && review.retainsFindings && !review.awaitingFinal ? (
+            <Stack alignItems="flex-start" spacing={1}>
+              <Typography>{findings === 1 ? '1 suggestion' : findings + ' suggestions'} for this product. No work assigned by the review.</Typography>
+              <Button component={Link} variant="contained" href={reviewsFor(review.productId).list()}>
+                Open product findings
+              </Button>
+            </Stack>
+          ) : findings > 0 && (
             <Typography>
               {findings === 1 ? '1 finding' : findings + ' findings'} to review. Choose which to
               include in your plan.

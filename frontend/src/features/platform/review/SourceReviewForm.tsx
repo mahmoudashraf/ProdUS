@@ -143,6 +143,7 @@ function SourceSelection({
       .slice(0, maxAreas)
   );
   const chosenSkills = skills.filter(skill => areas.includes(skill.area));
+  const retain = !recheckTopic && chosenSkills.some(skill => !isInventory(skill.area));
   const reservation = reservationTotal(allowance.reservationMicrosPerTurn, areas.length);
   const valid =
     !!selected.length &&
@@ -179,6 +180,7 @@ function SourceSelection({
           ...(repositoryId && reservation !== null
             ? {
                 approveNativeCheckout: true as const,
+                ...(retain ? { retainFindings: true as const } : {}),
                 reviewAreas: areas,
                 approvedReservationMicros: reservation,
                 ...(chosenSkills.length
@@ -233,13 +235,14 @@ function SourceSelection({
           </Typography>
           <Typography color="text.secondary" variant="body2">
             LoomAI receives findings and file references for the checks you approve.
+            {retain && ' ProdUS saves suggestions and citations in product findings beyond the review window. Nothing is assigned automatically.'}
           </Typography>
           {valid && (
             <AllowanceImpact allowance={allowance} topics={areas.length} micros={reservation} />
           )}
           {areas.some(isInventory) && (
             <Alert severity="info">
-              {areas.length === 1
+              {retain || areas.length === 1
                 ? 'Documented safeguards are for reference only. They cannot become tasks.'
                 : 'With Documented safeguards selected, you have one hour from approval to create work from other findings. The review runs within that hour. After that, the saved report is read-only. Existing work stays available.'}
             </Alert>

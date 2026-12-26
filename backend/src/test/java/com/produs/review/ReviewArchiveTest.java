@@ -39,7 +39,8 @@ class ReviewArchiveTest {
     private final ReviewArchive archive = new ReviewArchive(db, named, config, grants, connections);
     private final OwnerReviewStore store = store(runtime);
     private final OwnerReviewController controller = new OwnerReviewController(store, grants, runtime, mock(ReviewGitHubLinks.class));
-    private final ReviewOutbox outbox = new ReviewOutbox(db, tx, grants, config, mock(ReviewDelivery.class));
+    private final ReviewOutbox outbox = new ReviewOutbox(db, tx, grants, config, mock(ReviewDelivery.class),
+            new ProductReviewFindings(db, config, grants, tx));
     private final User owner = User.builder().id(new UUID(0, 1)).build();
     private final UUID product = new UUID(0, 2);
     private final UUID scan = UUID.randomUUID();

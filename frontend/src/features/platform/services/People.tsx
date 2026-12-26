@@ -15,6 +15,7 @@ import { useRouter } from 'next/navigation';
 
 import { roles, estimate, pathFor, type Offer } from '../journey/journey';
 import { matching, OfferSummary } from '../journey/Support';
+import { findPath } from '../talent/model';
 import { formatLabel } from '../platformTheme';
 import { ReviewPage, Split, Row, Next } from '../technical/ReviewLayout';
 import type { Team, ExpertProfile } from '../types';
@@ -154,6 +155,7 @@ export default function People({ f }: { f: Flow }) {
     <ReviewPage
       {...fromDetail(f)}
       title="Specialists and teams"
+      action={<Button component={Link} href={findPath(f.id,f.item?.id)} variant="contained">Match a service brief</Button>}
       sub={
         f.item
           ? [f.item.name, f.item.suggestedTeamRoles].filter(Boolean).join(' · ')

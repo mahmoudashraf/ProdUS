@@ -35,7 +35,7 @@ import static com.produs.journey.JourneyStore.*;
         "produs.journey.assessment=true","produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=local",
         "produs.journey.task-hash=local-hash","produs.journey.reassessment=true"})
 @ActiveProfiles("test")
-@Sql(scripts="/db/changelog/V048__owner_journey.sql",executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+@Sql(scripts={"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql"},executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class JourneyTest {
     // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
     @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
@@ -95,6 +95,7 @@ class JourneyTest {
     @Test void analystOnlySeesApprovedFields(){
         save("guide",obj("guide",List.of("Old","Keep")));
         var p=new ExpertProfile();p.setUser(peer);p.setDisplayName("Analyst");experts.save(p);
+        com.produs.talent.TalentFixture.vetted(db,peer.getId(),p.getId(),false,UUID.randomUUID());
         String due=LocalDate.now().plusDays(5).toString();
         var offer=api.publish(peer,obj("role","Business analyst","mode","review","terms","Tax unknown","deliverable","Brief",
                 "window","2 days","basis","hourly","fees",0,"language","English","rate",9000,"currency","USD","minMinutes",40,"maxMinutes",60,"valid",due));
@@ -121,6 +122,7 @@ class JourneyTest {
     }
     @Test void technicalConsultationsKeepTheSelectedRoleAndShareOnlyTheApprovedQuestion(){
         var profile=new ExpertProfile();profile.setUser(peer);profile.setDisplayName("Engineer");experts.save(profile);
+        com.produs.talent.TalentFixture.vetted(db,peer.getId(),profile.getId(),false,UUID.randomUUID());
         String due=LocalDate.now().plusDays(5).toString();
         var data=obj("mode","review","terms","Estimate first","deliverable","Fix and verification plan",
                 "window","2 days","basis","quote","language","English","currency","USD","valid",due);
@@ -137,6 +139,7 @@ class JourneyTest {
     }
     @Test void offerCanBePausedAndRepublishedButNotOverwrittenByAnOldForm(){
         var profile=new ExpertProfile();profile.setUser(peer);profile.setDisplayName("Consultant");experts.save(profile);
+        com.produs.talent.TalentFixture.vetted(db,peer.getId(),profile.getId(),false,UUID.randomUUID());
         var data=obj("role","Business analyst","mode","review","terms","Scope only","deliverable","Brief",
                 "window","2 days","basis","quote","language","English","currency","USD","valid",LocalDate.now().plusDays(4).toString());
         assertThat(api.ownOffer(peer).path("revision").asInt()).isZero();
@@ -308,6 +311,48 @@ class JourneyTest {
     private void conflict(Runnable action){
         assertThatThrownBy(action::run).isInstanceOfSatisfying(ResponseStatusException.class,
                 ex->assertThat(ex.getStatusCode().value()).isEqualTo(409));
+    }
+    @Test void overviewKeepsCitedAdviceSeparateFromWorkAndRejectsOldOrForeignRequests(){
+        var product=id(save("product",obj("name","Relay")).data(),"product");
+        var ref=UUID.randomUUID();
+        var detail=Map.of("title","Load reports once","path","report.java","line",12,"impact","Slow list",
+                "recommendation","Use pagination","confidence","high","priority","high","verify","Measure times");
+        var report=Map.<String,Object>of("productId",product,"ref",ref,"result","complete","sourceUpdates",
+                List.of(Map.of("topic","PERFORMANCE","findings",List.of(detail),"identities",List.of("one"))));
+        when(observations.saved(owner,product)).thenReturn(List.of(report,report));
+        when(runtime.ready()).thenReturn(true);
+        var view=api.home(owner,product).path("improvement");
+        assertThat(view.path("candidates")).hasSize(1);
+        var request=new ImprovementOverview.Request(UUID.randomUUID(),view.path("snapshot").asText(),true);
+        assertThatThrownBy(()->api.prioritize(peer,product,request)).isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(()->api.prioritize(owner,product,new ImprovementOverview.Request(UUID.randomUUID(),
+                request.snapshot(),false))).isInstanceOf(ResponseStatusException.class);
+        verify(runtime,never()).execute(any(),any(),any());
+        var result=obj("nextAction","request-evidence","why","Long wait","suggestedOutcome","Measure the list",
+                "unknowns",List.of("Peak traffic"),"evidenceRefs",List.of("e1"));
+        when(runtime.execute(eq("journey-next"),any(),any())).thenReturn(obj("status","draft","output",result));
+        var draft=api.prioritize(owner,product,request);
+        assertThat(draft.path("finding").asText()).isEqualTo("one");
+        assertThat(api.prioritize(owner,product,request)).isEqualTo(draft);
+        assertThat(api.prioritize(owner,product,new ImprovementOverview.Request(UUID.randomUUID(),
+                request.snapshot(),true))).isEqualTo(draft);
+        assertThat(api.home(owner,product).path("version").asInt()).isEqualTo(v);
+        assertThat(api.home(owner,product).at("/improvement/advice")).isEqualTo(draft);
+        save("preference",obj("optedOut",true));
+        assertThat(api.home(owner,product).at("/improvement/advice").isMissingNode()).isTrue();
+        conflict(()->api.prioritize(owner,product,request));
+        verify(runtime,times(1)).execute(any(),any(),any());
+    }
+
+    @Test void adviceRequiresOneOfferedCitationAndNoPrematurePlanning(){
+        var view=new ImprovementOverview.Snapshot(List.of("one","two"),"pin",obj(
+                "available",List.of("request-evidence","hold","prepare-plan"),"facts",
+                List.of(obj("ref","e1","kind","ai-inferred"),obj("ref","e2","kind","accepted-finding"))));
+        for(var refs:List.of(List.of(),List.of("e1"),List.of("e3"),List.of("e1","e2"))){
+            var answer=obj("status","draft","output",obj("nextAction","prepare-plan","why","A",
+                    "suggestedOutcome","B","unknowns",List.of(),"evidenceRefs",refs));
+            assertThatThrownBy(()->ImprovementOverview.validate(view,answer)).isInstanceOf(ResponseStatusException.class);
+        }
     }
     private Group repeated(UUID product,UUID review){
         var group=new Group("first",Set.of("first","second"),List.of(
@@ -590,6 +635,39 @@ class JourneyTest {
         assertThat(risks.findById(d.selected()).orElseThrow().getWorkspace()).isNull();
         assertThat(risks.findById(d.excluded()).orElseThrow().getWorkspace()).isNull();
         assertThat(db.queryForObject("select count(*) from journey_entries where journey_id=? and kind='apply'",Integer.class,j)).isZero();
+    }
+
+    @Test void assignCitedFixOnceAndKeepVerificationLinked() {
+        var d=delivery();
+        var product=d.product().getId();
+        var review=UUID.randomUUID();
+        var location=new ReviewObservation.Citation(1,0,"SK_LIB_PERFORMANCE","api/Inbox.java",28);
+        when(observations.groups(owner,product,review)).thenReturn(Map.of(new Position(1,0,false),
+                new Group("issue",Set.of("issue"),List.of(location),"org/app","a".repeat(40))));
+        var choices=api.home(owner,product).path("choices");
+        var stamp="";
+        for(var s:choices.path("services"))
+            if(s.path("id").asText().equals(d.service().getId().toString()))stamp=s.path("stamp").asText();
+        var data=obj("finding",obj("review",review,"step",1,"index",0,"text","Late limit"),
+                "title","Limit rows","proof","Check query counts","workspace",d.workspace().getId(),
+                "workspaceStamp",choices.at("/workspaces/0/stamp"),"service",d.service().getId(),
+                "serviceStamp","changed","module",null);
+        assertThatThrownBy(()->api.fix(owner,product,cmd("assign-fix",data))).isInstanceOf(ResponseStatusException.class);
+        assertNoAssignment(d);
+        var command=cmd("assign-fix",data.put("serviceStamp",stamp));
+        assertThatThrownBy(()->api.fix(peer,product,command)).isInstanceOf(ResponseStatusException.class);
+        var applied=api.fix(owner,product,command);
+        assertThat(applied.data().at("/receipts/fix/state").asText()).isEqualTo("assigned");
+        assertThat(api.fix(owner,product,command)).isEqualTo(applied);
+        assertThat(api.home(owner,product).at("/linkedServices/"+applied.version()+":fix/service").asText())
+                .isEqualTo(d.service().getId().toString());
+        v=applied.version();
+        assertThatThrownBy(()->api.fix(owner,product,cmd("assign-fix",data))).isInstanceOf(ResponseStatusException.class);
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(d.workspace().getId())).hasSize(1);
+        save("fact",fact().put("topic","delivery").put("kind","observed"));
+        save("proof",obj("work",applied.version(),"step","fix","fact",v,"target","one","accept",true,
+                "status","fixed","coverage","Only five rows loaded"));
+        assertThat(api.home(owner,product).path("outstanding")).isEmpty();
     }
     private Entry approveStep(ObjectNode step){
         save("preview",obj("steps",List.of(step)));

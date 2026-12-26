@@ -88,8 +88,8 @@ class LoomAIIntegrationControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", org.hamcrest.Matchers.hasSize(greaterThanOrEqualTo(2))))
                 .andExpect(jsonPath("$[0].type").exists())
-                .andExpect(jsonPath("$[?(@.type == 'TEAM_PROFILE')]").exists())
-                .andExpect(jsonPath("$[?(@.type == 'SOLO_EXPERT_PROFILE')]").exists());
+                .andExpect(jsonPath("$[?(@.type == 'TEAM_PROFILE')]").doesNotExist())
+                .andExpect(jsonPath("$[?(@.type == 'SOLO_EXPERT_PROFILE')]").doesNotExist());
 
         mockMvc.perform(post("/api/ai/loomai/knowledge-sync").with(auth(admin)))
                 .andExpect(status().isOk())

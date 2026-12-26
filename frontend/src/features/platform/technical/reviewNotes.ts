@@ -8,7 +8,7 @@ import {
 } from '../journey/journey';
 import type { Step } from '../journey/PlanEditor';
 import { baseline, verificationStatus, type Task } from '../journey/WorkProof';
-import type { ReviewReport, SourceFinding } from '../review/reviewModel';
+import type { ReviewReport, SavedReview, SourceFinding } from '../review/reviewModel';
 import type { SourceCitation } from '../review/sourceFindings';
 
 import type { Filter } from './reviews';
@@ -26,6 +26,7 @@ export type Note = {
   note?: Entry;
   suggestion?: ReturnType<typeof savedFindings>[number];
   source?: SourceFinding;
+  saved?: SavedReview;
   tasks: LinkedTask[];
   disposition?: string;
 };
@@ -44,6 +45,8 @@ export const sourceLabel = (n: Note) =>
         ? 'Accepted AI finding'
         : 'Planned review finding';
 export function noteStatus(n: Note) {
+  if (n.saved?.result === 'pending') return 'Awaiting final review';
+  if (n.saved?.result === 'incomplete') return 'Incomplete review';
   if (n.disposition === 'dismissed') return 'Dismissed';
   if (n.disposition === 'later') return 'Set aside';
   if (n.suggestion) return 'Needs your review';
@@ -63,6 +66,8 @@ export function noteStatus(n: Note) {
 }
 export function matchesNote(n: Note, filter: Filter) {
   switch (filter) {
+    case 'AI suggestions':
+      return !!n.suggestion && !savedForLater(n);
     case 'Security':
     case 'Blockers':
       return false;
@@ -151,25 +156,33 @@ export function reviewNotes(j: Journey, reports: ReviewReport[] = []) {
         if (n) n.tasks.push({ key, task, link: confirmed, verified: verificationStatus(task) });
     }
   }
-  for (const r of reports) {
-    if (
-      r.productId !== j.product ||
-      r.outcome !== 'completed' ||
-      r.awaitingFinal ||
-      r.archived ||
-      !(r.expiresAt > Date.now())
-    )
-      continue;
+  const stored = (j.savedReviews ?? []).filter(r => r.productId === j.product);
+  const current = reports.filter(
+    r =>
+      !stored.some(s => s.ref === r.ref) &&
+      !(
+        r.productId !== j.product ||
+        r.retainsFindings ||
+        r.outcome !== 'completed' ||
+        r.awaitingFinal ||
+        r.archived ||
+        !(r.expiresAt > Date.now())
+      )
+  );
+  for (const r of [...stored.map(s => ({ ...s, timeline: [] })), ...current]) {
     for (const item of savedFindings(j, r)) {
       const [step, index] = item.id.split(':').map(Number);
       const detail = r.sourceUpdates?.[step!]?.findings[index!];
       const known = [...notes.values()].find(
         n => n.record.basis !== 'owner' && item.matches(n.record)
       );
+      // Saved runs arrive newest first. Keep the original citation and task together.
+      if (known?.saved) continue;
       const n =
         known ??
         get(
           {
+            identity: item.identity,
             review: r.ref,
             step,
             index,
@@ -184,6 +197,7 @@ export function reviewNotes(j: Journey, reports: ReviewReport[] = []) {
         n.source = detail;
         n.title = detail.title;
       }
+      if ('origin' in r) n.saved = r;
       if (!known) {
         n.suggestion = item;
         n.disposition = String(

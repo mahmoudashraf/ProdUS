@@ -10,7 +10,7 @@ export function middleware(request: NextRequest) {
   const host = request.headers.get('host')?.split(':')[0] || '';
   const pathname = request.nextUrl.pathname;
 
-  if (shouldPassThrough(pathname)) {
+  if (shouldPassThrough(pathname) || pathname === '/join-experts' || pathname === '/experts') {
     return NextResponse.next();
   }
 

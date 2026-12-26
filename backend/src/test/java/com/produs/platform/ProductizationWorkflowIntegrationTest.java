@@ -70,6 +70,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @ActiveProfiles("test")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_EACH_TEST_METHOD)
 class ProductizationWorkflowIntegrationTest {
+    @Autowired org.springframework.jdbc.core.JdbcTemplate talentDb;
+    @Autowired com.produs.experts.ExpertProfileRepository people;
     // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
     @MockBean com.produs.review.ProductRepositorySetup repositorySetup;
 
@@ -470,6 +472,7 @@ class ProductizationWorkflowIntegrationTest {
     }
 
     @Test
+    @org.springframework.test.context.jdbc.Sql("/db/changelog/V061__expert_network.sql")
     void ownerCanRunProductizationWorkflowWithMockedPlatformData() throws Exception {
         User owner = saveUser("owner-workflow@produs.test", User.UserRole.PRODUCT_OWNER);
         User anotherOwner = saveUser("other-owner@produs.test", User.UserRole.PRODUCT_OWNER);
@@ -480,6 +483,14 @@ class ProductizationWorkflowIntegrationTest {
         User admin = saveUser("admin-workflow@produs.test", User.UserRole.ADMIN);
         PlatformCatalog catalog = saveCatalog();
         Team recommendedTeam = saveRecommendedTeam(teamManager, catalog);
+        mockMvc.perform(get("/api/teams")).andExpect(jsonPath("$",hasSize(0)));
+        var lead=new com.produs.experts.ExpertProfile();
+        lead.setUser(teamManager);
+        lead.setDisplayName("Alex");
+        lead.setSoloMode(false);
+        people.save(lead);
+        com.produs.talent.TalentFixture.vetted(talentDb,teamManager.getId(),lead.getId(),false,catalog.launchReadiness().getId());
+        com.produs.talent.TalentFixture.vetted(talentDb,teamManager.getId(),recommendedTeam.getId(),true,catalog.launchReadiness().getId());
 
         mockMvc.perform(get("/api/catalog/categories"))
                 .andExpect(status().isOk())
@@ -582,6 +593,8 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(jsonPath("$.soloMode").value(true))
                 .andExpect(jsonPath("$.profilePhotoUrl").value("https://images.produs.test/aisha-profile.jpg"));
 
+        mockMvc.perform(get("/api/expert-profiles")).andExpect(jsonPath("$",hasSize(0)));
+        com.produs.talent.TalentFixture.vetted(talentDb,soloExpert.getId(),people.findByUserId(soloExpert.getId()).orElseThrow().getId(),false,catalog.launchReadiness().getId());
         mockMvc.perform(get("/api/expert-profiles").with(auth(owner)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].displayName").value("Aisha Rahman"));
@@ -616,6 +629,7 @@ class ProductizationWorkflowIntegrationTest {
                                 """))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.name").value("Aisha Launch Studio"))
+                .andExpect(jsonPath("$.verificationStatus").value("APPLIED"))
                 .andExpect(jsonPath("$.headline").value("Secure backend launches without heavyweight staffing"))
                 .andExpect(jsonPath("$.coverPhotoUrl").value("https://images.produs.test/team-cover.jpg"))
                 .andReturn();
@@ -662,14 +676,14 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.email").value(invitedSpecialist.getEmail()))
                 .andExpect(jsonPath("$.role").value("QUALITY_REVIEWER"))
-                .andExpect(jsonPath("$.status").value("ACCEPTED"))
+                .andExpect(jsonPath("$.status").value("PENDING"))
                 .andReturn();
         UUID invitationId = readId(invitationResult);
 
         mockMvc.perform(get("/api/teams/invitations/mine").with(auth(invitedSpecialist)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].team.id").value(soloTeamId.toString()))
-                .andExpect(jsonPath("$[0].status").value("ACCEPTED"));
+                .andExpect(jsonPath("$[0].status").value("PENDING"));
 
         mockMvc.perform(put("/api/teams/invitations/{invitationId}", invitationId)
                         .with(auth(invitedSpecialist))
@@ -919,6 +933,12 @@ class ProductizationWorkflowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(1)));
 
+        talentDb.update("update talent_applications set curated=false where id=?",recommendedTeam.getId());
+        mockMvc.perform(put("/api/commerce/proposals/{id}/status", proposalId)
+                        .with(auth(owner)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"status\":\"OWNER_ACCEPTED\"}"))
+                .andExpect(status().isConflict());
+        talentDb.update("update talent_applications set curated=true where id=?",recommendedTeam.getId());
         mockMvc.perform(put("/api/commerce/proposals/{id}/status", proposalId)
                         .with(auth(owner))
                         .contentType(MediaType.APPLICATION_JSON)

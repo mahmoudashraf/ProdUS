@@ -40,7 +40,8 @@ final class ReviewSchema {
         }
         rename(db, "review_grants", "review_verification_area", "%VERIFICATION_CONTEXT%");
         for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql",
-                "V057__skill_library.sql", "V057__skill_studio.sql", "V058__review_specialist.sql")) {
+                "V057__skill_library.sql", "V057__skill_studio.sql", "V058__review_specialist.sql",
+                "V060__product_review_findings.sql")) {
             try (var migration = new Liquibase("db/changelog/" + file,
                     new ClassLoaderResourceAccessor(), new JdbcConnection(db.getDataSource().getConnection()))) {
                 migration.update(new Contexts());

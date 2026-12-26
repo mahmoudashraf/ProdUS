@@ -56,6 +56,18 @@ class JourneyFixChecksTest {
         assertThat(JourneyFixChecks.accept(journal,request,result).path("status").asText()).isEqualTo("fixed");
     }
 
+    @Test void namedGoalKeepsExactApprovedSourceBaseline() {
+        journal.latest("goal").data().put("revision","Pilot");
+        apply.put("revision","Pilot").put("findingRevision",base).put("findingIdentity","team-query");
+        note.put("identity","team-query");
+        assertThat(context(target).path("baseline").asText()).isEqualTo(base);
+        assertThatThrownBy(()->context(base)).isInstanceOf(ResponseStatusException.class);
+        apply.put("findingIdentity","different");
+        assertThatThrownBy(()->context(target)).isInstanceOf(ResponseStatusException.class);
+        apply.put("findingIdentity","team-query").put("findingRevision",target);
+        assertThatThrownBy(()->context(target)).isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void storesTheCheckedRevisionAndOnlyTheActualVerdict() {
         Map.of("supported","fixed","still-open","still-open","inconclusive","unverified").forEach((answer,status) -> {
             var result = JourneyFixChecks.accept(journal,request,report(answer));

@@ -5,16 +5,22 @@ import ChatOutlined from '@mui/icons-material/ChatOutlined';
 import Script from 'next/script';
 import { useEffect, useState } from 'react';
 import { watchPrivateAdapter } from '@/features/platform/engage/privateAdapter';
+import { reviewsFor } from '@/features/platform/technical/reviews';
 
 export default function EngagePage() {
   const [loaded, setLoaded] = useState(false);
   const [state, setState] = useState<'connecting' | 'ready' | 'unavailable'>('connecting');
   const [headers, setHeaders] = useState<Record<string, string>>();
+  const [product, setProduct] = useState<string>();
 
   useEffect(
     () =>
-      watchPrivateAdapter(setHeaders, () => {
+      watchPrivateAdapter((value, id) => {
+        setHeaders(value);
+        setProduct(id);
+      }, () => {
         setHeaders(undefined);
+        setProduct(undefined);
         setState('unavailable');
       }),
     []
@@ -92,6 +98,7 @@ export default function EngagePage() {
             {state === 'ready' ? 'Open conversation' : 'Connecting...'}
           </Button>
         )}
+        {product && <Button href={reviewsFor(product).list()}>Open product findings</Button>}
         <Button href="/dashboard">Back to dashboard</Button>
       </Stack>
     </Container>

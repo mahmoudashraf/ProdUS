@@ -14,6 +14,7 @@ import static com.produs.journey.JourneyData.*;
 
 @Service @RequiredArgsConstructor
 class JourneyHelp {
+    private final com.produs.talent.TalentPolicy policy;
     private final JourneyStore store;
     private final JdbcTemplate db;
     static final String[] ROLES={"Business analyst","Business developer","Market researcher","Product designer",
@@ -49,6 +50,7 @@ class JourneyHelp {
             return mine(u);
         }
         String basis=one(d,"basis","fixed","hourly","quote");
+        allow(policy.enrolled(u));
         var offer=obj("role",one(d,"role",ROLES),"deliverable",text(d,"deliverable",400),"language",text(d,"language",80),
                 "mode",one(d,"mode","review","lead"),"currency",one(d,"currency","USD","EUR","GBP"),
                 "basis",basis,"terms",text(d,"terms",400),"window",text(d,"window",120),"valid",future(d,"valid"));
@@ -74,7 +76,8 @@ class JourneyHelp {
         return db.query(OFFER+" and o.provider<>? order by o.updated_ms desc",(r,i)->read(r.getString(3))
             .put("recipient",r.getString(1)).put("revision",r.getInt(2)).put("updated",r.getLong(4))
             .put("name",r.getString(5)).put("availability",r.getString(6)).put("timezone",r.getString(7)),owner)
-            .stream().filter(n->!n.path("paused").asBoolean()&&!day(n,"valid").isBefore(LocalDate.now())).toList();
+            .stream().filter(n->!n.path("paused").asBoolean()&&!day(n,"valid").isBefore(LocalDate.now()))
+            .filter(n->policy.individual(id(n,"recipient"))).toList();
     }
     private ObjectNode preview(User u,Journal j,JsonNode d){
         var owner=actor(u);
@@ -111,6 +114,7 @@ class JourneyHelp {
             future(shared,"due");
             UUID recipient=id(draft.data(),"recipient");
             if(shared.has("offer")){
+                policy.lock();
                 db.queryForList("select provider from journey_offers where provider=? for update",UUID.class,recipient);
                 current(offers(u).contains(shared.path("offer")));
             }else current(db.queryForObject("select count(*) from users where id=? and lower(email)=lower(?)",Integer.class,recipient,draft.data().path("address").asText())==1);
@@ -127,6 +131,7 @@ class JourneyHelp {
         ObjectNode result=obj("id",d.path("id"),"previous",b.path("version"),"action",action);
         String after=switch(action){
             case "accept-quote" -> {
+                policy.lock();
                 current("quoted".equals(state));
                 var quote=b.path("quote");future(quote,"valid");future(quote,"due");
                 db.queryForList("select provider from journey_offers where provider=? for update",UUID.class,id(b,"recipient"));
@@ -194,6 +199,8 @@ class JourneyHelp {
         var brief=b.path("brief");
         String after;
         if(action.equals("quote")){
+            policy.lock();
+            current(policy.individual(u.getId()));
             check(brief.has("offer")&&!state.equals("agreed"));
             var quote=obj("scope",text(d,"scope",400),"total",num(d,"total",0,1000000000),
                     "currency",brief.path("offer").path("currency"),"valid",future(d,"valid"),"due",future(d,"due"));

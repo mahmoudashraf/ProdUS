@@ -89,6 +89,7 @@ class ReviewIntegrationTest {
     @Autowired ReviewEvents worker;
     @Autowired ReviewGrants grants;
     @Autowired ReviewObservation observations;
+    @Autowired ProductReviewFindings retained;
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired EngageProperties engage;
@@ -1719,7 +1720,7 @@ class ReviewIntegrationTest {
         var decision = Map.of("approve",true,"decisionId",preview.get("decisionId"),"repository",preview.get("repository"),
                 "revision",preview.get("revision"),"specialist",preview.get("specialist"),
                 "areas",List.of(first.get("area")),"digests",Map.of(first.get("area"),first.get("digest")),
-                "reservationMicros",2*(int)preview.get("perTurn"));
+                "reservationMicros",2*(int)preview.get("perTurn"),"retainFindings",true);
         ok(chat(path+"/decision",decision));
         assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
@@ -1952,6 +1953,99 @@ class ReviewIntegrationTest {
         var saved = grants.lock(ref);
         grant = Map.of("snapshotRef", saved.snapshotRef());
         evidence = grants.verify(saved).ids().keySet().iterator().next();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"chat","direct","tampered"})
+    void productEvidenceSurvivesWorkerCleanupWithoutBrowser(String scenario) throws Exception {
+        boolean conversational = "chat".equals(scenario);
+        UUID product=(UUID)approval.get("productId");
+        if (conversational) {
+            openChat();
+            ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
+                    .header("Idempotency-Key","retained"));
+            ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+            grant=Map.of("snapshotRef",grants.lock(ref).snapshotRef());
+            evidence=(String)((List<?>)ok(signed(AUTH,authorization())).get("evidenceScope")).getFirst();
+        } else {
+            var request=engineeringRequest(engineeringSource(700000,700000),List.of("SK_LIB_PERFORMANCE"));
+            request.put("retainFindings",true);
+            approvedSource(request);
+        }
+        var pin=grants.connectedSource(grants.lock(ref));
+        var session=mock(CodexSession.class);
+        when(session.ready()).thenReturn(true);
+        when(provider.ready()).thenReturn(true);
+        var thread=UUID.randomUUID();
+        try(var ignored=mockConstruction(CodexReadiness.class,(reviewer, context)->{
+            when(reviewer.ready()).thenReturn(true);
+            when(reviewer.review(any(),any())).thenAnswer(invocation->{
+                CodexReadiness.Task task=invocation.getArgument(0);
+                var issue=ReviewSourceTest.issue();
+                issue.put("path","api/Inbox.java");
+                var findings=task.phase().equals("OVERVIEW") ? List.of() : List.of(issue);
+                return Optional.of(new CodexReadiness.Result(thread,json(Map.of(
+                        "revision",pin.revision(),"topic",task.phase(),"findings",findings)),500,50));
+            });
+        })) {
+            var receipt=commands.execute(ReviewTool.START,start());
+            var instance=privateWorker();
+            ReflectionTestUtils.setField(instance,"connectedSession",session);
+            instance.poll();
+            var next=steer(receipt);
+            next.put("instruction","Continue the approved scope");
+            commands.execute(ReviewTool.STEER,next);
+            instance.poll();
+        }
+        assertThat(observations.saved(owner,product).getFirst()).containsEntry("result","pending");
+        if ("tampered".equals(scenario)) {
+            db.update("update review_finding_handoff set observation_digest=? where grant_ref=?","f".repeat(64),ref);
+            retained.receive();
+            var rejected = observations.saved(owner,product).getFirst();
+            assertThat(rejected).containsEntry("result","incomplete");
+            assertThat(json(rejected)).doesNotContain("api/Inbox.java");
+            assertThat(observations.groups(owner,product,(UUID)rejected.get("ref"))).isEmpty();
+            return;
+        }
+        retained.receive();
+        retained.receive();
+        var record=observations.saved(owner,product).getFirst();
+        var saved=(UUID)record.get("ref");
+        assertThat(record).containsEntry("result","pending").containsEntry("origin",conversational?"chat":"review");
+        assertThat(json(record)).contains("api/Inbox.java","Late limit").doesNotContain("jobId","manager_instruction","snapshotRef");
+        assertThat(observations.groups(owner,product,saved)).isEmpty();
+        if(conversational){
+            assertThat(saved.toString()).isNotEqualTo(ref);
+            doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent",
+                    "goal",Map.of("state","COMPLETE","reviewedByManager",true,"terminal",true,"answer","Reviewed",
+                    "assignments",List.of(Map.of("execution","EXTERNAL","profile","repository-review","state","COMPLETE"))),
+                    "conversationId",room.substring(room.lastIndexOf('/')+1)))
+                    .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+            ok(chat(room+"/work/parent",null));
+            assertThat(grants.lock(ref).outcome()).isNull();
+        } else {
+            var terminal=output("final","done");
+            terminal.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
+            ok(signed(OUTPUT,terminal));
+        }
+        var before=observations.identity(owner,product,saved,1,0);
+        assertThat(json(record)).contains(before);
+        var row=db.queryForMap("select r.*,o.method_pin,o.findings from product_review_runs r join product_review_observations o using(review_id) where r.review_id=?",saved);
+        var item=object(json(((List<?>)object((String)row.get("findings")).get("findings")).getFirst()));
+        item.put("file",99);
+        row.put("review_id",UUID.randomUUID());
+        assertThat(ProductReviewFindings.identity(row,item)).isEqualTo(before);
+        row.put("revision","another-commit");
+        assertThat(ProductReviewFindings.identity(row,item)).isNotEqualTo(before);
+        db.update("update review_grants set expires_at=0 where grant_ref=?",ref);
+        outbox.purge();
+        assertThat(observations.saved(owner,product)).hasSize(1);
+        assertThat(observations.identity(owner,product,saved,1,0)).isEqualTo(before);
+        assertThat(observations.saved(owner,UUID.randomUUID())).isEmpty();
+        assertThat(observations.saved(User.builder().id(UUID.randomUUID()).role(User.UserRole.PRODUCT_OWNER).build(),product)).isEmpty();
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",pin.sourceId());
+        assertThat(observations.saved(owner,product)).isEmpty();
+        assertThat(observations.groups(owner,product,saved)).isEmpty();
     }
 
     @Test

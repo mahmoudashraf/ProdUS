@@ -43,6 +43,7 @@ import static com.produs.dto.PlatformDtos.toTeamResponse;
 @RequestMapping("/api/teams")
 @RequiredArgsConstructor
 public class TeamController {
+    private final com.produs.talent.TalentPolicy policy;
 
     private final TeamRepository teamRepository;
     private final TeamCapabilityRepository capabilityRepository;
@@ -56,7 +57,9 @@ public class TeamController {
 
     @GetMapping
     public List<TeamResponse> list() {
+        var listed=policy.listedIds();
         return teamRepository.findByActiveTrueOrderByCreatedAtDesc().stream()
+                .filter(t->listed.contains(t.getId()))
                 .map(team -> toTeamResponse(team))
                 .toList();
     }
@@ -79,12 +82,14 @@ public class TeamController {
     @GetMapping("/{id}")
     public TeamResponse get(@PathVariable UUID id) {
         return toTeamResponse(teamRepository.findByIdAndActiveTrue(id)
+                .filter(policy::listed)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found")));
     }
 
     @GetMapping("/{id}/capabilities")
     public List<TeamCapabilityResponse> capabilities(@PathVariable UUID id) {
         teamRepository.findByIdAndActiveTrue(id)
+                .filter(policy::listed)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         return capabilityRepository.findByTeamId(id).stream()
                 .map(capability -> toTeamCapabilityResponse(capability))
@@ -113,16 +118,19 @@ public class TeamController {
     }
 
     @PutMapping("/{id}")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("hasAnyRole('TEAM_MANAGER','SPECIALIST','ADMIN')")
     public TeamResponse update(@AuthenticationPrincipal User manager, @PathVariable UUID id, @Valid @RequestBody TeamRequest request) {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerOrAdmin(manager, team);
+        policy.edited(id);
         apply(team, request);
         return toTeamResponse(teamRepository.save(team));
     }
 
     @PostMapping("/{id}/capabilities")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("hasAnyRole('TEAM_MANAGER','ADMIN')")
     public TeamCapabilityResponse createCapability(
             @AuthenticationPrincipal User manager,
@@ -132,6 +140,7 @@ public class TeamController {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerOrAdmin(manager, team);
+        policy.edited(id);
 
         ServiceCategory category = categoryRepository.findById(request.serviceCategoryId())
                 .orElseThrow(() -> new IllegalArgumentException("Service category not found"));
@@ -174,7 +183,7 @@ public class TeamController {
     }
 
     @GetMapping("/{id}/invitations")
-    @PreAuthorize("hasAnyRole('TEAM_MANAGER','SPECIALIST','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public List<TeamInvitationResponse> invitations(@AuthenticationPrincipal User manager, @PathVariable UUID id) {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
@@ -193,7 +202,7 @@ public class TeamController {
     }
 
     @PostMapping("/{id}/invitations")
-    @PreAuthorize("hasAnyRole('TEAM_MANAGER','SPECIALIST','ADMIN')")
+    @PreAuthorize("isAuthenticated()")
     public TeamInvitationResponse invite(
             @AuthenticationPrincipal User manager,
             @PathVariable UUID id,
@@ -222,16 +231,14 @@ public class TeamController {
         invitation.setStatus(TeamInvitation.InvitationStatus.PENDING);
 
         userRepository.findByEmail(email).ifPresent(user -> {
-            ensureMember(team, user, invitation.getRole());
-            invitation.setStatus(TeamInvitation.InvitationStatus.ACCEPTED);
             notificationService.notify(
                     user,
                     manager,
                     PlatformNotification.NotificationType.NETWORK_TEAM_INVITATION,
                     PlatformNotification.NotificationPriority.NORMAL,
-                    "You were added to " + team.getName(),
+                    "Invitation to join " + team.getName(),
                     request.message(),
-                    "/expert-network/team-profile",
+                    "/experts?view=teams",
                     "TEAM_INVITATION",
                     team.getId(),
                     null
@@ -242,15 +249,18 @@ public class TeamController {
     }
 
     @PutMapping("/invitations/{invitationId}")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("isAuthenticated()")
     public TeamInvitationResponse reviewInvitation(
             @AuthenticationPrincipal User user,
             @PathVariable UUID invitationId,
             @Valid @RequestBody TeamInvitationReviewRequest request
     ) {
-        TeamInvitation invitation = teamInvitationRepository.findById(invitationId)
+        TeamInvitation invitation = teamInvitationRepository.findForReview(invitationId)
                 .orElseThrow(() -> new IllegalArgumentException("Invitation not found"));
 
+        if(invitation.getStatus()!=TeamInvitation.InvitationStatus.PENDING)
+            throw new IllegalArgumentException("Invitation is no longer pending");
         if (request.status() == TeamInvitation.InvitationStatus.CANCELLED) {
             requireManagerOrAdmin(user, invitation.getTeam());
             invitation.setStatus(TeamInvitation.InvitationStatus.CANCELLED);
@@ -406,9 +416,8 @@ public class TeamController {
         team.setTimezone(request.timezone());
         team.setCapabilitiesSummary(request.capabilitiesSummary());
         team.setTypicalProjectSize(request.typicalProjectSize());
-        if (request.verificationStatus() != null) {
-            team.setVerificationStatus(request.verificationStatus());
-        }
+        if (team.getVerificationStatus()!=Team.VerificationStatus.SUSPENDED)
+            team.setVerificationStatus(Team.VerificationStatus.APPLIED);
         team.setActive(request.active() == null || request.active());
     }
 

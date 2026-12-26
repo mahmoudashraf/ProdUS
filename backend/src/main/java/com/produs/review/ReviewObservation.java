@@ -12,6 +12,7 @@ import static com.produs.review.ReviewJson.*;
 public class ReviewObservation {
     private final OwnerReviewStore store;
     private final ReviewGrants grants;
+    private final ProductReviewFindings records;
     private static final List<String> EXACT = List.of("path","line","title","reason","impact","recommendation",
             "verify","service","priority","confidence");
 
@@ -19,10 +20,27 @@ public class ReviewObservation {
         this(store, null);
     }
 
-    @Autowired
     ReviewObservation(OwnerReviewStore store, ReviewGrants grants) {
+        this(store, grants, null);
+    }
+
+    @Autowired
+    ReviewObservation(OwnerReviewStore store, ReviewGrants grants, ProductReviewFindings records) {
         this.store = store;
         this.grants = grants;
+        this.records = records;
+    }
+
+    public List<Map<String,Object>> saved(User owner, UUID product) {
+        return records == null ? List.of() : records.list(owner,product,null);
+    }
+
+    // Reuse the same citation groups for the product overview as for accepting a finding.
+    public static Map<Position,Group> savedGroups(UUID product, Map<String,Object> report) {
+        if (!product.equals(report.get("productId")) || !"complete".equals(report.get("result"))
+                || !(report.get("ref") instanceof UUID ref) || !(report.get("sourceUpdates") instanceof List<?> rows))
+            return Map.of();
+        return source(rows,product,ref,report.get("source") instanceof ReviewSource pin ? pin : null);
     }
 
     public record Position(int step, int index, boolean assessment) {}
@@ -103,8 +121,21 @@ public class ReviewObservation {
     }
 
     public Map<Position,Group> groups(User owner, UUID product, UUID review) {
+        var retained = records == null ? List.<Map<String,Object>>of() : records.list(owner,product,review);
+        if (!retained.isEmpty()) {
+            var record = retained.getFirst();
+            var groups = new HashMap<Position,Group>();
+            if ("complete".equals(record.get("result")) && record.get("sourceUpdates") instanceof List<?> rows)
+                groups.putAll(source(rows, product, review, (ReviewSource)record.get("source")));
+            if ("chat".equals(record.get("origin"))) return groups;
+            var archived = store.planningReport(owner,review);
+            if (completed(archived,product) && Boolean.TRUE.equals(archived.get("archived")))
+                groups.putAll(assessments(archived,product,review));
+            return groups;
+        }
         var local = store.planningReport(owner, review);
-        if (local == null || !product.equals(local.get("productId")) || !"completed".equals(local.get("outcome"))
+        if (local == null || Boolean.TRUE.equals(local.get("retainsFindings"))
+                || !product.equals(local.get("productId")) || !"completed".equals(local.get("outcome"))
                 || !canPlan(local, review))
             return Map.of();
         if (Boolean.TRUE.equals(local.get("archived"))) return assessments(local, product, review);
@@ -138,7 +169,7 @@ public class ReviewObservation {
         return result;
     }
 
-    private record Occurrence(Position position, String identity, Citation citation) {}
+    private record Occurrence(Position position, String identity, String original, Citation citation) {}
 
     private static Map<Position,Group> source(List<?> rows, UUID product, UUID review, ReviewSource pin) {
         Map<Object,List<Occurrence>> matches = new LinkedHashMap<>();
@@ -156,14 +187,20 @@ public class ReviewObservation {
                         || item.get(k) instanceof String s && !s.isBlank());
                 Object key = complete ? EXACT.stream().map(item::get).toList() : position;
                 String original = hash(json(List.of(product, review, step, index, item)));
-                matches.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new Occurrence(position, original, citation));
+                String identity = row.get("identities") instanceof List<?> ids && index < ids.size()
+                        && ids.get(index) instanceof String stable ? stable : original;
+                matches.computeIfAbsent(key, ignored -> new ArrayList<>()).add(new Occurrence(position, identity, original, citation));
             }
         }
         Map<Position,Group> result = new HashMap<>();
         for (var items : matches.values()) {
-            // Preserve the first original identity and honor every pre-grouping ledger receipt.
+            var aliases = new HashSet<String>();
+            for (var item : items) {
+                aliases.add(item.identity());
+                aliases.add(item.original());
+            }
             var group = new Group(items.getFirst().identity(),
-                    Set.copyOf(items.stream().map(Occurrence::identity).toList()),
+                    Set.copyOf(aliases),
                     items.stream().map(Occurrence::citation).filter(Objects::nonNull).toList(),
                     pin == null ? null : pin.repository(), pin == null ? null : pin.revision());
             for (var item : items) result.put(item.position(), group);

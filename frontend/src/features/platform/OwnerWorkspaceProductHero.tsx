@@ -25,6 +25,8 @@ import { Surface, formatLabel } from './PlatformComponents';
 import ProductReviewPaths from './ProductReviewPaths';
 import ProductWorkLinks from './ProductWorkLinks';
 import ProductDecision from './technical/ProductDecision';
+import ProductOverview from './technical/ProductOverview';
+import { blocker } from './technical/reviews';
 import { nextNote } from './technical/reviewNotes';
 import { LaunchLink } from './technical/PlanPriority';
 import { useReviewNotes } from './technical/useReviewNotes';
@@ -87,38 +89,79 @@ export default function OwnerWorkspaceProductHero({
   activeWorkspaceCount,
   totalWorkspaceCount,
 }: OwnerWorkspaceProductHeroProps) {
-  const { j, notes, error, reload } = useReviewNotes(product.id);
+  const { j, notes, error, reload, partial } = useReviewNotes(product.id, reviewEnabled);
   const work = !j?.closed ? nextNote(notes) : undefined;
+  const guard = !!(
+    launchStatus.blockerCount ||
+    scannerProofSummary.active ||
+    scannerProofSummary.unavailable ||
+    scannerProofSummary.review?.incomplete ||
+    scannerProofSummary.loading ||
+    (scannerProofSummary.firstBlocker?.productProfileId === product.id &&
+      blocker(scannerProofSummary.firstBlocker)) ||
+    scannerProofSummary.currentRisks?.some(r => r.productProfileId === product.id && blocker(r))
+  );
+  const decision = (
+    <ProductDecision
+      work={guard ? undefined : work}
+      productId={product.id}
+      proof={scannerProofSummary}
+      launch={launchStatus}
+      plan={onPrimaryAction}
+      risks={topOwnerRisks}
+    />
+  );
   return (
     <Surface>
       <Stack spacing={2.5} sx={{ overflowWrap: 'anywhere' }}>
-        <Box>
-          <Typography color="text.secondary">{formatLabel(product.businessStage)}</Typography>
-          <Typography component="h1" variant="h2" sx={{ fontSize: { xs: 26, sm: 34 }, mt: 0.75 }}>
-            {product.name}
-          </Typography>
-          {product.summary && (
-            <Typography color="text.secondary" mt={1}>
-              {product.summary}
-            </Typography>
-          )}
-        </Box>
-        <ProductDecision
-          work={work}
-          productId={product.id}
-          proof={scannerProofSummary}
-          launch={launchStatus}
-          plan={onPrimaryAction}
-          risks={topOwnerRisks}
-        />
-        {error && <Button onClick={()=>void reload()}>Reload saved work</Button>}
-        <LaunchLink j={j} from="product"/>
+        {j ? (
+          <ProductOverview
+            key={product.id}
+            product={product}
+            j={j}
+            notes={notes}
+            reload={reload}
+            guard={guard}
+            plan={onPrimaryAction}
+            partial={partial}
+            fallback={decision}
+            reviewEnabled={reviewEnabled}
+            launch={
+              launchStatus.label === 'Evidence needed'
+                ? 'Launch readiness not confirmed'
+                : launchStatus.headline
+            }
+          />
+        ) : (
+          <>
+            <Box>
+              <Typography color="text.secondary">{formatLabel(product.businessStage)}</Typography>
+              <Typography
+                component="h1"
+                variant="h2"
+                sx={{ fontSize: { xs: 26, sm: 34 }, mt: 0.75 }}
+              >
+                {product.name}
+              </Typography>
+              {product.summary && (
+                <Typography color="text.secondary" mt={1}>
+                  {product.summary}
+                </Typography>
+              )}
+            </Box>
+            {decision}
+          </>
+        )}
+        {error && <Button onClick={() => void reload()}>Reload saved work</Button>}
+        <LaunchLink j={j} from="product" />
         <ProductReviewPaths
           productId={product.id}
           enabled={reviewEnabled}
           secondary={
             !!(
-              work || scannerProofSummary.review ||
+              work ||
+              notes.length ||
+              scannerProofSummary.review ||
               scannerProofSummary.openFindings ||
               launchStatus.blockerCount ||
               scannerProofSummary.active ||

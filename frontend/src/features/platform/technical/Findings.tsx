@@ -213,6 +213,7 @@ export default function Findings({
         parent={parent}
         back={back}
         fix={params?.get('task') === 'fix' || params?.get('task') === 'help'}
+        assign={params?.get('task')==='assign'}
       />
     );
   }

@@ -132,7 +132,7 @@ module.exports = async function reviewFlow({ browser, page, api, owner, desktop,
       'Restart the preview queue.',
       'Reopen a preview.'
     );
-    p.setDefaultTimeout(16000);
+    p.setDefaultTimeout(30000);
     await p.route('**/api/scanner/reviews**', route => {
       const u = new URL(route.request().url());
       if (u.origin !== new URL(p.url()).origin || route.request().method() !== 'GET')
@@ -212,7 +212,7 @@ module.exports = async function reviewFlow({ browser, page, api, owner, desktop,
         document.activeElement?.textContent?.includes('Shared reports load the entire history')
       );
       await click(title);
-      await click('Review assignment');
+      await click('Review assignment and expert help');
       await see('Who will handle this?');
       await snap('fix');
       await click('Finding');
