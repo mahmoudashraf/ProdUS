@@ -81,6 +81,7 @@ export function useWorkspaceCommandRouteState({
   ) => {
     const next = new URLSearchParams(searchParamString);
     if (workspaceId) next.set('workspace', workspaceId);
+    if(viewParamName==='workspaceView')for(const key of ['finding','page','show','fromRun','origin'])next.delete(key);
     next.delete(proofViewParamName);
     next.delete(teamViewParamName);
     next.delete(handoffViewParamName);

@@ -22,7 +22,7 @@ export default function TeamDeliveryOpportunitiesPanel({
       <SectionTitle title="Proposal Queue" action={<PastelChip label={`${proposals.length} records`} accent={appleColors.purple} />} />
       {proposals.length ? (
         <Stack spacing={0}>
-          {proposals.slice(0, 6).map((proposal, index) => (
+          {proposals.map((proposal, index) => (
             <Box key={proposal.id} sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.3fr 1fr 130px 120px' }, gap: 1.5, alignItems: 'center', py: 1.75, borderTop: index === 0 ? 0 : '1px solid', borderColor: 'divider' }}>
               <Box>
                 <Typography sx={{ fontWeight: 900 }}>{proposal.title}</Typography>

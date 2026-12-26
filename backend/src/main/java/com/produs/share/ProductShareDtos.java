@@ -16,8 +16,14 @@ public final class ProductShareDtos {
             String ownerNote,
             String viewerActionLabel,
             String viewerActionUrl,
-            LocalDateTime expiresAt
+            LocalDateTime expiresAt,
+            UUID reportId,
+            String previewVersion
     ) {}
+
+    public record Preview(PublicProductShareResponse page, String version) {}
+
+    public record ReportSource(UUID id, LocalDateTime createdAt, String workspaceName, int version, boolean historical) {}
 
     public record ProductShareLinkResponse(
             UUID id,
@@ -34,7 +40,9 @@ public final class ProductShareDtos {
             LocalDateTime createdAt,
             LocalDateTime lastAccessedAt,
             int accessCount,
-            boolean active
+            boolean active,
+            boolean frozen,
+            ReportSource source
     ) {}
 
     public record PublicProductShareResponse(
@@ -52,6 +60,8 @@ public final class ProductShareDtos {
             PublicShareSummary teamSummary,
             List<LockedShareSection> lockedSections,
             PublicViewerAction viewerAction,
+            boolean frozen,
+            ReportSource source,
             LocalDateTime expiresAt
     ) {}
 

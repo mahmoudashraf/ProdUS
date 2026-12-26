@@ -1,0 +1,39 @@
+[Unit]
+Description=ProdUS isolated staging owner API and signed receiver
+AssertPathExists=/run/netns/produs-stage-owner
+
+[Service]
+Type=exec
+User=produs-stage-receiver
+Group=produs-stage-receiver
+RootDirectory=/srv/produs-native-stage/receiver
+MountAPIVFS=yes
+NetworkNamespacePath=/run/netns/produs-stage-owner
+WorkingDirectory=/opt/produs
+LoadCredential=stage.properties:/etc/produs-native-stage/receiver.properties
+Environment=HOME=/tmp
+ExecStartPre=/bin/sh /opt/produs/headroom.sh receiver
+ExecStart=/usr/bin/java -XX:ActiveProcessorCount=1 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xms48m -Xmx224m -jar /opt/produs/app.jar \
+  --spring.profiles.active=native-stage \
+  --spring.config.location=classpath:/application.yml,file:%d/stage.properties,file:/opt/produs/common.properties,file:/opt/produs/receiver.properties
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=75%
+TasksMax=128
+Restart=no
+KillMode=control-group

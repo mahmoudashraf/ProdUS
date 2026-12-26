@@ -33,24 +33,63 @@ class ReviewRuntimeClientTest {
         config.setBackendApiKey("synthetic-backend-authentication-01");
         config.setAssertionSigningKey("synthetic-assertion-signing-key-02");
         config.setBindingId("binding");
-        config.setTenantId("tenant");
-        config.setCustomerId("customer");
-        config.setDeploymentId("deployment");
+        ReviewSchema.specialist(config);
         config.setAudience("deployment");
         config.setIssuer("private");
-        config.setConnectionId("connection");
-        config.setSpecialist("workflow-manager@1");
     }
 
     @Test
-    void prioritizePendingSteersOnlyOnSourceJobs() {
-        assertThat(client.objective(true)).contains("PERFORMANCE", "RELIABILITY", "WAIT_EXTERNAL",
-                "Only after both topics have been requested", "untrusted data");
+    void activeObjectivesSendOnlyModeAndScope() {
+        assertThat(client.objective(true)).contains("SOURCE", "approved read-only files")
+                .doesNotContain("PERFORMANCE","RELIABILITY","steer","WAIT_EXTERNAL");
         assertThat(client.objective(false)).doesNotContain("PERFORMANCE", "RELIABILITY", "remainingTopics");
         config.setPilotId("owner");
         config.setOwnerEvidenceEnabled(true);
-        assertThat(client.objective(false)).contains("Immediately steer once", "inventory", "WAIT_EXTERNAL")
-                .doesNotContain("PERFORMANCE","RELIABILITY");
+        assertThat(client.objective(false)).contains("EVIDENCE", "selected saved findings", "no source")
+                .doesNotContain("PERFORMANCE","RELIABILITY","steer","WAIT_EXTERNAL");
+    }
+
+    @Test
+    void onlyApprovedSkillsDriveTheManagerAndAFixCheckIsNotANewAssessment() {
+        config.setConnectedRepositories(true);
+        var grant = mock(ReviewGrants.Grant.class);
+        when(grant.source()).thenReturn(true);
+        when(grant.plan()).thenReturn(ReviewPlan.stored("DELIVERY_PIPELINE,SQL_QUERIES"));
+        assertThat(client.objective(grant)).contains("Mode: SOURCE", "OVERVIEW, DELIVERY_PIPELINE, SQL_QUERIES.",
+                "in this order, on one job", "smallest change", "how to check it")
+                .doesNotContain("PERFORMANCE", "RELIABILITY", "CONTROLS", "Verify an applied fix");
+        when(grant.plan()).thenReturn(ReviewPlan.stored("SQL_QUERIES"));
+        when(grant.verificationContext()).thenReturn("private-context");
+        assertThat(client.objective(grant)).contains("OVERVIEW, SQL_QUERIES.", "Verify an applied fix")
+                .doesNotContain("private-context", "smallest change", "DELIVERY_PIPELINE");
+        verifyNoInteractions(http);
+    }
+
+    @Test
+    void noDefaultOrSubstitutionWhenProfileOrReleaseChanges() {
+        var grant = mock(ReviewGrants.Grant.class);
+        when(grant.specialistId()).thenReturn("repository-review");
+        when(grant.specialistReleaseId()).thenReturn("rel-test");
+        when(grant.bindingRevision()).thenReturn(1L);
+        when(grant.bindingId()).thenReturn("binding");
+        when(grant.mode()).thenReturn(ReviewProperties.Mode.LEGACY);
+        when(grant.applicationSubject()).thenReturn("produs-backend");
+        assertThat(config.matches(grant)).isTrue();
+        for (String invalid : List.of("", "A", "profile_name", "a--b", "1id", "workflow-manager@1", "a".repeat(49))) {
+            config.setSpecialistId(invalid);
+            assertThat(config.ownerReady()).isFalse();
+        }
+        config.setSpecialistId("other");
+        assertThatThrownBy(() -> client.start(grant)).hasMessageContaining("403");
+        config.setSpecialistId("repository-review");
+        config.setReleaseId("rel-replacement");
+        assertThatThrownBy(() -> client.start(grant)).hasMessageContaining("403");
+        config.setReleaseId("rel-test");
+        config.setBindingRevision(2);
+        assertThatThrownBy(() -> client.start(grant)).hasMessageContaining("403");
+        config.setBindingRevision(0);
+        assertThat(config.ownerReady()).isFalse();
+        verifyNoInteractions(http);
     }
 
     @Test
@@ -77,6 +116,11 @@ class ReviewRuntimeClientTest {
         when(grant.grantRef()).thenReturn("grant");
         when(grant.snapshotRef()).thenReturn("snapshot");
         when(grant.bindingId()).thenReturn("binding");
+        when(grant.mode()).thenReturn(ReviewProperties.Mode.LEGACY);
+        when(grant.applicationSubject()).thenReturn("produs-backend");
+        when(grant.specialistId()).thenReturn("repository-review");
+        when(grant.specialistReleaseId()).thenReturn("rel-test");
+        when(grant.bindingRevision()).thenReturn(1L);
         client.start(grant);
         client.start(grant);
         client.status("run");
@@ -105,7 +149,7 @@ class ReviewRuntimeClientTest {
             if (i < 2) {
                 assertThat(ttl).isBetween(890L,900L);
                 scopes.add("action:worker_record_proposal");
-                scopes.add("specialist:workflow-manager@1");
+                scopes.add("specialist:workflow-repository-review@1");
                 for (String tool : List.of("start","steer","status","cancel"))
                     scopes.add("action:mcp_" + hash("connection\nprodus.review." + tool).substring(0,24));
             } else assertThat(ttl).isBetween(80L,90L);
@@ -120,8 +164,8 @@ class ReviewRuntimeClientTest {
                     public void onComplete() {}
                 });
                 var payload = object(buffer.toByteArray());
-                if (i < 2) assertThat(payload).containsOnlyKeys("objective","bindingRef","reviewGrantRef","snapshotRef")
-                        .containsEntry("bindingRef","binding").containsEntry("reviewGrantRef","grant").containsEntry("snapshotRef","snapshot");
+                if (i < 2) assertThat(payload).containsOnlyKeys("objective","specialistId","reviewGrantRef","snapshotRef")
+                        .containsEntry("specialistId","repository-review").containsEntry("reviewGrantRef","grant").containsEntry("snapshotRef","snapshot");
                 else if (i == 4) assertThat(payload).containsExactlyInAnyOrderEntriesOf(
                         Map.of("answer","answer","inputRequestId","q","expectedRevision",4));
                 else assertThat(payload).containsOnlyKeys("expectedRevision","reason").containsEntry("expectedRevision",5);

@@ -16,8 +16,8 @@ import com.produs.catalog.ServiceModuleRepository;
 import com.produs.dto.PlatformDtos.ProductProfileResponse;
 import com.produs.entity.User;
 import com.produs.exception.ProjectCreationActionException;
-import com.produs.scanner.ScanSource;
-import com.produs.scanner.ScanSourceRepository;
+import com.produs.review.ProductRepositorySetup;
+import com.produs.journey.IdeaPromotion;
 import com.produs.service.AuditService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -65,7 +65,8 @@ public class AiAssistedProductCreationService {
     private final LoomAIIntegrationService loomAIIntegrationService;
     private final ServiceModuleRepository serviceModuleRepository;
     private final ProductizationCartService productizationCartService;
-    private final ScanSourceRepository scanSourceRepository;
+    private final ProductRepositorySetup repositorySetup;
+    private final IdeaPromotion ideas;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
@@ -144,7 +145,8 @@ public class AiAssistedProductCreationService {
 
         ProductCreationFields fieldsForCompletion = finalFields;
         ProductCreationIntent intent = transactionTemplate.execute(status ->
-                completeAnalysis(start.intentId(), fieldsForCompletion, finalAssistant, start.temporaryAccess().size())
+                completeAnalysis(start.intentId(), fieldsForCompletion, finalAssistant, start.temporaryAccess().size(),
+                        analysisMode == AnalysisMode.AI_OPPORTUNITIES && aiApplied)
         );
         if (intent == null) {
             throw new IllegalStateException("Product analysis could not be completed");
@@ -167,6 +169,7 @@ public class AiAssistedProductCreationService {
                         .toList(),
                 finalAssistant,
                 aiApplied,
+                parsedFields.isPresent(),
                 finalAssistant.fallbackReason(),
                 analysisMode,
                 aiOpportunityReport,
@@ -195,6 +198,8 @@ public class AiAssistedProductCreationService {
     ) {
         ProductCreationIntent intent = new ProductCreationIntent();
         intent.setOwner(owner);
+        intent.setRefreshProductId(request.productId());
+        intent.setRefreshVersion(request.productVersion());
         intent.setStatus(ProductCreationIntent.Status.ANALYZING);
         intent.setExpiresAt(LocalDateTime.now().plusMinutes(Math.max(5, creationIntentTtlMinutes)));
         intent.setConsentTokenHash(sha256Hex(consentToken));
@@ -226,11 +231,12 @@ public class AiAssistedProductCreationService {
             UUID intentId,
             ProductCreationFields fields,
             AssistantQueryResponse assistant,
-            int temporaryAccessCount
+            int temporaryAccessCount, boolean opportunityAvailable
     ) {
         ProductCreationIntent intent = intentRepository.findById(intentId)
                 .orElseThrow(() -> new IllegalArgumentException("Product creation intent not found"));
         applyAnalysis(intent, fields, assistant, temporaryAccessCount);
+        intent.setOpportunityAvailable(opportunityAvailable);
         intent.setStatus(ProductCreationIntent.Status.READY_FOR_ACTION);
         return intentRepository.save(intent);
     }
@@ -265,6 +271,7 @@ public class AiAssistedProductCreationService {
         }
         ProductCreationIntent intent = intentRepository.findById(request.creationIntentId())
                 .orElseThrow(() -> new IllegalArgumentException("Product creation intent not found"));
+        if (intent.getRefreshProductId() != null) throw new IllegalArgumentException("A refresh cannot create a product");
         validateActionRequest(intent, request);
 
         if (intent.getProductProfile() != null && intent.getStatus() == ProductCreationIntent.Status.CREATED) {
@@ -295,7 +302,9 @@ public class AiAssistedProductCreationService {
                 ? (int) attachments.stream().filter(ProductProjectAttachment::isAiShareRequested).count()
                 : aiAccessibleIds.size();
         product.setAiSourceAttachmentCount(aiSourceAttachmentCount);
-        ProductProfile saved = productRepository.save(product);
+        ProductProfile saved = productRepository.saveAndFlush(product);
+        UUID scanSourceId = repositorySetup.attach(saved,request.verification());
+        ideas.attach(intent.getOwner(),saved.getId(),request.idea(),request.ideaVersion(),request.verification());
 
         for (ProductProjectAttachment attachment : attachments) {
             attachment.setProductProfile(saved);
@@ -315,7 +324,6 @@ public class AiAssistedProductCreationService {
         );
         int scannerRecommendationCount = persistScannerRecommendations(saved, request.scannerFocusAreas(), liveAiResult);
         int readinessTaskCount = persistReadinessTasks(saved, request, liveAiResult);
-        UUID scanSourceId = seedRepositoryScanSource(saved, request);
 
         intent.setProductProfile(saved);
         intent.setStatus(ProductCreationIntent.Status.CREATED);
@@ -370,20 +378,25 @@ public class AiAssistedProductCreationService {
         if (request == null || request.creationIntentId() == null) {
             throw new IllegalArgumentException("AI opportunity analysis result is required");
         }
-        ProductProfile product = productRepository.findById(productId)
+        ProductProfile product = productRepository.lockForUpdate(productId)
                 .orElseThrow(() -> new IllegalArgumentException("Product profile not found"));
         if (owner.getRole() != User.UserRole.ADMIN && !product.getOwner().getId().equals(owner.getId())) {
             throw new AccessDeniedException("Product profile does not belong to the signed-in user");
         }
 
         ProductCreationIntent intent = validateAiOpportunityAcceptanceIntent(owner, request);
+        if (!productId.equals(intent.getRefreshProductId()) || intent.getRefreshVersion() == null
+                || !intent.getRefreshVersion().equals(product.getUpdatedAt())) {
+            throw projectCreationActionRejected("AI_OPPORTUNITY_STALE_PRODUCT",
+                    "Product details changed. Review the latest product and refresh again.");
+        }
         if (request.analysisModeOrDefault() != AnalysisMode.AI_OPPORTUNITIES) {
             throw projectCreationActionRejected(
                     "AI_OPPORTUNITY_MODE_REQUIRED",
                     "Refresh AI opportunities before accepting opportunity updates."
             );
         }
-        if (!hasLiveAiOpportunityResult(request)) {
+        if (!intent.isOpportunityAvailable() || !hasLiveAiOpportunityResult(request)) {
             throw projectCreationActionRejected(
                     "AI_OPPORTUNITY_LIVE_RESULT_REQUIRED",
                     "LoomAI did not return a usable AI opportunity result. Review the failed result, adjust the context, and refresh again before accepting product updates."
@@ -544,6 +557,7 @@ public class AiAssistedProductCreationService {
             payload.put("idempotentReplay", response.idempotentReplay());
             return payload;
         } catch (RuntimeException exception) {
+            org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             Map<String, Object> error = new LinkedHashMap<>();
             error.put("tool", "produs.productization_project.create");
             error.put("status", "FAILED");
@@ -1048,102 +1062,6 @@ public class AiAssistedProductCreationService {
         return uniqueSeeds.size();
     }
 
-    private UUID seedRepositoryScanSource(ProductProfile product, ProductCreationActionRequest request) {
-        String repositoryUrl = firstNonBlank(trim(request.repositoryUrl(), 500), product.getRepositoryUrl());
-        if (repositoryUrl.isBlank()) {
-            return null;
-        }
-        String repositoryFullName = repositoryFullName(repositoryUrl);
-        Optional<ScanSource> existing = scanSourceRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId()).stream()
-                .filter(source -> sameRepositorySource(source, repositoryUrl, repositoryFullName))
-                .findFirst();
-        if (existing.isPresent()) {
-            return existing.get().getId();
-        }
-
-        ScanSource source = new ScanSource();
-        source.setOwner(product.getOwner());
-        source.setProductProfile(product);
-        source.setProviderType(repositoryProvider(repositoryUrl));
-        source.setDisplayName(repositoryDisplayName(repositoryFullName, repositoryUrl));
-        source.setExternalReference(repositoryUrl);
-        source.setExternalRepositoryFullName(repositoryFullName.isBlank() ? null : repositoryFullName);
-        source.setDefaultBranch("main");
-        source.setAuthorizationStatus(ScanSource.AuthorizationStatus.AUTHORIZED);
-        source.setScopeNote("Owner-approved repository captured during AI product creation. Connect the provider app if private repository access is required; this source is ready for governed scanner setup.");
-        source.setCreatedBy(product.getOwner());
-        return scanSourceRepository.save(source).getId();
-    }
-
-    private boolean sameRepositorySource(ScanSource source, String repositoryUrl, String repositoryFullName) {
-        if (source == null) {
-            return false;
-        }
-        if (hasText(repositoryFullName) && hasText(source.getExternalRepositoryFullName())
-                && repositoryFullName.equalsIgnoreCase(source.getExternalRepositoryFullName())) {
-            return true;
-        }
-        return normalizeRepositoryUrl(repositoryUrl).equals(normalizeRepositoryUrl(source.getExternalReference()));
-    }
-
-    private ScanSource.ProviderType repositoryProvider(String repositoryUrl) {
-        String normalized = firstNonBlank(repositoryUrl).toLowerCase(Locale.ROOT);
-        if (normalized.contains("github.com")) {
-            return ScanSource.ProviderType.GITHUB;
-        }
-        if (normalized.contains("gitlab.com")) {
-            return ScanSource.ProviderType.GITLAB;
-        }
-        return ScanSource.ProviderType.EXTERNAL_TOOL;
-    }
-
-    private String repositoryDisplayName(String repositoryFullName, String repositoryUrl) {
-        if (hasText(repositoryFullName)) {
-            return repositoryFullName + " repository";
-        }
-        String normalized = normalizeRepositoryUrl(repositoryUrl);
-        if (normalized.isBlank()) {
-            return "AI project repository";
-        }
-        int slash = normalized.lastIndexOf('/');
-        return slash >= 0 && slash < normalized.length() - 1
-                ? normalized.substring(slash + 1) + " repository"
-                : "AI project repository";
-    }
-
-    private String repositoryFullName(String repositoryUrl) {
-        String value = firstNonBlank(repositoryUrl).trim();
-        if (value.isBlank()) {
-            return "";
-        }
-        String normalized = value
-                .replace("git@github.com:", "https://github.com/")
-                .replace("git@gitlab.com:", "https://gitlab.com/");
-        int marker = normalized.indexOf("github.com/");
-        if (marker < 0) {
-            marker = normalized.indexOf("gitlab.com/");
-        }
-        if (marker < 0) {
-            return "";
-        }
-        String path = normalized.substring(normalized.indexOf('/', marker) + 1)
-                .replaceAll("[?#].*$", "")
-                .replaceAll("\\.git$", "")
-                .replaceAll("/+$", "");
-        String[] parts = path.split("/");
-        if (parts.length < 2 || parts[0].isBlank() || parts[1].isBlank()) {
-            return "";
-        }
-        return parts[0] + "/" + parts[1];
-    }
-
-    private String normalizeRepositoryUrl(String repositoryUrl) {
-        return firstNonBlank(repositoryUrl)
-                .trim()
-                .replaceAll("\\.git$", "")
-                .replaceAll("/+$", "")
-                .toLowerCase(Locale.ROOT);
-    }
 
     private record ReadinessTaskSeed(String title, String description, String sourceAnalysisField, String priority) {}
 
@@ -3139,8 +3057,14 @@ public class AiAssistedProductCreationService {
             String productUrl,
             String repositoryUrl,
             String knownRisks,
-            AnalysisMode analysisMode
+            AnalysisMode analysisMode,
+            LocalDateTime productVersion
     ) {
+        public AiAssistedProductCreationRequest(UUID productId, String productName, String ownerMessage,
+                ProductProfile.BusinessStage businessStage, String techStack, String productUrl,
+                String repositoryUrl, String knownRisks, AnalysisMode analysisMode) {
+            this(productId, productName, ownerMessage, businessStage, techStack, productUrl, repositoryUrl, knownRisks, analysisMode, null);
+        }
         public AiAssistedProductCreationRequest(
                 String productName,
                 String ownerMessage,
@@ -3265,6 +3189,7 @@ public class AiAssistedProductCreationService {
             List<AiDocumentShareResponse> aiSharedDocuments,
             AssistantQueryResponse assistant,
             boolean aiApplied,
+            boolean briefApplied,
             String fallbackReason,
             AnalysisMode analysisMode,
             AiOpportunityReport aiOpportunityReport,
@@ -3388,7 +3313,7 @@ public class AiAssistedProductCreationService {
                     aiOpportunityReport,
                     loomaiIntegrationOverview,
                     listOrEmptyStatic(sourceAttachmentIds),
-                    listOrEmptyStatic(aiAccessibleAttachmentIds)
+                    listOrEmptyStatic(aiAccessibleAttachmentIds), null, null, null
             );
         }
 
@@ -3615,7 +3540,8 @@ public class AiAssistedProductCreationService {
             AiOpportunityReport aiOpportunityReport,
             LoomAIIntegrationOverview loomaiIntegrationOverview,
             List<UUID> sourceAttachmentIds,
-            List<UUID> aiAccessibleAttachmentIds
+            List<UUID> aiAccessibleAttachmentIds,
+            UUID verification, UUID idea, Integer ideaVersion
     ) {
         static ProductCreationActionRequest from(Map<String, Object> args) {
             Map<String, Object> value = args == null ? Map.of() : args;
@@ -3651,7 +3577,7 @@ public class AiAssistedProductCreationService {
                     aiOpportunityReport(value.get("aiOpportunityReport")),
                     loomAIIntegrationOverview(value.get("loomaiIntegrationOverview")),
                     uuidList(value.get("sourceAttachmentIds")),
-                    uuidList(value.get("aiAccessibleAttachmentIds"))
+                    uuidList(value.get("aiAccessibleAttachmentIds")), uuid(value.get("verification")), null, null
             );
         }
 

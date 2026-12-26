@@ -84,7 +84,7 @@ function RepoSignalColumn({
       {signals.length ? (
         <Stack spacing={0.9}>
           {signals.slice(0, 5).map((signal) => (
-            <RepoSignalRow key={signal.id} signal={signal} />
+            <RepoSignalRow key={signal.id ?? signal.signalType + ':' + signal.signalValue} signal={signal} />
           ))}
         </Stack>
       ) : (
@@ -146,7 +146,9 @@ export default function RepoReadoutPanel({
         }
       />
       <Typography variant="body2" color="text.secondary" sx={{ lineHeight: 1.65, mb: 1.5 }}>
-        ProdUS turns owner input, connected product sources, scanner runs, and saved risks into a compact fact sheet. This keeps launch decisions grounded before choosing services or sharing the workspace.
+        {summary?.refreshedAt
+          ? 'Saved from product details and review results. Refresh to include recent changes.'
+          : 'Preview from product details and review results. Refresh to save a snapshot.'}
       </Typography>
       {(isFetching || isRefreshing) && <LinearProgress sx={{ borderRadius: 999, mb: 1.5 }} />}
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(4, minmax(0, 1fr))' }, gap: 1.25, mb: 1.5 }}>

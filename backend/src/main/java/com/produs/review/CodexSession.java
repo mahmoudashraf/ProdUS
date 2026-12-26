@@ -18,7 +18,7 @@ import static com.produs.review.CodexReadiness.*;
 import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
-/** Per-job CLI home. The CLI has a one-use loopback credential, not the provider key. */
+/** Per-job CLI home. The CLI has a loopback credential, not the provider key. */
 final class CodexSession {
     private final Path binary;
     private final Path root;
@@ -38,6 +38,10 @@ final class CodexSession {
         return Files.isExecutable(binary) && Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS) && Files.isWritable(root);
     }
 
+    Path root() {
+        return root;
+    }
+
     interface Completion {
         Answer complete(List<Map<String,String>> messages) throws IOException;
     }
@@ -48,18 +52,27 @@ final class CodexSession {
         if (task.thread() == null)
             Files.createDirectory(home, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")));
         if (!Files.isDirectory(home, LinkOption.NOFOLLOW_LINKS)) throw denied();
-        var relay = new Relay(history, complete);
+        boolean evidence = task.phase().equals("SECURITY_DETAIL");
+        if (evidence) ReviewSkill.prepare(home, task.thread() == null);
+        var relay = new Relay(history, complete, evidence);
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1",0),1);
         Process process = null;
         try {
             server.createContext("/v1/responses",relay::handle);
             server.start();
-            var builder = new ProcessBuilder(command(server.getAddress().getPort(),task.thread()))
+            var builder = new ProcessBuilder(command(server.getAddress().getPort(),task.thread(),evidence))
                     .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
             builder.environment().clear();
             builder.environment().putAll(Map.of("HOME", home.toString(), "CODEX_HOME",home.toString(),
                     "PATH","/usr/local/bin:/usr/bin:/bin","PRODUS_LOCAL_RELAY",relay.token));
             process = builder.start();
+            if (evidence) {
+                var result = EvidenceAppServer.review(process, home, history.getLast().get("content"),
+                        timeoutSeconds, active);
+                var answer = relay.answer;
+                if (answer == null || !answer.finding().equals(result.text())) throw denied();
+                return Optional.of(new Result(result.thread(), answer.finding(), answer.input(), answer.output()));
+            }
             // Drain the pipe during the turn, including when the prompt or reply exceeds its capacity.
             Process cli = process;
             var input = new FutureTask<Void>(() -> {
@@ -97,11 +110,48 @@ final class CodexSession {
                 process.destroyForcibly();
             }
             server.stop(0);
+            // The one-turn evidence server never needs to resume, unlike source jobs.
+            if (evidence) {
+                try (var entries = Files.walk(home)) {
+                    for (var path : entries.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(path);
+                }
+            }
         }
     }
 
-    private List<String> command(int port, UUID thread) {
-        var args = new ArrayList<>(List.of(binary.toString(),"exec","--json","--sandbox","read-only",
+    Process startRepositoryServer(Path home, int port, String token) throws IOException {
+        // The CLI is launched from the isolated job home, never from an untrusted project.
+        // Only its native commands can read the checkout. No user configuration or provider
+        // credentials are inherited by those commands.
+        var args = new ArrayList<>(List.of(binary.toString(),"app-server","--listen","stdio://"));
+        for (var setting : RepositoryIsolation.SETTINGS) args.addAll(List.of("-c", setting));
+        for (var setting : List.of(
+                "default_permissions=\"" + RepositoryIsolation.PROFILE + "\"",
+                "model_provider=\"localrelay\"",
+                "model_providers.localrelay={name=\"ProdUS\",base_url=\"http://127.0.0.1:" + port
+                + "/v1\",env_key=\"PRODUS_LOCAL_RELAY\",wire_api=\"responses\",request_max_retries=0,"
+                + "stream_max_retries=0,supports_websockets=false}",
+                "shell_environment_policy.inherit=\"none\"",
+                "shell_environment_policy.set={PATH=\"/usr/local/bin:/usr/bin:/bin\"}",
+                "model_reasoning_effort=\"medium\"", "approval_policy=\"never\"",
+                "project_doc_max_bytes=0", "web_search=\"disabled\"", "features.hooks=false",
+                "features.apps=false", "features.plugins=false", "features.multi_agent=false",
+                "features.shell_snapshot=false", "features.goals=false")) {
+            args.add("-c");
+            args.add(setting);
+        }
+        var builder = new ProcessBuilder(args)
+                .directory(home.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().clear();
+        builder.environment().putAll(Map.of("HOME",home.toString(), "CODEX_HOME",home.toString(),
+                "PATH","/usr/local/bin:/usr/bin:/bin", "PRODUS_LOCAL_RELAY",token));
+        return builder.start();
+    }
+
+    private List<String> command(int port, UUID thread, boolean evidence) {
+        var args = new ArrayList<>(List.of(binary.toString()));
+        if (evidence) args.addAll(List.of("app-server", "--listen", "stdio://"));
+        else args.addAll(List.of("exec","--json","--sandbox","read-only",
                 "--skip-git-repo-check","--ignore-user-config","--ignore-rules","-m",MODEL));
         for (var setting : List.of("model_provider=\"localrelay\"",
                 "model_providers.localrelay={name=\"ProdUS\",base_url=\"http://127.0.0.1:" + port
@@ -113,6 +163,7 @@ final class CodexSession {
             args.add("-c");
             args.add(setting);
         }
+        if (evidence) return args;
         if (thread != null) args.addAll(List.of("resume",thread.toString()));
         args.add("-");
         return args;
@@ -175,11 +226,13 @@ final class CodexSession {
         private final AtomicBoolean used = new AtomicBoolean();
         private final List<Map<String,String>> history;
         private final Completion complete;
+        private final boolean evidence;
         private volatile Answer answer;
 
-        Relay(List<Map<String,String>> history, Completion complete) {
+        Relay(List<Map<String,String>> history, Completion complete, boolean evidence) {
             this.history = history;
             this.complete = complete;
+            this.evidence = evidence;
         }
 
         void handle(HttpExchange exchange) throws IOException {
@@ -190,7 +243,7 @@ final class CodexSession {
                             || !used.compareAndSet(false,true)) throw denied();
                     byte[] body = exchange.getRequestBody().readNBytes(131073);
                     if (body.length > 131072) throw denied();
-                    var messages = transcript(object(body));
+                    var messages = evidence ? EvidenceAppServer.transcript(object(body)) : transcript(object(body));
                     if (!history.equals(messages)) throw denied();
                     answer = complete.complete(messages);
                     byte[] stream = stream(answer);

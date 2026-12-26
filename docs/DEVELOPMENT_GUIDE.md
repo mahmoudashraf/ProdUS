@@ -505,6 +505,16 @@ docker build -t produs-mcp-server:local ./mcp-server
 
 Do not deploy with placeholder Supabase values, mock auth, dev webhook secrets, or public MinIO credentials.
 
+### Social login
+
+Login and registration default to email only. For each provider, before enabling a build:
+
+1. Check that the public Supabase base serves `/auth/v1/settings` as JSON with the public client key, and routes `/auth/v1/authorize` and `/auth/v1/callback` to Supabase Auth. Do not expose management routes.
+2. Configure that provider in Supabase Auth and register the public **Supabase** callback URL at the provider. Keep client secrets on the auth service only. Allow the **Studio** return URL `<studio-origin>/auth/callback` in Supabase. This is not the repository connection at `/github/callback`.
+3. Check a full redirect, signed-in profile, cancellation and email fallback on an isolated test deployment. Set the frontend build argument `NEXT_PUBLIC_SOCIAL_PROVIDERS` to only tested identifiers from `google,apple,linkedin_oidc,facebook`. Rebuild to change the list.
+
+Buttons also require a matching true flag under `external` in live settings. Registration additionally requires `disable_signup: false`. A missing route, unavailable settings or empty list leaves email sign-in usable. An enabled flag alone does not verify the provider's client credentials.
+
 ## Common Troubleshooting
 
 Port already in use:

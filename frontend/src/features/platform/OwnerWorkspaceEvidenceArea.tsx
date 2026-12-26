@@ -1,7 +1,7 @@
 'use client';
 
 import { CloudUploadOutlined } from '@mui/icons-material';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Button, Stack, Typography } from '@mui/material';
 import type { ComponentProps } from 'react';
 import { OwnerWorkspaceJourneyNav, WorkspaceBreadcrumbs, type JourneyStepItem } from './OwnerWorkspaceJourneyNav';
 import OwnerFindingsEvidencePanel from './OwnerFindingsEvidencePanel';
@@ -58,7 +58,7 @@ export default function OwnerWorkspaceEvidenceArea({
   onRefreshRepoSignals,
 }: OwnerWorkspaceEvidenceAreaProps) {
   const authorizedSourceCount = sources.filter((source) => source.authorizationStatus === 'AUTHORIZED').length;
-  const unknownCount = repoSummary?.unknowns.length || 0;
+  const unknownCount = repoSummary?.unknowns?.length || 0;
   const readoutStatus = repoSummary?.sourceStatus === 'AUTHORIZED_SOURCE'
     ? 'Repo connected'
     : repoSummary?.sourceStatus === 'OWNER_PROVIDED_SOURCE'
@@ -101,18 +101,7 @@ export default function OwnerWorkspaceEvidenceArea({
     return (
       <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f8fbff 55%, #f6fffb 100%)' }}>
         <Stack spacing={2}>
-          <Box>
-            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-              <PastelChip label="Proof library" accent={appleColors.cyan} bg="#e4f9fd" />
-              <PastelChip label={`${sources.length} sources`} accent={sources.length ? appleColors.green : appleColors.amber} bg={sources.length ? '#e7f8ee' : '#fff4dc'} />
-            </Stack>
-            <Typography variant="h3" sx={{ mt: 1 }}>
-              Choose the proof you need
-            </Typography>
-            <Typography color="text.secondary" sx={{ mt: 0.5, maxWidth: 820, lineHeight: 1.65 }}>
-              Saved proof, trusted sources, and product facts are related, but they answer different questions. Open one focused proof view, then come back here when you need the next one.
-            </Typography>
-          </Box>
+          <Typography component="h1" variant="h2">Evidence library</Typography>
           <OwnerProofLibrarySummaryGrid summaryItems={summaryItems} />
           <OwnerWorkspaceJourneyNav
             label="Proof library choices"
@@ -140,10 +129,10 @@ export default function OwnerWorkspaceEvidenceArea({
     <Stack spacing={2}>
       <WorkspaceBreadcrumbs
         items={[
-          { label: 'Proof library', onClick: onOpenHub },
+          { label: 'Evidence library', onClick: onOpenHub },
           { label: selectedItem?.label || 'Proof view' },
         ]}
-        backLabel="Proof library"
+        backLabel="Evidence library"
         onBack={onOpenHub}
       />
       {view === 'readout' ? (

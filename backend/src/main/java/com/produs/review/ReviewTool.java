@@ -3,9 +3,9 @@ package com.produs.review;
 import java.util.*;
 
 public enum ReviewTool {
-    START("start", "Start the approved read-only scanner evidence review.",
+    START("start", "Start the approved read-only review. Pass the opening brief in instruction.",
             List.of("instruction", "evidenceScope")),
-    STEER("steer", "Request more scanner facts for specific references on this active review.",
+    STEER("steer", "Continue this job for approved references. Pass the next turn's instruction.",
             List.of("jobId", "instruction", "evidenceRefs", "expectedJobRevision")),
     STATUS("status", "Reconcile a review by delegation, command or first missing event.",
             List.of(), "jobId", "lookupCommandId", "fromSequence"),

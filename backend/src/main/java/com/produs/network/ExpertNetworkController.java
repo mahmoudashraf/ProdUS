@@ -45,6 +45,7 @@ import static com.produs.dto.PlatformDtos.toTeamResponse;
 @RequestMapping("/api/expert-network")
 @RequiredArgsConstructor
 public class ExpertNetworkController {
+    private final com.produs.talent.TalentPolicy policy;
 
     private final ExpertProfileRepository expertProfileRepository;
     private final TeamRepository teamRepository;
@@ -60,6 +61,7 @@ public class ExpertNetworkController {
     private final ConversationMessageRepository messageRepository;
     private final TrialCollaborationRepository trialRepository;
     private final NotificationService notificationService;
+    private final com.produs.workspace.ProjectWorkspaceRepository workspaces;
 
     @GetMapping("/home")
     public NetworkHomeResponse home(@AuthenticationPrincipal User user) {
@@ -69,6 +71,7 @@ public class ExpertNetworkController {
                 .map(request -> toTeamJoinRequestResponse(request))
                 .toList();
         List<ConversationThreadResponse> threads = threadRepository.findVisibleThreads(user.getId()).stream()
+                .filter(thread -> canReadScope(user, thread))
                 .limit(5)
                 .map(thread -> toThreadResponse(thread, false))
                 .toList();
@@ -86,8 +89,7 @@ public class ExpertNetworkController {
                         .map(this::toChannelResponse)
                         .toList(),
                 threads,
-                trialRepository.findAllByOrderByCreatedAtDesc().stream()
-                        .limit(5)
+                trialRepository.visibleTo(user.getId(), user.getRole() == User.UserRole.ADMIN, org.springframework.data.domain.PageRequest.of(0, 5)).stream()
                         .map(this::toTrialResponse)
                         .toList()
         );
@@ -110,11 +112,14 @@ public class ExpertNetworkController {
         }
 
         List<SearchResultResponse> results = new ArrayList<>();
+        var listed=policy.listedIds();
         expertProfileRepository.searchActive(normalized).stream()
+                .filter(p->listed.contains(p.getId()))
                 .limit(8)
                 .map(this::toSearchResult)
                 .forEach(results::add);
         teamRepository.searchActive(normalized).stream()
+                .filter(t->listed.contains(t.getId()))
                 .limit(8)
                 .map(this::toSearchResult)
                 .forEach(results::add);
@@ -317,6 +322,7 @@ public class ExpertNetworkController {
     @GetMapping("/conversations")
     public List<ConversationThreadResponse> conversations(@AuthenticationPrincipal User user) {
         return threadRepository.findVisibleThreads(user.getId()).stream()
+                .filter(thread -> canReadScope(user, thread))
                 .map(thread -> toThreadResponse(thread, false))
                 .toList();
     }
@@ -330,10 +336,14 @@ public class ExpertNetworkController {
     }
 
     @PostMapping("/conversations")
+    @org.springframework.transaction.annotation.Transactional
     public ConversationThreadResponse createConversation(
             @AuthenticationPrincipal User user,
             @Valid @RequestBody ConversationCreateRequest request
     ) {
+        if (request.scopeType() == ConversationThread.ScopeType.WORKSPACE) {
+            throw new AccessDeniedException("Start the conversation inside the workspace");
+        }
         ConversationThread thread = threadRepository
                 .findByScopeTypeAndScopeIdAndCreatedById(request.scopeType(), request.scopeId(), user.getId())
                 .orElseGet(ConversationThread::new);
@@ -375,6 +385,7 @@ public class ExpertNetworkController {
     public ConversationThreadResponse markRead(@AuthenticationPrincipal User user, @PathVariable UUID id) {
         ConversationThread thread = threadRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found"));
+        requireParticipant(user, thread);
         ConversationParticipant participant = participantRepository.findByThreadIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new AccessDeniedException("Conversation is private"));
         participant.setLastReadAt(LocalDateTime.now());
@@ -386,6 +397,7 @@ public class ExpertNetworkController {
     public ConversationThreadResponse mute(@AuthenticationPrincipal User user, @PathVariable UUID id) {
         ConversationThread thread = threadRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Conversation not found"));
+        requireParticipant(user, thread);
         ConversationParticipant participant = participantRepository.findByThreadIdAndUserId(id, user.getId())
                 .orElseThrow(() -> new AccessDeniedException("Conversation is private"));
         participant.setMuted(!participant.isMuted());
@@ -394,8 +406,8 @@ public class ExpertNetworkController {
     }
 
     @GetMapping("/trials")
-    public List<TrialCollaborationResponse> trials() {
-        return trialRepository.findAllByOrderByCreatedAtDesc().stream()
+    public List<TrialCollaborationResponse> trials(@AuthenticationPrincipal User user) {
+        return trialRepository.visibleTo(user.getId(), user.getRole() == User.UserRole.ADMIN, org.springframework.data.domain.Pageable.unpaged()).stream()
                 .map(this::toTrialResponse)
                 .toList();
     }
@@ -409,6 +421,7 @@ public class ExpertNetworkController {
         trial.setInitiatedBy(user);
         if (request.teamId() != null) {
             trial.setTeam(teamRepository.findByIdAndActiveTrue(request.teamId())
+                    .filter(t->t.getManager().getId().equals(user.getId()) || policy.listed(t))
                     .orElseThrow(() -> new IllegalArgumentException("Team not found")));
         }
         trial.setTitle(request.title());
@@ -553,7 +566,12 @@ public class ExpertNetworkController {
 
     private List<User> resolveParticipants(User currentUser, ConversationCreateRequest request) {
         List<User> participants = new ArrayList<>();
-        if (request.targetUserId() != null && !request.targetUserId().equals(currentUser.getId())) {
+        boolean profile=switch(request.scopeType()){
+            case TEAM_PROFILE,TEAM_OPENING,EXPERT_PROFILE -> true;
+            default -> false;
+        };
+        if (profile)policy.require(request.scopeId());
+        if (!profile && request.targetUserId() != null && !request.targetUserId().equals(currentUser.getId())) {
             participants.add(resolveUserById(request.targetUserId()));
             return participants;
         }
@@ -610,6 +628,7 @@ public class ExpertNetworkController {
     private void notifyConversationParticipants(ConversationThread thread, User actor, String title, String body) {
         participantRepository.findByThreadIdOrderByCreatedAtAsc(thread.getId()).stream()
                 .map(ConversationParticipant::getUser)
+                .filter(participant -> canReadScope(participant, thread))
                 .forEach(participant -> notificationService.notify(
                         participant,
                         actor,
@@ -627,9 +646,11 @@ public class ExpertNetworkController {
     private List<User> networkAudience(User actor) {
         LinkedHashMap<UUID, User> users = new LinkedHashMap<>();
         expertProfileRepository.findByActiveTrueOrderByUpdatedAtDesc().stream()
+                .filter(policy::listed)
                 .map(ExpertProfile::getUser)
                 .forEach(user -> users.putIfAbsent(user.getId(), user));
         teamRepository.findByActiveTrueOrderByCreatedAtDesc().stream()
+                .filter(policy::listed)
                 .map(Team::getManager)
                 .forEach(user -> users.putIfAbsent(user.getId(), user));
         if (actor != null) {
@@ -711,7 +732,14 @@ public class ExpertNetworkController {
         return value != null && query != null && value.toLowerCase().contains(query.toLowerCase());
     }
 
+    private boolean canReadScope(User user, ConversationThread thread) {
+        return thread.getScopeType() != ConversationThread.ScopeType.WORKSPACE
+                || user.getRole() == User.UserRole.ADMIN
+                || thread.getScopeId() != null && workspaces.canRead(thread.getScopeId(), user.getId());
+    }
+
     private void requireParticipant(User user, ConversationThread thread) {
+        if (!canReadScope(user, thread)) throw new AccessDeniedException("Workspace is no longer available");
         if (user.getRole() == User.UserRole.ADMIN || participantRepository.existsByThreadIdAndUserId(thread.getId(), user.getId())) {
             return;
         }
@@ -812,6 +840,7 @@ public class ExpertNetworkController {
 
     private ConversationThreadResponse toThreadResponse(ConversationThread thread, boolean includeMessages) {
         List<ConversationParticipantResponse> participants = participantRepository.findByThreadIdOrderByCreatedAtAsc(thread.getId()).stream()
+                .filter(participant -> canReadScope(participant.getUser(), thread))
                 .map(participant -> new ConversationParticipantResponse(
                         participant.getId(),
                         toCurrentUserSummary(participant.getUser()),

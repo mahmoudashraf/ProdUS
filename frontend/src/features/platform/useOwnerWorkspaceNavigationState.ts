@@ -28,6 +28,9 @@ const normalizedWorkspaceViewValue = (tab: WorkspaceTab, value: string) =>
   tab === 'ai' && value === 'loomai' ? 'details' : value;
 
 const clearProductWorkspaceDeliveryParams = (params: URLSearchParams) => {
+  for (const key of ['space','snapshot','shareFrom','linkId','viaReport','search','category','source','member','destination','directory','listPage','family']) params.delete(key);
+  for (const key of ['opportunity','entry','sourceView']) params.delete(key);
+  for (const key of ['finding','task','show','page','run','report','connect','origin','fromRun','serviceId']) params.delete(key);
   params.delete('workspaceView');
   params.delete('workspaceProofView');
   params.delete('workspaceTeamView');
@@ -67,6 +70,8 @@ export function useOwnerWorkspaceNavigationState() {
     const nextTab = isWorkspaceTabValue(tabParam) ? tabParam : 'overview';
 
     setWorkspaceTab(nextTab);
+    if (nextTab === 'services' && !isWorkspaceViewValue(nextTab, viewParam)) setServicesView('recommend');
+    if (nextTab === 'ai' && !isWorkspaceViewValue(nextTab, viewParam)) setAiView('opportunities');
     if (isWorkspaceViewValue(nextTab, viewParam)) {
       const normalizedViewParam = normalizedWorkspaceViewValue(nextTab, viewParam || '');
       setWorkspaceDetailOpen(true);
@@ -175,45 +180,6 @@ export function useOwnerWorkspaceNavigationState() {
     pushWorkspaceLocation(tab, view);
   };
 
-  const openTechnicalProofHub = () => {
-    const next = new URLSearchParams(searchParamString);
-    const routePath = pathname || '/products';
-    next.set('tab', 'findings');
-    next.set('view', 'technical');
-    next.delete('riskGroup');
-    next.delete('proofLibrary');
-    next.delete('proof');
-    next.delete('setup');
-    next.delete('workspace');
-    clearProductWorkspaceDeliveryParams(next);
-    setWorkspaceTab('findings');
-    setFindingsView('technical');
-    setWorkspaceDetailOpen(true);
-    setTechnicalProofDetailOpen(false);
-    setScannerProofOperationView(null);
-    router.push(`${routePath}?${next.toString()}`, { scroll: false });
-  };
-
-  const openTechnicalProofView = (view: TechnicalProofView) => {
-    const next = new URLSearchParams(searchParamString);
-    const routePath = pathname || '/products';
-    next.set('tab', 'findings');
-    next.set('view', 'technical');
-    next.delete('riskGroup');
-    next.delete('proofLibrary');
-    next.set('proof', view);
-    next.delete('setup');
-    next.delete('workspace');
-    clearProductWorkspaceDeliveryParams(next);
-    setWorkspaceTab('findings');
-    setFindingsView('technical');
-    setWorkspaceDetailOpen(true);
-    setTechnicalProofView(view);
-    setTechnicalProofDetailOpen(true);
-    setScannerProofOperationView(null);
-    router.push(`${routePath}?${next.toString()}`, { scroll: false });
-  };
-
   const openEvidenceLibraryHub = () => {
     const next = new URLSearchParams(searchParamString);
     const routePath = pathname || '/products';
@@ -256,27 +222,6 @@ export function useOwnerWorkspaceNavigationState() {
     router.push(`${routePath}?${next.toString()}`, { scroll: false });
   };
 
-  const openRiskGroupHub = () => {
-    const next = new URLSearchParams(searchParamString);
-    const routePath = pathname || '/products';
-    next.set('tab', 'findings');
-    next.set('view', 'risks');
-    next.delete('riskGroup');
-    next.delete('proofLibrary');
-    next.delete('proof');
-    next.delete('setup');
-    next.delete('workspace');
-    clearProductWorkspaceDeliveryParams(next);
-    setWorkspaceTab('findings');
-    setFindingsView('risks');
-    setWorkspaceDetailOpen(true);
-    setRiskGroupView(null);
-    setEvidenceLibraryView(null);
-    setTechnicalProofDetailOpen(false);
-    setScannerProofOperationView(null);
-    router.push(`${routePath}?${next.toString()}`, { scroll: false });
-  };
-
   const openRiskGroupView = (view: OwnerRiskGroupView) => {
     const next = new URLSearchParams(searchParamString);
     const routePath = pathname || '/products';
@@ -294,27 +239,6 @@ export function useOwnerWorkspaceNavigationState() {
     setRiskGroupView(view);
     setEvidenceLibraryView(null);
     setTechnicalProofDetailOpen(false);
-    setScannerProofOperationView(null);
-    router.push(`${routePath}?${next.toString()}`, { scroll: false });
-  };
-
-  const openScannerProofOperationHub = () => {
-    const next = new URLSearchParams(searchParamString);
-    const routePath = pathname || '/products';
-    next.set('tab', 'findings');
-    next.set('view', 'technical');
-    next.delete('riskGroup');
-    next.delete('proofLibrary');
-    next.set('proof', 'run');
-    next.delete('setup');
-    next.delete('workspace');
-    clearProductWorkspaceDeliveryParams(next);
-    setWorkspaceTab('findings');
-    setFindingsView('technical');
-    setWorkspaceDetailOpen(true);
-    setRiskGroupView(null);
-    setTechnicalProofView('run');
-    setTechnicalProofDetailOpen(true);
     setScannerProofOperationView(null);
     router.push(`${routePath}?${next.toString()}`, { scroll: false });
   };
@@ -368,13 +292,9 @@ export function useOwnerWorkspaceNavigationState() {
     openServicesView: (view: ServicesJourneyView) => openWorkspaceDetail('services', view),
     openAiView: (view: AiJourneyView) => openWorkspaceDetail('ai', view),
     openShareView: (view: ShareJourneyView) => openWorkspaceDetail('share', view),
-    openRiskGroupHub,
     openRiskGroupView,
     openEvidenceLibraryHub,
     openEvidenceLibraryView,
-    openTechnicalProofHub,
-    openTechnicalProofView,
-    openScannerProofOperationHub,
     openScannerProofOperationView,
   };
 }

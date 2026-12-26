@@ -5,6 +5,7 @@ import { Button, Stack } from '@mui/material';
 import useAuth from '@/hooks/useAuth';
 import { UserRole } from '@/types/auth';
 import PublicTalentDirectoryPage from './PublicTalentDirectoryPage';
+import AdminTeamsPage from './AdminTeamsPage';
 import TeamProfilesPage from './TeamProfilesPage';
 import {
   TeamMatchDecisionPanel,
@@ -18,7 +19,6 @@ import { TeamProfileInspectorPanel } from './OwnerTeamProfileInspectorPanel';
 import { TeamMatchShortlistPanel } from './OwnerTeamShortlistPanel';
 import {
   TeamMatchView,
-  teamVerificationScore,
 } from './ownerTeamMatchConfig';
 import {
   CapabilityManagementPanel,
@@ -44,6 +44,8 @@ export default function TeamsPage() {
   if (!isLoggedIn) {
     return <PublicTalentDirectoryPage />;
   }
+
+  if (hasRole(UserRole.ADMIN)) return <AdminTeamsPage/>;
 
   const shouldShowProfileStudio = hasRole([UserRole.TEAM_MANAGER, UserRole.SPECIALIST, UserRole.ADVISOR])
     && !hasRole([UserRole.ADMIN, UserRole.PRODUCT_OWNER]);
@@ -83,7 +85,6 @@ function MatchedTeamsPage() {
     reputation,
     selectedTeam,
     shortlists,
-    teamList,
     workspaces,
   } = useTeamMatchData({
     canManageTeamRoster,
@@ -129,9 +130,7 @@ function MatchedTeamsPage() {
     }
   });
 
-  const matchedTeams = selectedPackageId
-    ? recommendations.data || []
-    : teamList.map((team) => ({ team, score: teamVerificationScore(team) / 100, reasons: [team.capabilitiesSummary || team.description || 'Verified profile available'] }));
+  const matchedTeams = selectedPackageId ? recommendations.data || [] : [];
   const selectedPackage = packageList.find((item) => item.id === selectedPackageId);
   const avgMatch = matchedTeams.length
     ? Math.round((matchedTeams.reduce((total, item) => total + item.score, 0) / matchedTeams.length) * 100)
@@ -175,7 +174,7 @@ function MatchedTeamsPage() {
   const viewCounts: Record<TeamMatchView, number> = {
     matches: matchedTeams.length,
     profile: selectedTeam ? 1 : 0,
-    shortlist: activeShortlists.length || Math.min(matchedTeams.length, 3),
+    shortlist: activeShortlists.length,
   };
   const capabilityManagementPanel = canManageTeams ? (
     <CapabilityManagementPanel

@@ -6,7 +6,7 @@ export const workspaceTabs: { value: WorkspaceTab; label: string }[] = [
   { value: 'overview', label: 'Product Details' },
   { value: 'workspaces', label: 'Workspace' },
   { value: 'actions', label: 'Plan Work' },
-  { value: 'findings', label: 'Scanners' },
+  { value: 'findings', label: 'Technical reviews' },
   { value: 'ai', label: 'AI Opportunities' },
   { value: 'services', label: 'Services' },
   { value: 'share', label: 'Share' },
@@ -16,7 +16,6 @@ export const workspaceDefaultViewByTab: Partial<Record<WorkspaceTab, string>> = 
   actions: 'plan',
   services: 'recommend',
   ai: 'opportunities',
-  share: 'create',
 };
 
 export function productWorkspaceRoute(productId: string, tab: WorkspaceTab = 'overview') {
@@ -72,7 +71,8 @@ export const severityWeight = (severity?: string) => {
 
 export const ownerCategoryFromSignal = (tool?: string, area?: string, title?: string) => {
   const text = `${tool || ''} ${area || ''} ${title || ''}`.toLowerCase();
-  if (text.includes('zap') || text.includes('lighthouse') || text.includes('header') || text.includes('runtime') || text.includes('browser')) return 'Runtime baseline';
+  if (text.includes('lighthouse') || text.includes('web vitals')) return 'Page experience';
+  if (text.includes('zap') || text.includes('header') || text.includes('runtime') || text.includes('browser')) return 'Runtime baseline';
   if (text.includes('gitleaks') || text.includes('secret') || text.includes('credential') || text.includes('token') || text.includes('key')) return 'Secrets';
   if (text.includes('checkov') || text.includes('trivy-fs') || text.includes('workflow') || text.includes('terraform') || text.includes('github action')) return 'Infrastructure and workflows';
   if (text.includes('osv') || text.includes('grype') || text.includes('trivy-image') || text.includes('dependency') || text.includes('container') || text.includes('vulnerab')) return 'Dependencies';
@@ -82,6 +82,7 @@ export const ownerCategoryFromSignal = (tool?: string, area?: string, title?: st
 };
 
 export const ownerImpactForCategory = (category: string) => {
+  if (category === 'Page experience') return 'Visitors may struggle to load or use this page.';
   if (category === 'Runtime baseline') return 'Customer-facing protection may be weaker than expected.';
   if (category === 'Secrets') return 'Private credentials or tokens could be exposed before launch.';
   if (category === 'Infrastructure and workflows') return 'Delivery or deployment controls may allow avoidable production risk.';
@@ -92,6 +93,7 @@ export const ownerImpactForCategory = (category: string) => {
 };
 
 export const ownerActionForCategory = (category: string) => {
+  if (category === 'Page experience') return 'Check the affected page and compare it again after the change.';
   if (category === 'Runtime baseline') return 'Ask engineering to harden the runtime baseline and rerun the public app check.';
   if (category === 'Secrets') return 'Ask engineering to verify exposure, rotate if needed, and prove the secret is removed.';
   if (category === 'Infrastructure and workflows') return 'Ask engineering to tighten workflow or infrastructure policy and attach proof.';
@@ -103,7 +105,8 @@ export const ownerActionForCategory = (category: string) => {
 
 export const ownerProofSourceLabel = (tool?: string, category?: string) => {
   const text = `${tool || ''} ${category || ''}`.toLowerCase();
-  if (text.includes('zap') || text.includes('lighthouse') || text.includes('runtime')) return 'Web security baseline';
+  if (text.includes('lighthouse') || text.includes('page experience')) return 'Page experience review';
+  if (text.includes('zap') || text.includes('runtime')) return 'Web security baseline';
   if (text.includes('gitleaks') || text.includes('secret')) return 'Secret exposure check';
   if (text.includes('checkov') || text.includes('workflow') || text.includes('infrastructure')) return 'Infrastructure and workflow policy check';
   if (text.includes('osv') || text.includes('grype') || text.includes('trivy') || text.includes('dependenc')) return 'Dependency and container check';
@@ -132,7 +135,6 @@ export const ownerProofLine = ({
 export const buildOwnerLaunchStatus = ({
   hasProduct,
   hasEvidenceContext,
-  productHealthScore,
   scannerReadinessScore,
   blockerCount,
   improvementCount,
@@ -142,10 +144,10 @@ export const buildOwnerLaunchStatus = ({
   completedTools,
   totalTools,
 }: OwnerLaunchStatusInput): OwnerLaunchStatus => {
-  const score = hasEvidenceContext ? scannerReadinessScore : productHealthScore;
-  const normalizedBlockers = Math.max(0, blockerCount || criticalCount || 0);
+  const score = hasEvidenceContext && completedTools > 0 && completedTools === totalTools ? scannerReadinessScore : 0;
+  const normalizedBlockers = Math.max(0, blockerCount || 0, criticalCount || 0);
   const normalizedImprovements = Math.max(0, improvementCount);
-  const completeSuite = totalTools > 0 && completedTools === totalTools;
+  const completeSuite = hasEvidenceContext && totalTools > 0 && completedTools === totalTools;
   const confidence = completeSuite ? 'High evidence confidence' : completedTools > 0 ? 'Partial evidence confidence' : 'Needs evidence';
 
   if (!hasProduct) {
@@ -161,25 +163,25 @@ export const buildOwnerLaunchStatus = ({
     };
   }
 
-  if (!hasEvidenceContext) {
+  if ((!hasEvidenceContext || !completeSuite) && !normalizedBlockers && !criticalCount) {
     return {
       label: 'Evidence needed',
-      headline: 'Evidence needed before launch call',
+      headline: completedTools ? 'Some checks are still missing' : 'Launch readiness not assessed',
       score,
       accent: appleColors.amber,
       confidence,
-      reason: 'Add repository, runtime, or scanner evidence before making a launch call.',
+      reason: completedTools ? 'Review the missing checks before deciding to launch.' : 'No completed checks yet.',
       blockerCount: 0,
-      improvementCount: 0,
+      improvementCount: normalizedImprovements,
     };
   }
 
-  if (scannerReadinessScore < 55 || normalizedBlockers > 0 || criticalCount > 0) {
-    const blockers = normalizedBlockers || criticalCount || openFindingCount || mappedFindingCount || 1;
+  if (normalizedBlockers > 0 || criticalCount > 0) {
+    const blockers = normalizedBlockers || criticalCount;
     return {
       label: 'Not ready',
       headline: `Not ready - ${blockers} blocker${blockers === 1 ? '' : 's'} first`,
-      score: scannerReadinessScore,
+      score,
       accent: appleColors.red,
       confidence,
       reason: `${blockers} launch blocker${blockers === 1 ? '' : 's'} must be fixed before launch. ${normalizedImprovements} improvement${normalizedImprovements === 1 ? '' : 's'} can be scheduled after the blockers are assigned.`,
@@ -192,11 +194,11 @@ export const buildOwnerLaunchStatus = ({
     const improvements = normalizedImprovements || openFindingCount || mappedFindingCount;
     return {
       label: 'Needs attention',
-      headline: `Needs attention - ${improvements} improvement${improvements === 1 ? '' : 's'} to plan`,
-      score: scannerReadinessScore,
+      headline: improvements ? `Needs attention - ${improvements} improvement${improvements === 1 ? '' : 's'} to plan` : 'Review the readiness score before launch',
+      score,
       accent: appleColors.amber,
       confidence,
-      reason: `No launch blockers are confirmed, but ${improvements} improvement${improvements === 1 ? '' : 's'} should be scheduled before a public launch or paid beta.`,
+      reason: improvements ? `No launch blockers are confirmed, but ${improvements} improvement${improvements === 1 ? '' : 's'} should be scheduled before a public launch or paid beta.` : 'The score is below the review threshold. No specific improvement was listed.',
       blockerCount: 0,
       improvementCount: improvements,
     };
@@ -205,7 +207,7 @@ export const buildOwnerLaunchStatus = ({
   return {
     label: 'Ready to review',
     headline: 'Ready for human launch review',
-    score: scannerReadinessScore,
+    score,
     accent: appleColors.green,
     confidence: completeSuite ? 'High evidence confidence' : 'Good evidence confidence',
     reason: 'No major open scanner blockers are visible. Keep a human launch review and final evidence export before go-live.',

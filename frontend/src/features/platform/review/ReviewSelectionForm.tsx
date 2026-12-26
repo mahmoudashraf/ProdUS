@@ -21,6 +21,8 @@ export default function ReviewSelectionForm({
   syntheticReview,
   codexSnapshot,
   choices,
+  initialScanId,
+  initialEvidence = '',
   pending,
   onStart,
 }: {
@@ -28,11 +30,19 @@ export default function ReviewSelectionForm({
   ownerEvidence: boolean;
   codexSnapshot: string | null;
   choices: EvidenceChoice[];
+  initialScanId: string;
+  initialEvidence?: string;
   pending: boolean;
   onStart: (selection: ReviewSelection) => void;
 }) {
-  const [scan, setScan] = useState(choices[0]?.scanId ?? '');
-  const [selected, setSelected] = useState<string[]>([]);
+  const [scan, setScan] = useState(() =>
+    choices.some(item => item.scanId === initialScanId) ? initialScanId : (choices[0]?.scanId ?? '')
+  );
+  const [selected, setSelected] = useState<string[]>(() =>
+    initialEvidence && choices.some(c => c.scanId === scan && c.evidenceId === initialEvidence)
+      ? [initialEvidence]
+      : []
+  );
   const [approved, setApproved] = useState(false);
   const [requestId, setRequestId] = useState('');
   const scans = [...new Map(choices.map(item => [item.scanId, item.scanDate])).entries()];
@@ -71,7 +81,7 @@ export default function ReviewSelectionForm({
           scanId: scan,
           evidenceIds: selected,
           approveReadOnlyReview: true,
-          ...(ownerEvidence ? { approveOwnerEvidence: true } : {}),
+          ...(ownerEvidence ? { approveOwnerEvidence: true, approveSecurityGuidance: true } : {}),
           ...(syntheticReview ? { approveSyntheticReview: true } : {}),
           ...(codexSnapshot ? { approvedCodexSnapshot: codexSnapshot } : {}),
         });
@@ -161,7 +171,7 @@ export default function ReviewSelectionForm({
       ) : (
         <Typography color="text.secondary">
           {ownerEvidence
-            ? 'OpenAI and LoomAI use the selected evidence types, finding status, severity, confidence and redaction status to help you decide what to check next.'
+            ? 'OpenAI and LoomAI prioritize your selection and review one finding in detail. They use evidence type, status, severity, confidence, redaction status and file size when relevant. For a security finding, Codex also uses its category to suggest a fix and how to check it.'
             : syntheticReview
               ? 'This pilot uses only redacted test findings. ProdUS sends the selected evidence type, severity and confidence to OpenAI for prioritization. LoomAI manages the review.'
               : 'LoomAI receives the selected evidence types, severity, confidence and redaction status.'}{' '}

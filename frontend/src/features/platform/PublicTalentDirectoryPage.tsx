@@ -42,8 +42,9 @@ export default function PublicTalentDirectoryPage({ view = 'directory' }: { view
   const canUseProjectCart = user?.role === UserRole.PRODUCT_OWNER;
   const cartHref = canUseProjectCart ? PROJECT_START_PLAN_HREF : isLoggedIn ? '/dashboard' : '/login';
   const cartActionLabel = canUseProjectCart ? 'Planning' : isLoggedIn ? 'Open dashboard' : 'Sign in to start';
-  const teams = useQuery({ queryKey: ['public-teams'], queryFn: () => getJson<Team[]>('/teams') });
-  const experts = useQuery({ queryKey: ['public-expert-profiles'], queryFn: () => getJson<ExpertProfile[]>('/expert-profiles') });
+  const fresh = { gcTime: 0, staleTime: 0, refetchOnWindowFocus: 'always' } as const;
+  const teams = useQuery({ ...fresh, queryKey: ['public-teams'], queryFn: () => getJson<Team[]>('/teams') });
+  const experts = useQuery({ ...fresh, queryKey: ['public-expert-profiles'], queryFn: () => getJson<ExpertProfile[]>('/expert-profiles') });
   const categories = useQuery({ queryKey: ['public-catalog-categories'], queryFn: () => getJson<ServiceCategory[]>('/catalog/categories') });
   const modules = useQuery({ queryKey: ['public-catalog-modules'], queryFn: () => getJson<ServiceModule[]>('/catalog/modules') });
   const cart = useQuery({ queryKey: ['productization-cart'], enabled: canUseProjectCart, queryFn: () => getJson<ProductizationCart>('/productization-cart/current') });
@@ -80,8 +81,8 @@ export default function PublicTalentDirectoryPage({ view = 'directory' }: { view
     router.push(`${pathname || '/teams'}${nextQueryString ? `?${nextQueryString}` : ''}`, { scroll: false });
   };
 
-  const teamList = teams.data || [];
-  const soloExperts = (experts.data || []).filter((expert) => expert.soloMode && expert.active);
+  const teamList = teams.isError || teams.isFetching ? [] : teams.data || [];
+  const soloExperts = experts.isError || experts.isFetching ? [] : (experts.data || []).filter((expert) => expert.soloMode && expert.active);
   const normalizedTalentQuery = talentQuery.trim().toLowerCase();
   const matchingTeams = normalizedTalentQuery
     ? teamList.filter((team) =>
@@ -122,6 +123,10 @@ export default function PublicTalentDirectoryPage({ view = 'directory' }: { view
 
   return (
     <Stack spacing={3}>
+      <Stack direction="row" flexWrap="wrap" gap={1}>
+        {canUseProjectCart && <Button component={NextLink} href="/experts">Match a service brief</Button>}
+        <Button component={NextLink} href={isLoggedIn?'/experts?view=apply':'/join-experts'}>Apply as a provider</Button>
+      </Stack>
       <PageHeader
         title={pageTitle}
         description={pageDescription}

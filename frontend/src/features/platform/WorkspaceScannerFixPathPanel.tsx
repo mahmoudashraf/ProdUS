@@ -4,7 +4,6 @@ import { AutoAwesomeOutlined, ShieldOutlined, SyncOutlined } from '@mui/icons-ma
 import { Box, Button, LinearProgress, Stack, Typography } from '@mui/material';
 import {
   PastelChip,
-  ProgressRing,
   Surface,
   appleColors,
 } from './PlatformComponents';
@@ -52,27 +51,22 @@ export default function WorkspaceScannerFixPathPanel({
     <Surface sx={{ background: 'linear-gradient(135deg, #ffffff 0%, #f5fbff 46%, #fffaf2 100%)' }}>
       <Stack direction={{ xs: 'column', lg: 'row' }} spacing={2.5} alignItems={{ lg: 'center' }} justifyContent="space-between">
         <Stack direction="row" spacing={2} alignItems="center">
-          <ProgressRing
-            value={readinessScore}
-            size={110}
-            color={blockerCount ? appleColors.red : hasDiagnosis ? appleColors.green : appleColors.cyan}
-            label="ready"
-          />
+
           <Box sx={{ minWidth: 0 }}>
             <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
               <ShieldOutlined sx={{ color: blockerCount ? appleColors.red : appleColors.cyan }} />
-              <Typography variant="h3" sx={{ fontSize: { xs: 22, md: 26 } }}>Workspace fix path</Typography>
-              <PastelChip label={readinessStatus} accent={blockerCount ? appleColors.red : appleColors.green} bg={blockerCount ? '#fff1f1' : '#e7f8ee'} />
+              <Typography variant="h3" sx={{ fontSize: { xs: 22, md: 26 } }}>Workspace checks</Typography>
+              <PastelChip label={readinessStatus} accent={blockerCount ? appleColors.red : appleColors.muted} />
             </Stack>
             <Typography color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.6, maxWidth: 760 }}>
-              Scan risks become clear fixes, suggested services, and proof tasks. The result is stored; AI only explains it when you ask.
+              {hasDiagnosis ? 'Saved diagnosis: ' + readinessScore + '/100. This is not a launch verdict.' : 'No diagnosis recorded for this workspace.'}
             </Typography>
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
+            {hasDiagnosis && <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap sx={{ mt: 1.25 }}>
               <PastelChip label={`${mappedFindingCount} linked to services`} accent={appleColors.green} bg="#e7f8ee" />
               <PastelChip label={`${blockerCount} priority fixes`} accent={blockerCount ? appleColors.red : appleColors.green} bg={blockerCount ? '#fff1f1' : '#e7f8ee'} />
               <PastelChip label={`${missingEvidenceCount} proof gaps`} accent={missingEvidenceCount ? appleColors.amber : appleColors.green} bg={missingEvidenceCount ? '#fff4dc' : '#e7f8ee'} />
               <PastelChip label={`${unmappedFindingCount} need review`} accent={unmappedFindingCount ? appleColors.amber : appleColors.cyan} bg={unmappedFindingCount ? '#fff4dc' : '#e4f9fd'} />
-            </Stack>
+            </Stack>}
           </Box>
         </Stack>
         <Stack direction={{ xs: 'column', sm: 'row', lg: 'column' }} spacing={1} sx={{ flex: { lg: '0 0 230px' } }}>

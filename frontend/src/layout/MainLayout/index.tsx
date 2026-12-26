@@ -1,6 +1,7 @@
 'use client';
 import { Container, AppBar, Box, CssBaseline, Toolbar, useMediaQuery } from '@mui/material';
 import { styled, useTheme } from '@mui/material/styles';
+import { usePathname } from 'next/navigation';
 import { useEffect, useMemo, FC, ReactNode } from 'react';
 
 // material-ui
@@ -13,10 +14,12 @@ import { drawerWidth } from 'constants/index';
 // Using Context API
 import { useMenuState, useMenuActions } from 'contexts/MenuContext';
 
+import AdminShell from './AdminShell';
+import OwnerShell from './Owner/OwnerShell';
+import useAuth from '@/hooks/useAuth';
 import Header from './Header';
 import HorizontalBar from './HorizontalBar';
 import Sidebar from './Sidebar';
-import Customization from '../Customization';
 
 interface MainStyleProps {
   $open: boolean;
@@ -75,6 +78,13 @@ interface Props {
 // ==============================|| MAIN LAYOUT ||============================== //
 
 const MainLayout: FC<Props> = ({ children }) => {
+  const {user}=useAuth();
+  const path = usePathname();
+  if (user?.role === 'ADMIN' && (path === '/dashboard' || path === '/experts' || path?.startsWith('/admin/'))) return <AdminShell>{children}</AdminShell>;
+  return user?.role==='PRODUCT_OWNER'?<OwnerShell>{children}</OwnerShell>:<StandardLayout>{children}</StandardLayout>;
+};
+
+const StandardLayout: FC<Props> = ({children}) => {
   const theme = useTheme();
   const matchDownMd = useMediaQuery(theme.breakpoints.down('md'));
 
@@ -142,7 +152,6 @@ const MainLayout: FC<Props> = ({ children }) => {
           {children}
         </Container>
       </Main>
-      <Customization />
     </Box>
   );
 };

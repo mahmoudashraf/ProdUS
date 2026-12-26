@@ -45,7 +45,7 @@ export default function OwnerOverviewLaunchDecisionCard({
           <Box>
             <Typography variant="h3" sx={{ color: launchStatus.accent }}>{launchStatus.headline}</Typography>
             <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-              The canonical readiness score is shown once in the page header. These counts explain the verdict.
+              Overall coverage includes all configured checks, not just the latest review.
             </Typography>
           </Box>
           <Typography variant="body1" sx={{ lineHeight: 1.75, fontWeight: 700 }}>
@@ -54,7 +54,7 @@ export default function OwnerOverviewLaunchDecisionCard({
           <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: 'repeat(3, minmax(0, 1fr))' }, gap: 1 }}>
             <MetricTile label="Blockers" value={launchStatus.blockerCount} detail="Must fix before launch" accent={launchStatus.blockerCount ? appleColors.red : appleColors.green} icon={<BugReportOutlined />} />
             <MetricTile label="Improvements" value={launchStatus.improvementCount} detail="Can be scheduled" accent={launchStatus.improvementCount ? appleColors.amber : appleColors.green} icon={<FactCheckOutlined />} />
-            <MetricTile label="Proof checks" value={`${latestCompletedTools}/${totalScanTools}`} detail="Completed scanner tools" accent={latestCompletedTools === totalScanTools ? appleColors.green : appleColors.amber} icon={<ShieldOutlined />} />
+            <MetricTile label="Overall coverage" value={totalScanTools ? `${latestCompletedTools}/${totalScanTools}` : "Unavailable"} detail="Configured checks completed" accent={totalScanTools > 0 && latestCompletedTools === totalScanTools ? appleColors.green : appleColors.amber} icon={<ShieldOutlined />} />
           </Box>
         </Stack>
         <Box sx={{ p: 1.5, borderRadius: 1, bgcolor: '#fbfdff' }}>

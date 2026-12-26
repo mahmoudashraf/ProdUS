@@ -1,5 +1,9 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
+import { skipToken, useQuery } from '@tanstack/react-query';
+import { type Saved, savedItems, findItem } from './opportunities/model';
+import { useSupport } from './opportunities/Support';
 import { useMemo, useState } from 'react';
 import { LoomAIMaxModeAssistant } from './LoomAIMaxModeAssistant';
 import OwnerWorkspaceFixedChatDock from './OwnerWorkspaceFixedChatDock';
@@ -29,7 +33,32 @@ const starterPrompts = [
   'What proof is missing?',
 ];
 
-export default function OwnerWorkspaceAiChatDock({
+const opportunityPrompts = [
+  'Would a simpler option work?',
+  'What should I check first?',
+  'How could LoomAI help?',
+];
+export default function OwnerWorkspaceAiChatDock(props: OwnerWorkspaceAiChatDockProps) {
+  if (!props.product?.id) return null;
+  return props.workspaceTab === 'ai' ? (
+    <OpportunityChat {...props} id={props.product.id} />
+  ) : (
+    <Dock {...props} />
+  );
+}
+function OpportunityChat({ id, ...props }: OwnerWorkspaceAiChatDockProps & { id: string }) {
+  const support = useSupport(id);
+  const key = useSearchParams()?.get('opportunity');
+  const { data } = useQuery<Saved>({
+    queryKey: ['product-ai-opportunities', id],
+    queryFn: skipToken,
+    enabled: false,
+  });
+  const current = data?.product.id === id && key ? findItem(savedItems(data), key) : undefined;
+  if (!support.advice) return null;
+  return <Dock {...props} opportunity={current} />;
+}
+function Dock({
   completedChecks,
   currentAreaLabel,
   currentDetailLabel,
@@ -37,8 +66,12 @@ export default function OwnerWorkspaceAiChatDock({
   product,
   totalChecks,
   workspaceTab,
-}: OwnerWorkspaceAiChatDockProps) {
+  opportunity,
+}: OwnerWorkspaceAiChatDockProps & {
+  opportunity?: import('./types').AiOpportunityUseCase | undefined;
+}) {
   const [fullChatStatus, setFullChatStatus] = useState<WidgetStatus>('idle');
+  const prompts = workspaceTab === 'ai' ? opportunityPrompts : starterPrompts;
   const requestContext = useMemo(
     () => ({
       pageType: 'product-workspace-fixed-chat',
@@ -47,6 +80,14 @@ export default function OwnerWorkspaceAiChatDock({
       productUrl: product?.productUrl,
       repositoryUrl: product?.repositoryUrl,
       workspaceArea: workspaceTab,
+      ...(opportunity
+        ? {
+            opportunityTitle: opportunity.title,
+            workflow: opportunity.workflow,
+            benefit: opportunity.userValue || opportunity.businessValue,
+            loomaiFit: opportunity.loomaiCapability,
+          }
+        : {}),
       currentAreaLabel,
       currentDetailLabel,
       launchVerdict: launchStatus.label,
@@ -72,6 +113,7 @@ export default function OwnerWorkspaceAiChatDock({
       product?.repositoryUrl,
       totalChecks,
       workspaceTab,
+      opportunity,
     ]
   );
 
@@ -94,14 +136,14 @@ export default function OwnerWorkspaceAiChatDock({
         onStatusChange={setFullChatStatus}
         renderCard={false}
         showLauncher={false}
-        starterPrompts={starterPrompts}
+        starterPrompts={prompts}
       />
       <OwnerWorkspaceFixedChatDock
         conversationId={conversationId}
         requestContext={requestContext}
         mode="thinker"
         position="product_workspace_fixed_chat"
-        starterPrompts={starterPrompts}
+        starterPrompts={prompts}
         fullChatStatus={fullChatStatus}
         onOpenFullChat={openWidgetAssistant}
       />

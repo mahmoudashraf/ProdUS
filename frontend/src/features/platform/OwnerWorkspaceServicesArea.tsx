@@ -11,6 +11,7 @@ type PlanProps = ServicesPaneProps['plan'];
 type TeamProps = ServicesPaneProps['team'];
 
 interface OwnerWorkspaceServicesAreaProps {
+  context: ServicesPaneProps['context'];
   activeShortlists: TeamProps['activeShortlists'];
   assistantActions: RecommendProps['assistantActions'];
   blockerCount: number;
@@ -68,6 +69,7 @@ interface OwnerWorkspaceServicesAreaProps {
 }
 
 export default function OwnerWorkspaceServicesArea({
+  context,
   activeShortlists,
   assistantActions,
   blockerCount,
@@ -127,6 +129,7 @@ export default function OwnerWorkspaceServicesArea({
 
   return (
     <OwnerWorkspaceServicesPane
+      context={context}
       view={view}
       detailOpen={detailOpen}
       recommend={{

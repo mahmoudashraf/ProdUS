@@ -33,7 +33,7 @@ interface OwnerWorkspaceMutationForm<TValues> {
 }
 
 interface OwnerWorkspaceProductActionsInput {
-  cartBusinessGoal: string | undefined;
+  cart: ProductizationCart | undefined;
   diagnosisForm: OwnerWorkspaceMutationForm<DiagnosisPayload>;
   productForm: OwnerWorkspaceMutationForm<ProductProfilePayload>;
   projectName: string;
@@ -49,14 +49,13 @@ interface OwnerWorkspaceProductActionsInput {
 }
 
 export function useOwnerWorkspaceProductActions({
-  cartBusinessGoal,
+  cart,
   diagnosisForm,
   productForm,
   projectName,
   requirementForm,
   selectedPackage,
   selectedProduct,
-  selectedWorkspace,
   setCartNotice,
   setPendingRequirementId,
   setProjectName,
@@ -64,6 +63,23 @@ export function useOwnerWorkspaceProductActions({
   setSelectedProductId,
 }: OwnerWorkspaceProductActionsInput) {
   const queryClient = useQueryClient();
+  const cartBusinessGoal = cart?.productProfile?.id === selectedProduct?.id ? cart?.businessGoal : undefined;
+
+  // Visiting a product or reviewing findings must never move an owner's draft.
+  async function prepareDraft() {
+    if (!selectedProduct || !cart || cart.status !== 'DRAFT') {
+      throw new Error('Open your draft plan before making this change.');
+    }
+    if (cart.productProfile?.id === selectedProduct.id) return;
+    if (cart.productProfile) {
+      throw new Error('Your draft belongs to another product. Review it from Home before adding to this plan.');
+    }
+    const draft = await putJson<ProductizationCart, CartUpdatePayload>('/productization-cart/current', {
+      productProfileId: selectedProduct.id,
+    });
+    if (draft.productProfile?.id !== selectedProduct.id) throw new Error('Could not confirm the product for this plan.');
+    queryClient.setQueryData(['productization-cart'], draft);
+  }
 
   const createProduct = useMutation({
     mutationFn: () => postJson<ProductProfile, ProductProfilePayload>('/products', productForm.values),
@@ -114,45 +130,47 @@ export function useOwnerWorkspaceProductActions({
       await queryClient.invalidateQueries({ queryKey: ['shortlists', selectedPackage?.id] });
     },
   });
-  const updateCart = useMutation({
-    mutationFn: (payload: CartUpdatePayload) => putJson<ProductizationCart, CartUpdatePayload>('/productization-cart/current', payload),
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
-    },
-  });
   const addServiceToCart = useMutation({
-    mutationFn: (payload: CartServicePayload) => postJson<ProductizationCart, CartServicePayload>('/productization-cart/services', payload),
+    mutationFn: async (payload: CartServicePayload) => {
+      await prepareDraft();
+      return postJson<ProductizationCart, CartServicePayload>('/productization-cart/services', payload);
+    },
     onSuccess: async () => {
-      setCartNotice('Service added to Planning.');
+      setCartNotice('Service saved to your draft. No work has started.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const removeServiceFromCart = useMutation({
     mutationFn: (itemId: string) => deleteJson<ProductizationCart>(`/productization-cart/services/${itemId}`),
     onSuccess: async () => {
-      setCartNotice('Service removed from Planning.');
+      setCartNotice('Service removed from your draft.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const addTalentToCart = useMutation({
-    mutationFn: (payload: CartTalentPayload) => postJson<ProductizationCart, CartTalentPayload>('/productization-cart/talent', payload),
+    mutationFn: async (payload: CartTalentPayload) => {
+      await prepareDraft();
+      return postJson<ProductizationCart, CartTalentPayload>('/productization-cart/talent', payload);
+    },
     onSuccess: async () => {
-      setCartNotice('Delivery talent added to Planning.');
+      setCartNotice('Saved to your draft. No one has been contacted.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const removeTalentFromCart = useMutation({
     mutationFn: (itemId: string) => deleteJson<ProductizationCart>(`/productization-cart/talent/${itemId}`),
     onSuccess: async () => {
-      setCartNotice('Delivery talent removed from Planning.');
+      setCartNotice('Removed from your draft.');
       await queryClient.invalidateQueries({ queryKey: ['productization-cart'] });
     },
   });
   const convertCart = useMutation({
-    mutationFn: () =>
-      postJson<ProductizationCartConvertResponse, CartConvertPayload>('/productization-cart/convert', {
+    mutationFn: async () => {
+      await prepareDraft();
+      return postJson<ProductizationCartConvertResponse, CartConvertPayload>('/productization-cart/convert', {
         projectName: projectName || `${selectedProduct?.name || 'Product'} product workspace`,
-      }),
+      });
+    },
     onSuccess: async (result) => {
       setCartNotice('Product workspace created. Open the workspace to manage milestones, evidence, and participants.');
       setSelectedPackageId(result.packageInstance.id);
@@ -196,10 +214,9 @@ export function useOwnerWorkspaceProductActions({
   });
   const generateLaunchReadinessReport = useMutation({
     mutationFn: () => {
-      const payload: { workspaceId?: string; focus: string } = {
-        focus: 'Give the owner a practical launch, pilot, or paid-beta decision from the current diagnosis, services, scanner proof, and workspace context.',
+      const payload = {
+        focus: 'Give the owner a practical launch, pilot, or paid-beta decision from the current diagnosis, services, scanner proof,.',
       };
-      if (selectedWorkspace?.id) payload.workspaceId = selectedWorkspace.id;
       return postJson<LaunchReadinessReport, typeof payload>(`/productization-engine/products/${selectedProduct?.id}/launch-readiness-report`, payload);
     },
     onSuccess: async () => {
@@ -224,7 +241,6 @@ export function useOwnerWorkspaceProductActions({
     || buildPackage.error
     || acceptProposal.error
     || upsertShortlist.error
-    || updateCart.error
     || addServiceToCart.error
     || removeServiceFromCart.error
     || addTalentToCart.error
@@ -250,7 +266,6 @@ export function useOwnerWorkspaceProductActions({
     refreshRepoSignals,
     removeServiceFromCart,
     removeTalentFromCart,
-    updateCart,
     upsertShortlist,
   };
 }

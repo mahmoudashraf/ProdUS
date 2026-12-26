@@ -9,7 +9,6 @@ import com.produs.network.ConversationParticipantRepository;
 import com.produs.network.ConversationThread;
 import com.produs.network.ConversationThreadRepository;
 import com.produs.scanner.NormalizedFinding;
-import com.produs.scanner.ScannerRiskLifecycleService;
 import com.produs.scanner.ScannerRiskThread;
 import com.produs.scanner.ScannerRiskThreadRepository;
 import jakarta.validation.Valid;
@@ -49,18 +48,17 @@ public class WorkspaceChatController {
     private final ConversationParticipantRepository conversationParticipantRepository;
     private final ConversationMessageRepository messageRepository;
     private final ScannerRiskThreadRepository riskThreadRepository;
-    private final ScannerRiskLifecycleService riskLifecycleService;
     private final WorkspaceChatMessageRiskMentionRepository mentionRepository;
 
     @GetMapping("/{workspaceId}/chat")
-    @Transactional
+    @Transactional(readOnly = true)
     public WorkspaceChatResponse chat(@AuthenticationPrincipal User user, @PathVariable UUID workspaceId) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
         requireWorkspaceViewer(user, workspace);
-        ConversationThread thread = workspaceThread(workspace, user);
-        syncConversationParticipants(thread, workspace, user);
-        return toChatResponse(workspace, thread);
+        var thread = threadRepository.findFirstByScopeTypeAndScopeIdOrderByCreatedAtAsc(
+                ConversationThread.ScopeType.WORKSPACE, workspace.getId());
+        return toChatResponse(workspace, thread.orElse(null));
     }
 
     @PostMapping("/{workspaceId}/chat/messages")
@@ -163,7 +161,7 @@ public class WorkspaceChatController {
     }
 
     private WorkspaceChatResponse toChatResponse(ProjectWorkspace workspace, ConversationThread thread) {
-        List<ConversationMessage> messages = messageRepository.findByThreadIdAndDeletedAtIsNullOrderByCreatedAtAsc(thread.getId());
+        List<ConversationMessage> messages = thread == null ? List.of() : messageRepository.findByThreadIdAndDeletedAtIsNullOrderByCreatedAtAsc(thread.getId());
         Map<UUID, List<WorkspaceChatMentionResponse>> mentionsByMessage = mentionsByMessage(messages);
         List<WorkspaceChatMessageResponse> messageResponses = messages.stream()
                 .map(message -> new WorkspaceChatMessageResponse(
@@ -174,21 +172,22 @@ public class WorkspaceChatController {
                         mentionsByMessage.getOrDefault(message.getId(), List.of())
                 ))
                 .toList();
-        List<WorkspaceChatParticipantResponse> participantResponses =
-                conversationParticipantRepository.findByThreadIdOrderByCreatedAtAsc(thread.getId()).stream()
-                        .map(participant -> new WorkspaceChatParticipantResponse(
-                                toCurrentUserSummary(participant.getUser()),
-                                participant.getParticipantRole()
-                        ))
-                        .toList();
+        // Show current assignments even before the first message. Opening a chat never writes.
+        var participants = new LinkedHashMap<UUID, WorkspaceChatParticipantResponse>();
+        participants.put(workspace.getOwner().getId(), new WorkspaceChatParticipantResponse(
+                toCurrentUserSummary(workspace.getOwner()), "owner"));
+        workspaceParticipantRepository.findByWorkspaceIdOrderByCreatedAtAsc(workspace.getId()).stream()
+                .filter(WorkspaceParticipant::isActive)
+                .forEach(p -> participants.putIfAbsent(p.getUser().getId(), new WorkspaceChatParticipantResponse(
+                        toCurrentUserSummary(p.getUser()), p.getRole().name().toLowerCase(java.util.Locale.ROOT))));
         List<WorkspaceChatMentionResponse> mentionableFindings = mentionableFindings(workspace).stream()
                 .map(this::toMentionResponse)
                 .toList();
         return new WorkspaceChatResponse(
                 workspace.getId(),
-                thread.getId(),
-                thread.getTitle(),
-                participantResponses,
+                thread == null ? null : thread.getId(),
+                thread == null ? workspace.getName() + " workspace chat" : thread.getTitle(),
+                List.copyOf(participants.values()),
                 messageResponses,
                 mentionableFindings
         );
@@ -208,7 +207,7 @@ public class WorkspaceChatController {
     }
 
     private List<ScannerRiskThread> mentionableFindings(ProjectWorkspace workspace) {
-        return riskLifecycleService.currentWorkspaceRisks(workspace.getId()).stream()
+        return riskThreadRepository.findByWorkspaceIdOrderBySeverityDescUpdatedAtDesc(workspace.getId()).stream()
                 .filter(this::isMentionable)
                 .sorted(Comparator.comparing(ScannerRiskThread::getUpdatedAt, Comparator.nullsLast(Comparator.reverseOrder())))
                 .toList();

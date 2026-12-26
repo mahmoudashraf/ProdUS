@@ -40,17 +40,21 @@ export default function PublicProfilePage({ kind }: { kind: ProfileKind }) {
     router.push(`${kind === 'team' ? '/teams' : '/solo-experts'}/${id}${nextQueryString ? `?${nextQueryString}` : ''}`, { scroll: false });
   };
 
+  const fresh = { gcTime: 0, staleTime: 0, refetchOnWindowFocus: 'always' } as const;
   const team = useQuery({
+    ...fresh,
     queryKey: ['public-team-profile', id],
     enabled: kind === 'team' && !!id,
     queryFn: () => getJson<Team>(`/teams/${id}`),
   });
   const capabilities = useQuery({
+    ...fresh,
     queryKey: ['public-team-profile', id, 'capabilities'],
     enabled: kind === 'team' && !!id,
     queryFn: () => getJson<TeamCapability[]>(`/teams/${id}/capabilities`),
   });
   const expert = useQuery({
+    ...fresh,
     queryKey: ['public-expert-profile', id],
     enabled: kind === 'expert' && !!id,
     queryFn: () => getJson<ExpertProfile>(`/expert-profiles/${id}`),
@@ -83,7 +87,7 @@ export default function PublicProfilePage({ kind }: { kind: ProfileKind }) {
   return (
     <>
       <QueryState isLoading={isLoading} error={error} />
-      {kind === 'team' && team.data && (
+      {kind === 'team' && !team.isFetching && !team.isError && team.data && (
         <PublicTeamProfilePanel
           team={team.data}
           capabilities={capabilities.data || []}
@@ -98,7 +102,7 @@ export default function PublicProfilePage({ kind }: { kind: ProfileKind }) {
           onAddTeam={() => addTeamToCart.mutate({ teamId: team.data.id, notes: 'Owner saved team from public profile.' })}
         />
       )}
-      {kind === 'expert' && expert.data && (
+      {kind === 'expert' && !expert.isFetching && !expert.isError && expert.data && (
         <PublicExpertProfilePanel
           expert={expert.data}
           activeView={activeView}

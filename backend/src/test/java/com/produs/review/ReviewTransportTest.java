@@ -35,6 +35,7 @@ class ReviewTransportTest {
         var properties = new ReviewProperties();
         assertThat(properties.ready()).isFalse();
         properties.setEnabled(true);
+        ReviewSchema.specialist(properties);
         properties.setBindingId("pilot");
         properties.setApplicationSubject("backend");
         properties.setRuntimeKeyId("runtime");

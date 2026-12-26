@@ -1,16 +1,17 @@
 'use client';
 
 import { Alert, Box, Stack } from '@mui/material';
+
+import { DotLabel, SectionTitle, Surface, appleColors } from './PlatformComponents';
+import ProductOnboardingAiReviewContent from './ProductOnboardingAiReviewContent';
 import ProductOnboardingAnalysisActionPanel from './ProductOnboardingAnalysisActionPanel';
 import ProductOnboardingAnalysisContextEditor from './ProductOnboardingAnalysisContextEditor';
+import { buildProductOnboardingAnalysisResultModel } from './productOnboardingAnalysisResultModel';
 import type {
   ProductAnalysisModeOption,
   ProductOnboardingAnalysisDocument,
   ProductOnboardingProfileDraft,
 } from './ProductOnboardingAnalysisTypes';
-import ProductOnboardingAiReviewContent from './ProductOnboardingAiReviewContent';
-import { DotLabel, SectionTitle, Surface, appleColors } from './PlatformComponents';
-import { buildProductOnboardingAnalysisResultModel } from './productOnboardingAnalysisResultModel';
 import type {
   AiAssistedProductAnalysisResponse,
   ProductAnalysisMode,
@@ -39,7 +40,6 @@ export default function ProductOnboardingAnalysisResultPanel({
   onProductNameChange,
   onProductUrlChange,
   onRemoveDocument,
-  onRepositoryUrlChange,
   onRunAnalysis,
   onToggleDocument,
   onToggleServiceRecommendation,
@@ -65,7 +65,6 @@ export default function ProductOnboardingAnalysisResultPanel({
   onProductNameChange: (value: string) => void;
   onProductUrlChange: (value: string) => void;
   onRemoveDocument: (index: number) => void;
-  onRepositoryUrlChange: (value: string) => void;
   onRunAnalysis: () => void;
   onToggleDocument: (index: number, shareWithAi: boolean) => void;
   onToggleServiceRecommendation: (moduleCode: string) => void;
@@ -133,13 +132,12 @@ export default function ProductOnboardingAnalysisResultPanel({
               onProductNameChange={onProductNameChange}
               onProductUrlChange={onProductUrlChange}
               onRemoveDocument={onRemoveDocument}
-              onRepositoryUrlChange={onRepositoryUrlChange}
               onToggleDocument={onToggleDocument}
             />
             <Alert severity={productAnalysisLive ? 'success' : 'info'}>
               {productAnalysisLive
-                ? 'AI analysis is ready. Review the generated attributes, then create the product through the action flow.'
-                : 'LoomAI did not return usable structured product analysis. ProdUS is showing owner input and deterministic checks instead of fake AI output.'}
+                ? 'AI analysis is ready. Check the suggestions, then edit your product details before confirming.'
+                : 'LoomAI could not complete this analysis. Only your inputs and automated checks are shown.'}
             </Alert>
             <ProductOnboardingAiReviewContent
               analysis={analysis}

@@ -34,6 +34,7 @@ interface OwnerProductizationWorkspaceDataInput {
   selectedProductId: string;
   selectedPackageId: string;
   selectedFindingId: string;
+  workspaceTab: string;
 }
 
 const ownerBriefSuggestionContent = ({
@@ -80,22 +81,23 @@ export function useOwnerProductizationWorkspaceData({
   selectedProductId,
   selectedPackageId,
   selectedFindingId,
+  workspaceTab,
 }: OwnerProductizationWorkspaceDataInput) {
   const queryClient = useQueryClient();
   const [lastDiagnosisRefreshRunId, setLastDiagnosisRefreshRunId] = useState('');
-  const [lastRepoSignalAutoRefreshProductId, setLastRepoSignalAutoRefreshProductId] = useState('');
 
+  const needsPeople = ['services', 'share', 'actions'].includes(workspaceTab);
   const products = useQuery({ queryKey: ['products'], queryFn: () => getJson<ProductProfile[]>('/products') });
   const requirements = useQuery({ queryKey: ['requirements'], queryFn: () => getJson<RequirementIntake[]>('/requirements') });
   const packages = useQuery({ queryKey: ['packages'], queryFn: () => getJson<PackageInstance[]>('/packages') });
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: () => getJson<ProjectWorkspace[]>('/workspaces') });
   const categories = useQuery({ queryKey: ['catalog-categories'], queryFn: () => getJson<ServiceCategory[]>('/catalog/categories') });
   const catalogModules = useQuery({ queryKey: ['catalog-modules'], queryFn: () => getJson<ServiceModule[]>('/catalog/modules') });
-  const proposals = useQuery({ queryKey: ['commerce-proposals'], queryFn: () => getJson<QuoteProposal[]>('/commerce/proposals') });
-  const supportRequests = useQuery({ queryKey: ['commerce-support-requests'], queryFn: () => getJson<SupportRequest[]>('/commerce/support-requests') });
+  const proposals = useQuery({ enabled:needsPeople, queryKey: ['commerce-proposals'], queryFn: () => getJson<QuoteProposal[]>('/commerce/proposals') });
+  const supportRequests = useQuery({ enabled:needsPeople, queryKey: ['commerce-support-requests'], queryFn: () => getJson<SupportRequest[]>('/commerce/support-requests') });
   const recommendations = useQuery({ queryKey: ['ai-recommendations'], queryFn: () => getJson<AIRecommendation[]>('/ai/recommendations') });
-  const teams = useQuery({ queryKey: ['teams'], queryFn: () => getJson<Team[]>('/teams') });
-  const experts = useQuery({ queryKey: ['expert-profiles'], queryFn: () => getJson<ExpertProfile[]>('/expert-profiles') });
+  const teams = useQuery({ enabled:needsPeople, queryKey: ['teams'], queryFn: () => getJson<Team[]>('/teams') });
+  const experts = useQuery({ enabled:needsPeople, queryKey: ['expert-profiles'], queryFn: () => getJson<ExpertProfile[]>('/expert-profiles') });
   const cart = useQuery({ queryKey: ['productization-cart'], queryFn: () => getJson<ProductizationCart>('/productization-cart/current') });
 
   const diagnoses = useQuery({
@@ -112,16 +114,7 @@ export function useOwnerProductizationWorkspaceData({
     queryKey: ['productization-engine', selectedProductId, 'launch-readiness-report'],
     enabled: !!selectedProductId,
     retry: false,
-    queryFn: async () => {
-      try {
-        return await getJson<LaunchReadinessReport>(`/productization-engine/products/${selectedProductId}/launch-readiness-report/latest`);
-      } catch (error: any) {
-        if (error?.response?.status === 400 && String(error?.response?.data?.detail || '').includes('No launch readiness report')) {
-          return null;
-        }
-        throw error;
-      }
-    },
+    queryFn: async () => (await getJson<LaunchReadinessReport | null>(`/productization-engine/products/${selectedProductId}/launch-readiness-report/latest`)) || null,
   });
   const scannerSummary = useQuery({
     queryKey: ['scanner-summary', selectedProductId],
@@ -149,7 +142,7 @@ export function useOwnerProductizationWorkspaceData({
   const productList = products.data || [];
   const packageList = packages.data || [];
   const selectedProduct = useMemo(
-    () => productList.find((product) => product.id === selectedProductId) || productList[0],
+    () => selectedProductId ? productList.find(product => product.id === selectedProductId) : productList[0],
     [productList, selectedProductId]
   );
   const selectedProductPackages = useMemo(
@@ -208,7 +201,7 @@ export function useOwnerProductizationWorkspaceData({
   });
   const teamRecommendations = useQuery({
     queryKey: ['packages', selectedPackage?.id, 'team-recommendations'],
-    enabled: !!selectedPackage?.id,
+    enabled: needsPeople && !!selectedPackage?.id,
     queryFn: () => getJson<TeamRecommendation[]>(`/packages/${selectedPackage?.id}/team-recommendations`),
   });
   const milestones = useQuery({
@@ -218,11 +211,18 @@ export function useOwnerProductizationWorkspaceData({
   });
   const shortlists = useQuery({
     queryKey: ['shortlists', selectedPackage?.id],
-    enabled: !!selectedPackage?.id,
+    enabled: needsPeople && !!selectedPackage?.id,
     queryFn: () => getJson<TeamShortlist[]>(`/shortlists?packageId=${selectedPackage?.id}`),
   });
 
   const latestCompletedScannerRunId = scannerSummary.data?.recentRuns.find((run) => run.status === 'COMPLETED')?.id || '';
+  const latestResults = scannerSummary.data?.recentRuns.map(run=>run.id+run.status).join(':');
+  useEffect(() => {
+    if (latestResults && selectedProductId) {
+      void queryClient.invalidateQueries({queryKey:['scanner-current-risks',selectedProductId]});
+      void queryClient.invalidateQueries({queryKey:['review-options',selectedProductId]});
+    }
+  }, [latestResults, selectedProductId, queryClient]);
   useEffect(() => {
     if (!selectedProductId || !latestCompletedScannerRunId || latestCompletedScannerRunId === lastDiagnosisRefreshRunId) return;
     setLastDiagnosisRefreshRunId(latestCompletedScannerRunId);
@@ -231,43 +231,6 @@ export function useOwnerProductizationWorkspaceData({
     queryClient.invalidateQueries({ queryKey: ['ai-recommendations'] });
     queryClient.invalidateQueries({ queryKey: ['repo-signals', selectedProductId] });
   }, [latestCompletedScannerRunId, lastDiagnosisRefreshRunId, queryClient, selectedProductId]);
-
-  useEffect(() => {
-    const productId = selectedProduct?.id;
-    const hasRepoContext = Boolean(
-      selectedProduct?.repositoryUrl
-      || selectedProduct?.techStack
-      || scannerSummary.data?.sources.length
-      || scannerSummary.data?.recentRuns.length
-    );
-    if (
-      !productId
-      || repoSignals.data?.sourceStatus !== 'NOT_REFRESHED'
-      || !hasRepoContext
-      || repoSignals.isFetching
-      || lastRepoSignalAutoRefreshProductId === productId
-    ) {
-      return;
-    }
-    setLastRepoSignalAutoRefreshProductId(productId);
-    void postJson<RepoSignalSummary, Record<string, never>>(`/products/${productId}/repo-signals/refresh`, {})
-      .then((summary) => {
-        queryClient.setQueryData(['repo-signals', productId], summary);
-      })
-      .catch(() => {
-        queryClient.invalidateQueries({ queryKey: ['repo-signals', productId] });
-      });
-  }, [
-    lastRepoSignalAutoRefreshProductId,
-    queryClient,
-    repoSignals.data?.sourceStatus,
-    repoSignals.isFetching,
-    scannerSummary.data?.recentRuns.length,
-    scannerSummary.data?.sources.length,
-    selectedProduct?.id,
-    selectedProduct?.repositoryUrl,
-    selectedProduct?.techStack,
-  ]);
 
   const primaryQueries = [
     products,
@@ -323,6 +286,9 @@ export function useOwnerProductizationWorkspaceData({
     selectedProductRequirements,
     selectedWorkspace,
     queriesLoading: primaryQueries.some((query) => query.isLoading),
-    queryError: [...primaryQueries, ...dependentQueries, connectorPermissions].find((query) => query.error)?.error,
+    // Sharing owns its report and workspace retries; keep unrelated errors visible elsewhere.
+    queryError: [...primaryQueries, ...dependentQueries, connectorPermissions].find(
+      (query) => query.error && (workspaceTab !== 'share' || (query !== launchReadinessReport && query !== workspaces))
+    )?.error,
   };
 }

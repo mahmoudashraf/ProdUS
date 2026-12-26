@@ -34,6 +34,7 @@ export default function OwnerProductAiRefreshPanel({
   const searchParamString = searchParams?.toString() || '';
   const [ownerNote, setOwnerNote] = useState('');
   const [analysis, setAnalysis] = useState<AiAssistedProductAnalysisResponse | null>(null);
+  const [basedOn, setBasedOn] = useState<string>();
   const [selectedFields, setSelectedFields] = useState<ProductProfileField[]>([]);
 
   const openOverviewView = (view: 'refresh' | 'refresh-review') => {
@@ -59,6 +60,8 @@ export default function OwnerProductAiRefreshPanel({
 
   const analyzeProduct = useMutation({
     mutationFn: async () => {
+      setBasedOn(product.updatedAt);
+      setAnalysis(null);
       const payload = new FormData();
       payload.append('analysisMode', 'FULL_WITH_AI_OPPORTUNITIES');
       if (ownerNote.trim()) payload.append('ownerMessage', ownerNote.trim());
@@ -69,8 +72,9 @@ export default function OwnerProductAiRefreshPanel({
       );
     },
     onSuccess: response => {
-      setAnalysis(response);
-      setSelectedFields(changedFields(product, response.analysis));
+      const brief = { ...response, aiApplied: response.briefApplied ?? response.aiApplied };
+      setAnalysis(brief);
+      setSelectedFields(brief.aiApplied ? changedFields(product, response.analysis) : []);
       openOverviewView('refresh-review');
     },
   });
@@ -80,6 +84,7 @@ export default function OwnerProductAiRefreshPanel({
       if (!analysis) {
         throw new Error('Run the product brief refresh first.');
       }
+      if (basedOn !== product.updatedAt) throw Error('Product details changed. Refresh the brief before saving.');
       const nextValues = fieldOrder.reduce<ProductProfileUpdatePayload>(
         (payload, field) => {
           if (!selectedFields.includes(field)) return payload;
@@ -106,7 +111,7 @@ export default function OwnerProductAiRefreshPanel({
         nextValues.name = product.name;
       }
       return putJson<ProductProfile, ProductProfileUpdatePayload>(
-        `/products/${product.id}`,
+        `/products/${product.id}` + (basedOn ? '?expectedUpdatedAt=' + encodeURIComponent(basedOn) : ''),
         nextValues
       );
     },

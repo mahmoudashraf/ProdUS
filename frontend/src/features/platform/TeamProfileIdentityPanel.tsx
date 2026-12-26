@@ -71,7 +71,7 @@ export default function TeamProfileIdentityPanel({
           sx={{ mb: 2 }}
         >
           <SectionTitle title={selectedTeam ? (canManageSelectedTeam ? 'Edit Team Profile' : 'Team Profile Details') : 'Create Team Profile'} />
-          {managedTeams.length > 0 && (
+          {(managedTeams.length > 1 || (managedTeams.length === 1 && canLeadTeams)) && (
             <TextField
               select
               size="small"
@@ -109,9 +109,11 @@ export default function TeamProfileIdentityPanel({
             <Typography variant="body2" color="text.secondary">Photo fields are saved to the profile and rendered immediately.</Typography>
           </Stack>
           <Stack direction="row" spacing={1}>
-            <Button variant="outlined" onClick={onStartNewTeam} disabled={!canLeadTeams}>
-              New team
-            </Button>
+            {canLeadTeams && (
+              <Button variant="outlined" onClick={onStartNewTeam}>
+                New team
+              </Button>
+            )}
             <SaveButton
               disabled={!teamForm.name || createTeamPending || updateTeamPending || !canSaveTeam}
               label={selectedTeam ? 'Save team profile' : 'Create team'}

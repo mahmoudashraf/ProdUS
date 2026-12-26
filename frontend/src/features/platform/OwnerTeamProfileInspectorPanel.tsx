@@ -5,14 +5,12 @@ import { Box, Stack, Typography } from '@mui/material';
 import {
   EmptyState,
   PastelChip,
-  ProgressRing,
   SectionTitle,
   StatusChip,
   Surface,
   appleColors,
   formatLabel,
 } from './PlatformComponents';
-import { teamVerificationScore } from './ownerTeamMatchConfig';
 import { Team, TeamCapability, TeamMember, TeamReputationEvent } from './types';
 
 export function TeamProfileInspectorPanel({
@@ -43,7 +41,6 @@ export function TeamProfileInspectorPanel({
       <SectionTitle title={team.name} action={<StatusChip label={formatLabel(team.verificationStatus)} color="success" />} />
       <Stack spacing={2.5}>
         <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'center' }}>
-          <ProgressRing value={teamVerificationScore(team)} size={88} color={appleColors.cyan} label="profile" />
           <Box>
             <Typography color="text.secondary" sx={{ lineHeight: 1.7 }}>
               {team.capabilitiesSummary || team.description || 'Capability evidence is maintained by the delivery team and platform operations.'}

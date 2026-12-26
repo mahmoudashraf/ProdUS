@@ -6,7 +6,6 @@ import { Avatar, Box, Button, Stack, Typography } from '@mui/material';
 import {
   DotLabel,
   PastelChip,
-  ProgressRing,
   StatusChip,
   Surface,
   appleColors,
@@ -19,18 +18,6 @@ const splitTags = (value?: string) =>
     .split(',')
     .map((tag) => tag.trim())
     .filter(Boolean);
-
-const teamScore = (team: Team) => {
-  const scores: Record<Team['verificationStatus'], number> = {
-    APPLIED: 58,
-    VERIFIED: 82,
-    CERTIFIED: 88,
-    SPECIALIST: 92,
-    OPERATIONS_READY: 96,
-    SUSPENDED: 30,
-  };
-  return scores[team.verificationStatus] || 76;
-};
 
 const availabilityColor = (availability: ExpertProfile['availability']) => {
   if (availability === 'AVAILABLE') return appleColors.green;
@@ -83,7 +70,6 @@ export function PublicTeamCard({
           >
             {team.name.slice(0, 1)}
           </Avatar>
-          <ProgressRing value={teamScore(team)} size={70} color={appleColors.purple} label="match" />
         </Stack>
         <Box>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>

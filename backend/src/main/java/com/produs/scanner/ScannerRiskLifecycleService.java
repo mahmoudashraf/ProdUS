@@ -1,5 +1,6 @@
 package com.produs.scanner;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.produs.product.ProductProfile;
 import com.produs.workspace.ProjectWorkspace;
 import com.produs.catalog.ServiceModule;
@@ -29,6 +30,7 @@ public class ScannerRiskLifecycleService {
     private final NormalizedFindingRepository findingRepository;
     private final ScanRunRepository scanRunRepository;
     private final ToolRunRepository toolRunRepository;
+    private final ObjectMapper objectMapper;
 
     @Transactional
     public void syncCompletedRun(ScanRun run) {
@@ -42,8 +44,10 @@ public class ScannerRiskLifecycleService {
         for (NormalizedFinding finding : currentFindings) {
             upsertSeenFinding(run, finding);
         }
-        if (run.getComparisonBaseRunId() != null && comparableCoverageComplete(run)) {
+        if (run.getComparisonBaseRunId() != null && baselineFor(run).isPresent()) {
+            var coverage = coverageFor(run);
             findingRepository.findByScanRunIdOrderBySeverityDescCreatedAtDesc(run.getComparisonBaseRunId()).stream()
+                    .filter(coverage::includes)
                     .filter(finding -> !currentFingerprints.contains(finding.getFingerprint()))
                     .forEach(finding -> markFixedIfStillCurrent(run, finding));
         }
@@ -118,7 +122,9 @@ public class ScannerRiskLifecycleService {
         List<NormalizedFinding> currentFindings = findingRepository.findByScanRunIdOrderBySeverityDescCreatedAtDesc(run.getId());
         Optional<ScanRun> baseline = baselineFor(run);
         if (baseline.isEmpty()) {
-            return new ScanComparison(run, null, true, null, currentFindings, List.of(), List.of(), currentFindings, List.of(), List.of());
+            boolean initial = run.getComparisonBaseRunId() == null;
+            return new ScanComparison(run, null, initial, initial ? null : "No comparable baseline for this target.",
+                    currentFindings, List.of(), List.of(), currentFindings, List.of(), List.of());
         }
         List<NormalizedFinding> baselineFindings = findingRepository.findByScanRunIdOrderBySeverityDescCreatedAtDesc(baseline.get().getId());
         Map<String, NormalizedFinding> currentByFingerprint = latestByFingerprint(currentFindings);
@@ -139,13 +145,16 @@ public class ScannerRiskLifecycleService {
                 stillOpen.add(current);
             }
         }
+        var coverage = coverageFor(run);
+        boolean complete = !coverage.toolKeys().isEmpty();
         for (Map.Entry<String, NormalizedFinding> entry : baselineByFingerprint.entrySet()) {
             if (!currentByFingerprint.containsKey(entry.getKey())) {
-                fixed.add(entry.getValue());
+                if (coverage.includes(entry.getValue())) fixed.add(entry.getValue());
+                else complete = false;
             }
         }
-        boolean complete = run.getStatus() == ScanRun.RunStatus.COMPLETED && comparableCoverageComplete(run);
-        String incompleteReason = complete ? null : incompleteReason(run);
+        String incompleteReason = complete ? null : coverage.toolKeys().isEmpty() ? incompleteReason(run)
+                : "Some earlier findings were outside this check.";
         return new ScanComparison(run, baseline.get(), complete, incompleteReason, currentFindings, baselineFindings, fixed, newlySeen, stillOpen, returned);
     }
 
@@ -208,6 +217,8 @@ public class ScannerRiskLifecycleService {
 
     private void markFixedIfStillCurrent(ScanRun run, NormalizedFinding baselineFinding) {
         riskThreadRepository.findByProductProfileIdAndFingerprint(run.getProductProfile().getId(), baselineFinding.getFingerprint())
+                .filter(thread -> thread.getCurrentFinding() != null
+                        && baselineFinding.getId().equals(thread.getCurrentFinding().getId()))
                 .ifPresent(thread -> {
                     if (thread.getCurrentState() == ScannerRiskThread.RiskState.ACCEPTED_RISK
                             || thread.getCurrentState() == ScannerRiskThread.RiskState.FALSE_POSITIVE) {
@@ -237,19 +248,49 @@ public class ScannerRiskLifecycleService {
 
     private Optional<ScanRun> baselineFor(ScanRun run) {
         if (run.getComparisonBaseRunId() != null) {
-            return scanRunRepository.findById(run.getComparisonBaseRunId());
+            return scanRunRepository.findById(run.getComparisonBaseRunId())
+                    .filter(base -> base.getStatus() == ScanRun.RunStatus.COMPLETED)
+                    .filter(base -> base.getProductProfile().getId().equals(run.getProductProfile().getId()))
+                    .filter(base -> isAfter(run.getCreatedAt(), base.getCreatedAt()) && sameTarget(base, run));
         }
         return scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(run.getProductProfile().getId()).stream()
-                .filter(candidate -> !candidate.getId().equals(run.getId()))
+                .filter(candidate -> isAfter(run.getCreatedAt(), candidate.getCreatedAt()))
                 .filter(candidate -> candidate.getStatus() == ScanRun.RunStatus.COMPLETED)
                 .filter(candidate -> candidate.getDepth() == run.getDepth())
                 .filter(candidate -> sameTarget(candidate, run))
                 .findFirst();
     }
 
-    private boolean comparableCoverageComplete(ScanRun run) {
+    // Absence only verifies findings covered by the completed tool and the selected scope.
+    private record Coverage(Set<String> toolKeys, Optional<Set<String>> selected) {
+        boolean includes(NormalizedFinding finding) {
+            String key = finding.getToolRun().getToolKey();
+            return key != null && toolKeys.contains(key)
+                    && selected.map(ids -> ids.contains(finding.getId().toString())).orElse(true);
+        }
+    }
+
+    private Coverage coverageFor(ScanRun run) {
+        var none = new Coverage(Set.of(), Optional.empty());
+        if (run.getStatus() != ScanRun.RunStatus.COMPLETED) return none;
         List<ToolRun> tools = toolRunRepository.findByScanRunIdOrderByCreatedAtAsc(run.getId());
-        return !tools.isEmpty() && tools.stream().allMatch(tool -> tool.getStatus() == ToolRun.ToolStatus.COMPLETED);
+        if (tools.stream().anyMatch(tool -> tool.getStatus() != ToolRun.ToolStatus.COMPLETED)) return none;
+        var keys = tools.stream().map(ToolRun::getToolKey).filter(key -> key != null && !key.isBlank())
+                .collect(Collectors.toSet());
+        if (run.getScanPlan() != null) {
+            try {
+                var plan = objectMapper.readTree(run.getScanPlan());
+                if (plan == null || !plan.isObject()) return none;
+                if ("CHECK_FIXES".equals(plan.path("intent").asText())) {
+                    Set<String> selected = new LinkedHashSet<>();
+                    plan.path("findingIds").forEach(id -> selected.add(id.asText()));
+                    return new Coverage(keys, Optional.of(selected));
+                }
+            } catch (com.fasterxml.jackson.core.JsonProcessingException ignored) {
+                return none;
+            }
+        }
+        return new Coverage(keys, Optional.empty());
     }
 
     private String incompleteReason(ScanRun run) {
@@ -260,7 +301,8 @@ public class ScannerRiskLifecycleService {
                 .filter(tool -> tool.getStatus() != ToolRun.ToolStatus.COMPLETED)
                 .toList();
         if (!incomplete.isEmpty()) {
-            return "Some scanner tools did not complete: " + incomplete.stream()
+        if (incomplete.isEmpty()) return "No matching check coverage was confirmed.";
+        return "Some scanner tools did not complete: " + incomplete.stream()
                     .map(tool -> tool.getToolName() + " " + tool.getStatus())
                     .collect(Collectors.joining(", "));
         }

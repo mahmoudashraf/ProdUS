@@ -29,6 +29,9 @@ public class SecurityConfig {
     @Autowired(required = false)
     private MockAuthenticationFilter mockAuthenticationFilter;
 
+    @Autowired(required = false)
+    private com.produs.review.EngageSessions engage;
+
     @Value("${app.cors.allowed-origins:http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://localhost:3000,https://localhost:3001,https://127.0.0.1:3000,https://127.0.0.1:3001}")
     private List<String> allowedOrigins;
 
@@ -85,6 +88,7 @@ public class SecurityConfig {
             http.addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
         }
 
+        if (engage != null) http.addFilterBefore(engage.filter(), UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

@@ -3,16 +3,12 @@ import { FormControlLabel, Grid, Radio, RadioGroup, Stack, Typography  } from '@
 import { useTheme } from '@mui/material/styles';
 
 // third-party
-import { Inter, Poppins, Roboto } from 'next/font/google';
 import { ChangeEvent } from 'react';
 
 // project imports
+import { defaultFontFamily } from 'config';
 import useConfig from 'hooks/useConfig';
 import MainCard from 'ui-component/cards/MainCard';
-
-const inter = Inter({ subsets: ['latin'], weight: ['400', '500', '600', '700'] });
-const roboto = Roboto({ subsets: ['latin'], weight: ['300', '400', '500', '700'] });
-const poppins = Poppins({ subsets: ['latin'], weight: ['400', '500', '600', '700'] });
 
 // ==============================|| CUSTOMIZATION - FONT ||============================== //
 
@@ -28,17 +24,17 @@ const FontFamily = () => {
   const fonts = [
     {
       id: 'inter',
-      value: inter.style.fontFamily,
+      value: 'Inter, Arial, sans-serif',
       label: 'Inter',
     },
     {
       id: 'poppins',
-      value: poppins.style.fontFamily,
+      value: 'Poppins, Arial, sans-serif',
       label: 'Poppins',
     },
     {
       id: 'roboto',
-      value: roboto.style.fontFamily,
+      value: defaultFontFamily,
       label: 'Roboto',
     },
   ];

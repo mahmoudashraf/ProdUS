@@ -50,7 +50,13 @@ export default function TeamDeliveryWorkspace() {
   const proposals = useQuery({ queryKey: ['commerce-proposals'], queryFn: () => getJson<QuoteProposal[]>('/commerce/proposals') });
   const workspaces = useQuery({ queryKey: ['workspaces'], queryFn: () => getJson<ProjectWorkspace[]>('/workspaces') });
   const supportRequests = useQuery({ queryKey: ['commerce-support-requests'], queryFn: () => getJson<SupportRequest[]>('/commerce/support-requests') });
-  const [selectedTeamId, setSelectedTeamId] = useState('');
+  const selectedTeamId = searchParams?.get('team');
+  const setSelectedTeamId = (id: string) => {
+    const params = new URLSearchParams(searchParams?.toString());
+    if (id) params.set('team', id);
+    else params.delete('team');
+    router.replace(`${pathname}?${params}`, { scroll: false });
+  };
   const [selectedWorkspaceId, setSelectedWorkspaceId] = useState('');
   const [attachmentOpenError, setAttachmentOpenError] = useState('');
   const [memberEmail, setMemberEmail] = useState('');
@@ -68,6 +74,7 @@ export default function TeamDeliveryWorkspace() {
   const openDeliveryHub = () => {
     const params = new URLSearchParams(searchParams?.toString() || '');
     params.delete('view');
+    params.set('tools', 'delivery');
     const nextQueryString = params.toString();
     router.push(`${pathname || '/dashboard'}${nextQueryString ? `?${nextQueryString}` : ''}`, { scroll: false });
   };
@@ -80,10 +87,12 @@ export default function TeamDeliveryWorkspace() {
     return Array.from(byId.values());
   }, [proposals.data, supportRequests.data, teamsMine.data]);
 
-  const selectedTeam = visibleTeams.find((team) => team.id === selectedTeamId) || visibleTeams[0];
-  const teamProposals = (proposals.data || []).filter((proposal) => !selectedTeam || proposal.team.id === selectedTeam.id);
+  const selectedTeam = selectedTeamId
+    ? visibleTeams.find((team) => team.id === selectedTeamId)
+    : visibleTeams.length === 1 ? visibleTeams[0] : undefined;
+  const teamProposals = (proposals.data || []).filter((proposal) => proposal.team.id === selectedTeam?.id || (!selectedTeamId && !selectedTeam));
   const activeWorkspaces = (workspaces.data || []).filter((workspace) => workspace.status !== 'CLOSED' && workspace.status !== 'DELIVERED');
-  const teamSupport = (supportRequests.data || []).filter((request) => !selectedTeam || request.team.id === selectedTeam.id);
+  const teamSupport = (supportRequests.data || []).filter((request) => request.team.id === selectedTeam?.id || (!selectedTeamId && !selectedTeam));
   const selectedWorkspace = activeWorkspaces.find((workspace) => workspace.id === selectedWorkspaceId) || activeWorkspaces[0];
 
   const capabilities = useQuery({
@@ -132,6 +141,7 @@ export default function TeamDeliveryWorkspace() {
       putJson<SupportRequest, { status: SupportRequest['status']; resolution?: string }>(`/commerce/support-requests/${requestId}/status`, { status, ...(resolution ? { resolution } : {}) }),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['commerce-support-requests'] });
+      await queryClient.invalidateQueries({ queryKey: ['network', 'support'] });
       await queryClient.invalidateQueries({ queryKey: ['notification-summary'] });
     },
   });
@@ -172,8 +182,8 @@ export default function TeamDeliveryWorkspace() {
   return (
     <>
       <PageHeader
-        title="Delivery Control"
-        description="Team-focused workspace for proposals, delivery proof, support risk, roster strength, and verified reputation."
+        title="Delivery tools"
+        description="Proposals, delivery, support and team history."
         action={
           visibleTeams.length ? (
             <TextField
@@ -184,6 +194,7 @@ export default function TeamDeliveryWorkspace() {
               onChange={(event) => setSelectedTeamId(event.target.value)}
               sx={{ minWidth: { xs: '100%', md: 300 } }}
             >
+              <MenuItem value="">All teams</MenuItem>
               {visibleTeams.map((team) => (
                 <MenuItem key={team.id} value={team.id}>{team.name}</MenuItem>
               ))}
@@ -259,7 +270,7 @@ export default function TeamDeliveryWorkspace() {
             selectedTeam={selectedTeam}
             score={score}
             capabilities={capabilities.data || []}
-            canManageRoster={canManageRoster}
+            canManageRoster={canManageRoster && !!selectedTeam && (user?.role === UserRole.ADMIN || selectedTeam.manager?.id === user?.id)}
             members={members.data || []}
             reputation={reputation.data || []}
             memberEmail={memberEmail}

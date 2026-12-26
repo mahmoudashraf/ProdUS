@@ -1,60 +1,81 @@
 'use client';
-
-import { useParams } from 'next/navigation';
-import { ChatBubbleOutline } from '@mui/icons-material';
-import { Box, Button, Stack, Typography } from '@mui/material';
+import { Stack, Typography, Box } from '@mui/material';
 import { useQuery } from '@tanstack/react-query';
-import {
-  PastelChip,
-  QueryState,
-  SectionTitle,
-  StatusChip,
-  Surface,
-} from '@/features/platform/PlatformComponents';
+import { useParams } from 'next/navigation';
+
+import useAuth from '@/hooks/useAuth';
+
+import { formatLabel } from '../platform/PlatformComponents';
+
 import { networkApi } from './api';
-import { PersonAvatar, TagRow } from './NetworkSharedPanels';
-import { detailCoverSx } from './networkProfileCover';
-import { messageFor } from './networkPresentation';
-import { useNetworkMessageAction } from './useNetworkMessageAction';
+import { Invite, useProfileParent } from './NetworkProfileCards';
+import { PersonAvatar } from './NetworkSharedPanels';
+import { Screen, Note, State } from './NetworkUI';
+import NewMessage from './NewMessage';
 
 export function NetworkExpertDetailPage() {
-  const params = useParams();
-  const id = String(params?.id || '');
-  const expert = useQuery({ queryKey: ['network', 'expert', id], queryFn: () => networkApi.expert(id), enabled: !!id });
-  const messageAction = useNetworkMessageAction();
-  const profile = expert.data;
+  const id = String(useParams()?.id || '');
+  const { user } = useAuth();
+  const expert = useQuery({
+    queryKey: ['network', 'expert', id],
+    queryFn: () => networkApi.expert(encodeURIComponent(id)),
+    retry: false,
+  });
+  const p = expert.data;
   return (
-    <Stack spacing={3}>
-      <QueryState isLoading={expert.isLoading} error={expert.error} />
-      {profile && (
-        <>
-          <Surface sx={{ p: 0, overflow: 'hidden' }}>
-            <Box sx={detailCoverSx(profile.coverPhotoUrl)} />
-            <Stack direction={{ xs: 'column', md: 'row' }} spacing={2} alignItems={{ md: 'flex-end' }} sx={{ px: 3, pb: 3, mt: -4 }}>
-              <PersonAvatar name={profile.displayName} src={profile.profilePhotoUrl} />
-              <Box sx={{ flex: 1 }}>
-                <Typography variant="h1">{profile.displayName}</Typography>
-                <Typography color="text.secondary">{profile.headline}</Typography>
-                <Stack direction="row" spacing={1} sx={{ mt: 1 }} flexWrap="wrap" useFlexGap>
-                  <StatusChip label={profile.availability} />
-                  <PastelChip label={profile.location || 'Remote'} />
-                </Stack>
+    <Screen title={p?.displayName || 'Specialist'} {...useProfileParent()}>
+      <State query={expert} label="this profile">
+        {p && (
+          <>
+            {p.coverPhotoUrl && (
+              <Box
+                component="img"
+                src={p.coverPhotoUrl}
+                alt=""
+                sx={{ maxHeight: 180, objectFit: 'cover', borderRadius: 1 }}
+              />
+            )}
+            <Stack direction="row" gap={2} alignItems="center">
+              <PersonAvatar name={p.displayName} src={p.profilePhotoUrl} />
+              <Box>
+                <Typography variant="h4">{p.headline}</Typography>
+                <Typography color="text.secondary">
+                  {[formatLabel(p.availability), p.location, p.timezone]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </Typography>
               </Box>
-              <Button variant="contained" startIcon={<ChatBubbleOutline />} onClick={() => messageAction.mutate({ scopeType: 'EXPERT_PROFILE', scopeId: profile.id, targetUserId: profile.user?.id, title: `Conversation with ${profile.displayName}`, initialMessage: messageFor(profile.displayName) })}>Message</Button>
             </Stack>
-          </Surface>
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.2fr 0.8fr' }, gap: 2.5 }}>
-            <Surface>
-              <SectionTitle title="About" />
-              <Typography color="text.secondary" sx={{ lineHeight: 1.8 }}>{profile.bio}</Typography>
-            </Surface>
-            <Surface>
-              <SectionTitle title="Services and skills" />
-              <TagRow value={profile.skills} limit={12} />
-            </Surface>
-          </Box>
-        </>
-      )}
-    </Stack>
+            {p.bio && <Note title="About">{p.bio}</Note>}
+            {p.skills && <Note title="Services and skills">{p.skills}</Note>}
+            {p.preferredProjectSize && <Note title="Typical work">{p.preferredProjectSize}</Note>}
+            {[p.websiteUrl, p.portfolioUrl].map((url, i) =>
+              url && /^https?:\/\//i.test(url) ? (
+                <a
+                  key={i ? 'portfolio' : 'website'}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                  href={url}
+                >
+                  {i ? 'Portfolio' : 'Website'}
+                </a>
+              ) : null
+            )}
+            {p.user?.id !== user?.id && (
+              <NewMessage
+                key={id}
+                target={{
+                  scopeType: 'EXPERT_PROFILE',
+                  scopeId: id,
+                  targetUserId: p.user?.id,
+                  title: 'Conversation with ' + p.displayName,
+                }}
+              />
+            )}
+            <Invite key={id + 'invite'} expert={p} />
+          </>
+        )}
+      </State>
+    </Screen>
   );
 }

@@ -113,6 +113,7 @@ export default function OwnerServicePriorityList({
                 <span>
                   <IconButton
                     size="small"
+                    aria-label={inPlan ? `Remove ${service.name} from plan` : `Add ${service.name} to plan`}
                     disabled={!product || isAddingService || isRemovingService}
                     onClick={() => {
                       if (cartItem) {

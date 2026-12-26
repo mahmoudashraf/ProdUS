@@ -1,4 +1,6 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
+
 
 import { Box, Button, Link, Stack, TextField, Typography } from '@mui/material';
 import FileUpload from '@/components/ui-component/FileUpload';
@@ -44,9 +46,9 @@ export default function WorkspaceEvidenceAttachmentPanel({
         <Box key={attachment.id} sx={{ border: 1, borderColor: 'divider', borderRadius: 1, px: 1.25, py: 1 }}>
           <Stack direction={{ xs: 'column', sm: 'row' }} spacing={0.75} justifyContent="space-between">
             <Box>
-              <Link component="button" type="button" underline="hover" variant="body2" onClick={() => onOpenAttachment(attachment)} sx={{ cursor: 'pointer', textAlign: 'left' }}>
+              {!demoCapabilities.evidenceFiles ? <Typography variant="body2">{attachment.label || attachment.fileName}</Typography> : <Link component="button" type="button" underline="hover" variant="body2" onClick={() => onOpenAttachment(attachment)} sx={{ cursor: 'pointer', textAlign: 'left' }}>
                 {attachment.label || attachment.fileName}
-              </Link>
+              </Link>}
               <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
                 {attachment.fileName}
               </Typography>
@@ -55,7 +57,8 @@ export default function WorkspaceEvidenceAttachmentPanel({
           </Stack>
         </Box>
       ))}
-      {canAttachEvidence && (
+      {!demoCapabilities.evidenceFiles && canAttachEvidence && <Typography variant="caption" color="text.secondary">File details only in this demo. Keep the original file with your team.</Typography>}
+      {demoCapabilities.evidenceFiles && canAttachEvidence && (
         <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', md: selectedFile ? 'minmax(220px, 1fr) 220px auto' : 'minmax(220px, 1fr)' }, gap: 1 }}>
           <FileUpload
             label="Attach proof"

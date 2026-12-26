@@ -5,7 +5,7 @@ import { useEffect } from 'react';
 
 // project imports
 import Loader from 'components/ui-component/Loader';
-import { DASHBOARD_PATH } from 'config';
+import { startDestination } from '@/utils/founderStart';
 import useAuth from 'hooks/useAuth';
 
 // types
@@ -19,15 +19,14 @@ import { GuardProps } from 'types';
  */
 
 const GuestGuard = ({ children }: GuardProps) => {
-  const { isLoading, isLoggedIn } = useAuth();
+  const { isLoading, isLoggedIn, user } = useAuth();
   const router = useRouter();
 
   useEffect(() => {
     if (!isLoading && isLoggedIn) {
-      router.push(DASHBOARD_PATH);
+      router.replace(startDestination(user?.role));
     }
-    // eslint-disable-next-line
-  }, [isLoading, isLoggedIn]);
+  }, [isLoading, isLoggedIn, user?.role, router]);
 
   if (isLoading || isLoggedIn) return <Loader />;
 

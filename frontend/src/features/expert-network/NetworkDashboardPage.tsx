@@ -1,170 +1,257 @@
 'use client';
-
-import NextLink from 'next/link';
-import { useState } from 'react';
+import { Alert, Box, Avatar, Button, Stack, Typography } from '@mui/material';
 import {
-  ArrowForward,
-  ChatBubbleOutline,
-  ExploreOutlined,
-  GroupsOutlined,
-  HandshakeOutlined,
-  Inventory2Outlined,
-} from '@mui/icons-material';
-import { Box, Button, LinearProgress, Stack, Typography } from '@mui/material';
+  IconBuildingCommunity,
+  IconClock,
+  IconCompass,
+  IconHash,
+  IconMail,
+  IconSpeakerphone,
+  IconUserCircle,
+} from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+
 import useAuth from '@/hooks/useAuth';
-import { UserRole } from '@/types/auth';
-import {
-  EmptyState,
-  MetricTile,
-  PageHeader,
-  PastelChip,
-  QueryState,
-  SectionTitle,
-  StatusChip,
-  Surface,
-  appleColors,
-} from '@/features/platform/PlatformComponents';
-import type { ExpertProfile } from '@/features/platform/types';
+
+import { RequestRows } from '../platform/journey/Inbox';
+import { money } from '../platform/journey/journey';
+import { formatLabel } from '../platform/PlatformComponents';
+
 import { networkApi } from './api';
-import { ActivityRow, NetworkNotice, displayName } from './NetworkSharedPanels';
+import { dueDate, requestTitle, needsReply, unread } from './networkModel';
+import { displayName, initials } from './networkPresentation';
+import { Screen, Section, Focus, Next, Row, Empty, State, Split, root } from './NetworkUI';
+import { TeamHome } from './TeamHome';
+import { useRequests, useThreads } from './useNetwork';
+import { Assignments } from './Work';
 
 export function NetworkDashboardPage() {
-  const queryClient = useQueryClient();
-  const { user, hasRole } = useAuth();
-  const home = useQuery({ queryKey: ['network', 'home'], queryFn: networkApi.home });
-  const notificationSummary = useQuery({ queryKey: ['network', 'notification-summary'], queryFn: networkApi.notificationSummary });
-  const [notice, setNotice] = useState<string | null>(null);
-  const updateProfile = useMutation({
-    mutationFn: (profile: ExpertProfile) =>
-      networkApi.updateExpertProfile({
-        displayName: profile.displayName,
-        headline: profile.headline || '',
-        bio: profile.bio || '',
-        profilePhotoUrl: profile.profilePhotoUrl || '',
-        coverPhotoUrl: profile.coverPhotoUrl || '',
-        location: profile.location || '',
-        timezone: profile.timezone || '',
-        websiteUrl: profile.websiteUrl || '',
-        portfolioUrl: profile.portfolioUrl || '',
-        skills: profile.skills || '',
-        preferredProjectSize: profile.preferredProjectSize || '',
-        availability: profile.availability === 'AVAILABLE' ? 'LIMITED' : 'AVAILABLE',
-        soloMode: profile.soloMode,
-        active: profile.active,
-      }),
-    onSuccess: () => {
-      setNotice('Availability updated.');
-      queryClient.invalidateQueries({ queryKey: ['network', 'home'] });
-    },
+  const team = useSearchParams()?.get('team');
+  return team ? <TeamHome key={team} id={team} /> : <PersonalHome />;
+}
+function PersonalHome() {
+  const client = useQueryClient();
+  const { user } = useAuth();
+  const home = useQuery({
+    queryKey: ['network', 'home', user?.id],
+    queryFn: networkApi.home,
+    retry: false,
   });
-  const isTeamLead = hasRole([UserRole.TEAM_MANAGER, UserRole.ADMIN]);
+  const { flags, enabled, inbox } = useRequests();
+  const messages = useThreads();
   const profile = home.data?.expertProfile;
-
+  const availability = useMutation({
+    mutationFn: () =>
+      networkApi.updateExpertProfile({
+        ...profile,
+        availability: profile?.availability === 'AVAILABLE' ? 'LIMITED' : 'AVAILABLE',
+      }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['network'] }),
+  });
+  const rows = enabled && !inbox.isError ? inbox.data || [] : [];
+  const waiting = rows.filter(b => !needsReply(b));
+  const [first, ...more] = rows
+    .filter(needsReply)
+    .sort((a, b) =>
+      (a.state === 'agreed' ? a.quote?.due || a.brief.due : a.brief.due).localeCompare(
+        b.state === 'agreed' ? b.quote?.due || b.brief.due : b.brief.due
+      )
+    );
+  const requests = root + '/requests';
+  const name = profile?.displayName || user?.firstName || displayName(user?.email);
+  const setup =
+    home.isSuccess && !profile?.skills && !profile?.headline && user?.role !== 'PRODUCT_OWNER';
   return (
-    <Stack spacing={3}>
-      <PageHeader
-        title={`Good morning, ${displayName(user?.email)}`}
-        description={isTeamLead ? 'Review team formation, join requests, and conversations that need a decision.' : 'Build your expert profile, find collaborators, and turn credible signals into team opportunities.'}
-        action={<Button component={NextLink} href="/expert-network/directory" variant="contained" startIcon={<ExploreOutlined />}>Browse Network</Button>}
-      />
-      <QueryState isLoading={home.isLoading} error={home.error} />
-      <NetworkNotice message={notice} />
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1.4fr 1fr' }, gap: 2.5 }}>
-        <Surface>
-          <Stack spacing={2}>
-            <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={2}>
-              <Box>
-                <Typography variant="h3">{isTeamLead ? 'Team formation control' : 'Profile readiness'}</Typography>
-                <Typography color="text.secondary" sx={{ mt: 0.75 }}>
-                  {isTeamLead ? `${home.data?.myTeams.length || 0} managed or joined teams` : 'Complete your profile and stay visible to compatible teams.'}
-                </Typography>
-              </Box>
-              {profile && (
-                <Button variant="outlined" onClick={() => updateProfile.mutate(profile)} disabled={updateProfile.isPending} sx={{ minHeight: 42 }}>
-                  {profile.availability === 'AVAILABLE' ? 'Set Limited' : 'Set Available'}
-                </Button>
+    <Screen
+      title={'Welcome, ' + name.split(' ')[0]}
+      parent=""
+      wide
+      action={
+        <Button
+          component={Link}
+          href={root + '/team-profile'}
+          startIcon={<IconBuildingCommunity size={18} />}
+          sx={{ color: 'text.secondary' }}
+        >
+          Choose team
+        </Button>
+      }
+    >
+      <Split
+        aside={
+          <>
+            <Section title="Recent messages" href={root + '/messages'}>
+              <State query={messages} label="conversations">
+                {messages.data?.slice(0, 3).map(t => {
+                  const other = t.participants.find(p => p.user?.id !== user?.id)?.user;
+                  const label = other ? displayName(other.email) : t.title;
+                  return (
+                    <Row
+                      key={t.id}
+                      icon={
+                        <Avatar
+                          sx={{ bgcolor: 'action.hover', color: 'text.primary', fontSize: 14 }}
+                        >
+                          {initials(label)}
+                        </Avatar>
+                      }
+                      title={label}
+                      hint={t.title === label ? formatLabel(t.scopeType) : t.title}
+                      before={
+                        unread(t, user?.id) && (
+                          <Typography
+                            component="span"
+                            color="success.dark"
+                            fontSize={12}
+                            fontWeight={700}
+                          >
+                            Unread
+                          </Typography>
+                        )
+                      }
+                      href={root + '/messages?thread=' + t.id}
+                    />
+                  );
+                })}
+                {!messages.data?.length && <Empty>No messages yet.</Empty>}
+              </State>
+            </Section>
+            <Section title="Your network">
+              <State query={home} label="network">
+                {home.data?.myTeams.slice(0, 3).map(t => (
+                  <Row
+                    icon={<IconBuildingCommunity />}
+                    key={t.id}
+                    title={t.name}
+                    hint={t.manager?.id === user?.id ? 'Team lead' : 'Member'}
+                    href={root + '?team=' + t.id}
+                  />
+                ))}
+                <Row
+                  icon={<IconSpeakerphone />}
+                  title="Team openings"
+                  hint={home.data?.formationPosts[0]?.title}
+                  href={root + '/formation'}
+                />
+                <Row
+                  icon={<IconHash />}
+                  title="Channels"
+                  hint={home.data?.channels
+                    .slice(0, 2)
+                    .map(c => c.name)
+                    .join(' · ')}
+                  href={root + '/channels'}
+                />
+              </State>
+            </Section>
+            {profile && user?.role !== 'PRODUCT_OWNER' && (
+              <Section title="Availability" href={root + '/profile'} label="My profile">
+                <Stack
+                  direction="row"
+                  alignItems="center"
+                  justifyContent="space-between"
+                  flexWrap="wrap"
+                >
+                  <Typography>{formatLabel(profile.availability)}</Typography>
+                  <Button
+                    variant="outlined"
+                    onClick={() => availability.mutate()}
+                    disabled={availability.isPending}
+                  >
+                    {profile.availability === 'AVAILABLE' ? 'Set limited' : 'Set available'}
+                  </Button>
+                </Stack>
+                {availability.isError && (
+                  <Alert severity="warning">Could not update availability.</Alert>
+                )}
+              </Section>
+            )}
+          </>
+        }
+      >
+        <State query={flags} label="request settings">
+          {enabled && (
+            <State query={inbox} label="consultation requests">
+              {first && (
+                <Focus
+                  kicker={
+                    <>
+                      <IconClock size={18} />
+                      {requestTitle(first)}
+                    </>
+                  }
+                  title={first.brief.question}
+                  tone="warning"
+                >
+                  <Typography lineHeight={1.6}>{first.brief.output}</Typography>
+                  <Typography fontWeight={500}>
+                    {first.brief.offer?.role && (
+                      <Box component="span" display={{ xs: 'block', sm: 'inline' }}>
+                        {first.brief.offer.role}
+                        <Box component="span" display={{ xs: 'none', sm: 'inline' }}>
+                          {' '}
+                          ·{' '}
+                        </Box>
+                      </Box>
+                    )}
+                    {[
+                      first.state === 'agreed' && first.quote
+                        ? 'Agreed ' + money(first.quote.total, first.quote.currency)
+                        : first.brief.offer
+                          ? 'Up to ' + money(first.brief.ceiling, first.brief.offer.currency)
+                          : 'Colleague',
+                      'Due ' +
+                        dueDate(first.state === 'agreed' ? first.quote?.due : first.brief.due),
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Typography>
+                  <Next href={requests + '?request=' + first.id}>
+                    {first.state === 'agreed'
+                      ? 'Review scope'
+                      : first.state === 'revision-requested'
+                        ? 'Review revision'
+                        : 'Review request'}
+                  </Next>
+                </Focus>
               )}
-            </Stack>
-            <LinearProgress variant="determinate" value={profile?.coverPhotoUrl && profile?.portfolioUrl ? 92 : 78} sx={{ height: 8, borderRadius: 999 }} />
-            <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-              <StatusChip label={profile?.availability || 'AVAILABLE'} color="success" />
-              <PastelChip label={profile?.soloMode ? 'Solo expert mode' : 'Team lead mode'} />
-              <PastelChip label={profile?.preferredProjectSize || 'Scoped project range'} accent={appleColors.cyan} />
-            </Stack>
-          </Stack>
-        </Surface>
-
-        <Surface sx={{ bgcolor: '#f8f7ff' }}>
-          <Stack spacing={1.5}>
-            <Stack direction="row" spacing={1} alignItems="center">
-              <ExploreOutlined sx={{ color: appleColors.purple }} />
-              <Typography variant="h3">Formation signal</Typography>
-            </Stack>
-            <Typography color="text.secondary" sx={{ lineHeight: 1.7 }}>
-              {isTeamLead
-                ? 'Recent service demand points to frontend and documentation coverage before accepting larger Studio packages.'
-                : 'Your backend and launch profile complements frontend-heavy teams. Apply to a team opening or publish a focused formation post.'}
-            </Typography>
-            <Button component={NextLink} href="/expert-network/formation" endIcon={<ArrowForward />} sx={{ alignSelf: 'flex-start' }}>
-              Open Formation Board
-            </Button>
-          </Stack>
-        </Surface>
-      </Box>
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: 'repeat(2, 1fr)', xl: 'repeat(4, 1fr)' }, gap: 2.5 }}>
-        <MetricTile label="Open teams" value={home.data?.myTeams.length || 0} detail="Managed or joined" icon={<GroupsOutlined />} accent={appleColors.purple} />
-        <MetricTile label="Join requests" value={home.data?.myJoinRequests.length || 0} detail="Sent by you" icon={<Inventory2Outlined />} accent={appleColors.cyan} />
-        <MetricTile label="Messages" value={home.data?.conversations.length || 0} detail="Recent threads" icon={<ChatBubbleOutline />} accent={appleColors.green} />
-        <MetricTile label="Trials" value={home.data?.trials.length || 0} detail="Collaboration paths" icon={<HandshakeOutlined />} accent={appleColors.amber} />
-      </Box>
-
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '1fr 1fr' }, gap: 2.5 }}>
-        <Surface>
-          <SectionTitle title="Recommended formation activity" action={<Button component={NextLink} href="/expert-network/formation">View all</Button>} />
-          <Stack spacing={1.5}>
-            {(home.data?.formationPosts || []).map((post) => (
-              <Box key={post.id} sx={{ p: 1.5, border: `1px solid ${appleColors.line}`, borderRadius: 2 }}>
-                <Stack direction="row" justifyContent="space-between" spacing={2}>
-                  <Box>
-                    <Typography sx={{ fontWeight: 900 }}>{post.title}</Typography>
-                    <Typography variant="body2" color="text.secondary">{post.body}</Typography>
-                  </Box>
-                  <StatusChip label={post.postType === 'TEAM_OPENING' ? 'Opening' : 'Looking'} />
-                </Stack>
-              </Box>
-            ))}
-            {!home.data?.formationPosts?.length && <EmptyState label="No formation activity yet." />}
-          </Stack>
-        </Surface>
-
-        <Surface>
-          <SectionTitle title="Your channels" action={<Button component={NextLink} href="/expert-network/channels">Browse</Button>} />
-          <Stack spacing={1.25}>
-            {(home.data?.channels || []).map((channel) => (
-              <Button key={channel.id} component={NextLink} href={`/expert-network/channels?channel=${channel.slug}`} sx={{ justifyContent: 'space-between', minHeight: 48, border: `1px solid ${appleColors.line}`, borderRadius: 2, px: 1.5 }}>
-                <Stack direction="row" spacing={1} alignItems="center">
-                  <Box sx={{ width: 10, height: 10, borderRadius: '50%', bgcolor: channel.color || appleColors.purple }} />
-                  <Typography sx={{ fontWeight: 900, color: appleColors.ink }}>#{channel.slug}</Typography>
-                </Stack>
-                <ArrowForward fontSize="small" />
-              </Button>
-            ))}
-          </Stack>
-        </Surface>
-      </Box>
-
-      <Surface>
-        <SectionTitle title="Recent Network activity" action={<Button component={NextLink} href="/expert-network/notifications">View notifications</Button>} />
-        <Stack spacing={1.25}>
-          {(notificationSummary.data?.latest || []).slice(0, 6).map((notification) => (
-            <ActivityRow key={notification.id} notification={notification} />
-          ))}
-          {!notificationSummary.data?.latest?.length && <EmptyState label="No Network activity yet. Posts, messages, requests, and trials will appear here." />}
-        </Stack>
-      </Surface>
-    </Stack>
+              {!!more.length && (
+                <Section title="Also needs a reply" href={requests}>
+                  <RequestRows items={more.slice(0, 2)} base={requests} />
+                </Section>
+              )}
+            </State>
+          )}
+        </State>
+        {!first && setup && (
+          <Focus
+            kicker={
+              <>
+                <IconUserCircle />
+                Specialist profile
+              </>
+            }
+            title="What can founders ask you for?"
+          >
+            <Typography>Share your skills and availability with founders and teams.</Typography>
+            <Next href={root + '/profile?edit=yes'}>Set up my profile</Next>
+          </Focus>
+        )}
+        <Assignments preview />
+        {!!waiting.length && (
+          <Section title="With the founder" href={requests}>
+            <RequestRows items={waiting.slice(0, 2)} base={requests} />
+          </Section>
+        )}
+        {!first && !waiting.length && enabled && inbox.isSuccess && (
+          <Row title="Requests" hint="No open requests" href={requests} icon={<IconMail />} />
+        )}
+        {!first && (
+          <Row title="Find collaborators" icon={<IconCompass />} href={root + '/directory'} />
+        )}
+      </Split>
+    </Screen>
   );
 }

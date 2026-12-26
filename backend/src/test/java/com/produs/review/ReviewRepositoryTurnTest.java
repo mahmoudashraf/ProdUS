@@ -1,0 +1,218 @@
+package com.produs.review;
+
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpExchange;
+import org.junit.jupiter.api.Test;
+
+import java.io.*;
+import java.net.URI;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.assertj.core.api.Assertions.*;
+import static org.mockito.Mockito.*;
+
+class ReviewRepositoryTurnTest {
+    private boolean active = true;
+    private final OpenAiEvidenceClient provider = mock(OpenAiEvidenceClient.class);
+    private RepositoryTurn turn = new RepositoryTurn(provider,()->active,System.nanoTime()+TimeUnit.MINUTES.toNanos(1));
+
+    @Test
+    void extendedBudgetRequiresMatchingAdmissionAndReservesTimeForBothTopics() {
+        var config = new ReviewProperties();
+        ReviewSchema.specialist(config);
+        config.setBindingId("test-review");
+        config.setApplicationSubject("owner");
+        config.setPilotId("review-test");
+        config.setConnectedRepositories(true);
+        config.setOwnerEvidenceEnabled(true);
+        var source = ReviewProperties.Mode.SOURCE;
+        var evidence = ReviewProperties.Mode.EVIDENCE;
+        String normal = config.admissionScope(source);
+        String saved = config.admissionScope(evidence);
+        assertThat(config.admissionReservation(source)).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        assertThat(config.admissionScope(source)).isNotEqualTo(normal);
+        assertThat(config.admissionReservation(source)).isEqualTo(900_000);
+        assertThat(config.admissionScope(evidence)).isEqualTo(saved);
+        assertThat(config.admissionReservation(evidence)).isEqualTo(50_000);
+        assertThat(ReviewEvents.sourceDelay(ReviewPlan.LEGACY, 1, 326_000, config.repositoryBudget())).isZero();
+        config.setConnectedRepositories(false);
+        assertThat(config.reservation(source)).isEqualTo(100_000);
+    }
+
+    @Test
+    void sevenTurnsFitWithinHostDeadlineWithoutExtendingThePerTurnReservation() {
+        var plan = new ReviewPlan(ReviewPlan.ENGINEERING, true);
+        var extended = ReviewProperties.RepositoryBudget.EXTENDED;
+        long remaining = 900_000;
+        for (int completed = 0; completed < plan.turns(); completed++) {
+            var turn = ReviewEvents.turnBudget(plan, completed, remaining, extended);
+            assertThat(turn.micros).isEqualTo(extended.micros);
+            assertThat(turn.seconds).isBetween(60, extended.seconds);
+            remaining -= turn.windowMillis();
+            long delay = ReviewEvents.sourceDelay(plan, completed + 1, remaining, extended);
+            if (completed < 6) assertThat(delay).isBetween(30_000L, 180_000L);
+            else assertThat(delay).isZero();
+            remaining -= delay;
+        }
+        assertThat(remaining).isGreaterThanOrEqualTo(30_000);
+        assertThat(ReviewEvents.turnBudget(plan, 0, 120_000, extended)).isNull();
+        assertThat(ReviewEvents.turnBudget(plan, 7, 900_000, extended)).isNull();
+    }
+
+    @Test
+    void extendedTurnAccountsForNativeHistoryAcrossRequestsAndStopsAtItsReservation() throws Exception {
+        turn = new RepositoryTurn(provider, ()->active, System.nanoTime() + TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED, false);
+        var large = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        large.put("usage", Map.of("input_tokens", 121000, "output_tokens", 2000));
+        when(provider.nativeResponse(any(), anyInt())).thenReturn(Optional.of(json(large).getBytes(UTF_8)));
+        for (int i=0; i<3; i++) exchange(nativeRequest(), 200);
+        exchange(nativeRequest(), 400);
+        verify(provider, times(3)).nativeResponse(any(), anyInt());
+    }
+
+    @Test
+    void growingNativeThreadLeavesRoomForTheResultAndACitationCorrection() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED, false);
+        var inspect = object(RepositoryFixture.response(RepositoryFixture.command("call_1","ls")).orElseThrow());
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        inspect.put("usage", Map.of("input_tokens", 80000, "output_tokens", 1000));
+        answer.put("usage", Map.of("input_tokens", 84000, "output_tokens", 1000));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(inspect).getBytes(UTF_8)),
+                Optional.of(json(inspect).getBytes(UTF_8)), Optional.of(json(answer).getBytes(UTF_8)));
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),200);
+        turn.verify("{\"findings\":[]}");
+        exchange(nativeRequest(),200);
+        turn.verify("{\"findings\":[]}");
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(4)).nativeResponse(sent.capture(),anyInt());
+        var calls = sent.getAllValues();
+        assertThat(object(calls.get(1))).doesNotContainKey("tool_choice");
+        assertThat(object(calls.get(2))).containsEntry("tool_choice", "none");
+        assertThat(object(calls.get(3))).containsEntry("tool_choice", "none");
+        assertThat(turn.inputTokens()).isEqualTo(328000);
+        assertThat(turn.outputTokens()).isEqualTo(4000);
+    }
+
+    @Test
+    void reservesAnAnswerInTheOriginalThreadBeforeSpendingTheLastCallOnExploration() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.SECONDS.toNanos(24));
+        var call = RepositoryFixture.command("call_1","cat src/module.ts");
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(RepositoryFixture.response(call),
+                RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        var request = nativeRequest();
+        request.put("instructions", "Retain original instructions.");
+        exchange(request,200);
+        exchange(request,200);
+        turn.verify("{\"findings\":[]}");
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(2)).nativeResponse(sent.capture(),anyInt());
+        assertThat(object(sent.getAllValues().getFirst())).doesNotContainKey("tool_choice");
+        var last = object(sent.getValue());
+        assertThat(last).containsEntry("tool_choice","none").containsEntry("input",request.get("input"));
+        assertThat((String)last.get("instructions")).startsWith("Retain original instructions.");
+    }
+
+    private Map<String,Object> nativeRequest() {
+        return new HashMap<>(Map.of("model",CodexReadiness.MODEL,"store",false,"stream",true,
+                "tools",List.of(Map.of("type","function","name","exec_command")),
+                "input",List.of(Map.of("role","user","content","review"),
+                        Map.of("type","function_call_output","call_id","call","output","read data")),
+                "reasoning",Map.of("effort","medium")));
+    }
+
+    private String exchange(Map<String,Object> request, int expected) throws IOException {
+        var exchange = mock(HttpExchange.class);
+        var headers = new Headers();
+        headers.set("Authorization","Bearer " + turn.token);
+        when(exchange.getRequestMethod()).thenReturn("POST");
+        when(exchange.getRequestURI()).thenReturn(URI.create("/v1/responses"));
+        when(exchange.getRequestHeaders()).thenReturn(headers);
+        when(exchange.getResponseHeaders()).thenReturn(new Headers());
+        when(exchange.getResponseCode()).thenReturn(-1);
+        when(exchange.getRequestBody()).thenReturn(new ByteArrayInputStream(json(request).getBytes(UTF_8)));
+        var stream=new ByteArrayOutputStream();
+        when(exchange.getResponseBody()).thenReturn(stream);
+        turn.handle(exchange);
+        verify(exchange).sendResponseHeaders(eq(expected),anyLong());
+        return stream.toString(UTF_8);
+    }
+
+    @Test
+    void keepsNativeToolAndHistoryWithoutRewritingOrCountingFileReads() throws Exception {
+        var call = RepositoryFixture.command("call_1","cat src/module.ts");
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(RepositoryFixture.response(call),
+                RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        var request = nativeRequest();
+        assertThat(exchange(request,200)).contains("exec_command","response.completed");
+        assertThat(exchange(request,200)).contains("findings");
+        turn.verify("{\"findings\":[]}");
+        assertThatThrownBy(()->turn.verify("changed")).isInstanceOf(RuntimeException.class);
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(2)).nativeResponse(sent.capture(),anyInt());
+        var wire = object(sent.getValue());
+        for (var key : List.of("input","tools","reasoning","store"))
+            assertThat(wire.get(key)).isEqualTo(request.get(key));
+        assertThat(turn.inputTokens()).isEqualTo(2200);
+        assertThat(turn.outputTokens()).isEqualTo(160);
+        active = false;
+        assertThatThrownBy(()->turn.verify("{\"findings\":[]}")).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void paidCallMustFitBeforeDispatchAndUsesPriorUsage() throws Exception {
+        var big = object(RepositoryFixture.response(RepositoryFixture.command("call_1","ls")).orElseThrow());
+        big.put("usage",Map.of("input_tokens",121000,"output_tokens",1800));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(big).getBytes(UTF_8)));
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),400);
+        verify(provider).nativeResponse(any(),anyInt());
+    }
+
+    @Test
+    void largeNativeHistoryUsesMeasuredTokenCountBeforeDenyingBudget() throws Exception {
+        var request = nativeRequest();
+        request.put("input",List.of(Map.of("role","user","content","history ".repeat(17000))));
+        when(provider.nativeTokenCount(any(),anyInt())).thenReturn(Optional.of(
+                json(Map.of("object","response.input_tokens","input_tokens",17002)).getBytes(UTF_8)));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        exchange(request,200);
+        verify(provider).nativeTokenCount(any(),anyInt());
+        verify(provider).nativeResponse(any(),anyInt());
+    }
+
+    @Test
+    void failedResponseCannotBeReplayedOrCommitted() throws Exception {
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.empty());
+        exchange(nativeRequest(),400);
+        exchange(nativeRequest(),400);
+        verify(provider).nativeResponse(any(),anyInt());
+        assertThatThrownBy(()->turn.verify("result")).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void invalidResponsesCannotEndTheTurn() throws Exception {
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        answer.put("status","incomplete");
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+        assertThat(exchange(nativeRequest(),400)).isEmpty();
+        assertThatThrownBy(()->turn.verify("{\"findings\":[]}")).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void revokedOrUnauthorizedRequestsNeverReachProvider() throws Exception {
+        var body=nativeRequest();
+        body.put("store",true);
+        exchange(body,400);
+        active=false;
+        exchange(nativeRequest(),400);
+        verifyNoInteractions(provider);
+    }
+}

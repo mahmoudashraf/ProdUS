@@ -59,6 +59,8 @@ public final class ReviewPilot {
         try (var context = spring.run();
              var client = new ReviewPilotClient(port, context.getBean(ReviewProperties.class))) {
             var config = context.getBean(ReviewProperties.class);
+            ReviewSchema.engineeringAreas(context.getBean(org.springframework.jdbc.core.JdbcTemplate.class));
+            ReviewSchema.specialist(config);
             if (!config.ready() || !config.getRuntimeOrigin().toString().equals(LOCAL + runtime))
                 throw new IllegalStateException("Incomplete or incorrect pilot binding");
             Fixture fixture = seed(context);
@@ -67,10 +69,12 @@ public final class ReviewPilot {
             awaitScheduler(grants);
             var grant = grants.issue(fixture.owner(), fixture.approval());
             String ref = (String) grant.get("reviewGrantRef");
-            var auth = Map.<String, Object>of("version", 1, "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
+            var auth = Map.<String, Object>of("version", 2, "specialistId", config.getSpecialistId(),
+                    "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
                     "bindingId", binding, "applicationSubject", config.getApplicationSubject());
             var verified = client.authorize(callback + "authorize", auth, exercise);
             if (!Boolean.TRUE.equals(verified.get("authorized")) || !ref.equals(verified.get("reviewGrantRef"))
+                    || !config.getSpecialistId().equals(verified.get("specialistId"))
                     || !grant.get("snapshotRef").equals(verified.get("snapshotRef"))
                     || !grant.get("expiresAt").equals(verified.get("expiresAt"))
                     || !List.copyOf((Collection<?>) grant.get("evidenceScope")).equals(verified.get("evidenceScope")))
@@ -81,7 +85,7 @@ public final class ReviewPilot {
             handoff.put("deliveryUrl", LOCAL + port + callback + "events");
             handoff.put("authorizeUrl", LOCAL + port + callback + "authorize");
             handoff.put("authorizeBody", auth);
-            handoff.put("startBody", Map.of("bindingRef", binding, "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
+            handoff.put("startBody", Map.of("specialistId", config.getSpecialistId(), "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
                     "objective", "Review the approved scanner inventory. Request severity and confidence for the observed evidence while the job is active. Reconcile coverage after completion."));
             write(report, json(read(grants, fixture.owner(), ref)));
             write(file, json(handoff));
@@ -116,7 +120,7 @@ public final class ReviewPilot {
     private static void awaitScheduler(ReviewGrants grants) throws InterruptedException {
         for (int i = 0; i < 40; i++) {
             try {
-                grants.requireAdmission(ReviewProperties.Mode.LEGACY);
+                grants.requireAdmission(ReviewProperties.Mode.LEGACY, ReviewPlan.LEGACY);
                 return;
             } catch (ResponseStatusException unavailable) {
                 if (unavailable.getStatusCode() != HttpStatus.SERVICE_UNAVAILABLE) throw unavailable;
@@ -147,7 +151,13 @@ public final class ReviewPilot {
         props.put("spring.jpa.defer-datasource-initialization", true);
         props.put("spring.liquibase.enabled", false);
         props.put("spring.sql.init.mode", "always");
-        props.put("spring.sql.init.schema-locations", "classpath:db/changelog/V035__loomai_review.sql");
+        props.put("spring.sql.init.schema-locations", List.of(
+                "classpath:db/changelog/V035__loomai_review.sql", "classpath:db/changelog/V036__owner_review_requests.sql",
+                "classpath:db/changelog/V037__review_pilot_budget.sql", "classpath:db/changelog/V038__review_cli_turns.sql",
+                "classpath:db/changelog/V039__review_modes.sql", "classpath:db/changelog/V040__review_evidence_reservation.sql",
+                "classpath:db/changelog/V041__connected_review_repositories.sql", "classpath:db/changelog/V043__review_allowance.sql",
+                "classpath:db/changelog/V044__review_manager_instruction.sql", "classpath:db/changelog/V045__review_areas.sql",
+                "classpath:db/changelog/V047__review_method.sql", "classpath:db/changelog/V059__private_engage.sql"));
         props.put("server.address", "127.0.0.1");
         props.put("server.port", port);
         props.put("server.ssl.enabled", true);

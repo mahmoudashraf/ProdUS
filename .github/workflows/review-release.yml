@@ -1,0 +1,289 @@
+name: Verify and package owner review
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  disconnected:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare browser fixture without application credentials
+        working-directory: frontend
+        run: |
+          npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-audit --no-fund esbuild@0.25.12
+          test -x /usr/bin/google-chrome
+      - name: Verify manual decisions without a provider and explicit opt-in after reconnect
+        working-directory: backend
+        env:
+          NODE_PATH: ${{ runner.temp }}/browser/node_modules
+          JOURNEY_CHROMIUM: /usr/bin/google-chrome
+        run: mvn -B -ntp -Dtest=JourneyBrowserTest -Djourney.browser=true test
+  review:
+    # Keep the runner's stock namespace policy. Check the deployment host
+    # separately with the same CLI before accepting any source review.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+      - name: Install native checkout tools on the unprivileged test runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap ripgrep
+          test "$(id -u)" -ne 0
+          /usr/bin/bwrap --version
+          /usr/bin/rg --version
+      - name: Verify the pinned Linux CLI in a separate build context
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --max-time 180 --proto '=https' \
+            https://registry.npmjs.org/@openai/codex/-/codex-0.179.0-linux-x64.tgz -o cli.tgz
+          test "$(openssl dgst -sha512 -binary cli.tgz | openssl base64 -A)" = '4+3scHuHLyLkwveuIEifTvBeNJq+P66Y1S/e/b6DhJ07egobs0yjfLqDt4eLgrKHqGjjZOZGPC7D6ExlGWBMqA=='
+          mkdir cli
+          tar -xzf cli.tgz -C cli --strip-components=4 package/vendor/x86_64-unknown-linux-musl/bin/codex
+          printf '%s  %s\n' edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 cli/codex | sha256sum -c -
+          # The minimal filesystem exposes system binaries, not the runner workspace.
+          sudo install -m 0555 cli/codex /usr/local/bin/codex
+      - name: Verify native read-only command support on the runner
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -eu
+          mkdir -m 700 cli-home tree
+          echo marker > tree/expected
+          echo private > sibling
+          HOME="$PWD/cli-home" CODEX_HOME="$PWD/cli-home" /usr/local/bin/codex sandbox -P review -C "$PWD/tree" \
+            -c 'permissions.review.filesystem={":minimal"="read",":workspace_roots"={"."="read"}}' \
+            -c 'permissions.review.network.enabled=false' -- /bin/sh -ec \
+            'test "$(cat expected)" = marker; if cat ../sibling >/dev/null 2>&1 || touch unexpected >/dev/null 2>&1; then exit 1; fi'
+      - name: Check the four skill packages and external security reference
+        run: |
+          node AI-Skills/check.mjs
+          node --test AI-Skills/portable/*.test.mjs
+      - name: Verify owner decisions, scanner review, signed callbacks, CLI sessions and the owner client
+        env:
+          PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
+        working-directory: backend
+        run: mvn -B -ntp '-Dtest=JourneyTest,JourneyRulesTest,JourneyOwnerNoteTest,JourneyFixChecksTest,*CostsTest,*DecisionTest,Review*Test,Connected*Test,Repository*Test,Native*Test,SupabaseJwtAuthenticationFilterTest' -DfailIfNoTests=true package
+      - name: Exercise native repository turns with a single JVM processor
+        env:
+          PRODUS_TEST_CODEX_BIN: /usr/local/bin/codex
+        working-directory: backend
+        run: mvn -B -ntp -Dtest=ReviewRepositorySessionTest -DargLine=-XX:ActiveProcessorCount=1 -DfailIfNoTests=true test
+      - name: Verify owner report imports and full-installation storage
+        working-directory: backend
+        run: mvn -B -ntp '-Dtest=ScannerEvidenceIntegrationTest#ownerReportPreviewIsPrivateAndSavingIsIdempotentWithoutArtifactStorage+externalGithubCodeScanningImportCreatesImportRunAndNormalizedFinding' -DfailIfNoTests=true test
+      - name: Stage the tested executable only
+        run: |
+          mkdir -p "$RUNNER_TEMP/artifact"
+          cp "$RUNNER_TEMP/cli/codex" "$RUNNER_TEMP/artifact/codex"
+          cp backend/target/produs-backend-*.jar "$RUNNER_TEMP/artifact/app.jar"
+          jar --create --file "$RUNNER_TEMP/artifact/probe.jar" \
+            -C backend/target/test-classes com/produs/review/ReviewWorkerSmoke.class \
+            -C backend/target/test-classes 'com/produs/review/ReviewWorkerSmoke$1.class' \
+            -C backend/target/test-classes com/produs/review/RepositoryWorkerSmoke.class
+          cd "$RUNNER_TEMP/artifact"
+          sha256sum app.jar probe.jar codex > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tested-backend
+          path: ${{ runner.temp }}/artifact
+          if-no-files-found: error
+          retention-days: 1
+  studio:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    env:
+      NEXT_TELEMETRY_DISABLED: '1'
+      NEXT_PUBLIC_MOCK_AUTH_ENABLED: 'false'
+      NEXT_PUBLIC_API_URL: /api
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --legacy-peer-deps --ignore-scripts --no-audit --no-fund
+      - run: npm run type-check
+      - run: npm test -- --runInBand --ci
+      - run: npm run build
+  package:
+    needs: [review, studio, disconnected]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            backend/src
+            frontend
+          sparse-checkout-cone-mode: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: tested-backend
+          path: ${{ runner.temp }}/artifact
+      - name: Check the package before building any images
+        working-directory: ${{ runner.temp }}/artifact
+        run: |
+          sha256sum -c SHA256SUMS
+          mkdir "$RUNNER_TEMP/cli"
+          install -m 755 codex "$RUNNER_TEMP/cli/codex"
+          rm codex
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish the reviewed API image without configuration
+        id: api
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: review-api
+          build-contexts: artifact=${{ runner.temp }}/artifact
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-review-api:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Reuse the verified same-origin Studio only for the identical frontend tree
+        id: unchanged
+        run: |
+          if [ "$(git rev-parse HEAD:frontend)" = '3c6566e1cb581df46f4b8dcd8748aa68a5c3b8c4' ]; then
+            ref=ghcr.io/${{ github.repository_owner }}/produs-review-studio
+            digest=sha256:f497aa1b037cc211b2ee7a0a5ce9e616ca02ff4a33a5ab74d7566dcf08771e6a
+            docker buildx imagetools inspect "$ref@$digest"
+            echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Publish the owner Studio with same-origin sign-in
+        if: steps.unchanged.outputs.digest == ''
+        id: studio
+        uses: docker/build-push-action@v6
+        with:
+          context: frontend
+          file: frontend/Dockerfile
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            NEXT_PUBLIC_API_URL=/api
+            NEXT_PUBLIC_OWNER_DEMO=true
+            NEXT_PUBLIC_INVITE_ONLY=true
+            NEXT_PUBLIC_TERMS_URL=${{ vars.PRODUS_TERMS_URL }}
+            NEXT_PUBLIC_PRIVACY_URL=${{ vars.PRODUS_PRIVACY_URL }}
+            NEXT_PUBLIC_SUPABASE_URL=https://produs.demos.loomai.pro
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-review-client
+            NEXT_PUBLIC_MOCK_AUTH_ENABLED=false
+          tags: ghcr.io/${{ github.repository_owner }}/produs-review-studio:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Confirm the skill loads in two disposable offline Linux jobs
+        run: |
+          docker buildx build --load --platform linux/amd64 -f backend/Dockerfile.review \
+            --target private-worker --build-context artifact="$RUNNER_TEMP/artifact" \
+            --build-context cli="$RUNNER_TEMP/cli" \
+            --build-arg CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316 \
+            -t produs-evidence:smoke backend
+          docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs /review/sessions:uid=10001,gid=10001,mode=0700,size=32m --tmpfs /tmp:size=32m \
+            -v "$RUNNER_TEMP/artifact/probe.jar:/probe.jar:ro" --entrypoint java produs-evidence:smoke \
+            -Dloader.path=/probe.jar -Dloader.main=com.produs.review.ReviewWorkerSmoke \
+            -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher
+      - name: Publish the evidence worker with the same verified CLI and no Git
+        id: evidence
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: private-worker
+          build-contexts: |
+            artifact=${{ runner.temp }}/artifact
+            cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-evidence-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish the scoped source worker without customer files or credentials
+        id: source
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: source-worker
+          build-contexts: |
+            artifact=${{ runner.temp }}/artifact
+            cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-source-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Publish separate Git-enabled repository worker
+        id: repository
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          file: backend/Dockerfile.review
+          target: repository-worker
+          build-contexts: |
+            artifact=${{ runner.temp }}/artifact
+            cli=${{ runner.temp }}/cli
+          build-args: CODEX_SHA256=edfc602904a8b44824d8741ee1c38574ba880734157e17181de72aa56deac316
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/produs-repository-worker:${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record digest
+        env:
+          DIGEST: ${{ steps.api.outputs.digest }}
+          STUDIO: ${{ steps.unchanged.outputs.digest || steps.studio.outputs.digest }}
+          EVIDENCE: ${{ steps.evidence.outputs.digest }}
+          SOURCE: ${{ steps.source.outputs.digest }}
+          REPOSITORY: ${{ steps.repository.outputs.digest }}
+        run: printf 'Owner review %s, API %s, Studio %s, evidence %s, source %s, repository %s\n' "$GITHUB_SHA" "$DIGEST" "$STUDIO" "$EVIDENCE" "$SOURCE" "$REPOSITORY" >> "$GITHUB_STEP_SUMMARY"

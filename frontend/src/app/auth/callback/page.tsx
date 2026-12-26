@@ -1,96 +1,59 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Box, CircularProgress, Typography, Alert } from '@mui/material';
-import { supabase } from '@/lib/supabase';
-import { DASHBOARD_PATH } from '@/config';
+import { useEffect, useRef, useState } from 'react';
 
-const AuthCallback: React.FC = () => {
+import {
+  AccessProgress,
+  AccessResult,
+  LoginLink,
+} from '@/components/authentication/auth-forms/AccessLayout';
+import { useSupabaseAuth } from '@/contexts/SupabaseAuthContext';
+import { callbackChoice, startDestination } from '@/utils/founderStart';
+
+export default function AuthCallback() {
   const router = useRouter();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { isAuthenticated, isLoading, user } = useSupabaseAuth();
+  const [failed, setFailed] = useState(false);
 
+  const [suffix, setSuffix] = useState('');
+  const redirected = useRef(false);
   useEffect(() => {
-    const handleAuthCallback = async () => {
+    if (redirected.current || failed) return;
+    const choice = callbackChoice();
+    if (choice) setSuffix('?start=' + choice);
+    const rejected = [window.location.search, window.location.hash].some(part => {
+      const params = new URLSearchParams(part.slice(1));
+      return params.has('error') || params.has('error_code') || params.has('error_description');
+    });
+    if (rejected || (!isLoading && !isAuthenticated)) {
+      setFailed(true);
+      return;
+    }
+    // Wait for the app profile, not just an OAuth redirect or a cached session.
+    if (!isLoading && isAuthenticated) {
+      redirected.current = true;
+      let applying = false;
       try {
-        const { data, error } = await supabase.auth.getSession();
-        
-        if (error) {
-          throw error;
-        }
+        const started = Number(sessionStorage.getItem('provider-sign-in'));
+        sessionStorage.removeItem('provider-sign-in');
+        applying = started > Date.now()-600000 && started <= Date.now();
+      } catch { /* An ordinary sign-in does not require browser storage. */ }
+      router.replace(applying?'/experts?view=apply':startDestination(user?.role));
+      return;
+    }
+    const timer = window.setTimeout(() => setFailed(true), 15000);
+    return () => window.clearTimeout(timer);
+  }, [isAuthenticated, isLoading, router, user?.role, failed]);
 
-        if (data.session) {
-          console.log('OAuth authentication successful:', data.session.user);
-          // Redirect to dashboard on successful authentication
-          router.push(DASHBOARD_PATH);
-        } else {
-          throw new Error('No session found after OAuth callback');
-        }
-      } catch (err: any) {
-        console.error('OAuth callback error:', err);
-        setError(err.message || 'Authentication failed');
-        // Redirect to login page after a delay
-        setTimeout(() => {
-          router.push('/login');
-        }, 3000);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    handleAuthCallback();
-  }, [router]);
-
-  if (loading) {
-    return (
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '100vh',
-          gap: 2,
-        }}
-      >
-        <CircularProgress size={60} />
-        <Typography variant="h6" color="textSecondary">
-          Completing authentication...
-        </Typography>
-      </Box>
-    );
-  }
-
-  if (error) {
-    return (
-      <Box
-        sx={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          justifyContent: 'center',
-          minHeight: '100vh',
-          gap: 2,
-          p: 3,
-        }}
-      >
-        <Alert severity="error" sx={{ maxWidth: 400 }}>
-          <Typography variant="h6" gutterBottom>
-            Authentication Failed
-          </Typography>
-          <Typography variant="body2">
-            {error}
-          </Typography>
-          <Typography variant="body2" sx={{ mt: 1 }}>
-            Redirecting to login page...
-          </Typography>
-        </Alert>
-      </Box>
-    );
-  }
-
-  return null;
-};
-
-export default AuthCallback;
+  if (!failed) return <AccessProgress>Finishing sign-in…</AccessProgress>;
+  return (
+    <AccessResult
+      status="issue"
+      title="Sign-in didn’t finish"
+      description="Try again with email or an available sign-in provider."
+    >
+      <LoginLink suffix={suffix} primary />
+    </AccessResult>
+  );
+}

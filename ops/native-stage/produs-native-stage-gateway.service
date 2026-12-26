@@ -1,0 +1,29 @@
+[Unit]
+Description=Isolated loopback-only ProdUS staging owner and callback proxy
+AssertPathExists=/run/netns/produs-stage-owner
+
+[Service]
+Type=exec
+User=produs-stage-gateway
+Group=produs-stage-gateway
+NetworkNamespacePath=/run/netns/produs-stage-owner
+RuntimeDirectory=produs-native-stage
+RuntimeDirectoryMode=0700
+ExecStart=/usr/sbin/nginx -p /run/produs-native-stage/ -c /etc/produs-native-stage/gateway.conf -g "daemon off;"
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=48M
+MemorySwapMax=0
+CPUQuota=30%
+TasksMax=8
+Restart=no

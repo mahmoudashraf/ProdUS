@@ -8,6 +8,7 @@ import {
   PlaylistAddCheckOutlined,
 } from '@mui/icons-material';
 import { Box, Button, Stack, Typography } from '@mui/material';
+import Link from 'next/link';
 import {
   DotLabel,
   ProgressRing,
@@ -25,6 +26,7 @@ const formatMoney = (amountCents: number, currency: string) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: currency || 'USD', maximumFractionDigits: 0 }).format((amountCents || 0) / 100);
 
 interface OwnerTeamRecommendationCardProps {
+  reviewHref?: string | undefined;
   recommendation: TeamRecommendation;
   proposal?: QuoteProposal | undefined;
   cartTeamItem?: ProductizationCartTalentItem | undefined;
@@ -41,6 +43,7 @@ interface OwnerTeamRecommendationCardProps {
 }
 
 export default function OwnerTeamRecommendationCard({
+  reviewHref,
   recommendation,
   proposal,
   cartTeamItem,
@@ -95,7 +98,11 @@ export default function OwnerTeamRecommendationCard({
       </Box>
 
       <Stack spacing={1} sx={{ minWidth: 0 }}>
-        {proposal?.status === 'SUBMITTED' ? (
+        {proposal?.status === 'SUBMITTED' && reviewHref ? (
+          <Button component={Link} href={reviewHref} variant="contained" size="small">
+            Review proposal
+          </Button>
+        ) : proposal?.status === 'SUBMITTED' ? (
           <Button
             variant="contained"
             size="small"

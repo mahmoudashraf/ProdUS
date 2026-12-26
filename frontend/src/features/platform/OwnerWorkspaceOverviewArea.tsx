@@ -17,6 +17,7 @@ interface OwnerWorkspaceOverviewAreaProps {
   launchReadinessReport: LaunchReadinessReportValue;
   launchReadinessReportGenerating: boolean;
   launchReadinessReportLoading: boolean;
+  launchReadinessReportUnavailable: boolean;
   launchStatus: DecisionProps['launchStatus'];
   latestCompletedTools: number;
   onGenerateLaunchReadinessReport: () => void;
@@ -44,6 +45,7 @@ export default function OwnerWorkspaceOverviewArea({
   launchReadinessReport,
   launchReadinessReportGenerating,
   launchReadinessReportLoading,
+  launchReadinessReportUnavailable,
   launchStatus,
   latestCompletedTools,
   onGenerateLaunchReadinessReport,
@@ -72,7 +74,7 @@ export default function OwnerWorkspaceOverviewArea({
       view={view}
       detailOpen={detailOpen}
       launchCelebration={{
-        readinessScore: launchStatus.score,
+        readinessScore: launchStatus.label === 'Ready to review' ? launchStatus.score : 0,
         blockerCount: launchStatus.blockerCount,
         improvementCount: launchStatus.improvementCount,
         completedChecks: latestCompletedTools,
@@ -105,6 +107,7 @@ export default function OwnerWorkspaceOverviewArea({
       }}
       launchReadinessReport={{
         report: launchReadinessReport,
+        unavailable: launchReadinessReportUnavailable,
         isLoading: launchReadinessReportLoading,
         isGenerating: launchReadinessReportGenerating,
         onGenerate: onGenerateLaunchReadinessReport,

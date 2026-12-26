@@ -3,6 +3,7 @@
 import type { ComponentProps } from 'react';
 import OwnerActionPlanPanel from './OwnerActionPlanPanel';
 import OwnerProductDiagnosisPanel from './OwnerProductDiagnosisPanel';
+import {Back} from './technical/ReviewLayout';
 import type { ActionJourneyView } from './ownerWorkspaceJourneyConfig';
 
 type ActionPlanProps = ComponentProps<typeof OwnerActionPlanPanel>;
@@ -23,13 +24,10 @@ export default function OwnerWorkspaceActionsPane({
 }: OwnerWorkspaceActionsPaneProps) {
   if (!detailOpen) return null;
 
-  if (view === 'map') {
-    return <OwnerProductDiagnosisPanel {...diagnosis} mode="map" />;
-  }
-
-  if (view === 'diagnosis') {
-    return <OwnerProductDiagnosisPanel {...diagnosis} mode="summary" />;
-  }
+  if (view === 'map'||view==='diagnosis') return <>
+    <Back label="Action Plan" href={'/products/'+actionPlan.productId+'?tab=actions&view=plan'}/>
+    <OwnerProductDiagnosisPanel {...diagnosis} mode={view==='map'?'map':'summary'}/>
+  </>;
 
   return <OwnerActionPlanPanel {...actionPlan} />;
 }

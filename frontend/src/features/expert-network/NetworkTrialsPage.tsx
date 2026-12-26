@@ -1,97 +1,197 @@
 'use client';
-
+import { Alert, Button, MenuItem, Stack, TextField } from '@mui/material';
+import { IconCalendar } from '@tabler/icons-react';
+import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { Box, Button, Stack, TextField, Typography } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import {
-  EmptyState,
-  PageHeader,
-  QueryState,
-  SectionTitle,
-  StatusChip,
-  Surface,
-  formatLabel,
-} from '@/features/platform/PlatformComponents';
+
+import useAuth from '@/hooks/useAuth';
+
+import { formatLabel } from '../platform/PlatformComponents';
+
 import { networkApi } from './api';
-import { NetworkNotice, formatDate } from './NetworkSharedPanels';
-import { trialActionsForStatus, type TrialAction } from './networkPresentation';
-import type { TrialPayload } from './types';
-
+import { ownTrial, dueDate } from './networkModel';
+import { trialActionsForStatus, displayName, type TrialAction } from './networkPresentation';
+import { Screen, State, Note, Empty, Row, root } from './NetworkUI';
+import { chooser, NoTeam } from './TeamHome';
+import type { TrialPayload, TrialCollaboration } from './types';
+import { useTeams } from './useNetwork';
+const path = root + '/trials';
+function dates(t: TrialCollaboration) {
+  return [t.proposedStartDate, t.proposedEndDate].filter(Boolean).map(dueDate).join(' to ');
+}
 export function NetworkTrialsPage() {
-  const queryClient = useQueryClient();
-  const trials = useQuery({ queryKey: ['network', 'trials'], queryFn: networkApi.trials });
-  const myTeams = useQuery({ queryKey: ['network', 'my-teams'], queryFn: networkApi.myTeams });
-  const [notice, setNotice] = useState<string | null>(null);
-  const [form, setForm] = useState<TrialPayload>({ title: '', scope: '', proposedStartDate: '', proposedEndDate: '' });
+  const params = useSearchParams();
+  const id = params?.get('team');
+  const trial = params?.get('trial');
+  const creating = params?.get('new') === 'yes';
+  const base = path + (id ? '?team=' + encodeURIComponent(id) : '');
+  const to = (key: string) => base + (id ? '&' : '?') + key;
+  const { user } = useAuth();
+  const client = useQueryClient();
+  const router = useRouter();
+  const teams = useTeams();
+  const team = teams.data?.find(t => t.id === id);
+  const list = useQuery({
+    queryKey: ['network', 'trials', user?.id],
+    queryFn: networkApi.trials,
+    retry: false,
+  });
+  const items =
+    list.data?.filter(
+      t =>
+        (!id || t.team?.id === id) &&
+        (ownTrial(t, user?.id, user?.role) || teams.data?.some(x => x.id === t.team?.id))
+    ) || [];
+  const row = items.find(t => t.id === trial);
   const create = useMutation({
-    mutationFn: () => networkApi.createTrial({ ...form, teamId: myTeams.data?.[0]?.id }),
-    onSuccess: () => {
-      setForm({ title: '', scope: '', proposedStartDate: '', proposedEndDate: '' });
-      setNotice('Trial collaboration created.');
-      queryClient.invalidateQueries({ queryKey: ['network', 'trials'] });
+    mutationFn: (d: TrialPayload) => networkApi.createTrial(d),
+    onSuccess: async t => {
+      await client.invalidateQueries({ queryKey: ['network', 'trials'] });
+      router.replace(to('trial=' + t.id));
     },
-    onError: (error: Error) => setNotice(error.message),
   });
-  const action = useMutation({
-    mutationFn: ({ id, status }: { id: string; status: TrialAction }) => networkApi.updateTrial(id, status),
-    onSuccess: (trial) => {
-      setNotice(`Trial status updated to ${formatLabel(trial.status)}.`);
-      queryClient.invalidateQueries({ queryKey: ['network', 'trials'] });
-    },
-    onError: (error: Error) => setNotice(error.message),
+  const change = useMutation({
+    mutationFn: (action: TrialAction) => networkApi.updateTrial(row!.id, action),
+    onSuccess: () => client.invalidateQueries({ queryKey: ['network', 'trials'] }),
   });
-
+  const [cancel, setCancel] = useState('');
   return (
-    <Stack spacing={3}>
-      <PageHeader title="Trial Collaborations" description="Run scoped trial collaborations before team formation." />
-      <QueryState isLoading={trials.isLoading || myTeams.isLoading} error={trials.error || myTeams.error} />
-      <NetworkNotice message={notice} severity={create.isError || action.isError ? 'error' : 'success'} />
-      <Surface>
-        <SectionTitle title="Propose trial" />
-        <Stack spacing={2}>
-          <TextField label="Title" value={form.title} onChange={(event) => setForm({ ...form, title: event.target.value })} />
-          <TextField label="Scope" multiline minRows={3} value={form.scope} onChange={(event) => setForm({ ...form, scope: event.target.value })} />
-          <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gap: 2 }}>
-            <TextField label="Start date" type="date" InputLabelProps={{ shrink: true }} value={form.proposedStartDate} onChange={(event) => setForm({ ...form, proposedStartDate: event.target.value })} />
-            <TextField label="End date" type="date" InputLabelProps={{ shrink: true }} value={form.proposedEndDate} onChange={(event) => setForm({ ...form, proposedEndDate: event.target.value })} />
-          </Box>
-          <Button variant="contained" disabled={!form.title || create.isPending} onClick={() => create.mutate()} sx={{ alignSelf: 'flex-end', width: { xs: '100%', sm: 'auto' }, minHeight: 44 }}>Create Trial</Button>
-        </Stack>
-      </Surface>
-      <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', xl: '1fr 1fr' }, gap: 2.5 }}>
-        {(trials.data || []).map((trial) => (
-          <Surface key={trial.id}>
-            <Stack spacing={2}>
-              <Stack direction={{ xs: 'column', sm: 'row' }} justifyContent="space-between" spacing={1.5} alignItems={{ xs: 'flex-start', sm: 'center' }}>
-                <Box sx={{ minWidth: 0 }}>
-                  <Typography variant="h3">{trial.title}</Typography>
-                  <Typography color="text.secondary">{trial.team?.name || 'Independent collaboration'} · {formatDate(trial.proposedStartDate)} to {formatDate(trial.proposedEndDate)}</Typography>
-                </Box>
-                <StatusChip label={formatLabel(trial.status)} />
-              </Stack>
-              <Typography color="text.secondary" sx={{ lineHeight: 1.7 }}>{trial.scope}</Typography>
-              <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                {trialActionsForStatus(trial.status).map((trialAction) => {
-                  const isBusy = action.isPending && action.variables?.id === trial.id;
-                  return (
-                    <Button
-                      key={trialAction.label}
-                      variant={trialAction.variant}
-                      color={trialAction.color}
-                      onClick={() => trialAction.action && action.mutate({ id: trial.id, status: trialAction.action })}
-                      disabled={trialAction.disabled || isBusy}
-                      sx={{ minHeight: 42, width: { xs: '100%', sm: 'auto' } }}
-                    >
-                      {trialAction.label}
-                    </Button>
-                  );
-                })}
-              </Stack>
-            </Stack>
-          </Surface>
-        ))}
-        {!trials.data?.length && <EmptyState label="No trial collaborations yet. Propose a scoped trial when a team or specialist relationship needs evidence before commitment." />}
-      </Box>
-    </Stack>
+    <Screen
+      title={creating ? 'Propose a trial' : row?.title || 'Trial collaborations'}
+      parent={creating || trial ? base : team ? root + '?team=' + id : chooser}
+      back={creating || trial ? 'Trials' : team?.name || 'My teams'}
+      action={
+        !creating &&
+        !trial &&
+        (!id || team) && (
+          <Button variant="contained" component={Link} href={to('new=yes')}>
+            Propose a trial
+          </Button>
+        )
+      }
+    >
+      <State query={teams} label="your teams">
+        {id && !team ? (
+          <NoTeam />
+        ) : creating ? (
+          <Stack
+            component="form"
+            gap={2}
+            onSubmit={e => {
+              e.preventDefault();
+              const data = new FormData(e.currentTarget);
+              const value = (k: string) => String(data.get(k) || '').trim();
+              const teamId = team?.id || value('team');
+              if (value('title') && (!teamId || teams.data?.some(t => t.id === teamId)))
+                create.mutate({
+                  title: value('title'),
+                  teamId: teamId || undefined,
+                  scope: value('scope'),
+                  proposedStartDate: value('start') || undefined,
+                  proposedEndDate: value('end') || undefined,
+                });
+            }}
+          >
+            {team ? (
+              <Note title="Team">{team.name}</Note>
+            ) : (
+              <TextField select label="Team" name="team" defaultValue="">
+                <MenuItem value="">No team</MenuItem>
+                {teams.data?.map(t => (
+                  <MenuItem key={t.id} value={t.id}>
+                    {t.name}
+                  </MenuItem>
+                ))}
+              </TextField>
+            )}
+            <TextField label="Title" name="title" required />
+            <TextField multiline minRows={3} label="Scope" name="scope" />
+            <TextField
+              label="Start date"
+              name="start"
+              type="date"
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <TextField
+              label="End date"
+              name="end"
+              type="date"
+              slotProps={{ inputLabel: { shrink: true } }}
+            />
+            <Button variant="contained" disabled={create.isPending} type="submit">
+              Create trial
+            </Button>
+          </Stack>
+        ) : (
+          <State query={list} label="trials">
+            {trial ? (
+              row ? (
+                <>
+                  <Note title={formatLabel(row.status)}>
+                    {[row.team?.name, displayName(row.initiatedBy?.email), dates(row)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </Note>
+                  <Note title="Scope">{row.scope || 'No scope recorded.'}</Note>
+                  <Empty>Completing this trial does not create a team.</Empty>
+                  {ownTrial(row, user?.id, user?.role) && (
+                    <Stack direction="row" flexWrap="wrap" gap={1}>
+                      {trialActionsForStatus(row.status).map(a => (
+                        <Button
+                          key={a.label}
+                          color={a.color}
+                          variant={a.variant}
+                          disabled={change.isPending || !!a.disabled}
+                          onClick={() => {
+                            if (a.action === 'cancel' && cancel !== row.id) setCancel(row.id);
+                            else if (a.action) {
+                              setCancel('');
+                              change.mutate(a.action);
+                            }
+                          }}
+                        >
+                          {a.action === 'cancel'
+                            ? cancel === row.id
+                              ? 'Confirm cancellation'
+                              : 'Cancel trial'
+                            : a.action === 'activate'
+                              ? 'Start trial'
+                              : a.label}
+                        </Button>
+                      ))}
+                      {cancel === row.id && (
+                        <Button onClick={() => setCancel('')}>Keep trial</Button>
+                      )}
+                    </Stack>
+                  )}
+                </>
+              ) : (
+                <Empty>This trial is unavailable.</Empty>
+              )
+            ) : (
+              <div>
+                {items.map(t => (
+                  <Row
+                    key={t.id}
+                    title={t.title}
+                    icon={<IconCalendar />}
+                    href={to('trial=' + t.id)}
+                    hint={[formatLabel(t.status), t.team?.name, dates(t)]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  />
+                ))}
+                {!items.length && <Empty>No trials yet.</Empty>}
+              </div>
+            )}
+          </State>
+        )}
+      </State>
+      {(create.isError || change.isError) && (
+        <Alert severity="warning">The trial could not be updated.</Alert>
+      )}
+    </Screen>
   );
 }

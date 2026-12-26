@@ -21,21 +21,33 @@ class OwnerReviewController {
     private final OwnerReviewStore store;
     private final ReviewGrants grants;
     private final ReviewRuntimeClient runtime;
+    private final ReviewGitHubLinks links;
 
     @GetMapping
-    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam UUID productId) {
-        return store.options(owner, productId);
+    OwnerReviewStore.Options options(@AuthenticationPrincipal User owner, @RequestParam(required = false) UUID productId,
+                                     @RequestParam(required = false) UUID repositoryId) {
+        if (productId == null) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Choose a product first.");
+        return store.options(owner, productId, repositoryId);
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.ACCEPTED)
     Map<String, Object> start(@AuthenticationPrincipal User owner, @RequestBody OwnerReviewStore.Selection request) {
+        if (links.enabled() && owner != null && request.approveNativeCheckout() && request.approveReadOnlyReview()
+                && request.evidenceIds() != null && request.evidenceIds().size() == 1) {
+            var pin = grants.connectedSource(owner.getId(),request.productId(),request.scanId(),request.evidenceIds());
+            if (!pin.digest().equals(request.approvedCodexSnapshot()) || !pin.revision().equals(request.approvedSourceRevision()))
+                throw denied();
+            links.prepare(owner.getId(),request.productId(),pin);
+        }
         return startOrResume(owner, store.approve(owner, request));
     }
 
     private Map<String, Object> startOrResume(User owner, Grant grant) {
         if (grant.runId() != null) return read(owner, grant.grantRef());
-        grants.requireAdmission(grant.mode());
+        grants.requireCurrentMethod(grant);
+        grants.verify(grant);
+        grants.requireAdmission(grant.mode(), grant.plan());
         var summary = runtime.start(grant);
         String run = id(summary, "runId");
         return report(owner, store.bind(owner, grant.grantRef(), run), summary);
@@ -43,9 +55,9 @@ class OwnerReviewController {
 
     @GetMapping("/{ref}")
     Map<String, Object> read(@AuthenticationPrincipal User owner, @PathVariable String ref) {
-        var grant = store.owned(owner, ref);
-        if (grant.runId() == null || grant.outcome() != null && !"cancelled".equals(grant.outcome()))
-            return store.report(owner, ref);
+        var read = store.read(owner, ref);
+        if (read.local() != null) return read.local();
+        var grant = read.poll();
         try {
             return report(owner, grant, runtime.status(grant.runId()));
         } catch (ResponseStatusException ex) {

@@ -1,0 +1,46 @@
+[Unit]
+Description=ProdUS native staging repository worker only
+AssertPathExists=/run/netns/produs-stage-source
+AssertPathExists=/srv/produs-native-stage/source/opt/produs/lean-worker.ready
+
+[Service]
+Type=exec
+User=produs-stage-source
+Group=produs-stage-source
+RootDirectory=/srv/produs-native-stage/source
+MountAPIVFS=yes
+NetworkNamespacePath=/run/netns/produs-stage-source
+WorkingDirectory=/opt/produs
+LoadCredential=stage.properties:/etc/produs-native-stage/source.properties
+BindReadOnlyPaths=/etc/produs-native-stage/provider.key:/run/secrets/produs_review_openai_key
+Environment=PRODUS_MINIMAL_REVIEW_WORKER=true PRODUS_GITHUB_EGRESS_ONLY=true
+Environment=HOME=/review/sessions PATH=/usr/local/bin:/usr/bin:/bin
+ExecStartPre=/bin/sh /opt/produs/headroom.sh worker
+ExecStartPre=/usr/bin/test -r /run/secrets/produs_review_openai_key
+ExecStartPre=/usr/bin/test -x /usr/bin/bwrap
+ExecStartPre=/usr/bin/test -x /usr/bin/rg
+ExecStartPre=/usr/bin/test -x /usr/local/bin/codex
+ExecStart=/usr/bin/java -XX:ActiveProcessorCount=1 -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -Xms32m -Xmx128m -jar /opt/produs/app.jar \
+  --spring.profiles.active=native-stage --server.port=-1 --spring.main.web-application-type=none \
+  --spring.config.location=classpath:/application.yml,file:%d/stage.properties,file:/opt/produs/common.properties,file:/opt/produs/worker.properties
+ReadWritePaths=/review/sessions
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+LimitCORE=0
+MemoryMax=512M
+MemorySwapMax=0
+CPUQuota=70%
+TasksMax=128
+Restart=no
+KillMode=control-group

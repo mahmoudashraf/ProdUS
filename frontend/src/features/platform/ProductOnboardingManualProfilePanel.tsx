@@ -1,22 +1,13 @@
 'use client';
 
-import {
-  ArrowForwardOutlined,
-  Inventory2Outlined,
-} from '@mui/icons-material';
-import { Box, MenuItem, Stack, TextField } from '@mui/material';
-import {
-  SaveButton,
-  SectionTitle,
-  Surface,
-  TextInput,
-  appleColors,
-  formatLabel,
-} from './PlatformComponents';
-import { ProductProfile } from './types';
-import type { ProductOnboardingProfileValues } from './productOnboardingAiPayloads';
+import { ArrowForwardOutlined } from '@mui/icons-material';
+import { Box, MenuItem, Stack, TextField, Typography } from '@mui/material';
 
-interface ProductOnboardingManualProfilePanelProps {
+import { SaveButton, Surface, TextInput, formatLabel } from './PlatformComponents';
+import type { ProductOnboardingProfileValues } from './productOnboardingAiPayloads';
+import { ProductProfile } from './types';
+
+type ProductOnboardingManualProfilePanelProps = {
   values: ProductOnboardingProfileValues;
   isCreating: boolean;
   onValueChange: <TKey extends keyof ProductOnboardingProfileValues>(
@@ -24,15 +15,9 @@ interface ProductOnboardingManualProfilePanelProps {
     value: ProductOnboardingProfileValues[TKey]
   ) => void;
   onSubmit: (event?: React.FormEvent) => void | Promise<void>;
-}
+};
 
-const stages: ProductProfile['businessStage'][] = [
-  'IDEA',
-  'PROTOTYPE',
-  'VALIDATED',
-  'LIVE',
-  'SCALING',
-];
+const stages: ProductProfile['businessStage'][] = ['PROTOTYPE', 'VALIDATED', 'LIVE', 'SCALING'];
 
 export default function ProductOnboardingManualProfilePanel({
   values,
@@ -44,10 +29,9 @@ export default function ProductOnboardingManualProfilePanel({
     <Surface id="manual-product-profile">
       <Box component="form" onSubmit={onSubmit}>
         <Stack spacing={2.25}>
-          <SectionTitle
-            title="Product Profile"
-            action={<Inventory2Outlined sx={{ color: appleColors.purple }} />}
-          />
+          <Typography variant="h4" component="h2">
+            Product details
+          </Typography>
           <Box
             sx={{
               display: 'grid',
@@ -63,7 +47,7 @@ export default function ProductOnboardingManualProfilePanel({
             <TextField
               select
               fullWidth
-              label="Business stage"
+              label="Stage"
               value={values.businessStage}
               onChange={event =>
                 onValueChange(
@@ -80,45 +64,49 @@ export default function ProductOnboardingManualProfilePanel({
             </TextField>
           </Box>
           <TextInput
-            label="Product outcome"
+            label="What does it do and who is it for?"
             value={values.summary}
             onChange={summary => onValueChange('summary', summary)}
             multiline
           />
-          <TextInput
-            label="Tech stack"
-            value={values.techStack}
-            onChange={techStack => onValueChange('techStack', techStack)}
-          />
-          <Box
-            sx={{
-              display: 'grid',
-              gridTemplateColumns: { xs: '1fr', md: '1fr 1fr' },
-              gap: 2,
-            }}
-          >
-            <TextInput
-              label="Product URL"
-              value={values.productUrl}
-              onChange={productUrl => onValueChange('productUrl', productUrl)}
+          <details>
+            <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+              Links, technology and known risks (optional)
+            </summary>
+            <Stack mt={2} spacing={2}>
+              <TextInput
+                label="Tech stack"
+                value={values.techStack}
+                onChange={techStack => onValueChange('techStack', techStack)}
+              />
+              <Box
+                sx={{
+                  display: 'grid',
+                  gridTemplateColumns: '1fr',
+                  gap: 2,
+                }}
+              >
+                <TextInput
+                  label="Product URL"
+                  value={values.productUrl}
+                  onChange={productUrl => onValueChange('productUrl', productUrl)}
+                />
+              </Box>
+              <TextInput
+                label="Known risks or constraints"
+                value={values.riskProfile}
+                onChange={riskProfile => onValueChange('riskProfile', riskProfile)}
+                multiline
+              />
+            </Stack>
+          </details>
+          <Stack alignItems={{ sm: 'flex-start' }}>
+            <SaveButton
+              disabled={!values.name.trim() || !values.summary.trim() || isCreating}
+              label={isCreating ? 'Preparing review...' : 'Review product'}
+              endIcon={<ArrowForwardOutlined />}
             />
-            <TextInput
-              label="Repository URL"
-              value={values.repositoryUrl}
-              onChange={repositoryUrl => onValueChange('repositoryUrl', repositoryUrl)}
-            />
-          </Box>
-          <TextInput
-            label="Known risks or constraints"
-            value={values.riskProfile}
-            onChange={riskProfile => onValueChange('riskProfile', riskProfile)}
-            multiline
-          />
-          <SaveButton
-            disabled={!values.name || !values.summary || isCreating}
-            label={isCreating ? 'Preparing review...' : 'Review before creation'}
-            endIcon={<ArrowForwardOutlined />}
-          />
+          </Stack>
         </Stack>
       </Box>
     </Surface>

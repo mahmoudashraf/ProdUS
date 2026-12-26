@@ -22,6 +22,7 @@ class ReviewLocalModelTest {
     @Test
     void localModelReadsTheApprovedCode(@TempDir Path homes) throws Exception {
         var config = new ReviewProperties();
+        ReviewSchema.specialist(config);
         config.setSourceRoot(Path.of(System.getenv("PRODUS_TEST_LOCAL_SOURCE")));
         config.setSourceScanId(UUID.randomUUID());
         config.setSourceOwnerId(UUID.randomUUID());

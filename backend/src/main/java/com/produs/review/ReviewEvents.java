@@ -23,6 +23,8 @@ import static java.util.Map.entry;
 public class ReviewEvents {
     private static final long STEER_WINDOW_MS = 60_000;
     private static final long SOURCE_STEER_WINDOW_MS = 180_000;
+    private static final long RECONCILE_MS = 30_000;
+    private static final long STEER_RESERVE_MS = 30_000;
     private final ReviewGrants grants;
     private final ReviewProperties config;
     private final JdbcTemplate db;
@@ -32,10 +34,10 @@ public class ReviewEvents {
         if (!config.isWorkerEnabled() || !config.bound() || config.pilot()) return;
         long now = System.currentTimeMillis();
         // Heartbeat only from the private scheduler; API nodes need no scanner privileges.
-        if (db.update("update review_workers set last_seen=? where binding_id=? and application_subject=?",
-                now, config.getBindingId(), config.getApplicationSubject()) == 0) {
-            db.update("insert into review_workers(binding_id,application_subject,last_seen) values(?,?,?)",
-                    config.getBindingId(), config.getApplicationSubject(), now);
+        if (db.update("update review_workers set last_seen=?,authority_hash=? where binding_id=? and application_subject=?",
+                now, config.authority(), config.getBindingId(), config.getApplicationSubject()) == 0) {
+            db.update("insert into review_workers(binding_id,application_subject,last_seen,authority_hash) values(?,?,?,?)",
+                    config.getBindingId(), config.getApplicationSubject(), now, config.authority());
         }
         var due = db.queryForList("""
                 select grant_ref from review_grants where binding_id=? and application_subject=? and next_step<=?
@@ -87,18 +89,37 @@ public class ReviewEvents {
 
     // The locked grant reflects the watermark before this observation was appended.
     static long sourceDelay(int completed, long remaining) {
-        int pending = 3 - completed;
+        return sourceDelay(ReviewPlan.LEGACY, completed, remaining, ReviewProperties.RepositoryBudget.STANDARD);
+    }
+
+    static long sourceDelay(ReviewPlan plan, int completed, long remaining, ReviewProperties.RepositoryBudget budget) {
+        int pending = plan.turns() - completed;
         if (pending <= 0) return 0;
-        long slack = remaining - 70_000L * pending - 30_000L;
+        long slack = remaining - (long) budget.windowMillis() * pending - RECONCILE_MS;
+        // A full extended run can exceed the host window. Give the manager a real
+        // decision window and shorten future turns, never race the next steer at zero.
+        if (plan.turns() > ReviewPlan.LEGACY.turns() && remaining > RECONCILE_MS + pending * STEER_RESERVE_MS)
+            slack = Math.max(slack, pending * STEER_RESERVE_MS);
         return Math.max(0, Math.min(SOURCE_STEER_WINDOW_MS, slack / pending));
+    }
+
+    static ReviewProperties.RepositoryBudget turnBudget(ReviewPlan plan, int completed, long remaining,
+                                                         ReviewProperties.RepositoryBudget budget) {
+        if (plan.turns() <= ReviewPlan.LEGACY.turns()) return budget;
+        int pending = plan.turns() - completed;
+        if (pending <= 0) return null;
+        long usable = remaining - RECONCILE_MS - (pending - 1) * STEER_RESERVE_MS;
+        return budget.within(usable / pending);
     }
 
     void scheduleNext(Grant grant, long now) {
         String ref = grant.grantRef();
         // Reserve time for delivery and reconciliation even with a short host deadline.
         long remaining = grant.deadline() - now;
-        long next = now + (grant.source() ? sourceDelay(grant.watermark() + 1, remaining)
-                : Math.min(STEER_WINDOW_MS, remaining * 2 / 3));
+        long delay = grant.source() ? sourceDelay(grant.plan(), grant.watermark() + 1, remaining, config.repositoryBudget())
+                : Math.min(STEER_WINDOW_MS, remaining * 2 / 3);
+        // Detail is the last evidence call. Leave a durable, immediately due close if the worker restarts.
+        long next = grant.ownerEvidence() && grant.watermark() == 1 ? now : now + delay;
         db.update("""
                 update review_grants set next_step=case when exists
                 (select 1 from review_commands where grant_ref=? and pending_refs is not null)
@@ -110,16 +131,16 @@ public class ReviewEvents {
         db.update("update review_grants set job_state=?,next_step=null where grant_ref=?", state, ref);
     }
 
-    void append(Grant grant, String type, String text, List<String> evidenceRefs) {
-        append(grant, type, Map.of("text", text, "evidenceRefs", evidenceRefs));
+    String append(Grant grant, String type, String text, List<String> evidenceRefs) {
+        return append(grant, type, Map.of("text", text, "evidenceRefs", evidenceRefs));
     }
 
-    void decisionNeeded(Grant grant, String text, List<String> evidenceRefs, String commandId) {
-        append(grant, "observation", Map.of("text", text, "evidenceRefs", evidenceRefs,
+    String decisionNeeded(Grant grant, String text, List<String> evidenceRefs, String commandId) {
+        return append(grant, "observation", Map.of("text", text, "evidenceRefs", evidenceRefs,
                 "decisionRequired", true, "respondingToCommandId", commandId));
     }
 
-    private void append(Grant grant, String type, Map<String, Object> data) {
+    private String append(Grant grant, String type, Map<String, Object> data) {
         int sequence = grant.watermark() + 1;
         String eventId = UUID.randomUUID().toString();
         String body = json(Map.ofEntries(entry("version", 1), entry("runId", grant.runId()),
@@ -130,5 +151,6 @@ public class ReviewEvents {
         db.update("insert into review_events(grant_ref,event_id,seq,payload,due_at) values(?,?,?,?,?)",
                 grant.grantRef(), eventId, sequence, body, System.currentTimeMillis());
         db.update("update review_grants set watermark=? where grant_ref=?", sequence, grant.grantRef());
+        return eventId;
     }
 }

@@ -9,7 +9,7 @@ import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 
 /** The API needs only manifest.json. Only the private worker mounts the content-addressed blobs. */
-record ReviewSource(String provider, String repository, String revision, List<Entry> files) {
+record ReviewSource(String provider, String repository, String revision, List<Entry> files, UUID repositoryId) {
     record Entry(UUID id, String path, String digest) {}
     static final int MAX_BYTES = 32768;
 
@@ -46,7 +46,7 @@ record ReviewSource(String provider, String repository, String revision, List<En
                         || path.matches("(?i)(.*/)?(node_modules|vendor|dist|build|target|generated)/.*")) throw invalid();
                 entries.add(new Entry(UUID.nameUUIDFromBytes((digest + ":" + path).getBytes(UTF_8)), path, sha));
             }
-            return new ReviewSource(provider, repo, revision, List.copyOf(entries));
+            return new ReviewSource(provider, repo, revision, List.copyOf(entries), null);
         } catch (IOException e) {
             throw denied();
         }

@@ -1,6 +1,9 @@
 # syntax=docker/dockerfile:1.7
+# Supply --build-context methods=../AI-Skills for method-enabled releases.
+FROM scratch AS methods
 FROM maven:3.9-eclipse-temurin-21 AS build
 WORKDIR /app
+COPY --from=methods / /AI-Skills/
 COPY pom.xml .
 COPY src ./src
 RUN --mount=type=cache,target=/root/.m2/repository mvn -B -ntp -DskipTests package
@@ -12,7 +15,16 @@ COPY --from=build /app/target/*.jar /app.jar
 # Without the named build context, fail locally instead of looking up a public cli image.
 FROM scratch AS cli
 
-FROM eclipse-temurin:21-jre-jammy AS private-worker
+FROM eclipse-temurin:21-jre-alpine AS review-api
+WORKDIR /app
+RUN addgroup -S produs && adduser -S produs -G produs
+COPY --from=artifact --chown=produs:produs /app.jar app.jar
+USER produs
+ENV SPRING_PROFILES_ACTIVE=prod
+EXPOSE 8080
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "app.jar"]
+
+FROM eclipse-temurin:21-jre-jammy AS worker-base
 WORKDIR /app
 RUN groupadd -g 10001 produs && useradd -M -u 10001 -g 10001 produs \
     && install -d -o produs -g produs -m 0700 /review/sessions
@@ -22,10 +34,19 @@ USER 10001:10001
 ENTRYPOINT ["java", "-XX:MaxRAMPercentage=55", "-jar", "app.jar"]
 
 # Supply a reviewed native Linux executable via an isolated BuildKit named context.
-FROM private-worker AS source-worker
+FROM worker-base AS private-worker
 ENV HOME=/review/sessions
 ARG CODEX_SHA256
 COPY --from=cli --chmod=0555 /codex /usr/local/bin/codex
 RUN test "${#CODEX_SHA256}" = 64 && printf '%s' "$CODEX_SHA256" | grep -Eq '^[0-9a-f]{64}$' \
     && printf '%s  %s\n' "$CODEX_SHA256" /usr/local/bin/codex | sha256sum -c - \
     && codex --version
+
+FROM private-worker AS source-worker
+
+# Only repository reviewers need Git. The file-only worker image stays unchanged.
+FROM source-worker AS repository-worker
+USER root
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep bubblewrap \
+    && rm -rf /var/lib/apt/lists/*
+USER 10001:10001

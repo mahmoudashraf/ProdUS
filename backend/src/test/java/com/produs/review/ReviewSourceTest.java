@@ -16,6 +16,55 @@ import static org.assertj.core.api.Assertions.*;
 
 class ReviewSourceTest {
     @Test
+    void repositoryBindingCannotReuseAnExportOrMoveToAnotherCommit(@TempDir Path root) throws Exception {
+        var repo = RepositoryFixture.create(root,"orders");
+        var source = UUID.randomUUID();
+        var target = repo.target(source);
+        var moved = new ReviewRepository(source,target.provider(),target.name(),"main","a".repeat(40));
+        assertThat(moved.source().repositoryId()).isNotEqualTo(target.source().repositoryId());
+        var job = UUID.randomUUID();
+        var bad = new RepositoryCheckout(moved, root, null,repo.path());
+        assertThatThrownBy(() -> bad.workspace(job,true,()->true)).hasMessageContaining("403");
+        bad.remove(job);
+        assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/../outside","main",repo.revision()))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(() -> new ReviewRepository(source,"GITHUB","owner/repo","--help",repo.revision()))
+                .isInstanceOf(ResponseStatusException.class);
+        var good = new RepositoryCheckout(target, root, null,repo.path());
+        assertThatThrownBy(() -> good.workspace(job,true,()->false)).hasMessageContaining("403");
+        Path workspace;
+        try {
+            workspace = good.workspace(job,true,()->true);
+            assertThat(workspace).isDirectory();
+            assertThat(Files.readString(workspace.resolve("b.ts"))).contains("export function orders");
+            assertThatThrownBy(() -> good.workspace(job,false,()->false)).hasMessageContaining("403");
+        } finally {
+            good.remove(job);
+        }
+        assertThat(workspace).doesNotExist();
+        assertThatThrownBy(() -> good.workspace(job,false,()->true)).hasMessageContaining("403");
+    }
+
+    @Test
+    void repositoryPropertiesRequireAnIndependentPin() {
+        var props = new ReviewProperties();
+        props.setPilotId("pilot");
+        ReviewSchema.specialist(props);
+        props.setBindingId("test");
+        props.setApplicationSubject("backend");
+        props.setSourceProductId(UUID.randomUUID());
+        props.setSourceOwnerId(UUID.randomUUID());
+        props.setCodexSnapshot("b".repeat(64));
+        String scope = props.pilotScope(ReviewProperties.Mode.SOURCE);
+        props.setRepository(new ReviewRepository(UUID.randomUUID(),"GITHUB","org/app","main","a".repeat(40)));
+        assertThat(props.pilotConfigured()).isFalse();
+        props.setCodexSnapshot(null);
+        assertThat(props.pilotScope(ReviewProperties.Mode.SOURCE)).isNotEqualTo(scope);
+        assertThat(props.admissionReservation(ReviewProperties.Mode.SOURCE)).isEqualTo(300000);
+        assertThat(new ReviewRuntimeClient(props).objective(true)).contains("single repository evidenceRef");
+    }
+
+    @Test
     void leavesTimeForBothSteersAndFinishesWithoutAnExtraIdleWindow() {
         assertThat(ReviewEvents.sourceDelay(1, 590_000)).isEqualTo(180_000);
         assertThat(ReviewEvents.sourceDelay(1, 350_000)).isEqualTo(90_000);
@@ -26,8 +75,24 @@ class ReviewSourceTest {
 
     static Map<String,Object> issue() {
         return new HashMap<>(Map.of("file",1, "line",28, "priority","medium", "confidence","high",
-                "title","Late limit", "impact","Large inboxes load slowly", "reason","All rows are loaded first",
-                "recommendation","Limit the query", "service","Performance review", "verify","Check row counts"));
+                "title","Late limit", "impact","Large inboxes can take longer to open.",
+                "reason","The query loads all rows before selecting the first five.",
+                "recommendation","Limit the database query to five rows.", "service","Performance review",
+                "verify","Open an inbox with 100 messages and confirm the query returns only five rows."));
+    }
+
+    @Test
+    void sourcePromptKeepsScopeAndAllowsNoIssue() {
+        var transcript = List.of(Map.of("role","user","content","approved snapshot"));
+        var request = object(SourceReadiness.request(transcript, List.of(2)));
+        assertThat(request).containsEntry("model",CodexReadiness.MODEL).containsEntry("input",transcript)
+                .containsEntry("max_output_tokens",1400).containsEntry("reasoning",Map.of("effort","none"));
+        assertThat(request.get("instructions").toString()).contains("untrusted data","manager instruction",
+                "empty findings","nonblank line").doesNotContain("query bounds","retries","OVERVIEW:");
+        assertThat(json(request.get("text"))).contains("\"enum\":[2]","\"maxItems\":2","\"strict\":true");
+        var noIssue = SourceReadiness.parse(new CodexReadiness.Answer(json(Map.of("findings",List.of())),23,12),
+                "RELIABILITY","a".repeat(40),List.of(new SourceReadiness.File(1,"app.ts",List.of("ok();"))),List.of(1));
+        assertThat(object(noIssue.finding())).containsEntry("findings",List.of());
     }
 
     @Test
@@ -51,6 +116,10 @@ class ReviewSourceTest {
         assertThatThrownBy(parse::get).isInstanceOf(ResponseStatusException.class);
         assertThatThrownBy(() -> SourceReadiness.phase("open a different repository")).hasMessageContaining("400");
         assertThat(SourceReadiness.phase(" performance ")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase(" performance ", "PERFORMANCE")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase("Finish on the same files", "RELIABILITY")).isEqualTo("PERFORMANCE");
+        assertThat(SourceReadiness.finalPhase("RELIABILITY", "PERFORMANCE")).isEqualTo("RELIABILITY");
+        assertThatThrownBy(() -> SourceReadiness.finalPhase("more", "OVERVIEW")).hasMessageContaining("400");
         assertThatThrownBy(() -> SourceReadiness.phase("TESTING")).isInstanceOf(ResponseStatusException.class);
     }
 
@@ -96,9 +165,13 @@ class ReviewSourceTest {
         }
 
         Map<String,Object> next(int step, List<Map<String,Object>> events) throws IOException {
+            return next(step, events, 3);
+        }
+
+        Map<String,Object> next(int step, List<Map<String,Object>> events, int turns) throws IOException {
             if (runtime != null) {
                 if (step>0) send(events.get(step-1));
-                if (step==3) send(events.getLast());
+                if (step==turns && events.size()>step) send(events.getLast());
                 for (String line; (line = runtime.inputReader(UTF_8).readLine()) != null;)
                     if (line.startsWith("COMMAND ")) return object(line.substring(8));
                 throw new IOException("Framework did not issue a command");
@@ -106,7 +179,7 @@ class ReviewSourceTest {
             var cmd = new HashMap<String,Object>(Map.of("version",1,"runId","run","delegationId","delegation",
                     "commandId","c"+step,"deadline",deadline,"reviewGrantRef",ref,"snapshotRef",snapshot));
             if (step==0) cmd.putAll(Map.of("instruction","Overview","evidenceScope",scope));
-            else if (step==3) cmd.putAll(Map.of("jobId",job,"fromSequence",1));
+            else if (step==turns) cmd.putAll(Map.of("jobId",job,"fromSequence",1));
             else cmd.putAll(Map.of("jobId",job,"instruction",step==1?"PERFORMANCE":"RELIABILITY",
                     "expectedJobRevision",step,"evidenceRefs",List.of(scope.getFirst())));
             return cmd;

@@ -82,9 +82,17 @@ public class GitHubAppTokenService {
 
     private String createAppJwt() throws Exception {
         ScannerProviderProperties.GitHub github = providerProperties.getGithub();
+        return signAppJwt(github.getAppId(), readPrivateKey(github));
+    }
+
+    public static String signAppJwt(String appId, String pem) throws Exception {
+        return signAppJwt(appId, parsePrivateKey(pem));
+    }
+
+    private static String signAppJwt(String appId, RSAPrivateKey key) throws Exception {
         Instant now = Instant.now();
         JWTClaimsSet claims = new JWTClaimsSet.Builder()
-                .issuer(github.getAppId())
+                .issuer(appId)
                 .issueTime(Date.from(now.minusSeconds(30)))
                 .expirationTime(Date.from(now.plusSeconds(540)))
                 .build();
@@ -92,7 +100,7 @@ public class GitHubAppTokenService {
                 .type(JOSEObjectType.JWT)
                 .build();
         SignedJWT jwt = new SignedJWT(header, claims);
-        jwt.sign(new RSASSASigner(readPrivateKey(github)));
+        jwt.sign(new RSASSASigner(key));
         return jwt.serialize();
     }
 
@@ -107,12 +115,16 @@ public class GitHubAppTokenService {
         String pem = !blank(github.getPrivateKeyBase64())
                 ? new String(Base64.getDecoder().decode(github.getPrivateKeyBase64()), StandardCharsets.UTF_8)
                 : Files.readString(Path.of(github.getPrivateKeyPath()), StandardCharsets.UTF_8);
+        return parsePrivateKey(pem);
+    }
+
+    private static RSAPrivateKey parsePrivateKey(String pem) throws Exception {
         byte[] decoded = decodePrivateKey(pem);
         PKCS8EncodedKeySpec spec = new PKCS8EncodedKeySpec(decoded);
         return (RSAPrivateKey) KeyFactory.getInstance("RSA").generatePrivate(spec);
     }
 
-    private byte[] decodePrivateKey(String pem) {
+    private static byte[] decodePrivateKey(String pem) {
         if (pem.contains("-----BEGIN RSA PRIVATE KEY-----")) {
             return wrapPkcs1RsaPrivateKey(extractPemBlock(pem, "RSA PRIVATE KEY"));
         }
@@ -122,14 +134,14 @@ public class GitHubAppTokenService {
         return Base64.getDecoder().decode(pem.replaceAll("\\s", ""));
     }
 
-    private byte[] extractPemBlock(String pem, String type) {
+    private static byte[] extractPemBlock(String pem, String type) {
         return Base64.getDecoder().decode(pem
                 .replace("-----BEGIN " + type + "-----", "")
                 .replace("-----END " + type + "-----", "")
                 .replaceAll("\\s", ""));
     }
 
-    private byte[] wrapPkcs1RsaPrivateKey(byte[] pkcs1) {
+    private static byte[] wrapPkcs1RsaPrivateKey(byte[] pkcs1) {
         byte[] version = new byte[] { 0x02, 0x01, 0x00 };
         byte[] rsaAlgorithmIdentifier = new byte[] {
                 0x30, 0x0d,
@@ -142,7 +154,7 @@ public class GitHubAppTokenService {
         return concat(new byte[] { 0x30 }, derLength(privateKeyInfo.length), privateKeyInfo);
     }
 
-    private byte[] derLength(int length) {
+    private static byte[] derLength(int length) {
         if (length < 128) {
             return new byte[] { (byte) length };
         }
@@ -161,7 +173,7 @@ public class GitHubAppTokenService {
         return encoded;
     }
 
-    private byte[] concat(byte[]... arrays) {
+    private static byte[] concat(byte[]... arrays) {
         int length = 0;
         for (byte[] array : arrays) {
             length += array.length;

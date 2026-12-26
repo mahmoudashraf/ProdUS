@@ -51,7 +51,18 @@ public class RepoSignalService {
         ProductProfile product = productProfileRepository.findById(productId)
                 .orElseThrow(() -> new ResourceNotFoundException("Product profile not found"));
         requireProductOrWorkspaceRead(actor, product, null);
-        return summarize(product, null, repoSignalRepository.findByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId));
+        var saved = repoSignalRepository.findByProductProfileIdAndWorkspaceIsNullOrderByCreatedAtDesc(productId);
+        // A first visit may display existing evidence, but only an explicit refresh replaces stored rows.
+        return summarize(product, null, saved.isEmpty() ? productSignals(product) : saved);
+    }
+
+    private List<RepoSignal> productSignals(ProductProfile product) {
+        var id = product.getId();
+        return buildSignals(product, null,
+                scanSourceRepository.findTop6ByProductProfileIdOrderByCreatedAtDesc(id),
+                scanRunRepository.findTop8ByProductProfileIdOrderByCreatedAtDesc(id),
+                findingRepository.findByProductProfileIdAndStatusInOrderBySeverityDescCreatedAtDesc(
+                        id, OPEN_STATUSES, org.springframework.data.domain.PageRequest.of(0, MAX_STORED_FINDING_SIGNALS)));
     }
 
     @Transactional
@@ -60,13 +71,7 @@ public class RepoSignalService {
                 .orElseThrow(() -> new ResourceNotFoundException("Product profile not found"));
         requireProductOrWorkspaceWrite(actor, product, null);
         repoSignalRepository.deleteByProductProfileIdAndWorkspaceIsNull(productId);
-        List<RepoSignal> signals = buildSignals(
-                product,
-                null,
-                scanSourceRepository.findByProductProfileIdOrderByCreatedAtDesc(productId),
-                scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(productId),
-                findingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(productId)
-        );
+        List<RepoSignal> signals = productSignals(product);
         return summarize(product, null, repoSignalRepository.saveAll(signals));
     }
 
@@ -340,7 +345,7 @@ public class RepoSignalService {
         return new RepoSignalSummaryResponse(
                 product.getId(),
                 workspace == null ? null : workspace.getId(),
-                latestDetectedAt(signals),
+                signals.stream().anyMatch(s -> s.getId() == null) ? null : latestDetectedAt(signals),
                 sourceStatus,
                 responses,
                 stack,
@@ -435,7 +440,7 @@ public class RepoSignalService {
         }
         boolean authorized = signals.stream()
                 .anyMatch(signal -> signal.signalType() == RepoSignal.SignalType.SOURCE_AUTHORIZATION
-                        && containsAny(signal.signalValue(), "AUTHORIZED"));
+                        && signal.evidenceKind() == RepoSignal.EvidenceKind.AUTHORIZED_CONNECTOR);
         if (authorized) {
             return "AUTHORIZED_SOURCE";
         }
@@ -545,11 +550,12 @@ public class RepoSignalService {
         return 0.72;
     }
 
+    private static final List<NormalizedFinding.FindingStatus> OPEN_STATUSES = List.of(
+            NormalizedFinding.FindingStatus.NEW, NormalizedFinding.FindingStatus.OPEN,
+            NormalizedFinding.FindingStatus.REGRESSED, NormalizedFinding.FindingStatus.INSUFFICIENT_EVIDENCE);
+
     private boolean isOpenFinding(NormalizedFinding finding) {
-        return finding.getStatus() == NormalizedFinding.FindingStatus.NEW
-                || finding.getStatus() == NormalizedFinding.FindingStatus.OPEN
-                || finding.getStatus() == NormalizedFinding.FindingStatus.REGRESSED
-                || finding.getStatus() == NormalizedFinding.FindingStatus.INSUFFICIENT_EVIDENCE;
+        return OPEN_STATUSES.contains(finding.getStatus());
     }
 
     private String firstSignalValue(List<RepoSignalResponse> signals, RepoSignal.SignalType type) {

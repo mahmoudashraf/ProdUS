@@ -79,7 +79,7 @@ export const buildTopOwnerRisks = ({
   scannerOpenFindings: NormalizedFinding[];
 }) => {
   const ownerRiskPool: OwnerWorkspaceRisk[] = [
-    ...scannerMappedFindings.map((finding) => ({
+    ...scannerMappedFindings.filter(f=>!['DISMISSED','RESOLVED','ACCEPTED_RISK'].includes(f.status)).map((finding) => ({
       id: finding.id,
       title: finding.title,
       severity: finding.severity,
@@ -185,7 +185,7 @@ export const buildEvidenceSummary = ({
     { label: 'Repository', value: selectedProduct?.repositoryUrl || primarySource?.externalReference || 'Not connected', accent: selectedProduct?.repositoryUrl || primarySource ? appleColors.green : appleColors.amber },
     { label: 'Document', value: documentationEvidenceLabel(evidenceReadme), accent: evidenceReadme ? appleColors.green : appleColors.amber },
     { label: 'Runtime', value: runtimeTarget || 'Runtime URL missing', accent: runtimeTarget ? appleColors.green : appleColors.amber },
-    { label: 'Scanner suite', value: `${latestCompletedTools}/${totalTools} checks completed`, accent: latestCompletedTools === totalTools ? appleColors.green : latestCompletedTools ? appleColors.amber : appleColors.muted },
+    { label: 'Overall coverage', value: scannerSummary?.toolCoverage?.length ? `${latestCompletedTools}/${totalTools} checks completed` : 'Unavailable', accent: latestCompletedTools === totalTools ? appleColors.green : latestCompletedTools ? appleColors.amber : appleColors.muted },
   ];
   return { evidenceReadme, primarySource, runtimeTarget, evidenceSummaryItems };
 };
@@ -211,57 +211,54 @@ export const buildServiceRiskItems = ({
 export const buildOwnerActionGroups = ({
   topOwnerRisks,
   weekItems,
-  topRecommendedServiceName,
   latestCompletedTools,
   totalTools,
   evidenceCount,
 }: {
   topOwnerRisks: OwnerWorkspaceRisk[];
   weekItems: string[];
-  topRecommendedServiceName: string;
   latestCompletedTools: number;
   totalTools: number;
   evidenceCount: number;
 }): OwnerActionGroup[] => [
   {
-    label: 'Do now',
+    label: 'Scanner recommendations',
     accent: appleColors.red,
-    items: topOwnerRisks.slice(0, 3).map((risk, index) => {
+    items: topOwnerRisks.slice(0, 3).map((risk) => {
       const category = ownerCategoryFromSignal(risk.sourceTool, risk.readinessArea, risk.title);
       return {
         title: risk.title,
-        detail: ownerImpactForCategory(category),
-        action: index === 0 && topRecommendedServiceName
-          ? `${ownerActionForCategory(category)} Use ${topRecommendedServiceName} as the owner-visible fix path.`
-          : ownerActionForCategory(category),
+        detail: risk.businessRisk || ownerImpactForCategory(category),
+        action: risk.evidenceRequired ? 'To verify: '+risk.evidenceRequired : ownerActionForCategory(category),
         proof: proofLineForRisk(risk, category),
-        service: index === 0 ? topRecommendedServiceName : '',
+        service: risk.recommendedModuleName || '',
       };
     }),
   },
   {
-    label: 'Schedule this week',
+    label: 'Suggested services',
     accent: appleColors.purple,
     items: weekItems.slice(0, 3).map((item) => ({
       title: String(item),
       detail: 'Turn this into planned product work with a clear owner.',
-      action: 'Add or confirm the service in Planning.',
+      action: 'Review the service before adding it to your draft.',
+      service:String(item),
     })),
   },
   {
-    label: 'Monitor',
+    label: 'Coverage and exports',
     accent: appleColors.cyan,
     items: [
-      {
-        title: 'Rerun the full evidence check after fixes',
+      ...(latestCompletedTools > 0 ? [{
+        title: 'Review overall scanner coverage',
         detail: `${latestCompletedTools}/${totalTools} checks currently have completed results.`,
-        action: 'Use Scanners to rerun the full suite after remediation.',
-      },
-      {
+        action: 'Choose the checks that match the work you changed.',
+      }] : []),
+      ...(evidenceCount > 0 ? [{
         title: 'Export owner proof before sharing externally',
         detail: `${evidenceCount} evidence item${evidenceCount === 1 ? '' : 's'} available for the report.`,
-        action: 'Use the Scanners proof library to export stored evidence.',
-      },
+        action: 'Use the evidence library to export saved results.',
+      }] : []),
     ],
   },
 ];
@@ -307,6 +304,7 @@ export const buildGroupedFindings = ({
 };
 
 export const buildWorkspaceTimeline = ({
+  hasCoverage,
   selectedProduct,
   primarySource,
   evidenceReadme,
@@ -327,12 +325,13 @@ export const buildWorkspaceTimeline = ({
   latestMappedToolFindings: number;
   selectedPackage?: PackageInstance | undefined;
   selectedWorkspace?: ProjectWorkspace | undefined;
+  hasCoverage?: boolean;
   formatDateTime: (value?: string) => string;
 }) => [
   { label: 'Product created', status: selectedProduct ? 'Done' : 'Waiting', detail: selectedProduct?.createdAt ? formatDateTime(selectedProduct.createdAt) : selectedProduct?.name || 'Select a product', accent: selectedProduct ? appleColors.green : appleColors.muted },
   { label: 'Repository authorized', status: selectedProduct?.repositoryUrl || primarySource ? 'Done' : 'Needed', detail: selectedProduct?.repositoryUrl || primarySource?.displayName || 'Add repository evidence', accent: selectedProduct?.repositoryUrl || primarySource ? appleColors.green : appleColors.amber },
   { label: 'README attached', status: evidenceReadme ? 'Found' : 'Needed', detail: evidenceReadme ? ('title' in evidenceReadme ? evidenceReadme.title : evidenceReadme.signalValue) : 'Attach documentation evidence', accent: evidenceReadme ? appleColors.green : appleColors.amber },
-  { label: 'Scanner suite completed', status: latestCompletedTools === totalTools ? 'Done' : 'Partial', detail: `${latestCompletedTools}/${totalTools} checks completed`, accent: latestCompletedTools === totalTools ? appleColors.green : appleColors.amber },
+  { label: 'Overall coverage', status: hasCoverage === false ? 'Unavailable' : latestCompletedTools === totalTools ? 'Done' : 'Partial', detail: hasCoverage === false ? 'No coverage report available' : `${latestCompletedTools}/${totalTools} checks completed`, accent: latestCompletedTools === totalTools ? appleColors.green : appleColors.amber },
   { label: 'Findings normalized', status: scannerCounts?.total ? 'Done' : 'Waiting', detail: `${scannerCounts?.total || 0} findings`, accent: scannerCounts?.total ? appleColors.green : appleColors.muted },
   { label: 'Findings mapped', status: latestMappedToolFindings ? 'Done' : 'Needed', detail: `${latestMappedToolFindings} mapped to readiness`, accent: latestMappedToolFindings ? appleColors.green : appleColors.amber },
   { label: 'Service plan', status: selectedPackage ? 'Created' : 'Needed', detail: selectedPackage?.name || 'Create or confirm plan', accent: selectedPackage ? appleColors.green : appleColors.amber },

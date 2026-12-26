@@ -70,8 +70,18 @@ export default function CatalogPage() {
     enabled: canUseStartPlan,
     queryFn: () => getJson<ProductizationCart>('/productization-cart/current'),
   });
+  const requireDraft = () => {
+    if (!canUseStartPlan || startPlan.isError || startPlan.data?.status !== 'DRAFT')
+      throw new Error('Open your draft before changing it.');
+    if (selectedProductId && (selectedProduct.data?.id !== selectedProductId || selectedProduct.isError))
+      throw new Error('Confirm the product before saving.');
+    const linked = startPlan.data.productProfile;
+    if (linked && selectedProductId && linked.id !== selectedProductId)
+      throw new Error('Your draft belongs to '+linked.name+'. Review it from Home before adding work.');
+  };
   const chooseService = useMutation({
     mutationFn: async (payload: { serviceModuleId: string; notes: string; moduleName: string }) => {
+      requireDraft();
       const cart = await postJson<ProductizationCart, { serviceModuleId: string; notes: string }>('/productization-cart/services', {
         serviceModuleId: payload.serviceModuleId,
         notes: payload.notes,
@@ -103,6 +113,7 @@ export default function CatalogPage() {
   });
   const useTemplate = useMutation({
     mutationFn: async (payload: { templateId: string; templateName: string }) => {
+      requireDraft();
       const cart = await postJson<ProductizationCart, Record<string, never>>(`/productization-cart/templates/${payload.templateId}/apply`, {});
       if (selectedProductId) {
         const productName = selectedProduct.data?.name || cart.productProfile?.name || 'Product';
@@ -154,6 +165,7 @@ export default function CatalogPage() {
 
   return (
     <Stack spacing={2.5}>
+      {selectedProductId&&<Button sx={{alignSelf:'flex-start'}} component={NextLink} href={'/products/'+encodeURIComponent(selectedProductId)+'?tab=services&view=browse'}>Back to services</Button>}
       <PageHeader
         title="Choose Services"
         description="Start from a launch template, a focused workstream, or an AI integration option. Each choice opens a focused internal view for the selected product path."

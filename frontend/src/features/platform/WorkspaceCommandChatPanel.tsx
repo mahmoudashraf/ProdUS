@@ -20,7 +20,7 @@ interface IWorkspaceCommandChatPanelProps {
   chat?: WorkspaceChat | undefined;
   isLoading: boolean;
   isSending: boolean;
-  onSendMessage: (body: string, mentionedRiskIds: string[]) => void;
+  onSendMessage: (body: string, mentionedRiskIds: string[]) => Promise<WorkspaceChat>;
 }
 
 export default function WorkspaceCommandChatPanel({
@@ -66,19 +66,25 @@ export default function WorkspaceCommandChatPanel({
       ),
     [mentionableFindings, selectedMentionSet]
   );
-  const canSend = body.trim().length > 0 && !isSending;
+  const canSend = !!chat && !isLoading && body.trim().length > 0 && !isSending;
 
   const toggleMention = (findingId: string) => {
+    if (isSending) return;
     setSelectedMentionIds(current =>
       current.includes(findingId) ? current.filter(id => id !== findingId) : [...current, findingId]
     );
   };
 
-  const send = () => {
+  const send = async () => {
     const cleanBody = body.trim();
-    if (!cleanBody || isSending) return;
-    onSendMessage(cleanBody, selectedMentionIds);
-    setBody('');
+    if (!canSend) return;
+    try {
+      await onSendMessage(cleanBody, selectedMentionIds);
+    } catch {
+      // The workspace shows the error. Keep the draft and mentions for retry.
+      return;
+    }
+    setBody(current => current === body ? '' : current);
     setSelectedMentionIds([]);
   };
 

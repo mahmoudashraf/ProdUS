@@ -1,4 +1,5 @@
 'use client';
+import { demoCapabilities } from '@/config/demoCapabilities';
 
 import type { ComponentProps } from 'react';
 import { Stack } from '@mui/material';
@@ -41,7 +42,7 @@ export default function OwnerWorkspaceOverviewPane({
 }: OwnerWorkspaceOverviewPaneProps) {
   return (
     <Stack spacing={2.5}>
-      <OwnerLaunchReadyCelebration {...launchCelebration} />
+      {!detailOpen && <OwnerLaunchReadyCelebration {...launchCelebration} />}
 
       {detailOpen && view === 'decision' && (
         <OwnerOverviewDecisionPanel {...decision} />
@@ -56,14 +57,14 @@ export default function OwnerWorkspaceOverviewPane({
         </>
       )}
 
-      {detailOpen && (view === 'refresh' || view === 'refresh-review') && (
+      {detailOpen && demoCapabilities.productAnalysis && (view === 'refresh' || view === 'refresh-review') && (
         <OwnerProductAiRefreshPanel
           {...productAiRefresh}
           mode={view === 'refresh-review' ? 'review' : 'setup'}
         />
       )}
 
-      {detailOpen && view === 'profile' && (
+      {detailOpen && (view === 'profile' || (!demoCapabilities.productAnalysis && (view === 'refresh' || view === 'refresh-review'))) && (
         <OwnerProductProfileEditPanel {...productProfileEdit} />
       )}
     </Stack>

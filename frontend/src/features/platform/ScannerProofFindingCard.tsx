@@ -194,7 +194,7 @@ export default function ScannerProofFindingCard({
               disabled={!canResolve || isUpdatingStatus}
               onClick={() => onRecordDecision(finding, 'RESOLVED')}
             >
-              Mark resolved
+              Mark ready to check
             </Button>
             <Button
               size="small"

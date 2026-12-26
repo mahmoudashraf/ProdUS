@@ -12,20 +12,33 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 
 import { deleteJson, getJson, postJson } from '../api';
+import { ownerNoteAreas } from '../journey/journey';
+import JourneyEntry from '../journey/JourneyEntry';
 import { Surface } from '../PlatformComponents';
+import { reviewsFor } from '../technical/reviews';
 
+import EvidencePriorities from './EvidencePriorities';
 import {
   dateLabel,
+  hasPlanningWindow,
+  improvementLabels,
+  isStudioArea,
+  planningDeadline,
   reviewPath,
   reviewProgress,
   type EvidenceChoice,
+  type RelatedFindings,
   type ReviewReport,
+  type ReviewRepositories,
 } from './reviewModel';
-import SourceObservations from './SourceObservations';
+import ReviewSequence from './ReviewSequence';
+import { groupSourceFindings, hasInventory, inventoryOnlyForPlanning } from './sourceFindings';
+import SourceObservations, { ImprovementSteps } from './SourceObservations';
 
 type Control = {
   action: 'input' | 'cancel' | 'recover' | 'revoke';
@@ -35,13 +48,19 @@ type Control = {
 export default function ReviewResult({
   productId,
   reviewRef,
+  archived,
   choices,
   onBack,
+  backLabel,
+  related,
 }: {
   productId: string;
   reviewRef: string;
+  archived: boolean;
   choices: EvidenceChoice[];
+  related?: RelatedFindings | undefined;
   onBack: () => void;
+  backLabel?: string | undefined;
 }) {
   const client = useQueryClient();
   const key = ['owner-review', productId, reviewRef];
@@ -67,26 +86,30 @@ export default function ReviewResult({
     queryFn: () => getJson<ReviewReport>(path),
     enabled: !control.isPending,
     staleTime: 1000,
+    refetchOnWindowFocus: query => !archived && !query.state.data?.archived,
+    refetchOnReconnect: query => !archived && !query.state.data?.archived,
     refetchInterval: query => {
       const { data } = query.state;
       if (
+        archived ||
+        data?.archived ||
         !data?.started ||
         (data.outcome && !data.stopUnconfirmed) ||
         query.state.error ||
         Date.now() >= data.expiresAt
       )
         return false;
-      return data.offline || data.awaitingFinal || data.stopUnconfirmed ? 15000 : 5000;
+      return data.offline || data.stopUnconfirmed ? 15000 : 5000;
     },
     retry: false,
     gcTime: 0,
   });
   const review = report.data;
-  const [expired, setExpired] = useState(false);
-  const expiresAt = review?.expiresAt;
+  const [expiredAt, setExpiredAt] = useState<number>();
+  const expiresAt = review?.archived ? undefined : review?.expiresAt;
   useEffect(() => {
-    if (!expiresAt) return;
-    const timer = window.setTimeout(() => setExpired(true), Math.max(0, expiresAt - Date.now()));
+    if (expiresAt == null || Date.now() >= expiresAt) return;
+    const timer = window.setTimeout(() => setExpiredAt(expiresAt), expiresAt - Date.now());
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
   return (
@@ -98,11 +121,11 @@ export default function ReviewResult({
           onClick={onBack}
           sx={{ alignSelf: 'flex-start' }}
         >
-          All reviews
+          {backLabel || 'All reviews'}
         </Button>
         {report.isLoading ? (
           <LinearProgress aria-label="Loading review" />
-        ) : expired || (review && Date.now() >= review.expiresAt) ? (
+        ) : expiresAt != null && (expiredAt === expiresAt || Date.now() >= expiresAt) ? (
           <Alert severity="info">This approval has expired.</Alert>
         ) : !review ||
           report.isError ||
@@ -115,12 +138,35 @@ export default function ReviewResult({
             Review unavailable. The approval may have expired or the evidence may have changed.
           </Alert>
         ) : (
-          <Assessment
-            review={review}
-            choices={choices}
-            pending={control.isPending}
-            submit={request => control.mutate(request)}
-          />
+          <>
+            <Assessment
+              review={review}
+              related={related}
+              readOnly={archived || !!review.archived}
+              choices={choices}
+              pending={control.isPending}
+              submit={request => control.mutate(request)}
+            />
+            {!review.source &&
+              related &&
+              review.evidenceIds.map(id => {
+                const href = related.get(id)?.href;
+                if (!href) return null;
+                const title = choices.find(c => c.evidenceId === id)?.title;
+                return (
+                  <Button
+                    key={id}
+                    component={Link}
+                    href={href}
+                    sx={{ minWidth: 0, maxWidth: '100%', whiteSpace: 'normal' }}
+                  >
+                    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+                      View finding: {title || 'Open current result'}
+                    </span>
+                  </Button>
+                );
+              })}
+          </>
         )}
         {control.isError && (
           <Alert severity="warning">
@@ -134,30 +180,83 @@ export default function ReviewResult({
 
 function Assessment({
   review,
+  related,
+  readOnly,
   choices,
   submit,
   pending,
 }: {
   review: ReviewReport;
+  related?: RelatedFindings | undefined;
+  readOnly: boolean;
   choices: EvidenceChoice[];
   submit: (request: Control) => void;
   pending: boolean;
 }) {
-  const { step, proposals, final, title, needsRecovery, busy } = reviewProgress(review);
+  const { checks, step, proposals, final, title, needsRecovery, needsOwner, busy, managerStopped } =
+    reviewProgress(review);
+  // Observe the list already loaded by OwnerEvidenceReview. Opening a report never reads code.
+  const connections = useQuery<ReviewRepositories>({
+    queryKey: ['review-repositories', review.productId],
+    queryFn: skipToken,
+  });
   const names = new Map(choices.map(choice => [choice.evidenceId, choice.title]));
   review.source?.files.forEach(file => names.set(file.id, file.path));
+  if (review.source?.repositoryId) names.set(review.source.repositoryId, review.source.repository);
+  const active = !readOnly && !review.outcome;
+  const hasFixAdvice = !!review.evidenceUpdates?.at(-1)?.advice;
+  const recheck = !!review.verification || !!review.verificationReview;
+  const groups =
+    review.source?.repositoryId &&
+    !recheck &&
+    !readOnly &&
+    review.outcome === 'completed' &&
+    final?.status === 'completed'
+      ? groupSourceFindings(review.sourceUpdates ?? [])
+      : [];
+  const findings = groups.length;
+  const focused = review.reviewAreas?.some(area => isStudioArea(area) || Object.hasOwn(improvementLabels, area));
+  const planBy =
+    !review.retainsFindings &&
+    !recheck &&
+    !readOnly &&
+    hasPlanningWindow(review) &&
+    (active || !inventoryOnlyForPlanning(review));
+  const total = checks.plan.length;
   const canControl =
-    !review.outcome && !review.stopping && !review.awaitingFinal && !!review.revision;
+    active &&
+    !review.stopping &&
+    !managerStopped &&
+    (!review.awaitingFinal || needsOwner) &&
+    !!review.revision;
+  const missingAssessment =
+    !!review.source &&
+    review.jobState === 'completed' &&
+    checks.received === total &&
+    (review.outcome === 'partial' || review.outcome === 'failed');
   return (
     <>
       <Box role="status">
         <Typography variant="h3">{title}</Typography>
         <Typography color="text.secondary" mt={0.5}>
           {review.evidenceIds.length}{' '}
-          {review.source ? (review.evidenceIds.length === 1 ? 'file' : 'files') : 'items'} selected
-          · Available until {dateLabel(review.expiresAt)}
+          {review.source?.repositoryId
+            ? 'repository'
+            : review.source
+              ? review.evidenceIds.length === 1
+                ? 'file'
+                : 'files'
+              : review.evidenceIds.length === 1
+                ? 'finding'
+                : 'findings'}{' '}
+          selected ·{' '}
+          {readOnly
+            ? 'Archived report (read-only)'
+            : planBy
+              ? 'Plan by ' + planningDeadline(review.expiresAt)
+              : 'Available until ' + dateLabel(review.expiresAt)}
         </Typography>
-        {busy && (
+        {active && busy && (
           <LinearProgress
             aria-label="Current step progress"
             sx={{ mt: 2 }}
@@ -166,42 +265,104 @@ function Assessment({
               : { variant: 'indeterminate' })}
           />
         )}
-        {busy && (step.description || step.percent !== null) && (
+        {active && busy && (step.description || step.percent !== null) && (
           <Typography mt={1}>
             {step.description || 'Current step'}
             {step.percent !== null && ` · ${step.percent}% of this step`}
           </Typography>
         )}
       </Box>
+      {review.source && hasInventory(review) && (
+        <Alert severity="info">
+          <Typography fontWeight={600}>
+            {checks.safeguardsOnly
+              ? 'No vulnerability scan'
+              : 'Documented safeguards: inventory only'}
+          </Typography>
+          This inventory lists existing evidence. It does not look for security flaws or run tests.
+          Effectiveness unverified.
+          {planBy &&
+            ' Create work from eligible findings before the deadline. The archived summary cannot be used for new work.'}
+          {readOnly &&
+            ' This archived summary cannot be used for new work. Existing work is unchanged.'}
+        </Alert>
+      )}
+      {missingAssessment && (
+        <Alert severity="warning">
+          Codex finished all {total} checks. LoomAI did not finish its assessment. The observations
+          below are saved, but any recommendations are provisional.
+        </Alert>
+      )}
       {final && (
         <Stack spacing={1}>
-          <Typography>{final.summary || 'No assessment was returned.'}</Typography>
-          {final.coverage && (
+          {findings > 0 && review.retainsFindings && !review.awaitingFinal ? (
+            <Stack alignItems="flex-start" spacing={1}>
+              <Typography>{findings === 1 ? '1 suggestion' : findings + ' suggestions'} for this product. No work assigned by the review.</Typography>
+              <Button component={Link} variant="contained" href={reviewsFor(review.productId).list()}>
+                Open product findings
+              </Button>
+            </Stack>
+          ) : findings > 0 && (
+            <Typography>
+              {findings === 1 ? '1 finding' : findings + ' findings'} to review. Choose which to
+              include in your plan.
+            </Typography>
+          )}
+          {focused &&
+            !review.awaitingFinal &&
+            review.jobState === 'completed' &&
+            checks.received === total && <ImprovementSteps groups={groups} skills={review.skills ?? []} />}
+          {(findings > 0 || checks.safeguardsOnly) && final.summary ? (
+            <Box component="details">
+              <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
+                Original LoomAI summary
+              </Typography>
+              <Typography>{final.summary}</Typography>
+            </Box>
+          ) : (
+            (final.summary || !missingAssessment) && (
+              <Typography>{final.summary || 'No assessment was returned.'}</Typography>
+            )
+          )}
+          {final.coverage && review.prioritizedCount == null && !review.source?.repositoryId && (
             <Typography color="text.secondary">
               Evidence received for {final.coverage.length} of {review.evidenceIds.length} selected
               {review.source ? 'files' : 'findings'}
             </Typography>
           )}
-          {!!final.gaps?.length && (
-            <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
-          )}
+          {!!final.gaps?.length &&
+            !(missingAssessment && final.gaps.join('; ') === 'Review incomplete') && (
+              <Alert severity="warning">Not covered: {final.gaps.join('; ')}</Alert>
+            )}
         </Stack>
+      )}
+      {review.source?.repositoryId && (
+        <>
+          {!active && !checks.safeguardsOnly && (
+            <Typography color="text.secondary">
+              Code review only. Live behavior was not verified.
+            </Typography>
+          )}
+          <ReviewSequence
+            review={review}
+            checks={checks}
+            active={active && busy && review.jobState === 'running'}
+            readOnly={readOnly}
+          />
+        </>
       )}
       {review.stopUnconfirmed ? (
         <Alert severity="warning">LoomAI hasn&apos;t confirmed that the worker has stopped.</Alert>
       ) : (
         review.stopping &&
-        !review.outcome && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
+        active && <Alert severity="info">Waiting for LoomAI to confirm the stop.</Alert>
       )}
-      {review.status === 'PAUSED' &&
-        !review.inputRequestId &&
-        !review.outcome &&
-        !review.stopping && (
-          <Alert severity="warning">
-            LoomAI paused without asking a question. No further review is confirmed.
-          </Alert>
-        )}
-      {canControl && review.inputRequestId && (
+      {review.status === 'PAUSED' && !review.inputRequestId && active && !review.stopping && (
+        <Alert severity="warning">
+          LoomAI paused without asking a question. No further review is confirmed.
+        </Alert>
+      )}
+      {canControl && needsOwner && review.inputRequestId && (
         <ReviewAnswer
           key={review.inputRequestId}
           pending={pending}
@@ -218,7 +379,7 @@ function Assessment({
           }
         />
       )}
-      {!review.outcome && needsRecovery && (
+      {active && needsRecovery && (
         <Box>
           <Typography color="text.secondary" mb={1}>
             {review.jobState === 'completed'
@@ -253,31 +414,37 @@ function Assessment({
         </Box>
       )}
       {review.evidenceUpdates && (
-        <Stack spacing={1} aria-live="polite">
-          <Typography variant="h5" fontWeight={600}>
-            What to check first
+        <EvidencePriorities review={review} names={names} related={related} />
+      )}
+      {review.outcome === 'completed' &&
+        !recheck &&
+        !inventoryOnlyForPlanning(review) &&
+        (!readOnly || (review.archived && final?.status === 'completed')) && (
+          <JourneyEntry product={review.productId} review={review.ref} />
+        )}
+      {connections.isSuccess && ownerNoteAreas(review, connections.data).length > 0 && (
+        <JourneyEntry product={review.productId} review={review.ref} ownerNotes />
+      )}
+      {!!review.deliveredMethods?.length && (
+        <Box>
+          <Typography variant="body2" fontWeight={600}>
+            Review methods used
           </Typography>
-          {review.evidenceUpdates.length === 0 && (
-            <Typography>
-              {review.outcome ? 'No priorities were returned.' : 'Waiting for the first result.'}
-            </Typography>
-          )}
-          {review.evidenceUpdates.map(update => (
-            <Box key={update.step}>
-              <Typography variant="body2" color="text.secondary">
-                {update.step === 1 ? 'First look' : 'Follow-up'} ·{' '}
-                {update.reason.toLowerCase().replaceAll('_', ' ')}
-              </Typography>
-              <Typography fontWeight={600}>
-                {names.get(review.evidence[update.focus] ?? '') ?? 'Selected finding'}
-              </Typography>
-              <Typography>{update.check}</Typography>
-            </Box>
-          ))}
-        </Stack>
+          <Box component="ul" sx={{ my: 0.5, pl: 3, typography: 'body2', color: 'text.secondary' }}>
+            {review.deliveredMethods.map(pin => {
+              const [, name, version] = pin.split(':');
+              return <li key={pin}>{name && version ? `${name}@${version}` : pin}</li>;
+            })}
+          </Box>
+        </Box>
       )}
       {review.source ? (
         <SourceObservations
+          skills={review.skills ?? []}
+          orientationOnly={!!focused}
+          total={total}
+          received={checks.received}
+          archived={readOnly}
           source={review.source}
           updates={review.sourceUpdates ?? []}
           selected={review.evidenceIds}
@@ -305,8 +472,16 @@ function Assessment({
         )
       )}
       <Divider />
-      <Typography variant="h5">{review.source ? 'LoomAI assessment' : 'AI suggestions'}</Typography>
-      {proposals.length === 0 && (
+      {(!hasFixAdvice || proposals.length > 0) && (
+        <Typography variant="h5">
+          {review.source
+            ? 'LoomAI assessment'
+            : hasFixAdvice
+              ? 'Other suggestions'
+              : 'AI suggestions'}
+        </Typography>
+      )}
+      {!hasFixAdvice && proposals.length === 0 && (
         <Typography color="text.secondary">
           {final
             ? 'No suggestions were returned. This does not establish launch readiness.'
@@ -328,7 +503,11 @@ function Assessment({
       ))}
       <Box component="details">
         <Typography component="summary" sx={{ cursor: 'pointer', fontWeight: 600 }}>
-          {review.source ? 'Selected files' : 'Selected findings'}
+          {review.source?.repositoryId
+            ? 'Approved repository'
+            : review.source
+              ? 'Selected files'
+              : 'Selected findings'}
         </Typography>
         {review.evidenceIds.map(id => (
           <Typography key={id} mt={1}>

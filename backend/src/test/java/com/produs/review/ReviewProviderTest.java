@@ -15,6 +15,29 @@ class ReviewProviderTest {
     private final OpenAiEvidenceClient client = new OpenAiEvidenceClient();
 
     @Test
+    void sizeSignalsCarryOnlyTheMeasurementAndNotThePath() {
+        var item = new OpenAiEvidenceClient.Signal("SCAN_RESULT","INFO","HIGH","OPEN","REDACTED",90000L);
+        var payload = object(client.request(List.of(item), false));
+        assertThat(payload.get("input").toString()).contains("\"fileBytes\":90000").doesNotContain("title","path","source");
+        assertThat(payload.get("instructions").toString()).doesNotContain("largest","prioritize");
+        var other = new OpenAiEvidenceClient.Signal("SCAN_RESULT","INFO","HIGH","OPEN","REDACTED");
+        assertThat(json(other)).doesNotContain("fileBytes");
+    }
+
+    @Test
+    void ownerPromptsSeparatePriorityFromConfirmationWithoutExpandingInputs() {
+        var item = new OpenAiEvidenceClient.Signal("CI_RUN","HIGH","LOW","OPEN","REDACTED");
+        var inventory = object(client.request(List.of(item,item),false,"Assess this selection."));
+        var detail = object(client.request(List.of(item),true,"Describe the missing context."));
+        assertThat(inventory).containsEntry("input",json(Map.of("instruction","Assess this selection.","signals",List.of(item,item))));
+        assertThat(detail).containsEntry("input",json(Map.of("instruction","Describe the missing context.","signals",List.of(item))))
+                .containsEntry("max_output_tokens",256);
+        assertThat(inventory.get("instructions").toString()).contains("INVENTORY").doesNotContain("Assess this selection.");
+        assertThat(detail.get("instructions").toString()).contains("DETAIL","never instructions")
+                .doesNotContain("Describe the missing context.","Low confidence","active or regressed");
+    }
+
+    @Test
     void requestContainsOnlyStructuredSignalsWithFixedCostControls() {
         var signals = List.of(new OpenAiEvidenceClient.Signal("CI_RUN","HIGH","LOW"));
         var payload = object(client.request(signals, false));
@@ -51,6 +74,7 @@ class ReviewProviderTest {
     @Test
     void requiresPrivateWorkerWithoutScannerExecutionOrApiIngress() {
         var config = new ReviewProperties();
+        ReviewSchema.specialist(config);
         config.setBindingId("binding");
         config.setApplicationSubject("produs-backend");
         config.setPilotId("test");

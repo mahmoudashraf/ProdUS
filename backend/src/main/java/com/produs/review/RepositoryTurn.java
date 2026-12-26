@@ -1,0 +1,202 @@
+package com.produs.review;
+
+import com.sun.net.httpserver.HttpExchange;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
+
+import static com.produs.review.CodexReadiness.MODEL;
+import static com.produs.review.ReviewJson.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+/**
+ * Model connection only. Codex owns the transcript, reasoning, tools and checkout.
+ * The worker holds the OpenAI key and charges every request to the active grant.
+ */
+final class RepositoryTurn {
+    final String token = UUID.randomUUID().toString();
+    private final OpenAiEvidenceClient provider;
+    private final BooleanSupplier active;
+    private final long deadline;
+    private final int reservation;
+    private final boolean overview;
+    private int responses;
+    private int inputTokens;
+    private int lastInputTokens;
+    private int outputTokens;
+    private boolean failed;
+    private String finalText;
+
+    RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline) {
+        this(provider, active, deadline, ReviewProperties.RepositoryBudget.STANDARD, false);
+    }
+
+    RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline,
+                   ReviewProperties.RepositoryBudget budget, boolean overview) {
+        this.provider = provider;
+        this.active = active;
+        this.deadline = deadline;
+        this.reservation = budget.micros;
+        this.overview = overview;
+    }
+
+    // Never log prompts, provider payloads, checkout names, or exception messages.
+    void diagnose(Throwable failure) {
+        for (var cause = failure; cause != null; cause = cause.getCause()) {
+            for (var site : cause.getStackTrace()) {
+                if (!site.getClassName().startsWith("com.produs.review.")
+                        || site.getClassName().equals(ReviewJson.class.getName())) continue;
+                System.getLogger(RepositoryTurn.class.getName()).log(System.Logger.Level.WARNING,
+                        "Repository turn stopped at {0}.{1}:{2}; responses={3}, input={4}, output={5}, expired={6}",
+                        site.getClassName(), site.getMethodName(), site.getLineNumber(), responses,
+                        inputTokens, outputTokens, System.nanoTime() >= deadline);
+                break;
+            }
+        }
+    }
+
+    int inputTokens() { return inputTokens; }
+    int outputTokens() { return outputTokens; }
+
+    synchronized void verify(String answer) {
+        if (failed || answer == null || !answer.equals(finalText) || !active.getAsBoolean()) throw denied();
+        finalText = null;
+    }
+
+    synchronized void handle(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            try {
+                if (failed || !"POST".equals(exchange.getRequestMethod())
+                        || !"/v1/responses".equals(exchange.getRequestURI().toString())
+                        || !("Bearer "+token).equals(exchange.getRequestHeaders().getFirst("Authorization"))
+                        || !active.getAsBoolean()) throw denied();
+                // Never replay an ambiguous provider request or partially delivered stream.
+                failed = true;
+                byte[] raw = exchange.getRequestBody().readNBytes(2 * 1024 * 1024 + 1);
+                if (raw.length > 2 * 1024 * 1024) throw denied();
+                var response = forward(object(raw));
+                exchange.getResponseHeaders().set("Content-Type","text/event-stream");
+                exchange.sendResponseHeaders(200,response.length);
+                try (var body = exchange.getResponseBody()) {
+                    body.write(response);
+                }
+                failed = false;
+            } catch (RuntimeException | IOException rejected) {
+                diagnose(rejected);
+                if (exchange.getResponseCode()==-1) exchange.sendResponseHeaders(400,-1);
+            }
+        }
+    }
+
+    private byte[] forward(Map<String,Object> request) {
+        if (!MODEL.equals(request.get("model")) || !Boolean.FALSE.equals(request.get("store"))
+                || !(request.get("input") instanceof List<?> inputs) || inputs.isEmpty()
+                || !(request.get("tools") instanceof List<?> tools)
+                || tools.stream().anyMatch(t -> !(t instanceof Map<?,?> tool)
+                    || !Set.of("function","custom","namespace").contains(tool.get("type")))) throw denied();
+        int seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
+        if (seconds < 2 || !active.getAsBoolean()) throw denied();
+        // CLI streaming and client telemetry are transport details, not model inputs.
+        request.remove("client_metadata");
+        request.put("stream", false);
+        request.put("service_tier","default");
+        // Quarter-microdollars for gpt-5.4-mini: 3 per input token and 18 per output.
+        // Charge uncached rates; allow for protocol overhead before sending, then account actuals.
+        int remaining = reservation * 4 - inputTokens * 3 - outputTokens * 18;
+        // The native thread grows across topics. Before another exploration call,
+        // estimate three context replays (explore, answer, correct) with room
+        // for new tool output. This is a scheduling hint, not the spend guard.
+        long explorationHeadroom = 3L * 3 * (lastInputTokens + 8192) + 18L * (4096 + 2048 + 1024);
+        boolean finish = responses > 0 && (seconds <= 32
+                || remaining < explorationHeadroom
+                || remaining <= reservation * (overview ? 3 : 1.5));
+        if (finish) {
+            request.put("tool_choice", "none");
+            addGuidance(request, "Return the structured result now from inspected evidence only. "
+                    + "Omit any finding without a verified citation. An empty list is valid.");
+        } else if (responses == 0) {
+            addGuidance(request, (overview
+                    ? "This is brief orientation only. Leave in-depth investigation to the subsequent approved turns. "
+                    : "Prioritize the most relevant evidence for this objective. ")
+                    + "Use focused command output, group related reads, and finish as soon as evidence suffices.");
+        }
+        int estimate = json(request).getBytes(UTF_8).length + 1024;
+        // Native history contains encrypted reasoning. Bytes become a poor upper bound as
+        // a thread grows; count the actual input before denying an otherwise funded call.
+        if (remaining > 18 * 512 && remaining < 3 * estimate + 18 * 4096) {
+            var countInput = new LinkedHashMap<>(request);
+            countInput.keySet().retainAll(Set.of("model","instructions","input","tools","text","reasoning","tool_choice"));
+            var raw = provider.nativeTokenCount(json(countInput).getBytes(UTF_8),Math.min(8,seconds));
+            if (raw.isPresent()) {
+                var measured = object(raw.get());
+                if (!"response.input_tokens".equals(measured.get("object"))
+                        || !(measured.get("input_tokens") instanceof Integer tokens)
+                        || tokens <= 0 || tokens > 2 * 1024 * 1024) throw denied();
+                estimate = tokens + 128;
+            }
+            seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
+            if (seconds < 2 || !active.getAsBoolean()) throw denied();
+        }
+        int limit = Math.min(4096,(remaining - 3 * estimate) / 18);
+        if (limit < 512) throw denied();
+        request.put("max_output_tokens",limit);
+        var reply = object(provider.nativeResponse(json(request).getBytes(UTF_8),Math.min(45,seconds)).orElseThrow());
+        if (!"completed".equals(reply.get("status")) || reply.get("error")!=null || reply.get("incomplete_details")!=null
+                || !List.of(MODEL,MODEL+"-2026-03-17").contains(reply.get("model"))
+                || !(reply.get("usage") instanceof Map<?,?> usage)
+                || !(usage.get("input_tokens") instanceof Integer in) || in <= 0
+                || !(usage.get("output_tokens") instanceof Integer out) || out <= 0 || out > limit
+                || 3L*in + 18L*out > remaining || !active.getAsBoolean()
+                || !(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw invalid();
+        responses++;
+        lastInputTokens = in;
+        inputTokens += in;
+        outputTokens += out;
+        finalText = null;
+        for (var raw : items) {
+            if (!(raw instanceof Map<?,?> item) || item.get("status")!=null && !"completed".equals(item.get("status")))
+                throw denied();
+            if ("message".equals(item.get("type")) && !"commentary".equals(item.get("phase"))) {
+                if (finalText!=null) throw denied();
+                finalText = OpenAiEvidenceClient.completedText(List.of(raw));
+            }
+        }
+        return stream(items,usage);
+    }
+
+    private static void addGuidance(Map<String,Object> request, String note) {
+        var prior = request.get("instructions");
+        if (prior == null) request.put("instructions", note);
+        else if (prior instanceof String instructions) request.put("instructions", instructions + "\n\n" + note);
+        else throw invalid();
+    }
+
+    // Adapt the provider's complete response to the Codex app-server wire format.
+    // Forward native items, including encrypted reasoning, without rebuilding history.
+    private static byte[] stream(List<?> items, Map<?,?> usage) {
+        String id = "resp_"+UUID.randomUUID();
+        var sse = new StringBuilder();
+        event(sse,Map.of("type","response.created","response",Map.of("id",id,"object","response",
+                "status","in_progress","output",List.of())));
+        var completed = new ArrayList<Map<String,Object>>();
+        for (Object raw : items) {
+            var item = object(json(raw));
+            item.putIfAbsent("id","item_"+UUID.randomUUID());
+            var start = new HashMap<>(item);
+            start.put("status","in_progress");
+            if (item.containsKey("arguments")) start.put("arguments","");
+            if (item.containsKey("content")) start.put("content",List.of());
+            event(sse,Map.of("type","response.output_item.added","output_index",completed.size(),"item",start));
+            event(sse,Map.of("type","response.output_item.done","output_index",completed.size(),"item",item));
+            completed.add(item);
+        }
+        event(sse,Map.of("type","response.completed","response",Map.of("id",id,"object","response",
+                "status","completed","output",completed,"usage",usage)));
+        return sse.toString().getBytes(UTF_8);
+    }
+
+    private static void event(StringBuilder out, Map<String,?> value) {
+        out.append("event: ").append(value.get("type")).append("\ndata: ").append(json(value)).append("\n\n");
+    }
+}

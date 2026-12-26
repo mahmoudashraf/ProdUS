@@ -20,6 +20,7 @@ class ReviewOutbox {
     private final ReviewGrants grants;
     private final ReviewProperties config;
     private final ReviewDelivery delivery;
+    private final ProductReviewFindings productFindings;
 
     private record Attempt(String id, String payload, int attempt, long deadline) {}
 
@@ -54,6 +55,7 @@ class ReviewOutbox {
         var grant = grants.lock(ref);
         try {
             if (grant.deadline() <= now) throw ReviewJson.denied();
+            grants.requireCurrentMethod(grant);
             grants.verify(grant);
         } catch (ResponseStatusException blocked) {
             db.update("update review_events set delivery='blocked',due_at=null where grant_ref=? and due_at is not null", ref);
@@ -80,11 +82,18 @@ class ReviewOutbox {
     public void purge() {
         if (!config.ready()) return;
         db.update("delete from review_nonces where expires_at<?", Instant.now().getEpochSecond());
-        long cutoff = System.currentTimeMillis() - 86_400_000;
+        long now = System.currentTimeMillis();
+        db.update("""
+                update review_commands set manager_instruction=null where manager_instruction is not null
+                and grant_ref in (select grant_ref from review_grants where binding_id=? and application_subject=?
+                and (revoked or expires_at<=? or deadline<=?))
+                """, config.getBindingId(), config.getApplicationSubject(), now, now);
+        long cutoff = now - 86_400_000;
+        if (config.isConnectedRepositories()) productFindings.receiveBeforeCleanup(cutoff);
         db.update("""
                 update review_pilot_calls set finding=null where finding is not null and job_id in
                 (select job_id from review_grants where binding_id=? and expires_at<?)
                 """, config.getBindingId(), cutoff);
-        db.update("delete from review_grants where binding_id=? and expires_at<?", config.getBindingId(), cutoff);
+        ReviewArchive.purge(db, transactions, config.getBindingId(), cutoff);
     }
 }

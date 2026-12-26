@@ -1,0 +1,19 @@
+--liquibase formatted sql
+--changeset produs:5600
+-- All historic selections still match. No edits to grants, receipts, budgets or permissions.
+ALTER TABLE review_grants DROP CONSTRAINT review_verification_area;
+ALTER TABLE review_grants DROP CONSTRAINT review_source_areas;
+ALTER TABLE review_grants ADD CONSTRAINT review_source_areas CHECK (
+    review_areas IS NULL OR (
+        review_mode = 'SOURCE'
+        AND review_areas ~ '^(PERFORMANCE|RELIABILITY|MAINTAINABILITY|DEVOPS|ARCHITECTURE|CONTROLS|SQL_QUERIES|REQUEST_LATENCY|CODE_SIZE|FRONTEND_WEIGHT|DELIVERY_PIPELINE|LIVE_FUNCTIONS|FEATURE_GAPS|API_CONTRACTS|CRITICAL_FLOW|DATA_INTEGRITY|BUSINESS_RULES|TEST_GAPS|AI_CODE_CLEANUP|ERROR_RECOVERY|OBSERVABILITY|ENV_CONFIG|INTEGRATIONS|AI_QUALITY|PAYMENTS|RESOURCE_COST)(,(PERFORMANCE|RELIABILITY|MAINTAINABILITY|DEVOPS|ARCHITECTURE|CONTROLS|SQL_QUERIES|REQUEST_LATENCY|CODE_SIZE|FRONTEND_WEIGHT|DELIVERY_PIPELINE|LIVE_FUNCTIONS|FEATURE_GAPS|API_CONTRACTS|CRITICAL_FLOW|DATA_INTEGRITY|BUSINESS_RULES|TEST_GAPS|AI_CODE_CLEANUP|ERROR_RECOVERY|OBSERVABILITY|ENV_CONFIG|INTEGRATIONS|AI_QUALITY|PAYMENTS|RESOURCE_COST)){0,5}$'
+        AND review_areas !~ '(^|,)([A-Z_]+),([A-Z_]+,)*\2(,|$)'
+    )
+);
+-- review_source_areas above validates the topic itself. Rechecks need one non-inventory topic.
+ALTER TABLE review_grants ADD CONSTRAINT review_verification_area CHECK (
+    verification_context IS NULL OR (
+        review_mode = 'SOURCE' AND review_areas IS NOT NULL
+        AND review_areas NOT LIKE '%,%' AND review_areas <> 'CONTROLS'
+    )
+);

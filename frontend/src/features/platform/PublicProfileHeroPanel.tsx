@@ -61,7 +61,7 @@ export default function PublicProfileHeroPanel({
               {badge}
             </Stack>
             <Typography sx={{ mt: 0.75, fontSize: 18, color: appleColors.muted, lineHeight: 1.55 }}>
-              {title || body || 'Public ProdOps profile.'}
+              {title || body || 'Public ProdUS profile.'}
             </Typography>
           </Box>
         </Stack>

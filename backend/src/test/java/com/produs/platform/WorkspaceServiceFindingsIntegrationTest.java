@@ -80,6 +80,12 @@ class WorkspaceServiceFindingsIntegrationTest {
     @Autowired
     private CatalogCoreSeedService catalogCoreSeedService;
 
+    @org.springframework.boot.test.mock.mockito.SpyBean
+    private com.produs.scanner.ScannerService scanner;
+
+    @Autowired
+    private com.produs.workspace.MilestoneRepository milestones;
+
     @MockBean
     private S3Service s3Service;
 
@@ -381,6 +387,66 @@ class WorkspaceServiceFindingsIntegrationTest {
         packageModule.setDeliverables(service.getExpectedDeliverables());
         packageModule.setAcceptanceCriteria(service.getAcceptanceCriteria());
         return packageModuleRepository.save(packageModule);
+    }
+
+    @Test
+    void failedMappingRollsBackTheNewServiceAndMilestone() throws Exception {
+        var owner = saveUser("atomic-rollback@produs.test");
+        var product = createProduct(owner, "Bookings");
+        var first = service("security.secrets_scan");
+        var target = service("security.api_review");
+        var workspace = createWorkspace(owner, product, first);
+        var risk = createRisk(product, first, "Bookings timed out");
+        var time = riskThreadRepository.findById(risk.getId()).orElseThrow().getUpdatedAt();
+        var original = milestones.findByWorkspaceIdOrderByCreatedAtAsc(workspace.getId()).size();
+        var packageId = workspace.getPackageInstance().getId();
+        org.mockito.Mockito.doAnswer(call -> {
+            assertThat(packageModuleRepository.findByPackageInstanceIdAndServiceModuleId(packageId, target.getId()))
+                    .isPresent();
+            throw new IllegalArgumentException("Service mapping changed");
+        }).when(scanner).updateRiskServiceMapping(org.mockito.Mockito.any(), org.mockito.Mockito.eq(risk.getId()),
+                org.mockito.Mockito.any());
+
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(
+                        "/api/workspaces/{id}/findings/{risk}/assignment",workspace.getId(),risk.getId())
+                .with(auth(owner)).contentType(MediaType.APPLICATION_JSON).content("""
+                        {"serviceModuleId":"%s","expectedUpdatedAt":"%s","addService":true}
+                        """.formatted(target.getId(),time)))
+                .andExpect(status().isBadRequest());
+        org.mockito.Mockito.verify(scanner).updateRiskServiceMapping(org.mockito.Mockito.any(),
+                org.mockito.Mockito.eq(risk.getId()), org.mockito.Mockito.any());
+        assertThat(packageModuleRepository.findByPackageInstanceIdAndServiceModuleId(packageId, target.getId())).isEmpty();
+        assertThat(milestones.findByWorkspaceIdOrderByCreatedAtAsc(workspace.getId())).hasSize(original);
+        assertThat(riskThreadRepository.findById(risk.getId()).orElseThrow().getWorkspace()).isNull();
+    }
+
+    @Test
+    void assignmentIsScopedVersionedAndIdempotent() throws Exception {
+        var owner = saveUser("atomic@produs.test");
+        var product = createProduct(owner, "Studio Bookings");
+        var first = service("security.secrets_scan");
+        var target = service("security.api_review");
+        var workspace = createWorkspace(owner, product, first);
+        var risk = createRisk(product, first, "Booking request timed out");
+        var other = createRisk(product, target, "Unrelated");
+        var path = "/api/workspaces/" + workspace.getId() + "/findings/" + risk.getId() + "/assignment";
+        var time = riskThreadRepository.findById(risk.getId()).orElseThrow().getUpdatedAt();
+        var body = """
+                {"serviceModuleId":"%s","expectedUpdatedAt":"%s","addService":true}
+                """.formatted(target.getId(), time);
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                .with(auth(owner)).contentType(MediaType.APPLICATION_JSON).content(body.replace(time.toString(),"2020-01-01T00:00:00")))
+                .andExpect(status().isConflict());
+        assertThat(packageModuleRepository.findByPackageInstanceIdAndServiceModuleId(workspace.getPackageInstance().getId(),target.getId())).isEmpty();
+        for(int i=0;i<2;i++)
+            mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put(path)
+                    .with(auth(owner)).contentType(MediaType.APPLICATION_JSON).content(body))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.workspaceId").value(workspace.getId().toString()))
+                    .andExpect(jsonPath("$.recommendedModule.id").value(target.getId().toString()));
+        assertThat(riskThreadRepository.findById(other.getId()).orElseThrow().getWorkspace()).isNull();
+        assertThat(workspaceServiceFindingRepository.findByWorkspaceIdAndRiskThreadIdAndStatus(
+                workspace.getId(),risk.getId(),WorkspaceServiceFindingStatus.INCLUDED)).hasSize(1);
     }
 
     private ScannerRiskThread createRisk(ProductProfile product, ServiceModule service, String title) {

@@ -6,6 +6,7 @@ export type ChannelType = 'INTRODUCTIONS' | 'TEAM_FORMATION' | 'SERVICE' | 'DELI
 export type PostStatus = 'ACTIVE' | 'HIDDEN' | 'LOCKED';
 export type CommentStatus = 'ACTIVE' | 'HIDDEN';
 export type ScopeType =
+  | 'WORKSPACE'
   | 'DIRECT'
   | 'EXPERT_PROFILE'
   | 'TEAM_PROFILE'

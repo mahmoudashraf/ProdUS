@@ -4,8 +4,8 @@
   "skills": {
     "market-fit-assessment": {
       "path": "market-fit-assessment/SKILL.md",
-      "version": "0.1.0",
-      "sha256": "cc0710d12dbb22e9b12e6177b16e3fb2b28b263ee9a44e1edc82db875216e73a",
+      "version": "0.2.5",
+      "sha256": "471bc4bc1627c9976ffe836750fa523de980b8849f0afc96c5eb585205020b0e",
       "proposedBinding": {
         "task": "journey-interpret",
         "scope": "buyer-demand"
@@ -13,24 +13,216 @@
     },
     "performance-review": {
       "path": "performance-review/SKILL.md",
-      "version": "0.1.0",
-      "sha256": "510edafb01f92f9d51908afdee186c433affbce928e2af8a410553d71ed0acd5",
+      "version": "0.3.0",
+      "sha256": "7cb5caa1bc8401a08914fd335bc535f73ac5c3789fbaed4de39e80df42f49df8",
       "proposedBinding": {
         "sourcePhase": "PERFORMANCE"
       }
     },
     "reliability-review": {
       "path": "reliability-review/SKILL.md",
-      "version": "0.1.0",
-      "sha256": "7953a03425480ecd356258e89f7050450931cd61af424eddbe2cc8e66c0204f7",
+      "version": "0.3.0",
+      "sha256": "9fbf3d2d6edb7ba6f4ffa07b77a09484bee5febda6715f13561d76d87cd8cf61",
       "proposedBinding": {
         "sourcePhase": "RELIABILITY"
       }
     },
+    "maintainability-review": {
+      "path": "maintainability-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "98331e3e62c3846b6159f8a927a17d944aee84d3b2d03f8b1077573e34175d58",
+      "proposedBinding": {
+        "sourcePhase": "MAINTAINABILITY"
+      }
+    },
+    "devops-review": {
+      "path": "devops-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "c045ae390f5e017768cf14bdfe73441a6fb5320d9a52c3baff14a1e09a1cd37c",
+      "proposedBinding": {
+        "sourcePhase": "DEVOPS"
+      }
+    },
+    "architecture-review": {
+      "path": "architecture-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "5d837fc53bb73535e7af3a83317ebefeb81cb6325b5d08a08fdc7240c830dd55",
+      "proposedBinding": {
+        "sourcePhase": "ARCHITECTURE"
+      }
+    },
+    "control-evidence": {
+      "path": "control-evidence/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "c0a27ec213e6acdaeb39aa81406a7470beb6bc53ac17bb7ff971e808e66fb7b9",
+      "proposedBinding": {
+        "sourcePhase": "CONTROLS"
+      }
+    },
+    "sql-query-review": {
+      "path": "sql-query-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "0f2adeffee194aaabcf198204f7e8725bd24d7577f9efe06b34ec53d7fa0324e",
+      "proposedBinding": {
+        "sourcePhase": "SQL_QUERIES"
+      }
+    },
+    "request-latency-review": {
+      "path": "request-latency-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "1fea3d0b3af05e90c3ff435d84f39dc043b486e3ee9cbe9d4e096211c378eb0e",
+      "proposedBinding": {
+        "sourcePhase": "REQUEST_LATENCY"
+      }
+    },
+    "code-size-review": {
+      "path": "code-size-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "6bfa1112e622519b745d9b8399864ade076109070c1e40473d5a207c54549395",
+      "proposedBinding": {
+        "sourcePhase": "CODE_SIZE"
+      }
+    },
+    "frontend-weight-review": {
+      "path": "frontend-weight-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "ad3736ab87605e11bcd47f2d4cef278b8602e0b21e0391f73585063d35eba248",
+      "proposedBinding": {
+        "sourcePhase": "FRONTEND_WEIGHT"
+      }
+    },
+    "delivery-pipeline-review": {
+      "path": "delivery-pipeline-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "c92f77dd5afed8a36000eb7108d3c343284262d0791cec307c0dfb3007b0fd39",
+      "proposedBinding": {
+        "sourcePhase": "DELIVERY_PIPELINE"
+      }
+    },
+    "live-functions-review": {
+      "path": "live-functions-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "d1b7b345176d3291fe2f042e85ff3f26a214c4aee9d81d57767902909ff256f0",
+      "proposedBinding": {
+        "sourcePhase": "LIVE_FUNCTIONS"
+      }
+    },
+    "feature-gaps-review": {
+      "path": "feature-gaps-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "6bdd10bd366ece51ce50290af91b39a532af4696d41460eea150885699d2dde6",
+      "proposedBinding": {
+        "sourcePhase": "FEATURE_GAPS"
+      }
+    },
+    "api-contracts-review": {
+      "path": "api-contracts-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "7d576b7c509d8c64fb479efcf6cf7ea3f0166640d18d94ac455c93ea3e127637",
+      "proposedBinding": {
+        "sourcePhase": "API_CONTRACTS"
+      }
+    },
+    "critical-flow-review": {
+      "path": "critical-flow-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9decc9d58aef32329d551a4302f00aea6aec87044f4f09b86042d5158faa4527",
+      "proposedBinding": {
+        "sourcePhase": "CRITICAL_FLOW"
+      }
+    },
+    "data-integrity-review": {
+      "path": "data-integrity-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9b93e7333de898fc5f5b158f177df09bcd7d302a63a08bd04e3078b55b6b5943",
+      "proposedBinding": {
+        "sourcePhase": "DATA_INTEGRITY"
+      }
+    },
+    "business-rules-review": {
+      "path": "business-rules-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "97d4d934ecb81815f7286629ec883c682c3691919075a9c47022c82c06e4e84c",
+      "proposedBinding": {
+        "sourcePhase": "BUSINESS_RULES"
+      }
+    },
+    "test-gaps-review": {
+      "path": "test-gaps-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "3c2eb5fe0c9cd16ddb5f8cef7dd16b7114e3251336c1241bc7d80ec882045d46",
+      "proposedBinding": {
+        "sourcePhase": "TEST_GAPS"
+      }
+    },
+    "ai-code-cleanup-review": {
+      "path": "ai-code-cleanup-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "0d837d0fb14f2b58a78371796f0253ef9362cc4ecb0d63f6dc7f6d3937dfbde3",
+      "proposedBinding": {
+        "sourcePhase": "AI_CODE_CLEANUP"
+      }
+    },
+    "error-recovery-review": {
+      "path": "error-recovery-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "f6e9d15f56a3b8c644c11f4ae5213568a8c294f2a87824ef361c801fc0b9fa84",
+      "proposedBinding": {
+        "sourcePhase": "ERROR_RECOVERY"
+      }
+    },
+    "observability-review": {
+      "path": "observability-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "d338b6f09e132e7ed56f4f3bf6bcb8268b680e98ace2cb0eb5899ba4ef51762b",
+      "proposedBinding": {
+        "sourcePhase": "OBSERVABILITY"
+      }
+    },
+    "env-config-review": {
+      "path": "env-config-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "f29761cc99a3f14d55e9173dba84eefb9f491da8211ff6db7acb739666377b51",
+      "proposedBinding": {
+        "sourcePhase": "ENV_CONFIG"
+      }
+    },
+    "integrations-review": {
+      "path": "integrations-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "9988fc9dcb0f56be2057eeae9a03c83d31424760474f0a33faae64a2d8502965",
+      "proposedBinding": {
+        "sourcePhase": "INTEGRATIONS"
+      }
+    },
+    "ai-quality-review": {
+      "path": "ai-quality-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "73049e98a0d37720acf6d7b2f080c35bc793479d3571b8d9159d971e7d75c4c7",
+      "proposedBinding": {
+        "sourcePhase": "AI_QUALITY"
+      }
+    },
+    "payments-review": {
+      "path": "payments-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "bcb540ed5f2503b35838c2f39e917947a18b47fcca0916b0e3fcc8e5bcfe9523",
+      "proposedBinding": {
+        "sourcePhase": "PAYMENTS"
+      }
+    },
+    "resource-cost-review": {
+      "path": "resource-cost-review/SKILL.md",
+      "version": "0.1.0",
+      "sha256": "cc273931f656dc286d010383e98493f09d505d5de838f4eef5517bc10b8d9086",
+      "proposedBinding": {
+        "sourcePhase": "RESOURCE_COST"
+      }
+    },
     "remediation-planning": {
       "path": "remediation-planning/SKILL.md",
-      "version": "0.1.0",
-      "sha256": "b0ad85d11d1f169041e62c554ea2e1531cfeaf1b734864ff3a14a839d7541d3d",
+      "version": "0.2.7",
+      "sha256": "1b06d363589084b051a0adc3ee0f463a1b40dc94c75eb3724fe54dddb9392208",
       "proposedBinding": {
         "task": "journey-plan",
         "scope": "accepted-findings"

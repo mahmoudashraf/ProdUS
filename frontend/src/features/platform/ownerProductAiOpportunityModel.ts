@@ -1,6 +1,7 @@
 import type {
   AiAssistedProductAnalysisResponse,
   AiOpportunityUseCase,
+  ProductAiOpportunityContextResponse,
   ServiceModuleRecommendation,
 } from './types';
 
@@ -41,8 +42,9 @@ export function ownerFacingAiText(value?: string | null) {
     }
   }
   if (
-    /provider response|configured ai provider|required documentusage|temporary document|transient file inputs/i
-      .test(trimmed)
+    /provider response|configured ai provider|required documentusage|temporary document|transient file inputs/i.test(
+      trimmed
+    )
   ) {
     return undefined;
   }
@@ -131,45 +133,103 @@ export function defaultAiOpportunitySelection(
   };
 }
 
+// Acceptance replaces the complete snapshot. Keep approved items outside the selection.
+export const ideaLabel = (item: AiOpportunityUseCase) =>
+  (item.title || '').trim().replace(/\s+/g, ' ').toLowerCase();
+export function matchingIdeaIndex(
+  old: AiOpportunityUseCase[],
+  next: AiOpportunityUseCase[],
+  item: AiOpportunityUseCase
+) {
+  const key = ideaLabel(item);
+  const matches = (x: AiOpportunityUseCase) => ideaLabel(x) === key;
+  return key && old.filter(matches).length === 1 && next.filter(matches).length === 1
+    ? old.findIndex(matches)
+    : -1;
+}
+function union<T>(a: T[], b: T[], key: (v: T) => string) {
+  const entries = new Map(a.map(x => [key(x), x]));
+  b.forEach(x => entries.set(key(x), x));
+  return [...entries.values()];
+}
 export function buildAiOpportunityAcceptancePayload(
   analysis: AiAssistedProductAnalysisResponse,
-  selection: AiOpportunitySelectionState
+  selection: AiOpportunitySelectionState,
+  saved?: ProductAiOpportunityContextResponse
 ): Record<string, unknown> {
   const selectedServiceKeys = new Set(selection.serviceModuleKeys);
-  const selectedServiceRecommendations = collectAiServiceRecommendations(analysis)
-    .filter(recommendation => selectedServiceKeys.has(serviceRecommendationKey(recommendation)))
-    .map((recommendation, index) => ({
-      ...recommendation,
-      sequence: index + 1,
-      accepted: true,
-    }));
-  const selectedUseCases = (analysis.aiOpportunityReport?.useCases ?? [])
+  const prev = saved?.hasAcceptedContext ? saved : undefined;
+  const old = prev?.aiOpportunityReport;
+  const overview = prev?.loomaiIntegrationOverview;
+  const report = analysis.aiOpportunityReport?.live ? analysis.aiOpportunityReport : undefined;
+  const fit = analysis.loomaiIntegrationOverview?.live
+    ? analysis.loomaiIntegrationOverview
+    : undefined;
+  const approved = union(
+    [...(old?.recommendedServiceModules || []), ...(overview?.recommendedServiceModules || [])],
+    prev?.recommendedServiceModules || [],
+    serviceRecommendationKey
+  ).filter(s => s.accepted !== false);
+  const selectedServiceRecommendations = union(
+    approved,
+    collectAiServiceRecommendations(analysis).filter(recommendation =>
+      selectedServiceKeys.has(serviceRecommendationKey(recommendation))
+    ),
+    serviceRecommendationKey
+  ).map((recommendation, index) => ({
+    ...recommendation,
+    sequence: index + 1,
+    accepted: true,
+  }));
+  const selectedUseCases = [...(old?.useCases || [])];
+  // Only pair unique titles. A duplicated title is not a safe identity for an update.
+  (report?.useCases ?? [])
     .filter((useCase, index) => selection.useCaseKeys.includes(useCaseKey(useCase, index)))
-    .map(useCase => ({
-      ...useCase,
-      recommendedServiceModules: (useCase.recommendedServiceModules ?? [])
-        .filter(recommendation => selectedServiceKeys.has(serviceRecommendationKey(recommendation)))
-        .map(recommendation => ({ ...recommendation, accepted: true })),
-    }));
-  const recommendedServices = selectedServiceRecommendations
-    .map(recommendation => recommendation.moduleName || recommendation.moduleCode)
-    .filter(Boolean);
+    .forEach(useCase => {
+      const index = matchingIdeaIndex(old?.useCases || [], report?.useCases || [], useCase);
+      const existing = index < 0 ? undefined : selectedUseCases[index];
+      const item = {
+        ...existing,
+        ...useCase,
+        recommendedServiceModules: union(
+          existing?.recommendedServiceModules || [],
+          (useCase.recommendedServiceModules || [])
+            .filter(x => selectedServiceKeys.has(serviceRecommendationKey(x)))
+            .map(x => ({ ...x, accepted: true })),
+          serviceRecommendationKey
+        ),
+      };
+      if (index < 0) selectedUseCases.push(item);
+      else selectedUseCases[index] = item;
+    });
+  const combine = (...lists: (string[] | undefined)[]) =>
+    Array.from(new Set(lists.flatMap(cleanList)));
+  const checks = combine(prev?.scannerFocusAreas, old?.scannerFocusAreas, selection.scannerFocus);
+  const steps = combine(prev?.suggestedNextSteps, old?.suggestedNextSteps, selection.nextSteps);
+  const recommendedServices = combine(
+    old?.recommendedServices,
+    selectedServiceRecommendations.map(r => r.moduleName || r.moduleCode)
+  );
   const aiOpportunityReport = analysis.aiOpportunityReport?.live
     ? {
         ...analysis.aiOpportunityReport,
         useCases: selectedUseCases,
         recommendedServices,
         recommendedServiceModules: selectedServiceRecommendations,
-        scannerFocusAreas: selection.scannerFocus,
-        suggestedNextSteps: selection.nextSteps,
+        scannerFocusAreas: checks,
+        suggestedNextSteps: steps,
       }
-    : undefined;
-  const loomaiIntegrationOverview = analysis.loomaiIntegrationOverview?.live
+    : old;
+  const loomaiIntegrationOverview = fit
     ? {
-        ...analysis.loomaiIntegrationOverview,
+        ...fit,
         recommendedServiceModules: selectedServiceRecommendations,
+        implementationSteps: combine(
+          overview?.implementationSteps,
+          cleanList(fit.implementationSteps).filter(x => selection.nextSteps.includes(x))
+        ),
       }
-    : undefined;
+    : overview;
 
   return {
     analysisMode: 'AI_OPPORTUNITIES',
@@ -182,27 +242,23 @@ export function buildAiOpportunityAcceptancePayload(
         ? analysis.loomaiIntegrationOverview.providerRequestId
         : '') ||
       analysis.intent.analysisProviderRequestId,
-    aiCreationSummary:
-      analysis.aiOpportunityReport?.summary ||
-      analysis.loomaiIntegrationOverview?.summary ||
-      analysis.analysis.aiCreationSummary,
+    aiCreationSummary: report?.summary || fit?.summary || prev?.aiCreationSummary,
     recommendedServices,
     recommendedServiceModules: selectedServiceRecommendations,
-    scannerFocusAreas: selection.scannerFocus,
-    suggestedNextSteps: selection.nextSteps,
-    sourceInsights: [
-      ...cleanList(analysis.aiOpportunityReport?.sourceInsights),
-      ...cleanList(analysis.loomaiIntegrationOverview?.sourceInsights),
-      ...cleanList(analysis.analysis.sourceInsights),
-    ],
-    assumptions: [
-      ...cleanList(analysis.aiOpportunityReport?.assumptions),
-      ...cleanList(analysis.analysis.assumptions),
-    ],
-    missingEvidence: [
-      ...cleanList(analysis.aiOpportunityReport?.missingEvidence),
-      ...cleanList(analysis.analysis.missingEvidence),
-    ],
+    scannerFocusAreas: checks,
+    suggestedNextSteps: steps,
+    sourceInsights: combine(
+      prev?.sourceInsights,
+      report?.sourceInsights,
+      fit?.sourceInsights,
+      analysis.analysis.sourceInsights
+    ),
+    assumptions: combine(prev?.assumptions, report?.assumptions, analysis.analysis.assumptions),
+    missingEvidence: combine(
+      prev?.missingEvidence,
+      report?.missingEvidence,
+      analysis.analysis.missingEvidence
+    ),
     documentUsage: analysis.analysis.documentUsage ?? [],
     aiOpportunityReport,
     loomaiIntegrationOverview,

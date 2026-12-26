@@ -123,6 +123,10 @@ public class SupabaseJwtAuthenticationFilter extends OncePerRequestFilter {
                                     Collections.singletonList(new SimpleGrantedAuthority("ROLE_" + user.getRole().name()))
                             );
                     authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
+                    if ("/api/engage/session".equals(request.getRequestURI())) {
+                        request.setAttribute("verifiedLogin", signedJWT.getJWTClaimsSet().getStringClaim("session_id"));
+                        request.setAttribute("verifiedExpiry", signedJWT.getJWTClaimsSet().getExpirationTime());
+                    }
                     SecurityContextHolder.getContext().setAuthentication(authentication);
                     log.debug("Authentication set for user: {}", email);
                 } else {

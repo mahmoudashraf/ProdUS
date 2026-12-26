@@ -78,8 +78,8 @@ export default function ScannerProofRunway({
     },
     {
       label: 'Run full scan',
-      status: runComplete ? 'Complete' : activeScanRun ? 'Running' : 'Ready',
-      detail: `${latestCoveredTools}/${totalTools} scanner checks have a latest result.`,
+      status: activeScanRun ? 'Running' : blockedReason ? 'Setup needed' : runComplete ? 'Complete' : 'Ready',
+      detail: blockedReason || `${latestCoveredTools}/${totalTools} checks completed.`,
       complete: runComplete,
       accent: runComplete ? appleColors.green : activeScanRun ? appleColors.purple : appleColors.blue,
       action: (
@@ -101,10 +101,10 @@ export default function ScannerProofRunway({
     },
     {
       label: 'Review blockers',
-      status: hasPriorityFindings ? 'Needs owner decision' : 'Clear',
-      detail: hasPriorityFindings ? `${criticalCount} critical, ${highCount} high, ${openFindingCount} open.` : 'No priority blocker is visible in the latest scan proof.',
+      status: hasPriorityFindings ? 'Needs owner decision' : runComplete ? 'Clear' : 'Not assessed',
+      detail: hasPriorityFindings ? `${criticalCount} critical, ${highCount} high, ${openFindingCount} open.` : runComplete ? 'No priority blockers found.' : 'Finish the checks before assessing blockers.',
       complete: !hasPriorityFindings && runComplete,
-      accent: hasPriorityFindings ? appleColors.red : appleColors.green,
+      accent: hasPriorityFindings ? appleColors.red : runComplete ? appleColors.green : appleColors.muted,
       action: (
         <Button size="small" variant="outlined" onClick={onReviewBlockers} sx={{ minHeight: 34 }}>
           Review
@@ -147,9 +147,9 @@ export default function ScannerProofRunway({
       <Box sx={{ display: 'grid', gridTemplateColumns: { xs: '1fr', lg: '220px repeat(3, minmax(0, 1fr))' }, gap: 1.5, mb: 2 }}>
         <MetricTile
           label="Ship confidence"
-          value={`${scannerReadiness}%`}
+          value={runComplete ? `${scannerReadiness}%` : 'Not assessed'}
           detail="Scan-backed signal"
-          accent={scannerReadiness >= 80 ? appleColors.green : scannerReadiness >= 60 ? appleColors.amber : appleColors.red}
+          accent={!runComplete ? appleColors.muted : scannerReadiness >= 80 ? appleColors.green : scannerReadiness >= 60 ? appleColors.amber : appleColors.red}
           icon={<ShieldOutlined />}
         />
         <MetricTile

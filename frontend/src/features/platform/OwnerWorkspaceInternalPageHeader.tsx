@@ -1,11 +1,6 @@
 'use client';
 
-import { Box, Stack, Typography } from '@mui/material';
-import {
-  PastelChip,
-  Surface,
-  appleColors,
-} from './PlatformComponents';
+import { Box, Typography } from '@mui/material';
 
 export default function OwnerWorkspaceInternalPageHeader({
   areaLabel,
@@ -19,21 +14,18 @@ export default function OwnerWorkspaceInternalPageHeader({
   productName?: string | undefined;
 }) {
   return (
-    <Surface sx={{ background: '#fff' }}>
-      <Stack spacing={1.5}>
-        <Box sx={{ minWidth: 0 }}>
-          <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap sx={{ mb: 0.85 }}>
-            <PastelChip label="Product section" accent={appleColors.purple} bg="#f1efff" />
-            <PastelChip label={areaLabel} accent={appleColors.cyan} bg="#e4f9fd" />
-          </Stack>
-          <Typography variant="h2" sx={{ overflowWrap: 'anywhere' }}>
-            {detailLabel}
-          </Typography>
-          <Typography color="text.secondary" sx={{ mt: 0.6, lineHeight: 1.6, maxWidth: 820 }}>
-            {detailText || `Focused ${areaLabel.toLowerCase()} view for ${productName || 'this product'}.`}
-          </Typography>
-        </Box>
-      </Stack>
-    </Surface>
+    <Box sx={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      <Typography variant="subtitle2" color="text.secondary">
+        {[productName, detailLabel !== areaLabel ? areaLabel : null].filter(Boolean).join(' · ')}
+      </Typography>
+      <Typography component="h1" variant="h2" sx={{ mt: 0.5 }}>
+        {detailLabel}
+      </Typography>
+      {detailText && (
+        <Typography color="text.secondary" sx={{ mt: 0.75, lineHeight: 1.6, maxWidth: 820 }}>
+          {detailText}
+        </Typography>
+      )}
+    </Box>
   );
 }

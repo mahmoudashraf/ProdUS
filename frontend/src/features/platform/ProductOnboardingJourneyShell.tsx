@@ -50,7 +50,7 @@ export function ProductCreationInternalHeader({
         { label: 'New Product', onClick: onBackToSetup },
         { label: stepLabel[step] },
       ]}
-      backLabel="Product setup"
+      backLabel={step === 'review' ? 'Product details' : 'Product setup'}
       onBack={onBackToSetup}
     />
   );
@@ -80,7 +80,7 @@ export function ProductCreationStartingPointPanel({
       : 'Started from Services';
   const detail = fromAiCatalog
     ? 'Use AI-assisted setup to explain the product, identify useful AI support, and choose only the services the owner approves.'
-    : 'ProdUS will attach the product you create to Planning. Review or change the product context before creation.';
+    : 'Your existing draft stays separate. You can review the services before adding them to a product.';
 
   return (
     <Surface sx={{ background: '#fbfdff' }}>

@@ -19,6 +19,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDateTime;
+import java.time.Instant;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -40,6 +44,10 @@ public class ScannerStorageGovernanceService {
     private final S3Service s3Service;
     private final AuditService auditService;
     private final ObjectMapper objectMapper;
+
+    // A restart or a different instance invalidates approval, never widens it.
+    private final ConcurrentMap<UUID, Preview> previews = new ConcurrentHashMap<>();
+    private record Preview(UUID id, Instant expires, Set<RetentionCandidate> files) {}
 
     @Transactional(readOnly = true)
     public SignedArtifactResponse signedEvidenceArtifact(User actor, UUID evidenceId) {
@@ -76,11 +84,13 @@ public class ScannerStorageGovernanceService {
         bundle = exportBundleRepository.save(bundle);
 
         try {
-            List<NormalizedFinding> findings = findingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(product.getId());
+            List<NormalizedFinding> findings = findingRepository.findByProductProfileIdOrderBySeverityDescCreatedAtDesc(product.getId())
+                    .stream().filter(f -> workspace == null || workspace.equals(f.getWorkspace())).toList();
             List<ScannerEvidenceItem> evidence = workspace == null
                     ? evidenceRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())
                     : evidenceRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
-            List<ScanRun> runs = scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId());
+            List<ScanRun> runs = scanRunRepository.findByProductProfileIdOrderByCreatedAtDesc(product.getId())
+                    .stream().filter(r -> workspace == null || workspace.equals(r.getWorkspace())).toList();
             List<ToolRun> toolRuns = runs.isEmpty()
                     ? List.of()
                     : toolRunRepository.findByScanRunIdInOrderByCreatedAtAsc(runs.stream().map(ScanRun::getId).toList());
@@ -135,7 +145,19 @@ public class ScannerStorageGovernanceService {
         toolRunRepository.findByCreatedAtBeforeAndStorageKeyIsNotNull(rawCutoff).forEach(tool -> candidates.add(new RetentionCandidate("TOOL_RUN", tool.getId(), tool.getStorageKey())));
         importRunRepository.findByCreatedAtBeforeAndStorageKeyIsNotNull(importCutoff).forEach(importRun -> candidates.add(new RetentionCandidate("SCANNER_IMPORT", importRun.getId(), importRun.getStorageKey())));
         evidenceRepository.findByCreatedAtBeforeAndStorageKeyIsNotNull(evidenceCutoff).forEach(evidence -> candidates.add(new RetentionCandidate("SCANNER_EVIDENCE", evidence.getId(), evidence.getStorageKey())));
-        if (!dryRun) {
+        Instant now = Instant.now();
+        previews.values().removeIf(p -> !now.isBefore(p.expires()));
+        UUID previewId = null;
+        if (dryRun) {
+            previewId = UUID.randomUUID();
+            previews.put(actor.getId(), new Preview(previewId, now.plusSeconds(300), Set.copyOf(candidates)));
+        } else {
+            Preview approved = previews.get(actor.getId());
+            if (approved == null || !approved.id().equals(request.previewId())
+                    || !previews.remove(actor.getId(), approved) || !Instant.now().isBefore(approved.expires())
+                    || !approved.files().equals(Set.copyOf(candidates))) {
+                throw new IllegalArgumentException("Preview the current files again before cleanup.");
+            }
             for (RetentionCandidate candidate : candidates) {
                 deleteStorageKey(actor, candidate.storageKey(), candidate.sourceType(), candidate.sourceId(), "Retention cleanup");
             }
@@ -145,7 +167,7 @@ public class ScannerStorageGovernanceService {
         }
         audit(actor, dryRun ? "SCANNER_RETENTION_DRY_RUN" : "SCANNER_RETENTION_EXECUTED", "SCANNER_STORAGE", null, AuditEvent.RiskLevel.MEDIUM,
                 "Scanner retention %s found %d candidates".formatted(dryRun ? "dry run" : "execution", candidates.size()));
-        return new RetentionRunResponse(dryRun, candidates.size(), candidates);
+        return new RetentionRunResponse(dryRun, candidates.size(), candidates, previewId);
     }
 
     @Transactional
@@ -267,6 +289,10 @@ public class ScannerStorageGovernanceService {
     }
 
     private void requireProductRead(User actor, ProductProfile product, ProjectWorkspace workspace) {
+        if (workspace != null && (workspace.getPackageInstance().getProductProfile() == null
+                || !product.getId().equals(workspace.getPackageInstance().getProductProfile().getId()))) {
+            throw new AccessDeniedException("Workspace does not belong to this product");
+        }
         if (actor.getRole() == User.UserRole.ADMIN || product.getOwner().getId().equals(actor.getId())) {
             return;
         }
@@ -306,9 +332,9 @@ public class ScannerStorageGovernanceService {
             String requestedByEmail
     ) {}
 
-    public record RetentionRunRequest(Boolean dryRun) {}
+    public record RetentionRunRequest(Boolean dryRun, UUID previewId) {}
 
-    public record RetentionRunResponse(boolean dryRun, int candidateCount, List<RetentionCandidate> candidates) {}
+    public record RetentionRunResponse(boolean dryRun, int candidateCount, List<RetentionCandidate> candidates, UUID previewId) {}
 
     public record RetentionCandidate(String sourceType, UUID sourceId, String storageKey) {}
 }

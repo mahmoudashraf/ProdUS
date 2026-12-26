@@ -20,7 +20,7 @@ import java.util.stream.Collectors;
 
 import static com.produs.review.ReviewJson.refs;
 
-/** One irreversible reservation per observation, including crashes and uncertain dispatch. */
+/** One durable call per step. Never retry an uncertain dispatch. */
 @Component
 @RequiredArgsConstructor
 @ConditionalOnProperty(name = "produs.review.openai-enabled", havingValue = "true")
@@ -28,7 +28,7 @@ class PilotReviewWorker {
     // Full 128k input + 256 output at $0.15/$0.60 per million, with margin. No tools or retries.
     static final int RESERVATION = 25_000;
     private long leaseMillis() {
-        return config.sourceReview() ? 80_000 : 30_000;
+        return config.sourceReview() ? config.repositoryBudget().windowMillis() + 10_000L : 30_000;
     }
     private final ReviewProperties config;
     private final ScannerProperties scanner;
@@ -38,11 +38,15 @@ class PilotReviewWorker {
     private final ReviewEvents events;
     private final OpenAiEvidenceClient provider;
     private CodexReadiness codex;
+    private CodexSession connectedSession;
+    private CodexSession evidenceSession;
     @Value("${server.port:8080}")
     private int serverPort;
 
     private record Call(String ref, String job, int step, String command, List<String> keys,
-                        List<Signal> signals, long reservedAt, CodexReadiness.Task task) {}
+                        List<Signal> signals, long reservedAt, CodexReadiness.Task task, ReviewRepository repository,
+                        SecurityDetail.Category securityCategory, String instruction, UUID ownerId, UUID productId,
+                        ReviewProperties.RepositoryBudget budget) {}
 
     @PostConstruct
     void validateRole() {
@@ -50,26 +54,42 @@ class PilotReviewWorker {
                 || config.isOwnerEnabled() || config.isDeliveryEnabled() || config.isStartsEnabled() || scanner.isWorkerEnabled()
                 || scanner.isSchedulerEnabled() || !provider.ready())
             throw new IllegalStateException("Evidence pilot requires an isolated, configured private worker");
-        if (config.getCodexSnapshot() != null) {
+        if (config.isOwnerEvidenceEnabled()) {
+            evidenceSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
+                    java.nio.file.Path.of("/review/sessions"));
+            if (!evidenceSession.ready()) throw new IllegalStateException("Finding review needs local Codex");
+        } else if (config.isConnectedRepositories()) {
+            connectedSession = new CodexSession(java.nio.file.Path.of("/usr/local/bin/codex"),
+                    java.nio.file.Path.of("/review/sessions"), config.repositoryBudget().seconds + 3);
+            if (!connectedSession.ready() || !java.nio.file.Files.isExecutable(java.nio.file.Path.of("/usr/bin/git")))
+                throw new IllegalStateException("Repository reviewer requires Git and a private session directory");
+        } else if (config.getCodexSnapshot() != null) {
             codex = new CodexReadiness(config, provider);
             if (!codex.ready()) throw new IllegalStateException("Codex runtime or approved snapshot not available");
+        }
+        if (config.repositoryReview()) {
+            RepositoryIsolation.require(java.nio.file.Path.of("/usr/local/bin/codex"), java.nio.file.Path.of("/review/sessions"));
         }
     }
 
     @Scheduled(fixedDelayString = "${produs.review.poll-ms:2000}")
     void poll() {
         if (!provider.ready() || (config.getCodexSnapshot() != null) != (codex != null)
-                || codex != null && !codex.ready()) return;
+                || connectedSession != null && !connectedSession.ready() || codex != null && !codex.ready()
+                || evidenceSession != null && !evidenceSession.ready()) return;
         long now = System.currentTimeMillis();
-        String scope = config.pilotScope(config.workerMode());
+        String scope = config.admissionScope(config.workerMode());
         String heartbeat = config.sourceReview() ? """
-                update review_pilot_budget set source_scope_hash=?,source_last_seen=? where singleton=1 and pilot_id=?
+                update review_pilot_budget set source_scope_hash=?,source_last_seen=?,studio_seen_at=? where singleton=1 and pilot_id=?
                 and binding_id=? and (source_scope_hash is null or source_scope_hash=?)
                 """ : """
                 update review_pilot_budget set scope_hash=?,last_seen=? where singleton=1 and pilot_id=?
                 and binding_id=? and (scope_hash is null or scope_hash=?)
                 """;
-        if (db.update(heartbeat, scope, now, config.getPilotId(), config.getBindingId(), scope) != 1) return;
+        int updated = config.sourceReview()
+                ? db.update(heartbeat, scope, now, config.studioEnabled() ? now : null, config.getPilotId(), config.getBindingId(), scope)
+                : db.update(heartbeat, scope, now, config.getPilotId(), config.getBindingId(), scope);
+        if (updated != 1) return;
         Call call = tx.execute(status -> claim());
         if (call == null) return;
         // The transaction must commit before any outbound call. Never poll from an enclosing transaction.
@@ -82,12 +102,51 @@ class PilotReviewWorker {
             return false;
         }))) return;
         if (call.task() != null) {
-            var result = codex.review(call.task(), () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
+            CodexReadiness reviewer;
+            try {
+                reviewer = call.repository() == null ? codex : new CodexReadiness(call.repository(), connectedSession,
+                        provider, call.repository().access(config, call.ownerId(), call.productId()), call.budget());
+            } catch (ResponseStatusException unavailable) {
+                tx.executeWithoutResult(status -> finish(call, null, null));
+                return;
+            }
+            var result = reviewer.ready() ? reviewer.review(call.task(),
+                    () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null))) : Optional.<CodexReadiness.Result>empty();
             tx.executeWithoutResult(status -> finish(call, null, result.orElse(null)));
         } else {
-            var response = provider.review(call.signals(), call.command() != null);
+            var response = reviewEvidence(call);
             tx.executeWithoutResult(status -> finish(call, response.orElse(null), null));
+            if (call.step() == 2 && config.isOwnerEvidenceEnabled()) {
+                // Publish the terminal event only after the detail transaction has committed.
+                tx.executeWithoutResult(status -> {
+                    var grant = grants.lock(call.ref());
+                    if (grant.ownerEvidence() && call.job().equals(grant.jobId()) && grant.watermark() == 2
+                            && verified(grant) != null) closeEvidence(grant);
+                });
+            }
         }
+    }
+
+    private Optional<Decision> reviewEvidence(Call call) {
+        if (call.securityCategory() != null)
+            return new SecurityDetail(evidenceSession, provider).review(UUID.fromString(call.job()),
+                    call.signals().getFirst(), call.securityCategory(),
+                    () -> Boolean.TRUE.equals(tx.execute(status -> current(call) != null)));
+        if (call.instruction() != null)
+            return provider.review(call.signals(), call.command() != null, call.instruction());
+        return provider.review(call.signals(), call.command() != null);
+    }
+
+    private void closeEvidence(Grant grant) {
+        var progress = grants.evidenceProgress(grant);
+        if (!progress.idle()) return;
+        if (grant.revision() != 2 || grant.watermark() != 2 || !progress.complete()) {
+            fail(grant, "Partial review. Saved priorities are available, but the detailed check was not confirmed.");
+            return;
+        }
+        events.append(grant, "completed", progress.prioritized()
+                + " prioritized, 1 examined in detail. No new scan was performed.", grant.scope());
+        events.stop(grant.grantRef(), "completed");
     }
 
     private Call claim() {
@@ -109,8 +168,12 @@ class PilotReviewWorker {
                     order by revision limit 1
                     """, (rs, i) -> Map.entry(rs.getString(1), refs(rs.getString(2))), grant.grantRef());
             if (pending.isEmpty()) {
+                if (grant.ownerEvidence()) {
+                    closeEvidence(grant);
+                    return null;
+                }
                 if (grant.source() && !grants.sourceComplete(grant)) {
-                    fail(grant, "Incomplete review. Both performance and reliability checks are required.");
+                    fail(grant, "Incomplete review. Not all approved checks were received.");
                     return null;
                 }
                 events.append(grant, "completed", config.sourceReview()
@@ -124,6 +187,11 @@ class PilotReviewWorker {
             keys = pending.getFirst().getValue();
         }
         int step = grant.watermark() + 1;
+        if (grant.ownerEvidence() && (grant.evidenceReservedMicros() != config.admissionReservation(grant.mode())
+                || step > 2 || step != grant.revision() || step == 2 && keys.size() != 1)) {
+            fail(grant, "The two-step review or its reservation could not be confirmed.");
+            return null;
+        }
         var prior = db.queryForList("select reserved_at from review_pilot_calls where job_id=? and step=?",
                 Long.class, grant.jobId(), step);
         if (!prior.isEmpty()) {
@@ -135,39 +203,85 @@ class PilotReviewWorker {
             }
             return null;
         }
-        int requiredMillis = config.sourceReview() ? 70_000 : codex == null ? 16_000 : 24_000;
-        if (grant.deadline() - now < requiredMillis || !grant.scope().containsAll(keys) || keys.isEmpty()) {
+        SecurityDetail.Category category = grant.securityGuidance() && step == 2
+                ? snapshot.facts().get(keys.getFirst()).securityCategory() : null;
+        if (grant.securityGuidance() && step == 2 && category == null) {
+            fail(grant, "The approved finding category could not be confirmed.");
+            return null;
+        }
+        var budget = grant.source() ? ReviewEvents.turnBudget(grant.plan(), grant.watermark(),
+                grant.deadline() - now, config.repositoryBudget()) : null;
+        int requiredMillis = budget != null ? budget.windowMillis() :
+                codex == null && category == null ? 16_000 : 24_000;
+        if (grant.source() && budget == null || grant.deadline() - now < requiredMillis
+                || !grant.scope().containsAll(keys) || keys.isEmpty()) {
             fail(grant, "Insufficient time or evidence for a review.");
             return null;
         }
-        List<Signal> signals = codex != null ? List.of() : keys.stream().map(key -> {
+        boolean useCodex = codex != null || connectedSession != null;
+        List<Signal> signals = useCodex ? List.of() : keys.stream().map(key -> {
             Fact f = snapshot.facts().get(key);
             if (config.isOwnerEvidenceEnabled()) return new Signal(f.type().name(), f.severity().name(),
-                    f.confidence().name(), f.state().name(), f.redaction());
+                    f.confidence().name(), f.state().name(), f.redaction(), f.fileBytes());
             return new Signal(f.type().name(), f.severity().name(), f.confidence().name());
         }).toList();
         CodexReadiness.Task task = null;
-        if (codex != null) {
+        ReviewGrants.ManagerTurn turn = null;
+        if (grant.source() || grant.ownerEvidence()) {
+            turn = grants.managerTurn(grant, step).orElse(null);
+            if (turn == null || step > 1 && !turn.commandId().equals(command)
+                    || (step == 1 || grant.ownerEvidence()) && turn.phase() != null) {
+                fail(grant, "Review command receipt or instruction could not be confirmed.");
+                return null;
+            }
+        }
+        String instruction = turn == null ? null : turn.instruction();
+        // The shared manager selects the refs and phase, but its free text can
+        // contain a repository brief. It is not evidence for either security step.
+        if (grant.securityGuidance()) instruction = "Prioritize only the selected saved metadata. State uncertainty.";
+        if (useCodex) {
             var previous = db.query("""
-                    select cli_phase,finding from review_pilot_calls where job_id=? and state='received' order by step
-                    """, (rs,i) -> new CodexReadiness.Turn(rs.getString(1),rs.getString(2)),grant.jobId());
-            String phase = command == null ? (config.sourceReview() ? "OVERVIEW" : "README") : db.queryForObject("""
-                    select cli_phase from review_commands where grant_ref=? and command_id=?
-                    """, String.class, grant.grantRef(), command);
+                    select cli_phase,finding,step from review_pilot_calls where job_id=? and state='received' order by step
+                    """, (rs,i) -> {
+                if (rs.getInt(3) != i + 1) return null;
+                return new CodexReadiness.Turn(rs.getString(1), rs.getString(2));
+            },grant.jobId());
+            String phase;
+            if (command == null) phase = config.sourceReview() ? "OVERVIEW" : "README";
+            else if (turn != null) phase = turn.phase();
+            else phase = db.queryForObject("select cli_phase from review_commands where grant_ref=? and command_id=?",
+                    String.class, grant.grantRef(), command);
             var thread = db.queryForObject("select cli_thread from review_grants where grant_ref=?", UUID.class, grant.grantRef());
             if (previous.size()!=step-1 || (step==1)!=(thread==null) || phase == null
-                    || previous.stream().anyMatch(turn -> phase.equals(turn.phase()))) {
+                    || previous.stream().anyMatch(item -> item == null || phase.equals(item.phase()))) {
                 fail(grant, "Review thread or phase could not be confirmed.");
                 return null;
             }
+            if (grant.source()) {
+                if (step != grant.revision() || !grant.plan().permits(step, phase)) {
+                    fail(grant, "The requested check is outside this review.");
+                    return null;
+                }
+                for (int i = 0; i < previous.size(); i++) {
+                    var priorTurn = grants.managerTurn(grant, i + 1).orElse(null);
+                    var item = previous.get(i);
+                    if (priorTurn == null || !item.phase().equals(i == 0 ? "OVERVIEW" : priorTurn.phase())) {
+                        fail(grant, "Prior review instruction could not be confirmed.");
+                        return null;
+                    }
+                    previous.set(i, new CodexReadiness.Turn(item.phase(), item.finding(), priorTurn.instruction()));
+                }
+            }
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
-                    grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList());
+                    grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
+                    instruction, grant.plan(), grant.methodDigest(),
+                    grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()));
         }
         int reserve = config.reservation(grant.mode());
-        if (!grant.source() && db.update("""
+        if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
                 update review_pilot_budget set reserved_micros=reserved_micros+?
                 where singleton=1 and scope_hash=? and reserved_micros+?<=ceiling_micros
-                """, reserve, config.pilotScope(grant.mode()), reserve) != 1) {
+                """, reserve, config.admissionScope(grant.mode()), reserve) != 1) {
             fail(grant, "The evidence review budget has been reached.");
             return null;
         }
@@ -176,7 +290,9 @@ class PilotReviewWorker {
                 values(?,?,?,?,'reserved',?)
                 """, grant.jobId(), step, now, reserve, task == null ? null : task.phase());
         db.update("update review_grants set next_step=? where grant_ref=?", now + leaseMillis(), grant.grantRef());
-        return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task);
+        return new Call(grant.grantRef(), grant.jobId(), step, command, keys, signals, now, task,
+                connectedSession == null ? null : grants.connectedSource(grant), category, instruction,
+                grant.ownerId(), grant.productId(), budget);
     }
 
     private ReviewGrants.Snapshot verified(Grant grant) {
@@ -186,6 +302,7 @@ class PilotReviewWorker {
             return null;
         }
         try {
+            grants.requireCurrentMethod(grant);
             return grants.verify(grant);
         } catch (ResponseStatusException blocked) {
             events.stop(grant.grantRef(), "failed");
@@ -213,16 +330,23 @@ class PilotReviewWorker {
         }
         String finding = result == null ? null : result.finding();
         if (config.isOwnerEvidenceEnabled() && decision != null) {
-            finding = ReviewJson.json(Map.of("focus",call.keys().get(decision.focus()-1),
-                    "reason",decision.reason(),"check",decision.check().description));
+            var saved = new LinkedHashMap<String,Object>();
+            saved.put("focus",call.keys().get(decision.focus()-1));
+            saved.put("reason",decision.reason());
+            saved.put("check",decision.check().description);
+            if (decision.advice() != null) saved.put("advice",decision.advice());
+            finding = ReviewJson.json(saved);
         }
+        var method = result == null || grant == null || !grant.source() ? null : call.task().method();
         int updated = db.update("""
-                update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?
+                update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?,delivered_method=?
                 where job_id=? and step=? and state='reserved'
-                """, state, input, output, grant == null ? null : finding, call.job(), call.step());
+                """, state, input, output, grant == null ? null : finding, method==null?null:method.pin(), call.job(), call.step());
         if (grant == null || updated != 1) return;
         if (failed) {
-            fail(grant, "AI evidence review failed or returned an invalid result. No automatic retry.");
+            fail(grant, call.securityCategory() == null
+                    ? "AI evidence review failed or returned an invalid result. No automatic retry."
+                    : "The security review could not be confirmed. No fix was suggested or applied.");
             return;
         }
         if (result != null) {
@@ -233,6 +357,10 @@ class PilotReviewWorker {
         if (!observe(grant, call, result == null ? details(call, decision) : result.finding())) return;
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
+        if (grant.source() && config.repositoryReview() && call.step() == grant.plan().turns()) {
+            events.stop(grant.grantRef(), "completed");
+            return;
+        }
         events.scheduleNext(grant, System.currentTimeMillis());
     }
 
@@ -250,7 +378,8 @@ class PilotReviewWorker {
                     || !grant.runId().equals(saved.get("runId")) || !grant.delegationId().equals(saved.get("delegationId"))
                     || !call.job().equals(saved.get("jobId")) || !Integer.valueOf(call.step()).equals(saved.get("jobRevision")))
                 return null;
-            if (call.step() > 1 && (!id.equals(call.command()) || !call.task().phase().equals(rs.getString(3))))
+            if (call.step() > 1 && (!id.equals(call.command())
+                    || call.task() != null && !call.task().phase().equals(rs.getString(3))))
                 return null;
             return new Receipt(id, status, call.step());
         }, call.ref(), call.step()).stream().filter(Objects::nonNull).toList();
@@ -258,9 +387,7 @@ class PilotReviewWorker {
     }
 
     private boolean observe(Grant grant, Call call, String text) {
-        // An evidence steer may already have been queued while the inventory was being produced.
-        boolean inventory = grant.mode() == ReviewProperties.Mode.EVIDENCE && call.step() == 1 && grant.revision() == 1;
-        if (!grant.source() && !inventory) {
+        if (!grant.source() && !grant.ownerEvidence()) {
             events.append(grant, "observation", text, call.keys());
             return true;
         }
@@ -271,22 +398,57 @@ class PilotReviewWorker {
             fail(grant, "Review command receipt could not be confirmed.");
             return false;
         }
-        if (inventory) {
-            events.decisionNeeded(grant, text, call.keys(), receipt.commandId());
+        if (grant.ownerEvidence()) {
+            if (call.step() == 1) events.decisionNeeded(grant, text, call.keys(), receipt.commandId());
+            else events.append(grant, "observation", text, call.keys());
             return true;
         }
         // Only the signed event gets steering context. Never rewrite the CLI's exact transcript.
-        var remaining = new ArrayList<>(List.of("PERFORMANCE","RELIABILITY"));
+        var remaining = new ArrayList<>(grant.plan().areas());
         for (var turn : call.task().previous()) remaining.remove(turn.phase());
         remaining.remove(call.task().phase());
-        if (remaining.size() != 3 - call.step()) throw ReviewJson.conflict();
+        if (remaining.size() != grant.plan().turns() - call.step()) throw ReviewJson.conflict();
         var data = ReviewJson.object(text);
+        // Keep the phase and approved remainder ahead of the deliberately empty findings.
+        if (call.repository() != null && call.task().verification() == null && RepositorySession.orientationOnly(call.task())) {
+            var priority = List.of("coveragePhase", "remainingTopics", "findingsExpected", "completedTopics", "nextOperation");
+            var orientation = new TreeMap<String,Object>(Comparator.<String>comparingInt(key -> {
+                int rank = priority.indexOf(key);
+                return rank < 0 ? priority.size() : rank;
+            }).thenComparing(Comparator.naturalOrder()));
+            orientation.putAll(data);
+            data = orientation;
+            data.put("coveragePhase", "ORIENTATION");
+            data.put("findingsExpected", false);
+            data.put("completedTopics", List.of());
+            data.put("nextOperation", "STEER");
+        }
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
         String observation = ReviewJson.json(data);
         if (observation.length() > 4096) throw ReviewJson.conflict();
-        if (remaining.isEmpty()) events.append(grant, "observation", observation, call.keys());
-        else events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
+        // One wake for the last check: a separate terminal event could overtake
+        // the manager's final decision and leave it without reconciled coverage.
+        String event;
+        if (remaining.isEmpty() && config.repositoryReview()) {
+            if (!grants.sourceCallsComplete(grant)) {
+                fail(grant, "The final check could not be confirmed.");
+                return false;
+            }
+            if (grant.plan().areas().size() > 2)
+                observation = RepositoryRecap.terminal(data, call.task().previous());
+            event = events.append(grant, "completed", observation, call.keys());
+        } else if (remaining.isEmpty()) {
+            events.append(grant, "observation", observation, call.keys());
+            return true;
+        } else event = events.decisionNeeded(grant, observation, call.keys(), receipt.commandId());
+        if (call.repository() != null && call.step() > 1 && call.task().verification() == null) {
+            db.update("""
+                    insert into review_finding_handoff(grant_ref,step,job_id,command_id,event_id,observation_digest,created_ms)
+                    values(?,?,?,?,?,?,?)
+                    """, grant.grantRef(), call.step(), call.job(), receipt.commandId(), event,
+                    ReviewJson.hash(text), System.currentTimeMillis());
+        }
         return true;
     }
 
@@ -296,10 +458,14 @@ class PilotReviewWorker {
             var signal = call.signals().get(i);
             return call.keys().get(i) + ": " + (detail ? "severity=" + signal.severity()
                     + ", confidence=" + signal.confidence() + ", redaction=" + Objects.requireNonNullElse(signal.redaction(),"REDACTED")
-                    : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()));
+                    : signal.type() + (signal.state() == null ? "" : ", status=" + signal.state()))
+                    + (signal.fileBytes() == null ? "" : ", file size=" + signal.fileBytes() + " bytes");
         }).collect(Collectors.joining("; "));
+        var advice = decision.advice();
         return rows + ". AI priority: " + call.keys().get(decision.focus() - 1)
-                + " (" + decision.reason() + "). " + decision.check().description;
+                + " (" + decision.reason() + "). " + decision.check().description
+                + (advice == null ? "" : " Saved category: " + call.securityCategory()
+                + ". Unconfirmed, metadata only. Conditional fix and verification: " + ReviewJson.json(advice));
     }
 
     private void fail(Grant grant, String message) {

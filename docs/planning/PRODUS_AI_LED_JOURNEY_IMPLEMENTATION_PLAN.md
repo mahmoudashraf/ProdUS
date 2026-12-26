@@ -1,6 +1,6 @@
 # ProdUS + LoomAI | AI-led customer journey implementation plan
 
-**20 December 2026 | Joint engineering proposal | Awaiting owner approval**
+**21 December 2026 | Joint engineering plan | Approved development installation**
 
 **Decision:** Keep one product and one registered ProdUS Brain. Let LoomAI choose the next useful investigation and prepare specific actions. Let ProdUS perform authorized work, record its effects and return those facts to the Brain. A customer may start with an idea, an existing repository, evidence from a pilot, or an operating product. A human specialist is optional from the first decision.
 
@@ -88,7 +88,7 @@ The first four new methods are in bold. The remaining names describe intended co
 | How do we test it? | `demand-experiment-design`, `pricing-strategy` | `journey-experiment`: offer, reachable population, denominator, threshold, cost and stop date. No outreach or pricing change. |
 | Can a customer complete the core task? | `customer-workflow-validation` | `journey-experiment` or `journey-interpret`: test the smallest product against unaided completion, effort and failures. |
 | Can we sustain it? | `unit-economics`, `operational-readiness` | `journey-interpret`: challenge assumptions against ProdUS calculations; propose capacity tests, not invented figures. |
-| Can the implementation deliver? | **`performance-review`**, **`reliability-review`** | After overview, the authorized PERFORMANCE and RELIABILITY phases of one source review. Trace growth or partial failures, check counterevidence, cite observed lines and propose a reproducible check. No edits. |
+| Can the implementation deliver? | **`performance-review`**, **`reliability-review`** | One autonomous, read-only repository review. After overview, each approved objective uses its skill for goals and good practice. Codex chooses files, commands and investigative approach. Evidence, uncertainty and a practical check matter, not finding quotas. |
 | What does an existing finding mean? | Existing restricted `security-risk-review` | Approved saved security detail only. Use redacted metadata to suggest a conditional fix and a check. No repository discovery or claims of confirmed impact. Other saved findings retain their approved path. |
 | What work is justified? | **`remediation-planning`** | `journey-plan`: turn accepted findings into selected tasks, exclusions, dependencies and proof criteria. No new scan, purchase or assignment. |
 | Who can help? | `expert-matching` | `journey-plan`: propose a brief and eligible offers, with DIY and colleague options. Check real availability and fresh quotes before approval. |
@@ -218,6 +218,146 @@ These are proposed work packages, not elapsed-time estimates. Implement on a bra
 | J4. Operations and proof | ProdUS + LoomAI after J2/J3 | Scenario calculator and operating log; reassessment, owner evidence acceptance and milestone comparison. | Reproduce cash/time examples; missing evidence stays unverified; updated inputs revise only affected decisions. |
 | J5. Release and return | ProdUS after J4 | Scoped launch decision, post-launch measurements, safe report, authorized reminders and cause-specific re-entry. | New revision cannot inherit approval. No private notes, economics, code or expert details in public summaries. Monitoring gaps visible. |
 | J6. Extend based on use | Joint after pilot | More verified roles, provider adapters, public research or specialized profiles where measured benefit justifies complexity. | Explicit provider, privacy, budget and rollout decision. No implicit billing, marketplace expansion or framework dependency. |
+
+### J3 owner workflow (21 December 2026)
+
+Open a completed review and select **Plan work from this review**. The decision
+starts at that product and reviewed revision. Check the scope before saving.
+While detail access is current, select an observation. After expiry, the
+owner can use only the retained assessment, not reopen the checkout or recover
+expired evidence. Edited planning notes are separate from the immutable
+report. A note about another observation must say where it came from.
+
+1. Review and accept notes individually. Choose which notes to include in
+   **Draft plan with LoomAI**, or choose **Plan manually**. The task sees
+   selected note text with the decision scope, not the repository, credentials
+   or full report. A plan is a suggestion; a request for evidence is not work.
+2. Edit priorities, dependencies, evidence, expected proof and the responsible
+   person. Start with DIY. For a fix, choose an owned workspace and service.
+   Add only matching scanner findings explicitly. No selection means none,
+   even if that service normally matches other scanner findings.
+3. Preview, select a dependency-complete subset, approve, then apply before
+   expiry. Withdrawal and preview do not create work. The API checks scope
+   again and records the service, milestone and scanner links atomically.
+   A brief linked to an existing service need not create a milestone.
+4. If the acknowledgement is lost, read the matching command in the journal.
+   Do not start another scan or another paid task. Check **View saved work**
+   and follow the service and milestone links. Return with dated evidence
+   for a specific task. Delivery is not proof. A mismatched revision or
+   missing confirmation cannot mark a fix verified.
+
+**Live development check, 21 December.** [Build a505be6](https://github.com/mahmoudashraf/ProdUS/actions/runs/50758013811)
+passed 184 backend checks (one additional skip) and 72 Studio tests. The
+existing demo API and Studio were updated in place; no new engine, worker,
+review permission or platform release was required. The signed-in owner used
+the archived public ProdUS review of 6e4d90b. Its performance proposal was
+retained. Reliability was an owner note from the prior verified observation,
+linked to the final assessment, not recovered raw evidence.
+
+The deployed Brain proposed two checks in one explicit task. The owner removed
+an unnecessary dependency and made the reliability task a conditional fix.
+The owner approved one DIY brief and one workspace service. Dropping the
+browser acknowledgement after commit recovered the original receipt. Identical
+replay returned that receipt, a stale new request conflicted, and another owner
+was denied. A fresh sign-in confirmed exactly one planned milestone, the
+intended proof, no due date, no new participants and zero scanner links.
+Both applied notes were absent from new planning options. Reviewing the pinned
+create method left reliability still open and performance unverified. There
+was no second repository review, automatic payment or deployment of a fix.
+The empty scanner selection was real; nonempty scanner mapping, proof of
+a completed fix and other negative cases are covered by tests, not claims
+about this specific review. This did not qualify a new skill package.
+
+### Engineering recheck (J3 to J4)
+
+1. Use reviewed, attributed findings while available. On a completed public review whose pin still matches, the owner may separately record a note with an area, location and issue. A note is owner testimony, not recovered Codex evidence. Archived summaries and control inventories do not become source findings.
+2. Give each fix one issue and a concrete proof requirement. Preview and accept the selected briefs or workspace milestones before making a change. Preserve this baseline. No coding, checkout, payment or new grant starts from accepting a plan.
+3. After the fix lands, open its task, refresh the public branch and approve one new, read-only check. The grant binds the applied task, original finding, repository, different commit, single review area and reservation. Codex inspects the target in one session. The manager assesses the cited result, not an empty findings list.
+4. Read the completed result and accept its evidence explicitly while the grant is current. Only that task receives proof. A supported change is source-level evidence, not proof of a deployment or passed runtime tests. A still-open issue needs more work; inconclusive evidence remains unverified. Keep other tasks, service acceptance and release decisions independent.
+
+### J4–J6 owner workflow (21 December 2026)
+
+Start at **Your decision** in the existing product, or at `/journey` for a
+private idea. Sign in as its owner. The journal, not a chat transcript,
+records the decision. **Choose another step** opens the other paths.
+
+1. **Test demand.** Save an alternative and a dated offer with a metric,
+   recipient count, threshold and deadline. Record actual results separately.
+   Two payments out of eight can meet the pilot threshold without proving
+   renewal, self-service or profitability. A payment is not proof of switching.
+2. **Check a customer task.** Record attempts, completions, help, source,
+   elapsed time and blockers. Assisted completions are part of the completed
+   count. A partial record is not permission to invent missing measurements.
+3. **Time and cost.** Enter a forecast, test a busier month, or log actuals.
+   Change assumptions on a copy. Changing basis does not copy forecast
+   amounts into actuals. Compare the same workload, volume, currency, time
+   period and exclusions. Review cash, unpaid work and spending limits
+   separately. A missing rate or capacity cannot count as zero.
+4. **Plan the work.** Choose evidence, route the task to yourself or the
+   selected service and review the exact effect. In **Work saved**, open
+   **Check this task**. Read the agreed proof and any linked milestone.
+   A fixed result needs a supporting observation from the right subject,
+   dated on or after assignment, the same version and explicit acceptance.
+   A review finishing does not establish a fix.
+5. **Record your decision.** Hold, narrow or stop without release details.
+   A pilot needs observed recovery, stated limits, risk exceptions, responder
+   and a review date. Proceed additionally requires outstanding work to be
+   resolved. Record the customer and cash ceilings for later comparisons.
+   Nothing is published automatically. Optional reminders are in-app only.
+   The downloaded text contains the decision and date, not private evidence.
+6. **Review pilot results.** Compare actual incidents, delivery failures,
+   capacity, revenue, cost, losses and volume with that decision. Follow
+   each concern to the relevant check. Entering a different observation or
+   checking a task does not silently clear a previous incident. Withdraw to
+   close the decision, or set a new goal for a different version. Prior
+   evidence and receipts stay in history; a previous approval cannot launch
+   the new version.
+
+**Live development evidence.** On the existing deployment a separate test
+owner chose **Continue without AI**. The first 16 records required no AI task.
+All work here used synthetic data. A full offer reached eight studios; two
+paid. Eight delivery attempts produced four unaided completions, two assisted
+and two failed. The 20-studio case reproduced the Relaybox figures above.
+A five-studio copy left the earlier forecast intact. Two-studio actuals gave
+USD 56 cash and USD 21.50 after 69 minutes. A later observation exceeded the
+monthly cap by USD 35 with negative USD 37 cash. It kept the earlier incident
+visible alongside five other concerns. A missing first cost stayed unknown.
+
+Opting back in caused no automatic request. Three explicit requests returned
+drafts: one next-step recommendation from the selected trial and follow-up
+and two interpretations of the same paid-pilot result. The last opened the
+exact saved result without inserting another. A signed-in owner verified
+only the pilot arithmetic. Lost browser acknowledgements on the follow-up
+and the DIY application recovered their original receipts. The original
+repository owner's two tasks and one planned milestone remained intact;
+the other owner was denied access (403). No new source review, purchase,
+invitation, actual launch or automatic monitoring was involved.
+
+**J6 decision.** The [paired adapter check](../../AI-Skills/README.md#21-december-2026-paired-external-check)
+uses the same buyer skill in two instruction contexts, not a second provider.
+Keep the current registered manager and review skills. Do not auto-select
+additional methods, add public research, claim live specialist availability,
+or pay for services by default. Manual controls and a role brief cover the
+absence of a matching offer. The disconnected browser job uses a separate
+test database, test identities and an unavailable model boundary before
+enabling a single controlled answer. Its quote and decline are not live
+customer transactions.
+
+**Final release.** [9991fea](https://github.com/mahmoudashraf/ProdUS/actions/runs/50770585367)
+is running in both Studio and the API on the existing development host.
+CI passed 192 backend tests (one staging-only skip), seven native worker
+checks, the disconnected browser test, 99 UI tests across 12 suites and
+11 skill tests. All four packaging jobs passed.
+
+On this pair, the incident remained the next check after confirming an
+unrelated calculation and dismissing a suggestion. The owner withdrew the
+limited pilot (record 27). That closed follow-up and cleared the reminder.
+A new goal (record 28) retained the history but started without demand,
+customer task or cost measurements. No earlier approval, recovery proof,
+export or evidence selection carried over. No new AI call was made.
+At 320 px, keyboard navigation through the steps, history and saved
+decision worked after reload without horizontal overflow or overlapping
+display controls.
 
 ### Skill delivery within J0–J6
 

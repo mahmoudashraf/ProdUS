@@ -30,6 +30,7 @@ import static com.produs.dto.PlatformDtos.toTeamShortlistResponse;
 @RequestMapping("/api/shortlists")
 @RequiredArgsConstructor
 public class TeamShortlistController {
+    private final com.produs.talent.TalentPolicy policy;
 
     private final TeamShortlistRepository shortlistRepository;
     private final PackageInstanceRepository packageRepository;
@@ -55,6 +56,8 @@ public class TeamShortlistController {
             );
         }
         return shortlists.stream()
+                .filter(s->user.getRole()==User.UserRole.ADMIN || s.getStatus()==TeamShortlist.ShortlistStatus.ARCHIVED
+                        || policy.listed(s.getTeam()))
                 .map(shortlist -> toTeamShortlistResponse(shortlist))
                 .toList();
     }
@@ -67,6 +70,7 @@ public class TeamShortlistController {
         PackageInstance packageInstance = packageRepository.findById(request.packageInstanceId())
                 .orElseThrow(() -> new IllegalArgumentException("Package not found"));
         requirePackageOwnerOrAdmin(user, packageInstance);
+        policy.require(request.teamId());
         Team team = teamRepository.findById(request.teamId())
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
 
@@ -94,6 +98,7 @@ public class TeamShortlistController {
         TeamShortlist shortlist = shortlistRepository.findById(shortlistId)
                 .orElseThrow(() -> new IllegalArgumentException("Shortlist record not found"));
         requirePackageOwnerOrAdmin(user, shortlist.getPackageInstance());
+        if(request.status()!=TeamShortlist.ShortlistStatus.ARCHIVED)policy.require(shortlist.getTeam().getId());
         shortlist.setStatus(request.status());
         shortlist.setNotes(request.notes());
         return toTeamShortlistResponse(shortlistRepository.save(shortlist));

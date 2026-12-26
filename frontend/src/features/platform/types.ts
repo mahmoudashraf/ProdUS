@@ -333,6 +333,7 @@ export interface AiAssistedProductAnalysisResponse {
   aiSharedDocuments: AiDocumentShare[];
   assistant: AssistantQueryResponse;
   aiApplied: boolean;
+  briefApplied?: boolean;
   fallbackReason?: string;
   analysisMode: ProductAnalysisMode;
   aiOpportunityReport?: AiOpportunityReport;
@@ -403,7 +404,17 @@ export type ProductShareSection =
   | 'FINDINGS_SUMMARY'
   | 'EVIDENCE_SUMMARY';
 
+export interface SharedReportSource {
+  historical?: boolean;
+  id: string;
+  createdAt: string;
+  version: number;
+  workspaceName?: string | null;
+}
+
 export interface ProductShareLink extends BaseRecord {
+  frozen?: boolean;
+  source?: SharedReportSource | null;
   productId: string;
   token: string;
   title: string;
@@ -420,6 +431,8 @@ export interface ProductShareLink extends BaseRecord {
 }
 
 export interface ProductShareLinkRequest {
+  reportId?: string;
+  previewVersion?: string;
   title?: string;
   audience?: ProductShareAudience;
   visibleSections?: ProductShareSection[];
@@ -437,6 +450,8 @@ export interface PublicShareSummary {
 }
 
 export interface PublicProductShare {
+  frozen?: boolean;
+  source?: SharedReportSource | null;
   productId: string;
   productName: string;
   summary?: string;
@@ -707,7 +722,7 @@ export interface ProductScannerSummary {
   ownerReviewEnabled?: boolean;
   ownerReviewMode?: 'source' | 'documents' | 'evidence';
   product: ProductProfile;
-  readinessScore: number;
+  readinessScore: number | null;
   counts: ScannerSummaryCounts;
   sources: ScanSource[];
   recentRuns: ScanRun[];
@@ -730,6 +745,17 @@ export type ScannerRiskState =
   | 'INCOMPLETE_CHECK';
 
 export interface ScannerRiskThread extends BaseRecord {
+  securityFinding?: boolean;
+  currentEvidenceId?: string | null;
+  savedFix?: {
+    id: string;
+    findingId: string;
+    category: string;
+    savedAt: string;
+    fix: string;
+    verification: string;
+    limitation: string;
+  } | null;
   productProfileId: string;
   workspaceId?: string;
   fingerprint: string;
@@ -837,7 +863,7 @@ export interface WorkspaceChatMessage {
 
 export interface WorkspaceChat {
   workspaceId: string;
-  threadId: string;
+  threadId: string | null;
   title: string;
   participants: WorkspaceChatParticipant[];
   messages: WorkspaceChatMessage[];
@@ -1065,6 +1091,7 @@ export interface RetentionCandidate {
 }
 
 export interface ScannerRetentionRun {
+  previewId?: string;
   dryRun: boolean;
   candidateCount: number;
   candidates: RetentionCandidate[];

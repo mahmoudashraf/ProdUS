@@ -4,7 +4,7 @@ Standalone Java 21 entry point: `com.produs.review.ReviewPilot serve` or
 `com.produs.review.ReviewPilot exercise` on the **test** classpath. No Docker,
 paid services, mock beans, mock login or customer configuration. Both modes boot
 ProdusApplication on HTTPS IPv4 loopback with the test profile, a new in-memory
-H2 database, Hibernate schema plus V035, one synthetic owner/product/completed
+H2 database, Hibernate schema plus the review test migrations, one synthetic owner/product/completed
 scan and one private finding. The real scheduler, MCP, signed receiver, outbox
 and owner service run in one JVM. This is not a supported deployment topology.
 
@@ -103,8 +103,8 @@ contains no secrets. Illustrative shape (values vary on every boot):
   "mcpUrl": "https://127.0.0.1:19573/mcp",
   "authorizeUrl": "https://127.0.0.1:19573/api/loomai/worker-runs/v1/bindings/review-pilot/authorize",
   "deliveryUrl": "https://127.0.0.1:19573/api/loomai/worker-runs/v1/bindings/review-pilot/events",
-  "authorizeBody": {"version":1,"bindingId":"review-pilot","applicationSubject":"pilot-owner-service","reviewGrantRef":"<uuid>","snapshotRef":"s-<digest>"},
-  "startBody": {"bindingRef":"review-pilot","reviewGrantRef":"<uuid>","snapshotRef":"s-<digest>","objective":"<synthetic review objective>"}
+  "authorizeBody": {"version":2,"bindingId":"review-pilot","specialistId":"repository-review","applicationSubject":"pilot-owner-service","reviewGrantRef":"<uuid>","snapshotRef":"s-<digest>"},
+  "startBody": {"specialistId":"repository-review","reviewGrantRef":"<uuid>","snapshotRef":"s-<digest>","objective":"<synthetic review objective>"}
 }
 ```
 

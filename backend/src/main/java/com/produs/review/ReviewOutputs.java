@@ -22,18 +22,28 @@ class ReviewOutputs {
     private static final Set<String> PROGRESS = Set.of("version", "runId", "reviewGrantRef", "snapshotRef", "cursor",
             "type", "status", "progress", "total", "summary", "message");
     private final ReviewGrants grants;
+    private final ReviewEvents events;
     private final JdbcTemplate db;
 
     @Transactional
     public Map<String, Object> authorize(Map<String, Object> request) {
-        envelope(request, Set.of("version", "reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject"));
+        if (!Integer.valueOf(2).equals(request.get("version")) || !request.keySet().equals(Set.of(
+                "version", "reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject", "specialistId")))
+            throw invalid();
+        String specialist = id(request, "specialistId");
+        if (!ReviewProperties.validSpecialist(specialist)) throw invalid();
         var checked = grants.authorized(request);
         Grant grant = checked.grant();
-        if (!grant.bindingId().equals(request.get("bindingId"))
+        if (!specialist.equals(grant.specialistId()) || !grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
-        if (grant.jobId() == null) grants.requireAdmission(grant.mode());
-        return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "snapshotRef", grant.snapshotRef(),
-                "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
+        if (grant.jobId() == null) {
+            grants.requireAdmission(grant.mode(), grant.plan());
+            if (grants.chatClosed(grant.grantRef())) throw denied();
+            db.update("update review_grants set owner_target='engage:claimed' where grant_ref=? and owner_target='engage'",
+                    grant.grantRef());
+        }
+        return Map.of("authorized", true, "reviewGrantRef", grant.grantRef(), "specialistId", grant.specialistId(),
+                "snapshotRef", grant.snapshotRef(), "evidenceScope", checked.scope(), "expiresAt", grant.expiresAt());
     }
 
     @Transactional
@@ -66,7 +76,8 @@ class ReviewOutputs {
                 if (evidence.isEmpty() && ("provisional".equals(status) || "revised".equals(status))) throw denied();
                 if (duplicateRevision(ref, proposal, revision, request))
                     return Map.of("cursor", cursor, "disposition", "duplicate");
-                if (!grant.active() && !"completed".equals(grant.jobState())) throw conflict();
+                if (!grant.active() && !"completed".equals(grant.jobState())
+                        && !observedBeforeFailure(grant, evidence)) throw conflict();
             }
             case "progress" -> {
                 envelope(request, PROGRESS);
@@ -84,6 +95,7 @@ class ReviewOutputs {
                 if (request.containsKey("gaps")) strings(request.get("gaps"));
                 if ("completed".equals(status) && (!"completed".equals(grant.jobState())
                         || grant.source() && !grants.sourceComplete(grant)
+                        || grant.ownerEvidence() && !grants.evidenceComplete(grant)
                         || strings(request.get("coverage")).size() != grant.scope().size()
                         || !strings(request.get("gaps")).isEmpty()
                         || grant.deadline() <= System.currentTimeMillis())) throw conflict();
@@ -99,12 +111,37 @@ class ReviewOutputs {
                 values(?,?,?,?,?,?,?)
                 """, ref, cursor, ordinal, proposal, revision, status, payload);
         if ("final".equals(type)) {
+            if (grant.source() && grant.methodDigest() != null)
+                db.update("""
+                        update product_review_runs set result=? where grant_ref=? and origin='review' and result='pending'
+                        """, "completed".equals(status) ? "complete" : "incomplete", ref);
+            // A manager stop can overtake its cancel command. Acknowledge the local stop
+            // through the signed outbox so the manager can retire the remote job.
+            if (grant.active()) events.append(grant, "cancelled", "Review stopped.", List.of());
             db.update("""
                     update review_grants set outcome=?,next_step=null,
                     job_state=case when job_state='running' then 'cancelled' else job_state end where grant_ref=?
                     """, status, ref);
         }
         return Map.of("cursor", cursor, "disposition", "stored");
+    }
+
+    // A late provisional output precedes the final cancellation on replay. Only allow
+    // references from a confirmed observation of this job. Failure can never satisfy completion.
+    private boolean observedBeforeFailure(Grant grant, List<String> refs) {
+        if (!"failed".equals(grant.jobState()) || grant.outcome() != null || refs.isEmpty()) return false;
+        Set<String> seen = new HashSet<>();
+        for (String payload : db.queryForList("""
+                select payload from review_events where grant_ref=? and seq<? and delivery='stored'
+                    and receipt_id is not null
+                """, String.class, grant.grantRef(), grant.watermark())) {
+            var event = object(payload);
+            if ("observation".equals(event.get("type")) && grant.jobId().equals(event.get("jobId"))
+                    && grant.runId().equals(event.get("runId")) && grant.snapshotRef().equals(event.get("snapshotRef"))
+                    && event.get("data") instanceof Map<?,?> data)
+                seen.addAll(evidence(data.get("evidenceRefs"), grant.scope()));
+        }
+        return seen.containsAll(refs);
     }
 
     // A transport cursor may change on replay. A proposal body at a given revision cannot.

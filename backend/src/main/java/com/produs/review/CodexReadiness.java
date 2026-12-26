@@ -18,23 +18,46 @@ final class CodexReadiness {
     private final OpenAiEvidenceClient provider;
     private final String digest;
     private final SourceReadiness source;
+    private final RepositoryReadiness repository;
 
     CodexReadiness(ReviewProperties config, OpenAiEvidenceClient provider) {
         this(config, new CodexSession(Path.of("/usr/local/bin/codex"), Path.of("/review/sessions"),
                 config.sourceReview() ? 65 : 20), provider);
     }
 
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider) {
+        this(target, session, provider, null);
+    }
+
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
+                   PrivateGitHubAccess.Access access) {
+        this(target, session, provider, access, ReviewProperties.RepositoryBudget.STANDARD);
+    }
+
+    CodexReadiness(ReviewRepository target, CodexSession session, OpenAiEvidenceClient provider,
+                   PrivateGitHubAccess.Access access, ReviewProperties.RepositoryBudget budget) {
+        this(target.digest(), null, session, provider, null, new RepositoryReadiness(target, session, provider,
+                new RepositoryCheckout(target, session.root(), null, null, access), budget));
+    }
+
     CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider) {
+        this(config, session, provider, config.getRepository() == null ? null
+                : new RepositoryCheckout(config.getRepository(), session.root(), config.getRepositoryTokenFile(), null));
+    }
+
+    CodexReadiness(ReviewProperties config, CodexSession session, OpenAiEvidenceClient provider, RepositoryCheckout checkout) {
         this(config.getCodexSnapshot(), config.sourceReview() ? config.getSourceRoot() : Path.of("/review/input"),
-                session, provider, config.sourceReview() ? new SourceReadiness(config, session, provider) : null);
+                session, provider, config.sourceReview() && checkout == null ? new SourceReadiness(config, session, provider) : null,
+                checkout == null ? null : new RepositoryReadiness(config.getRepository(), session, provider, checkout));
     }
 
     CodexReadiness(String digest, Path snapshot, CodexSession session, OpenAiEvidenceClient provider) {
-        this(digest, snapshot, session, provider, null);
+        this(digest, snapshot, session, provider, null, null);
     }
 
     private CodexReadiness(String digest, Path snapshot, CodexSession session, OpenAiEvidenceClient provider,
-                           SourceReadiness source) {
+                           SourceReadiness source, RepositoryReadiness repository) {
+        this.repository = repository;
         this.source = source;
         this.digest = digest;
         this.snapshot = snapshot;
@@ -70,7 +93,8 @@ final class CodexReadiness {
 
     boolean ready() {
         try {
-            if (source != null) source.check();
+            if (repository != null) repository.check();
+            else if (source != null) source.check();
             else checkedDocuments();
             return session.ready();
         } catch (IOException | RuntimeException e) {
@@ -79,8 +103,32 @@ final class CodexReadiness {
     }
 
     record Result(UUID thread, String finding, int inputTokens, int outputTokens) {}
-    record Turn(String phase, String finding) {}
-    record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
+    record Turn(String phase, String finding, String instruction) {
+        Turn(String phase, String finding) {
+            this(phase, finding, null);
+        }
+    }
+    record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+                String instruction, ReviewPlan plan, String methodDigest, Map<String,Object> verification) {
+        Task {
+            if (verification != null) verification = Map.copyOf(verification);
+        }
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction, ReviewPlan plan, String methodDigest) {
+            this(job, thread, phase, previous, files, focus, instruction, plan, methodDigest, null);
+        }
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction, ReviewPlan plan) {
+            this(job, thread, phase, previous, files, focus, instruction, plan, null);
+        }
+        PhaseMethod method() { return plan.method(methodDigest, phase); }
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction) {
+            this(job, thread, phase, previous, files, focus, instruction, ReviewPlan.LEGACY);
+        }
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus) {
+            this(job, thread, phase, previous, files, focus, null);
+        }
         Task(UUID job, UUID thread, String phase, List<Turn> previous) {
             this(job, thread, phase, previous, List.of(), List.of());
         }
@@ -88,6 +136,8 @@ final class CodexReadiness {
 
     Optional<Result> review(Task task, BooleanSupplier active) {
         try {
+            if (repository != null) return repository.review(task, active);
+            if (task.verification() != null) throw denied();
             if (source != null) return source.review(task, active);
             var docs = checkedDocuments();
             var history = new ArrayList<Map<String, String>>();
@@ -152,13 +202,8 @@ final class CodexReadiness {
                 || !(response.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer input) || input <= 0 || input > maxInput
                 || !(usage.get("output_tokens") instanceof Integer output) || output <= 0 || output > maxOutput
-                || !(response.get("output") instanceof List<?> items) || items.size()!=1
-                || !(items.getFirst() instanceof Map<?,?> item) || !"message".equals(item.get("type"))
-                || !"assistant".equals(item.get("role")) || !"completed".equals(item.get("status"))
-                || !(item.get("content") instanceof List<?> parts) || parts.size()!=1
-                || !(parts.getFirst() instanceof Map<?,?> part) || !"output_text".equals(part.get("type"))
-                || !(part.get("text") instanceof String result)) throw invalid();
-        return new Answer(result, input, output);
+                || response.get("incomplete_details") != null) throw invalid();
+        return new Answer(OpenAiEvidenceClient.completedText(response.get("output")), input, output);
     }
 
     static Answer parse(byte[] reply, String phase, String document) {

@@ -1,5 +1,3 @@
-import { Team } from './types';
-
 export type TeamMatchView = 'matches' | 'profile' | 'shortlist';
 
 export const teamMatchViews: Array<{
@@ -27,18 +25,6 @@ export const teamMatchViews: Array<{
     description: 'Keep the teams that can move into proposal and delivery.',
   },
 ];
-
-export const teamVerificationScore = (team: Team) => {
-  const scoreByStatus: Record<Team['verificationStatus'], number> = {
-    APPLIED: 48,
-    VERIFIED: 74,
-    CERTIFIED: 84,
-    SPECIALIST: 91,
-    OPERATIONS_READY: 96,
-    SUSPENDED: 20,
-  };
-  return scoreByStatus[team.verificationStatus] || 60;
-};
 
 export const teamMatchColor = (score: number) => {
   if (score >= 90) return '#13a66b';

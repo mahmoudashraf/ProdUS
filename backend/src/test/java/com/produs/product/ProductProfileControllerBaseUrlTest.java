@@ -8,7 +8,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 class ProductProfileControllerBaseUrlTest {
 
-    private final ProductProfileController controller = new ProductProfileController(null, null);
+    private final ProductProfileController controller = new ProductProfileController(null, null, null, null);
 
     @Test
     void apiBaseUrlUsesConfiguredPublicUrlWhenAvailable() {

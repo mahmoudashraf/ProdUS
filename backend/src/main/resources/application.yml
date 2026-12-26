@@ -230,6 +230,11 @@ spring:
   liquibase:
     enabled: false
 
+  # Dev uses Hibernate for entities; the Studio library is JDBC-only.
+  sql:
+    init:
+      schema-locations: classpath:db/changelog/V057__skill_library.sql
+
   h2:
     console:
       enabled: true

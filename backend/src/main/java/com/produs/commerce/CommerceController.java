@@ -60,6 +60,7 @@ import static com.produs.dto.PlatformDtos.toTeamReputationEventResponse;
 @RequiredArgsConstructor
 public class CommerceController {
 
+    private final com.produs.talent.TalentPolicy talent;
     private final QuoteProposalRepository proposalRepository;
     private final ContractAgreementRepository contractRepository;
     private final InvoiceRecordRepository invoiceRepository;
@@ -99,6 +100,7 @@ public class CommerceController {
     }
 
     @PostMapping("/packages/{packageId}/proposals")
+    @org.springframework.transaction.annotation.Transactional
     public QuoteProposalResponse createProposal(
             @AuthenticationPrincipal User user,
             @PathVariable UUID packageId,
@@ -109,6 +111,11 @@ public class CommerceController {
         Team team = teamRepository.findById(request.teamId())
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireTeamWriter(user, team);
+        if(request.status()!=null && request.status()!=QuoteProposal.ProposalStatus.DRAFT
+                && request.status()!=QuoteProposal.ProposalStatus.SUBMITTED)
+            throw new IllegalArgumentException("A new proposal must be a draft or a submission");
+        if(request.status()!=QuoteProposal.ProposalStatus.DRAFT)
+            requireNewEngagement(team,packageInstance.getOwner());
 
         QuoteProposal proposal = new QuoteProposal();
         proposal.setPackageInstance(packageInstance);
@@ -128,6 +135,7 @@ public class CommerceController {
     }
 
     @PutMapping("/proposals/{proposalId}/status")
+    @org.springframework.transaction.annotation.Transactional
     public QuoteProposalResponse updateProposalStatus(
             @AuthenticationPrincipal User user,
             @PathVariable UUID proposalId,
@@ -135,6 +143,15 @@ public class CommerceController {
     ) {
         QuoteProposal proposal = proposalRepository.findById(proposalId)
                 .orElseThrow(() -> new IllegalArgumentException("Proposal not found"));
+        if(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED || request.status()==QuoteProposal.ProposalStatus.SUBMITTED) {
+            if(!isAdmin(user) && !(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED
+                    ? isPackageOwner(user,proposal.getPackageInstance()) : isTeamManager(user,proposal.getTeam())))
+                throw new AccessDeniedException("Proposal status cannot be changed by this user");
+            if(request.status()==QuoteProposal.ProposalStatus.OWNER_ACCEPTED
+                    && proposal.getStatus()!=QuoteProposal.ProposalStatus.SUBMITTED)
+                throw new IllegalArgumentException("Only a submitted proposal can be accepted");
+            requireNewEngagement(proposal.getTeam(),proposal.getPackageInstance().getOwner());
+        }
         if (isAdmin(user)) {
             proposal.setStatus(request.status());
             QuoteProposal saved = proposalRepository.save(proposal);
@@ -164,6 +181,7 @@ public class CommerceController {
     }
 
     @PostMapping("/proposals/{proposalId}/contract")
+    @org.springframework.transaction.annotation.Transactional
     public ContractAgreementResponse createContract(
             @AuthenticationPrincipal User user,
             @PathVariable UUID proposalId,
@@ -173,11 +191,16 @@ public class CommerceController {
                 .orElseThrow(() -> new IllegalArgumentException("Proposal not found"));
         requirePackageOwnerOrAdmin(user, proposal.getPackageInstance());
 
+        talent.lock();
         ContractAgreement existing = contractRepository.findByProposalId(proposalId).orElse(null);
         if (existing != null) {
             return toContractAgreementResponse(existing);
         }
 
+        if(proposal.getStatus()!=QuoteProposal.ProposalStatus.SUBMITTED
+                && proposal.getStatus()!=QuoteProposal.ProposalStatus.OWNER_ACCEPTED)
+            throw new IllegalArgumentException("A submitted proposal is required");
+        requireNewEngagement(proposal.getTeam(),proposal.getPackageInstance().getOwner());
         ProjectWorkspace workspace = resolveWorkspace(request.workspaceId());
         if (workspace != null) {
             requireWorkspaceMatchesProposal(workspace, proposal);
@@ -292,6 +315,7 @@ public class CommerceController {
     }
 
     @PostMapping("/workspaces/{workspaceId}/support-subscriptions")
+    @org.springframework.transaction.annotation.Transactional
     public SupportSubscriptionResponse createSupportSubscription(
             @AuthenticationPrincipal User user,
             @PathVariable UUID workspaceId,
@@ -305,6 +329,7 @@ public class CommerceController {
             throw new AccessDeniedException("Support subscription cannot be created by this user");
         }
 
+        requireNewEngagement(team,workspace.getOwner());
         SupportSubscription subscription = new SupportSubscription();
         subscription.setWorkspace(workspace);
         subscription.setOwner(workspace.getOwner());
@@ -373,10 +398,16 @@ public class CommerceController {
     ) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
-        requireWorkspaceSupportViewer(user, workspace);
-        return supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
-                .map(request -> toSupportRequestResponse(request))
-                .toList();
+        var requests = supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        if (!isAdmin(user) && !isWorkspaceOwner(user, workspace)) {
+            var visible = visibleTeams(user);
+            requests = requests.stream().filter(request -> visible.test(request.getTeam())).toList();
+            if (requests.isEmpty() && subscriptionRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
+                    .noneMatch(subscription -> visible.test(subscription.getTeam()))) {
+                throw new AccessDeniedException("Workspace support requests are not available to this user");
+            }
+        }
+        return requests.stream().map(request -> toSupportRequestResponse(request)).toList();
     }
 
     @PostMapping("/workspaces/{workspaceId}/support-requests")
@@ -511,10 +542,15 @@ public class CommerceController {
     public List<DisputeCaseResponse> workspaceDisputes(@AuthenticationPrincipal User user, @PathVariable UUID workspaceId) {
         ProjectWorkspace workspace = workspaceRepository.findById(workspaceId)
                 .orElseThrow(() -> new IllegalArgumentException("Workspace not found"));
-        requireWorkspaceDisputeViewer(user, workspace);
-        return disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspaceId).stream()
-                .map(dispute -> toDisputeCaseResponse(dispute))
-                .toList();
+        var disputes = disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
+        if (!isAdmin(user) && !isWorkspaceOwner(user, workspace)) {
+            var visible = visibleTeams(user);
+            disputes = disputes.stream().filter(dispute -> visible.test(dispute.getTeam())).toList();
+            if (disputes.isEmpty()) {
+                throw new AccessDeniedException("Workspace disputes are not available to this user");
+            }
+        }
+        return disputes.stream().map(dispute -> toDisputeCaseResponse(dispute)).toList();
     }
 
     @PostMapping("/workspaces/{workspaceId}/disputes")
@@ -794,6 +830,13 @@ public class CommerceController {
         return team.getManager().getId().equals(user.getId());
     }
 
+    // Do not gate the owner's own team, or re-check listings to read or service existing contracts.
+    private void requireNewEngagement(Team team,User owner) {
+        if(isTeamManager(owner,team))return;
+        talent.lock();
+        talent.require(team.getId());
+    }
+
     private void requirePackageOwnerOrAdmin(User user, PackageInstance packageInstance) {
         if (isAdmin(user) || isPackageOwner(user, packageInstance)) {
             return;
@@ -829,43 +872,12 @@ public class CommerceController {
         throw new AccessDeniedException("Invoice is not available to this user");
     }
 
-    private void requireWorkspaceDisputeViewer(User user, ProjectWorkspace workspace) {
-        if (isAdmin(user) || isWorkspaceOwner(user, workspace)) {
-            return;
-        }
-        List<DisputeCase> workspaceDisputes = disputeRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId());
-        boolean managesAssignedTeam = workspaceDisputes.stream()
-                .anyMatch(dispute -> dispute.getTeam() != null && isTeamManager(user, dispute.getTeam()));
-        if (managesAssignedTeam) {
-            return;
-        }
-        Set<UUID> memberTeamIds = teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+    private java.util.function.Predicate<Team> visibleTeams(User user) {
+        Set<UUID> memberships = teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
                 .map(TeamMember::getTeam)
                 .map(Team::getId)
                 .collect(java.util.stream.Collectors.toSet());
-        boolean memberOfAssignedTeam = workspaceDisputes.stream()
-                .anyMatch(dispute -> dispute.getTeam() != null && memberTeamIds.contains(dispute.getTeam().getId()));
-        if (memberOfAssignedTeam) {
-            return;
-        }
-        throw new AccessDeniedException("Workspace disputes are not available to this user");
-    }
-
-    private void requireWorkspaceSupportViewer(User user, ProjectWorkspace workspace) {
-        if (isAdmin(user) || isWorkspaceOwner(user, workspace)) {
-            return;
-        }
-        boolean hasSubscriptionAccess = subscriptionRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
-                .anyMatch(subscription -> isTeamManager(user, subscription.getTeam()) || isTeamMember(user, subscription.getTeam()));
-        if (hasSubscriptionAccess) {
-            return;
-        }
-        boolean hasRequestAccess = supportRequestRepository.findByWorkspaceIdOrderByCreatedAtDesc(workspace.getId()).stream()
-                .anyMatch(request -> isTeamManager(user, request.getTeam()) || isTeamMember(user, request.getTeam()));
-        if (hasRequestAccess) {
-            return;
-        }
-        throw new AccessDeniedException("Workspace support requests are not available to this user");
+        return team -> team != null && (isTeamManager(user, team) || memberships.contains(team.getId()));
     }
 
     private void requireSupportParticipant(User user, ProjectWorkspace workspace, Team team) {

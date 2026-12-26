@@ -5,6 +5,7 @@ import com.produs.product.ProductProfile;
 import com.produs.product.ProductProfileRepository;
 import com.produs.repository.UserRepository;
 import com.produs.scanner.*;
+import com.produs.security.SupabaseJwtAuthenticationFilter;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -16,13 +17,17 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.time.Instant;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 
@@ -37,12 +42,18 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 @SpringBootTest(properties = {
         "spring.datasource.url=jdbc:h2:mem:reviews;DB_CLOSE_DELAY=-1;DB_CLOSE_ON_EXIT=FALSE",
+        "supabase.url=" + ReviewIntegrationTest.IDENTITY, "supabase.api-key=fixture",
         "produs.mcp.require-auth=true", "produs.mcp.api-key=ordinary",
         "produs.review.enabled=true", "produs.review.starts-enabled=true", "produs.review.worker-enabled=true",
         "produs.review.progress-enabled=true", "produs.review.binding-id=pilot",
         "produs.review.application-subject=produs-backend", "produs.review.runtime-origin=https://runtime.invalid",
         "produs.review.owner-enabled=true", "produs.review.connection-id=connection",
-        "produs.review.specialist=workflow-manager@1", "produs.review.issuer=test-issuer",
+        "produs.engage.enabled=true", "produs.engage.origin=https://owner.invalid",
+        "app.cors.allowed-origins=https://owner.invalid",
+        "produs.engage.installation-id=fixture","produs.engage.assignment-revision=1",
+        "produs.engage.manager-scopes=specialist:workflow-manager@1,specialist:workflow-repository-review@1",
+        "produs.review.specialist-id=repository-review",
+        "produs.review.binding-revision=1", "produs.review.release-id=rel-test", "produs.review.issuer=test-issuer",
         "produs.review.audience=dep-test", "produs.review.deployment-id=dep-test",
         "produs.review.tenant-id=tenant", "produs.review.customer-id=customer",
         "produs.review.backend-api-key=test-application-backend-key-0000001",
@@ -58,9 +69,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @DirtiesContext
 @Sql(scripts = {"/db/changelog/V035__loomai_review.sql", "/db/changelog/V036__owner_review_requests.sql",
         "/db/changelog/V037__review_pilot_budget.sql","/db/changelog/V038__review_cli_turns.sql",
-        "/db/changelog/V039__review_modes.sql"},
+        "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
+        "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
+        "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql",
+        "/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
+    static final String IDENTITY = "https://identity.invalid";
     static final String RUNTIME = "test-runtime-secret-for-callbacks-01";
     static final String WORKER = "test-worker-secret-for-events-only-02";
     static final String MCP = "test-dedicated-review-connection-03";
@@ -73,12 +88,16 @@ class ReviewIntegrationTest {
     @Autowired ReviewCommands commands;
     @Autowired ReviewEvents worker;
     @Autowired ReviewGrants grants;
+    @Autowired ReviewObservation observations;
+    @Autowired ProductReviewFindings retained;
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
+    @Autowired EngageProperties engage;
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
     @MockBean ReviewDelivery delivery;
     @MockBean ReviewRuntimeClient runtime;
+    @MockBean ConnectedGitHub github;
     @Autowired UserRepository users;
     @Autowired ProductProfileRepository products;
     @Autowired ScanSourceRepository sources;
@@ -86,6 +105,10 @@ class ReviewIntegrationTest {
     @Autowired ToolRunRepository tools;
     @Autowired ScannerEvidenceItemRepository items;
     @Autowired NormalizedFindingRepository findings;
+    @Autowired ScannerRiskLifecycleService lifecycle;
+    @Autowired ScannerRiskThreadRepository risks;
+    @Autowired com.produs.catalog.CatalogCoreSeedService catalog;
+    @Autowired com.produs.catalog.ServiceModuleRepository modules;
 
     private User owner;
     private Map<String, Object> approval;
@@ -95,11 +118,21 @@ class ReviewIntegrationTest {
     private String deadline;
     private static final String REVIEWS = "/api/scanner/reviews";
 
+    @org.junit.jupiter.api.BeforeAll
+    static void migrate(@Autowired JdbcTemplate db) {
+        ReviewSchema.engineeringAreas(db);
+    }
+
     @BeforeEach
     void createSnapshot() throws Exception {
+        config.setSkillStudioEnabled(false);
+        db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
+        config.setExtendedRepositoryReview(false);
+        config.setConnectedRepositories(false);
         config.setSyntheticScanId(null);
         config.setSourceScanId(null);
+        config.setRepository(null);
         config.setSourceProductId(null);
         config.setSourceOwnerId(null);
         config.setSourceRoot(Path.of("/review/input"));
@@ -136,6 +169,18 @@ class ReviewIntegrationTest {
         tool.setStatus(ToolRun.ToolStatus.COMPLETED);
         tool.setNormalizedCount(1);
         tools.save(tool);
+        var item = addFinding(tool, scan, product, "private");
+
+        approval = Map.of("productId", product.getId(), "scanId", scan.getId(),
+                "evidenceIds", List.of(item.getId()), "approveReadOnlyReview", true);
+        grant = object(mvc.perform(as(owner, post(OWNER)).contentType("application/json").content(json(approval)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        ref = (String) grant.get("reviewGrantRef");
+        evidence = (String) ((List<?>) grant.get("evidenceScope")).getFirst();
+        deadline = Instant.now().plusSeconds(900).toString();
+    }
+
+    private ScannerEvidenceItem addFinding(ToolRun tool, ScanRun scan, ProductProfile product, String fingerprint) {
         var item = new ScannerEvidenceItem();
         item.setToolRun(tool);
         item.setScanRun(scan);
@@ -150,22 +195,14 @@ class ReviewIntegrationTest {
         finding.setScanRun(scan);
         finding.setToolRun(tool);
         finding.setEvidenceItem(item);
-        finding.setFingerprint("private");
+        finding.setFingerprint(fingerprint);
         finding.setTitle("private");
         finding.setDescription("private");
         finding.setSourceTool("private");
         finding.setSeverity(NormalizedFinding.FindingSeverity.HIGH);
         findings.save(finding);
         item.setFinding(finding);
-        items.save(item);
-
-        approval = Map.of("productId", product.getId(), "scanId", scan.getId(),
-                "evidenceIds", List.of(item.getId()), "approveReadOnlyReview", true);
-        grant = object(mvc.perform(as(owner, post(OWNER)).contentType("application/json").content(json(approval)))
-                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
-        ref = (String) grant.get("reviewGrantRef");
-        evidence = (String) ((List<?>) grant.get("evidenceScope")).getFirst();
-        deadline = Instant.now().plusSeconds(900).toString();
+        return items.save(item);
     }
 
     private Map<String, Object> selection() {
@@ -326,16 +363,38 @@ class ReviewIntegrationTest {
         mvc.perform(as(other, post(OWNER)).contentType("application/json").content(json(approval))).andExpect(status().isForbidden());
         mvc.perform(as(other, get(OWNER + "/" + ref))).andExpect(status().isForbidden());
         var signed = signed(AUTH, authorization());
-        mvc.perform(signed).andExpect(status().isOk()).andExpect(jsonPath("$.authorized").value(true))
-                .andExpect(jsonPath("$.evidenceScope[0]").value(evidence))
-                .andExpect(jsonPath("$.expiresAt").value(grant.get("expiresAt")));
+        var authorized = object(mvc.perform(signed).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+        assertThat(authorized).containsExactlyInAnyOrderEntriesOf(Map.of("authorized", true,
+                "specialistId", "repository-review", "reviewGrantRef", ref, "snapshotRef", grant.get("snapshotRef"),
+                "evidenceScope", grant.get("evidenceScope"), "expiresAt", grant.get("expiresAt")));
         mvc.perform(signed).andExpect(status().isUnauthorized());
+        var old = authorization();
+        old.put("version", 1);
+        mvc.perform(signed(AUTH, old)).andExpect(status().isBadRequest());
+        for (String field : authorization().keySet()) {
+            var missing = authorization();
+            missing.remove(field);
+            mvc.perform(signed(AUTH, missing)).andExpect(status().isBadRequest());
+        }
+        for (String profile : List.of("not_a_profile", "UPPERCASE", "a".repeat(49))) {
+            var malformed = authorization();
+            malformed.put("specialistId", profile);
+            mvc.perform(signed(AUTH, malformed)).andExpect(status().isBadRequest());
+        }
+        for (String key : List.of("workerCapabilities", "workerCapability", "requiredCapability",
+                "workerMethodMapDigest", "bindingRef", "evidenceScope", "mode")) {
+            var mixed = authorization();
+            mixed.put(key, "unexpected");
+            mvc.perform(signed(AUTH, mixed)).andExpect(status().isBadRequest());
+        }
+        assertThat(grants.lock(ref).methodDigest()).isNull();
         mvc.perform(signed(AUTH, authorization()).content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), WORKER, Instant.now())).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization(), RUNTIME, Instant.now().minusSeconds(360))).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, authorization()).queryParam("url", "bad")).andExpect(status().isUnauthorized());
         mvc.perform(signed(AUTH, Map.of("oversize", "x".repeat(MAX_BODY)))).andExpect(status().isPayloadTooLarge());
-        for (String key : List.of("reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject")) {
+        for (String key : List.of("reviewGrantRef", "snapshotRef", "bindingId", "applicationSubject", "specialistId")) {
             var bad = authorization();
             bad.put(key, "foreign");
             mvc.perform(signed(AUTH, bad)).andExpect(status().isForbidden());
@@ -435,6 +494,22 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void earlyManagerFinalReportsTheLocalStopOnceEvenIfReplayed() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        var partial = output("final","finish-early");
+        partial.put("status","partial");
+        mvc.perform(signed(OUTPUT,partial)).andExpect(status().isAccepted());
+        mvc.perform(signed(OUTPUT,partial)).andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.disposition").value("duplicate"));
+        worker.executeNext();
+        var status = commands.execute(ReviewTool.STATUS, args("confirm"));
+        assertThat(status).containsEntry("jobState","cancelled").containsEntry("eventWatermark",2);
+        assertThat(json(status.get("events"))).contains("\"type\":\"cancelled\"");
+        assertThat(count("review_events")).isEqualTo(2);
+    }
+
+    @Test
     void cancellationFencesWorkAndReplaysDuringDrain() {
         var start = commands.execute(ReviewTool.START, start());
         config.setStartsEnabled(false);
@@ -447,6 +522,30 @@ class ReviewIntegrationTest {
         worker.executeNext();
         assertThat(count("review_events")).isOne();
         assertThat(commands.execute(ReviewTool.STEER, steer(start))).containsEntry("status", "rejected");
+    }
+
+    @Test
+    void lateObservationAdviceDoesNotBlockCancellationOrAllowFalseSuccess() throws Exception {
+        commands.execute(ReviewTool.START, start());
+        worker.executeNext();
+        db.update("update review_grants set job_state='failed',next_step=null,watermark=2 where grant_ref=?",ref);
+        var late = proposal(1,"provisional");
+        mvc.perform(signed(OUTPUT,late)).andExpect(status().isConflict());
+        db.update("update review_events set delivery='stored',receipt_id='receipt',due_at=null where grant_ref=? and seq=1",ref);
+        mvc.perform(signed(OUTPUT,late)).andExpect(status().isAccepted());
+        var outcome = output("final","c2");
+        outcome.put("status","completed");
+        outcome.put("coverage",List.of(evidence));
+        outcome.put("gaps",List.of());
+        outcome.put("proposals",List.of(Map.of("id","p","revision",1)));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isConflict());
+        outcome.put("status","cancelled");
+        outcome.put("coverage",List.of());
+        outcome.put("gaps",List.of("Cancelled"));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        assertThat(grants.lock(ref).outcome()).isEqualTo("cancelled");
+        assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+        mvc.perform(signed(OUTPUT,proposal(2,"revised"))).andExpect(status().isConflict());
     }
 
     @Test
@@ -523,13 +622,28 @@ class ReviewIntegrationTest {
     }
 
     private Map<String,Object> beginEvidenceReview() throws Exception {
+        approveEvidenceReview(false);
+        return commands.execute(ReviewTool.START,start());
+    }
+
+    private void approveEvidenceReview(boolean multiple) throws Exception {
+        approveEvidenceReview(multiple, false);
+    }
+
+    private void approveEvidenceReview(boolean multiple, boolean guidance) throws Exception {
+        if (multiple) {
+            var original = items.findById((UUID)((List<?>)approval.get("evidenceIds")).getFirst()).orElseThrow();
+            var second = addFinding(original.getToolRun(), original.getScanRun(), original.getProductProfile(), "second");
+            approval = new HashMap<>(approval);
+            approval.put("evidenceIds", List.of(original.getId(), second.getId()));
+        }
         config.setOwnerEvidenceEnabled(true);
         config.setPilotId("owner");
         db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'owner','pilot',50000)");
         when(provider.ready()).thenReturn(true);
         privateWorker().poll();
         mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.choices.length()").value(1))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.choices.length()").value(multiple ? 2 : 1))
                 .andExpect(jsonPath("$.ownerEvidence").value(true)).andExpect(jsonPath("$.syntheticReview").value(false));
         var request = selection();
         mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
@@ -537,6 +651,7 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,post(OWNER)).contentType("application/json").content(json(approval)))
                 .andExpect(status().isForbidden());
         request.put("approveOwnerEvidence",true);
+        if (guidance) request.put("approveSecurityGuidance", true);
         when(runtime.start(any())).thenAnswer(call -> {
             ReviewGrants.Grant saved = call.getArgument(0);
             ref = saved.grantRef();
@@ -545,14 +660,365 @@ class ReviewIntegrationTest {
             return Map.of("runId","run","status","RUNNING","revision",1);
         });
         when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
-        when(provider.review(anyList(),anyBoolean())).thenAnswer(call -> {
+        when(provider.review(anyList(),anyBoolean(),anyString())).thenAnswer(call -> {
             List<OpenAiEvidenceClient.Signal> signals = call.getArgument(0);
-            String body = new String(new OpenAiEvidenceClient().request(signals,call.getArgument(1)),UTF_8);
+            String body = new String(new OpenAiEvidenceClient().request(signals,call.getArgument(1),call.getArgument(2)),UTF_8);
             assertThat(body).contains("OPEN","NONE","SCAN_RESULT").doesNotContain("private","synthetic",ref,evidence);
             return Optional.of(decision);
         });
         startReview(request);
-        return commands.execute(ReviewTool.START,start());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void oneApprovedSecurityDetailReachesLoomAndOwnerWithoutSourceOrExtraCalls(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        db.update("update normalized_findings set finding_category='DEPENDENCY_VULNERABILITY' where scan_run_id=?",
+                approval.get("scanId"));
+        approveEvidenceReview(false, true);
+        assertThat(grants.lock(ref).securityGuidance()).isTrue();
+        var opening = start();
+        opening.put("instruction","Explore the checkout directly.");
+        var receipt = commands.execute(ReviewTool.START,opening);
+        var instance = privateWorker();
+        var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),root);
+        org.springframework.test.util.ReflectionTestUtils.setField(instance, "evidenceSession",session);
+        instance.poll();
+        var guidance = steer(receipt);
+        verify(provider).review(anyList(),eq(false),eq("Prioritize only the selected saved metadata. State uncertainty."));
+        guidance.put("instruction","Continue with the checkout.");
+        commands.execute(ReviewTool.STEER,guidance);
+        when(provider.parse(any(),eq(1),eq(true))).thenCallRealMethod();
+        when(provider.requestOnce(any())).thenAnswer(call -> {
+            var body = object((byte[])call.getArgument(0));
+            assertThat(body).containsEntry("model",OpenAiEvidenceClient.MODEL).containsEntry("store",false)
+                    .containsEntry("max_output_tokens",256).doesNotContainKeys("tools","previous_response_id");
+            assertThat(body.get("instructions").toString()).contains("Confidence calibration", "security-risk-review");
+            assertThat(object(body.get("input").toString())).containsOnlyKeys("category","savedFinding");
+            assertThat(body.toString()).doesNotContain("checkout");
+            assertThat(body.get("input").toString()).contains("DEPENDENCY_VULNERABILITY","SCAN_RESULT","OPEN")
+                    .doesNotContain("description","title","source","private",ref,evidence,root.toString());
+            var advice = Map.of("focus",1,"check","CHECK_RECENCY","reason","LIMITED_CONTEXT",
+                    "limitation","Version unconfirmed.","fix","If affected, update the package.",
+                    "verification","Check the installed release.");
+            var message = Map.of("type","message","role","assistant","status","completed","content",
+                    List.of(Map.of("type","output_text","text",json(advice))));
+            return Optional.of(json(Map.of("status","completed","model",OpenAiEvidenceClient.MODEL,
+                    "usage",Map.of("input_tokens",780,"output_tokens",75),"output",List.of(message))).getBytes(UTF_8));
+        });
+        instance.poll();
+        instance.poll();
+        verify(provider,times(1)).requestOnce(any());
+        verify(provider,never()).review(anyList(),eq(true),anyString());
+        assertThat(json(commands.execute(ReviewTool.STATUS,args("status"))))
+                .contains("If affected, update the package.","Version unconfirmed.","Check the installed release.");
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.evidenceUpdates[1].focus").value(evidence))
+                .andExpect(jsonPath("$.evidenceUpdates[1].advice.fix").value("If affected, update the package."))
+                .andExpect(jsonPath("$.evidenceUpdates[0].advice").doesNotExist());
+        assertThat(count("review_pilot_calls")).isEqualTo(2);
+        verifySecurityHandoff();
+        db.update("update normalized_findings set finding_category='AUTH_ACCESS_CONTROL' where scan_run_id=?",
+                approval.get("scanId"));
+        assertThatThrownBy(() -> grants.verify(grants.lock(ref))).hasMessageContaining("403");
+    }
+
+    private void verifySecurityHandoff() throws Exception {
+        UUID product = (UUID) approval.get("productId");
+        var risk = lifecycle.currentProductRisks(product).getFirst();
+        var endpoint = REVIEWS + "/" + ref + "/security-fix";
+        var body = new HashMap<String,Object>();
+        body.put("productId", product);
+        body.put("riskId", risk.getId());
+        body.put("evidenceId", ((List<?>) approval.get("evidenceIds")).getFirst());
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        var outcome = output("final","done");
+        outcome.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        var stranger = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID() + "@example.invalid").build());
+        mvc.perform(as(stranger,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isForbidden());
+        for (String key : List.of("productId", "riskId", "evidenceId")) {
+            var wrong = new HashMap<>(body);
+            wrong.put(key, UUID.randomUUID());
+            mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(wrong)))
+                    .andExpect(status().isForbidden());
+        }
+        assertThat(risks.findById(risk.getId()).orElseThrow().getSavedFix()).isNull();
+        var receipt = object(mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.fixId").value(receipt.get("fixId")));
+        var current = risks.findById(risk.getId()).orElseThrow();
+        assertThat(current.getWorkspace()).isNull();
+        assertThat(current.getCurrentState()).isEqualTo(risk.getCurrentState());
+        assertThat(current.getSavedFix().fix()).isEqualTo("If affected, update the package.");
+        mvc.perform(as(owner,get("/api/scanner/products/" + product + "/risks/current")))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.groups[0].risks[0].securityFinding").value(true))
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.verification").value("Check the installed release."))
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.reviewRef").doesNotExist());
+        catalog.seedCoreCatalog();
+        var service = modules.findByStableCode("security.api_review").orElseThrow();
+        var workspace = object(mvc.perform(as(owner,post("/api/workspaces")).contentType("application/json")
+                .content(json(Map.of("productProfileId",product,"name","Booking fixes","status","ACTIVE_DELIVERY"))))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsByteArray());
+        var path = "/api/workspaces/" + workspace.get("id");
+        mvc.perform(as(owner,put(path+"/findings/"+risk.getId()+"/assignment")).contentType("application/json")
+                .content(json(Map.of("serviceModuleId",service.getId(),"addService",true,
+                        "expectedUpdatedAt",current.getUpdatedAt().toString()))))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.savedFix.id").value(receipt.get("fixId")));
+        mvc.perform(as(owner,get(path+"/scanner/risks/current"))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[0].risks[0].savedFix.fix").value("If affected, update the package."))
+                .andExpect(jsonPath("$.groups[0].risks[0].recommendedModule.id").value(service.getId().toString()));
+        current = risks.findById(risk.getId()).orElseThrow();
+        verifyFindingCheck(current);
+        var verified = "$.groups[*].risks[?(@.id == '" + risk.getId() + "')]";
+        mvc.perform(as(owner,get(path+"/scanner/risks/current"))).andExpect(status().isOk())
+                .andExpect(jsonPath(verified + ".currentState").value("FIXED_BY_LATEST_SCAN"))
+                .andExpect(jsonPath(verified + ".savedFix.id").value(receipt.get("fixId")));
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        current = risks.findById(risk.getId()).orElseThrow();
+        current.setCurrentState(ScannerRiskThread.RiskState.RETURNED);
+        current.setCurrentFinding(null);
+        risks.save(current);
+        mvc.perform(as(owner,post(endpoint)).contentType("application/json").content(json(body)))
+                .andExpect(status().isConflict());
+        assertThat(current.currentFix()).isNull();
+        assertThat(count("review_pilot_calls")).isEqualTo(2);
+    }
+
+    @Test
+    void fixVerificationRequiresCompletedMatchingCoverage() {
+        verifyFindingCheck(lifecycle.currentProductRisks((UUID) approval.get("productId")).getFirst());
+    }
+
+    private void verifyFindingCheck(ScannerRiskThread current) {
+        var baseline = runs.findById((UUID) approval.get("scanId")).orElseThrow();
+        var original = tools.findByScanRunIdOrderByCreatedAtAsc(baseline.getId()).getFirst();
+        original.setToolKey("fixture");
+        tools.save(original);
+        lifecycle.markRiskReadyToCheck(current);
+
+        var report = new ScanRun();
+        report.setScanSource(baseline.getScanSource());
+        report.setRequestedBy(owner);
+        report.setProductProfile(baseline.getProductProfile());
+        report.setComparisonBaseRunId(baseline.getId());
+        report.setStatus(ScanRun.RunStatus.COMPLETED);
+        runs.save(report);
+        var check = new ToolRun();
+        check.setScanRun(report);
+        check.setToolName("Fixture");
+        check.setToolKey("fixture");
+        check.setStatus(ToolRun.ToolStatus.FAILED);
+        tools.save(check);
+        assertNotVerified(report, current);
+        check.setStatus(ToolRun.ToolStatus.COMPLETED);
+        check.setToolKey("other");
+        tools.save(check);
+        assertNotVerified(report, current);
+        check.setToolKey("fixture");
+        tools.save(check);
+        report.setBranchRef("another-branch");
+        assertNotVerified(report, current);
+        report.setBranchRef(null);
+        report.setScanPlan(json(Map.of("intent","CHECK_FIXES","findingIds",List.of(UUID.randomUUID()))));
+        assertNotVerified(report, current);
+
+        report.setScanPlan(json(Map.of("intent","CHECK_FIXES","findingIds",List.of(current.getCurrentFinding().getId()))));
+        runs.save(report);
+        lifecycle.syncCompletedRun(report);
+        assertThat(lifecycle.compareRun(report).fixed()).hasSize(1);
+        assertThat(risks.findById(current.getId()).orElseThrow().getCurrentState())
+                .isEqualTo(ScannerRiskThread.RiskState.FIXED_BY_LATEST_SCAN);
+    }
+
+    private void assertNotVerified(ScanRun report, ScannerRiskThread current) {
+        lifecycle.syncCompletedRun(report);
+        var comparison = lifecycle.compareRun(report);
+        assertThat(comparison.complete()).isFalse();
+        assertThat(comparison.fixed()).isEmpty();
+        assertThat(risks.findById(current.getId()).orElseThrow().getCurrentState())
+                .isEqualTo(ScannerRiskThread.RiskState.READY_TO_CHECK);
+    }
+
+    @Test
+    void bothEvidenceCallsMustFitBeforeAdmissionEvenIfFundsChangeAfterApproval() throws Exception {
+        approveEvidenceReview(false);
+        db.update("update review_pilot_budget set reserved_micros=25000");
+        assertThat(grants.available(ReviewProperties.Mode.EVIDENCE)).isFalse();
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START,start())).hasMessageContaining("503");
+        assertThat(grants.lock(ref).jobId()).isNull();
+        privateWorker().poll();
+        verify(provider,never()).review(anyList(),anyBoolean(),anyString());
+        assertThat(count("review_pilot_calls")).isZero();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(25000);
+    }
+
+    @Test
+    void oneDetailPerEvidenceJobEvenWithDisjointReferencesAndRestarts() throws Exception {
+        approveEvidenceReview(true);
+        var scope = List.copyOf(grants.verify(grants.lock(ref)).ids().keySet());
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START,start())).hasMessageContaining("403");
+        var request = start();
+        request.put("evidenceScope",scope);
+        var receipt = commands.execute(ReviewTool.START,request);
+        assertThat(commands.execute(ReviewTool.START,request)).isEqualTo(receipt);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(50000);
+        privateWorker().poll();
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.prioritizedCount").value(2)).andExpect(jsonPath("$.detailCount").value(0));
+        var other = steer(receipt);
+        other.put("commandId","both");
+        other.put("evidenceRefs",scope);
+        assertThat(commands.execute(ReviewTool.STEER,other)).containsEntry("status","rejected");
+        var applied = commands.execute(ReviewTool.STEER,steer(receipt));
+        assertThat(applied).containsEntry("status","applied");
+        other.put("commandId","another");
+        other.put("evidenceRefs",List.of(scope.getLast()));
+        other.put("expectedJobRevision",2);
+        assertThat(commands.execute(ReviewTool.STEER,other)).containsEntry("status","rejected");
+        privateWorker().poll();
+        assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).isEqualTo(applied);
+        privateWorker().poll();
+        verify(provider).review(argThat(list -> list.size()==2),eq(false),eq("opaque"));
+        verify(provider).review(argThat(list -> list.size()==1),eq(true),eq("opaque"));
+        assertThat(count("review_pilot_calls")).isEqualTo(2);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(50000);
+        assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls",Integer.class)).isEqualTo(50000);
+        var replay = commands.execute(ReviewTool.STATUS,args("status"));
+        assertThat(replay).containsEntry("coverage",scope).containsEntry("eventWatermark",3);
+        var events = (List<?>) replay.get("events");
+        assertThat(events.stream().map(event -> ((Map<?,?>)event).get("type").toString()).toList())
+                .containsExactly("observation","observation","completed");
+        assertThat(json(events.get(1))).contains(evidence).doesNotContain(scope.getLast());
+        var outcome = output("final","done");
+        outcome.put("summary","Verify repeat delivery before approving a fix.");
+        outcome.putAll(Map.of("status","completed","coverage",scope,"gaps",List.of()));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("completed"))
+                .andExpect(jsonPath("$.prioritizedCount").value(2)).andExpect(jsonPath("$.detailCount").value(1));
+        var product=(UUID)approval.get("productId");
+        var review=UUID.fromString(ref);
+        assertThat(observations.identity(owner,product,review,1,0)).hasSize(64);
+        assertThatThrownBy(()->observations.identity(owner,UUID.randomUUID(),review,1,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.identity(owner,product,review,2,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,0)).isInstanceOf(RuntimeException.class);
+        db.update("update review_grants set expires_at=? where grant_ref=?",System.currentTimeMillis()-1,ref);
+        assertThat(observations.assessmentIdentity(owner,product,review,0)).hasSize(64);
+        assertThatThrownBy(()->observations.identity(owner,product,review,1,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,UUID.randomUUID(),review,0)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,1)).isInstanceOf(RuntimeException.class);
+        db.update("update review_grants set revoked=true where grant_ref=?",ref);
+        assertThatThrownBy(()->observations.assessmentIdentity(owner,product,review,0)).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
+    void restartAfterDetailCommitOnlyPublishesTheMissingTerminal() throws Exception {
+        var receipt = beginEvidenceReview();
+        privateWorker().poll();
+        commands.execute(ReviewTool.STEER,steer(receipt));
+        var interrupted = spy(new ReviewEvents(grants, config, db));
+        doThrow(new IllegalStateException("interrupted terminal")).when(interrupted)
+                .append(any(ReviewGrants.Grant.class),eq("completed"),anyString(),anyList());
+        var instance = new PilotReviewWorker(config, new ScannerProperties(), db, tx, grants, interrupted, provider);
+        assertThatThrownBy(instance::poll).hasMessageContaining("interrupted terminal");
+        assertThat(grants.lock(ref).watermark()).isEqualTo(2);
+        assertThat(grants.lock(ref).jobState()).isEqualTo("running");
+        assertThat(grants.evidenceProgress(grants.lock(ref)).detailed()).isOne();
+        privateWorker().poll();
+        assertThat(grants.lock(ref).watermark()).isEqualTo(3);
+        assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
+        verify(provider,times(2)).review(anyList(),anyBoolean(),anyString());
+    }
+
+    @Test
+    void missingDetailPreservesPrioritiesButNeverCompletes() throws Exception {
+        beginEvidenceReview();
+        privateWorker().poll();
+        assertThat(db.queryForObject("select next_step from review_grants where grant_ref=?",Long.class,ref))
+                .isGreaterThan(System.currentTimeMillis()+50_000);
+        db.update("update review_grants set next_step=0 where grant_ref=?",ref);
+        privateWorker().poll();
+        var status = commands.execute(ReviewTool.STATUS,args("read"));
+        assertThat(status).containsEntry("jobState","failed").containsEntry("coverage",List.of());
+        verify(provider,never()).review(anyList(),eq(true),anyString());
+        var outcome = output("final","done");
+        outcome.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isConflict());
+        outcome.put("status","failed");
+        mvc.perform(signed(OUTPUT,outcome)).andExpect(status().isAccepted());
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("partial"))
+                .andExpect(jsonPath("$.prioritizedCount").value(1)).andExpect(jsonPath("$.detailCount").value(0))
+                .andExpect(jsonPath("$.evidenceUpdates[0].focus").value(evidence));
+        mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.recent[0].outcome").value("partial"));
+    }
+
+    @Test
+    void cancellationAfterInventoryDoesNotRunDetailOrChargeAgain() throws Exception {
+        var receipt = beginEvidenceReview();
+        privateWorker().poll();
+        commands.execute(ReviewTool.STEER,steer(receipt));
+        var cancel = args("stop");
+        cancel.put("reason","owner stopped");
+        commands.execute(ReviewTool.CANCEL,cancel);
+        privateWorker().poll();
+        assertThat(grants.lock(ref).jobState()).isEqualTo("cancelled");
+        verify(provider,never()).review(anyList(),eq(true),anyString());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(50000);
+    }
+
+    @Test
+    void acceptedBriefAndSteerSurviveReplayWithoutLeakingIntoReceiptsOrRetainedHistory() throws Exception {
+        approveEvidenceReview(false);
+        var opening = start();
+        String brief = "  Compare the supplied signals.\nExplain priority.  ";
+        opening.put("instruction",brief);
+        var receipt = commands.execute(ReviewTool.START,opening);
+        assertThat(commands.execute(ReviewTool.START,opening)).isEqualTo(receipt);
+        assertThat(json(receipt)).doesNotContain(brief.strip().split("\n")[0]);
+        var early = steer(receipt);
+        early.put("commandId","early");
+        early.put("instruction","Wrong turn");
+        assertThat(commands.execute(ReviewTool.STEER,early)).containsEntry("status","rejected");
+        assertThat(grants.managerTurn(grants.lock(ref),1).orElseThrow().instruction()).isEqualTo(brief);
+        privateWorker().poll();
+        var follow = steer(receipt);
+        follow.put("instruction","Identify missing details.");
+        var applied = commands.execute(ReviewTool.STEER,follow);
+        assertThat(commands.execute(ReviewTool.STEER,follow)).isEqualTo(applied);
+        early.put("commandId","stale");
+        assertThat(commands.execute(ReviewTool.STEER,early)).containsEntry("status","stale");
+        outbox.purge();
+        privateWorker().poll();
+        verify(provider).review(anyList(),eq(false),eq(brief));
+        verify(provider).review(anyList(),eq(true),eq("Identify missing details."));
+        assertThat(json(commands.execute(ReviewTool.STATUS,args("read"))))
+                .doesNotContain("Compare the supplied", "Wrong turn", "Identify missing details");
+        String stored = "select count(*) from review_commands where manager_instruction is not null";
+        assertThat(db.queryForObject(stored,Integer.class)).isEqualTo(2);
+        db.update("update review_grants set expires_at=? where grant_ref=?",System.currentTimeMillis()-1,ref);
+        outbox.purge();
+        assertThat(db.queryForObject(stored,Integer.class)).isZero();
+        assertThat(count("review_commands")).isEqualTo(4);
+    }
+
+    @Test
+    void invalidManagerBriefCannotStartOrSpendWorkerBudget() throws Exception {
+        approveEvidenceReview(false);
+        for (String bad : List.of("  ", "x".repeat(2049), "a\0b")) {
+            var opening = start();
+            opening.put("instruction",bad);
+            assertThatThrownBy(() -> commands.execute(ReviewTool.START,opening)).hasMessageContaining("400");
+        }
+        assertThat(count("review_commands")).isZero();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isZero();
     }
 
     @Test
@@ -564,15 +1030,86 @@ class ReviewIntegrationTest {
         assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
         assertThat(db.queryForObject("select next_step from review_grants where grant_ref=?",Long.class,ref)).isNull();
         assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),null);
-        assertThat(db.queryForObject("select state from review_pilot_calls", String.class)).isEqualTo("discarded");
+        assertThat(count("review_pilot_calls")).isZero();
+        verify(provider,never()).review(anyList(),anyBoolean(),anyString());
     }
 
     @Test
-    void alreadyQueuedEvidenceSteerDoesNotRequestAnotherDecision() throws Exception {
+    void ownerEvidenceCannotBeSteeredBeforeTheInventory() throws Exception {
         var receipt = beginEvidenceReview();
-        assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).containsEntry("status","applied");
+        assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).containsEntry("status","rejected");
         privateWorker().poll();
-        assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),null);
+        assertDecision(object(db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref)),"start");
+        assertThat(grants.lock(ref).revision()).isOne();
+    }
+
+    @Test
+    void signedEvidenceOrderCannotBeReplacedBySnapshotOrAnotherScope() throws Exception {
+        approveEvidenceReview(true);
+        var saved = grants.lock(ref);
+        assertThat(saved.specialistReleaseId()).isEqualTo("rel-test");
+        assertThat(saved.bindingRevision()).isEqualTo(1L);
+        var approved = List.copyOf(grants.verify(saved).ids().keySet());
+        for (var wrong : List.of(List.of(saved.snapshotRef()), approved.reversed(), List.of(approved.getFirst()))) {
+            var command = start();
+            command.put("evidenceScope", wrong);
+            assertThatThrownBy(() -> commands.execute(ReviewTool.START, command)).hasMessageContaining("403");
+        }
+        assertThat(grants.lock(ref).jobId()).isNull();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isZero();
+    }
+
+    @Test
+    void changedRecipientStopsReauthorizationSteeringReopenAndDelivery() throws Exception {
+        var receipt = beginEvidenceReview();
+        var saved = grants.lock(ref);
+        assertThat(saved.specialistId()).isEqualTo("repository-review");
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.specialistId").value(saved.specialistId()))
+                .andExpect(jsonPath("$.evidenceScope[0]").value(evidence));
+        privateWorker().poll();
+        assertThat(grants.lock(ref).watermark()).isOne();
+        var scope = config.admissionScope(ReviewProperties.Mode.EVIDENCE);
+        try {
+            config.setSpecialistId("different-profile");
+            var changed = authorization();
+            changed.put("specialistId", "different-profile");
+            mvc.perform(signed(AUTH, changed)).andExpect(status().isForbidden());
+            assertThat(grants.availableMicros(ReviewProperties.Mode.EVIDENCE)).isZero();
+            config.setSpecialistId(saved.specialistId());
+            config.setBindingRevision(2);
+            mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+            config.setBindingRevision(1);
+            config.setReleaseId("rel-new");
+            assertThat(config.admissionScope(ReviewProperties.Mode.EVIDENCE)).isNotEqualTo(scope);
+            mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+            assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, steer(receipt))).hasMessageContaining("403");
+            mvc.perform(as(owner, post(REVIEWS + "/" + ref + "/recover"))).andExpect(status().isForbidden());
+            outbox.deliverNext();
+            verifyNoInteractions(delivery);
+            assertThat(db.queryForObject("select delivery from review_events where grant_ref=?", String.class, ref))
+                    .isEqualTo("blocked");
+        } finally {
+            config.setSpecialistId("repository-review");
+            config.setBindingRevision(1);
+            config.setReleaseId("rel-test");
+        }
+    }
+
+    @Test
+    void storedEvidenceScopeAndConsentWindowCannotExpandOnResume() throws Exception {
+        beginEvidenceReview();
+        var saved = grants.lock(ref);
+        db.update("update review_grants set scope_refs=? where grant_ref=?", json(List.of(evidence, "extra")), ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        db.update("update review_grants set scope_refs=?, expires_at=? where grant_ref=?",
+                saved.scopeRefs(), saved.expiresAt() + 1, ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        db.update("update review_grants set expires_at=?, specialist_id=null where grant_ref=?", saved.expiresAt(), ref);
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isForbidden());
+        privateWorker().poll();
+        verify(provider, never()).review(anyList(), anyBoolean(), anyString());
+        assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
     }
 
     @Test
@@ -590,7 +1127,8 @@ class ReviewIntegrationTest {
         var applied = commands.execute(ReviewTool.STEER,steer(receipt));
         assertThat(commands.execute(ReviewTool.STEER,steer(receipt))).isEqualTo(applied);
         privateWorker().poll();
-        db.update("update review_grants set next_step=0 where grant_ref=?", ref);
+        assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
+        assertThat(db.queryForObject("select next_step from review_grants where grant_ref=?",Long.class,ref)).isNull();
         privateWorker().poll();
         var replay = (List<?>) commands.execute(ReviewTool.STATUS, args("after-steer")).get("events");
         assertThat(replay).hasSize(3);
@@ -619,7 +1157,7 @@ class ReviewIntegrationTest {
             throws Exception {
         config.setPilotId("combined");
         config.setOwnerEvidenceEnabled(true);
-        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,reserved_micros) values(1,'combined','pilot',350000,25000)");
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,reserved_micros) values(1,'combined','pilot',375000,25000)");
         when(provider.ready()).thenReturn(true);
         privateWorker().poll();
         var doc = json(Map.of("provider","GITHUB","repository","owner/app","revision","a".repeat(40),
@@ -632,7 +1170,7 @@ class ReviewIntegrationTest {
         config.setCodexSnapshot(hash(doc));
         var file = config.source().files().getFirst().id();
         db.update("update review_pilot_budget set source_scope_hash=?,source_last_seen=?",
-                config.pilotScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+                config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
         mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString())))
                 .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
                 .andExpect(jsonPath("$.evidenceAvailable").value(true)).andExpect(jsonPath("$.choices.length()").value(1));
@@ -687,10 +1225,10 @@ class ReviewIntegrationTest {
         config.setCodexSnapshot(null);
         config.setOwnerEvidenceEnabled(true);
         assertThatThrownBy(() -> grants.verify(grants.lock(codeRef))).hasMessageContaining("403");
-        when(provider.review(anyList(),anyBoolean())).thenReturn(Optional.of(decision));
+        when(provider.review(anyList(),anyBoolean(),eq("PERFORMANCE"))).thenReturn(Optional.of(decision));
         privateWorker().poll();
         assertThat(grants.lock(ref).watermark()).isOne();
-        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(350000);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(375000);
         verify(provider,never()).requestOnce(any(),anyInt());
     }
 
@@ -910,9 +1448,11 @@ class ReviewIntegrationTest {
         try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isOne(); }
     }
 
-    @Test
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans={false,true})
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
-    void sourceReviewUsesOneRealThreadAndDeliversBeforeCompletion(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+    void sourceReviewUsesOneRealThreadAndDeliversBeforeCompletion(boolean reverse, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var topics = reverse ? List.of("RELIABILITY","PERFORMANCE") : List.of("PERFORMANCE","RELIABILITY");
         var homes = Files.createDirectory(root.resolve("homes"));
         var files = new ArrayList<Map<String,String>>();
         for (var name : List.of("NotificationService.java","PlatformNotificationRepository.java","NotificationDeliveryScheduler.java")) {
@@ -983,6 +1523,8 @@ class ReviewIntegrationTest {
             UUID thread = null;
             for (int i=0; i<3; i++) {
                 var msg = manager.next(i, events);
+                if (i > 0 && !manager.connected()) msg.put("instruction",
+                        i == 1 ? topics.getFirst() : "Continue the approved review. " + "x".repeat(245));
                 var receipt = sourceTool(i==0?"start":"steer",msg);
                 assertThat(receipt).containsEntry("status",i==0?"accepted":"applied");
                 assertThat(sourceTool(i==0?"start":"steer",msg)).isEqualTo(receipt);
@@ -1002,7 +1544,8 @@ class ReviewIntegrationTest {
                 assertDecision(events.getLast(), i < 2 ? (String)msg.get("commandId") : null);
                 var metadata = object(((Map<?,?>)events.getLast().get("data")).get("text").toString());
                 assertThat(metadata).containsEntry("lastReceipt",Map.of("status",i==0?"accepted":"applied","jobRevision",i+1))
-                        .containsEntry("remainingTopics",List.of("PERFORMANCE","RELIABILITY").subList(i,2));
+                        .containsEntry("remainingTopics", i == 1 && !manager.connected()
+                                ? topics.subList(1,2) : List.of("PERFORMANCE","RELIABILITY").subList(i,2));
                 assertThat(deliveries).hasSize(i+1);
                 var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
                 if (thread != null) assertThat(actual).isEqualTo(thread);
@@ -1048,6 +1591,1388 @@ class ReviewIntegrationTest {
         mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void repositoryReviewsCloneAndIsolateThreeTurnThreads(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var first = runRepository(RepositoryFixture.create(root,"orders"), homes);
+        reset(provider, runtime, delivery);
+        createSnapshot();
+        var second = runRepository(RepositoryFixture.create(root,"invoices"), homes);
+        assertThat(first).isNotEqualTo(second);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"PERFORMANCE","RELIABILITY","RELIABILITY,PERFORMANCE","PERFORMANCE,RELIABILITY"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
+    void orderedReviewsStopAtTheApprovedTurn(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var areas = List.of(selection.split(","));
+        runRepository(RepositoryFixture.create(root,"orders"), homes, areas);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))
+                .isEqualTo((areas.size() + 1) * SourceReadiness.RESERVATION);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes) throws Exception {
+        return runRepository(repo, homes, null);
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas) throws Exception {
+        return runRepository(repo, homes, areas, false);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"PERFORMANCE","PERFORMANCE,RELIABILITY","RELIABILITY,PERFORMANCE",
+            "RESOURCE_COST,SQL_QUERIES,INTEGRATIONS",
+            "LIVE_FUNCTIONS,FEATURE_GAPS,API_CONTRACTS,CRITICAL_FLOW,DATA_INTEGRITY",
+            "BUSINESS_RULES,TEST_GAPS,AI_CODE_CLEANUP,ERROR_RECOVERY,OBSERVABILITY",
+            "ENV_CONFIG,INTEGRATIONS,AI_QUALITY,PAYMENTS,RESOURCE_COST",
+            "SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT,DELIVERY_PIPELINE"})
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP",matches=".+")
+    void connectedOwnerSeesOnlyDeliveredMethods(String selection, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        var areas = Arrays.stream(selection.split(",")).map(StudioLibrary::area).toList();
+        config.setConnectedRepositories(true);
+        config.setSkillStudioEnabled(true);
+        var homes = Files.createDirectory(root.resolve("homes"));
+        runRepository(RepositoryFixture.create(root,"orders"),homes,areas,true);
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class,owner.getId())).isOne();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))
+                .isEqualTo((areas.size() + 1) * SourceReadiness.RESERVATION);
+        try (var dirs = Files.list(homes)) { assertThat(dirs.count()).isZero(); }
+    }
+
+    private ReviewRepository connectFixture(UUID product, String name, String revision,
+                                             MockHttpServletRequestBuilder connect) throws Exception {
+        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head(name,"main",revision));
+        var response=mvc.perform(connect.contentType("application/json")
+                .content(json(Map.of("productId",product,"url","https://github.com/"+name,
+                        "branch","main","authorized",true))))
+                .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray();
+        var source=UUID.fromString((String)object(response).get("id"));
+        allowOneReview(owner.getId());
+        return ConnectedRepositories.require(db,owner.getId(),product,source);
+    }
+
+    private void allowOneReview(UUID ownerId) {
+        var now=java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1);
+        db.update("""
+                insert into review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
+                    monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
+                values(?,?,?,?,1,1,300000,300000,'method-fixture')
+                """,ownerId,now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+    }
+
+    private static final String ORIGIN = "https://owner.invalid";
+    private static final String CHAT = "/api/engage";
+    private jakarta.servlet.http.Cookie cookie;
+    private String csrf;
+    private String room;
+    private final String question = "Please review this booking.  ";
+
+    private MockHttpServletRequestBuilder chat(String path, Object body) {
+        return (body == null ? get(path).header("Sec-Fetch-Site","same-origin") :
+                post(path).contentType("application/json").content(json(body)).header("Origin",ORIGIN))
+                .cookie(cookie).header("X-CSRF-Token",csrf);
+    }
+
+    private Map<String,Object> ok(MockHttpServletRequestBuilder request) throws Exception {
+        return object(mvc.perform(request).andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray());
+    }
+
+    private void openChat() throws Exception {
+        var source = engineeringSource(700000,700000);
+        engage.setOwnerId(owner.getId());
+        engage.setProductId((UUID)approval.get("productId"));
+        engage.setSourceId(source.sourceId());
+        engage.setRevision(source.revision());
+        cookie = mvc.perform(as(owner,post(CHAT+"/session")).contentType("application/json").content("{}")
+                .requestAttr("verifiedLogin",UUID.randomUUID().toString())
+                .requestAttr("verifiedExpiry",new Date(System.currentTimeMillis()+1200000)).header("Origin",ORIGIN))
+                .andExpect(status().isOk()).andReturn().getResponse().getCookie(EngageSessions.COOKIE);
+        assertThat(cookie).isNotNull();
+        csrf = "unused";
+        var manifest = ok(chat(CHAT+"/bootstrap",Map.of()));
+        assertThat(manifest).containsEntry("schemaVersion","loomai-workspace-private-adapter-v1");
+        csrf = ((Map<?,?>)manifest.get("defaultHeaders")).get("X-CSRF-Token").toString();
+        room = CHAT+"/conversations/"+ok(chat(CHAT+"/conversations", Map.of())).get("conversationId");
+        when(runtime.objective(any(ReviewGrants.Grant.class))).thenReturn("Private test brief");
+        when(runtime.exchange(anyString(),nullable(String.class),nullable(Map.class),anyString(),anyInt()))
+                .thenAnswer(call -> {
+                    String type = call.<String>getArgument(0).endsWith("messages") ? "WORK_ACCEPTED" : "WORK_STATUS";
+                    return Map.of("type",type,"conversationId",room.substring(room.lastIndexOf('/')+1),
+                            "success",true,"workId","parent","goal",Map.of("state","ACTIVE","answer","not reviewed"));
+                });
+    }
+
+    private String approveChat() throws Exception {
+        String path = room+"/specialist-approvals";
+        var request = ok(chat(path,Map.of("query",question)));
+        assertThat(request.get("reviewPath")).isEqualTo("/engage/review/"+room.substring(room.lastIndexOf('/')+1));
+        String handle = request.get("approvalHandle").toString();
+        var preview = ok(chat(path+"/review",null));
+        assertThat(json(preview)).doesNotContain(handle,"reviewGrantRef","snapshotRef");
+        var first = (Map<?,?>)((List<?>)preview.get("skills")).getFirst();
+        var decision = Map.of("approve",true,"decisionId",preview.get("decisionId"),"repository",preview.get("repository"),
+                "revision",preview.get("revision"),"specialist",preview.get("specialist"),
+                "areas",List.of(first.get("area")),"digests",Map.of(first.get("area"),first.get("digest")),
+                "reservationMicros",2*(int)preview.get("perTurn"),"retainFindings",true);
+        ok(chat(path+"/decision",decision));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
+        return handle;
+    }
+
+    @Test
+    void engageOwnerApprovesBeforeSendAndCanRestoreThenControlOnlyThatWork() throws Exception {
+        openChat();
+        var handle = approveChat();
+        String send = room+"/messages";
+        var body = Map.of("query",question,"specialistApprovalHandle",handle);
+        mvc.perform(chat(send,Map.of("query",question.strip(),"specialistApprovalHandle",handle)).header("Idempotency-Key","send"))
+                .andExpect(status().isForbidden());
+        var result = ok(chat(send,body).header("Idempotency-Key","send"));
+        assertThat(result).containsEntry("workId","parent");
+        assertThat(json(result)).doesNotContain("not reviewed","rpa1.","Private test brief",handle);
+        assertThat(ok(chat(send,body).header("Idempotency-Key","send"))).isEqualTo(result);
+        mvc.perform(chat(send,body).header("Idempotency-Key","other")).andExpect(status().isConflict());
+        mvc.perform(chat(send,Map.of("query",question)).header("Idempotency-Key","send")).andExpect(status().isConflict());
+        String ref = db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+        mvc.perform(as(owner,get(OWNER+"/"+ref))).andExpect(status().isForbidden());
+        assertThat(ok(as(owner,get(REVIEWS).param("productId",engage.getProductId().toString())
+                .param("repositoryId",engage.getSourceId().toString()))).get("recent")).isEqualTo(List.of());
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).containsEntry("workId","parent");
+        mvc.perform(chat(room+"/work/wrong",null)).andExpect(status().isForbidden());
+        ok(chat(room+"/work/parent",null));
+        var control = Map.of("command","RESUME","requestRevision",1,"directive",Map.of("query","Different follow up"));
+        ok(chat(room+"/work/parent/control",control).header("Idempotency-Key","control"));
+        ok(chat(room+"/work/parent/control",control).header("Idempotency-Key","control"));
+        var headers = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(runtime,times(3)).exchange(anyString(),nullable(String.class),nullable(Map.class),headers.capture(),anyInt());
+        assertThat(headers.getAllValues().stream().map(header -> object(Base64.getUrlDecoder().decode(
+                header.split("\\.")[1])).get("scopes")).distinct().toList()).hasSize(1);
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isOne();
+        verify(runtime,never()).start(any());
+    }
+
+    @Test
+    void engageWaitingWorkReopensAndOnlyStoresTheTerminalAnswerOnce() throws Exception {
+        openChat();
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        var accepted = ok(chat(room+"/messages",body).header("Idempotency-Key","send"));
+        var conversation = accepted.get("conversationId");
+        var waiting = Map.of("state","WAITING_FOR_INPUT","canResume",true,"terminal",false,
+                "questions", List.of("Which list?"), "answer","not reviewed");
+        var complete = Map.of("state","COMPLETE","terminal",true,"reviewedByManager",true,"answer","Reviewed result");
+        doReturn(Map.of("success",true,"type","WORK_STATUS","conversationId",conversation,"workId","parent","goal",waiting),
+                 Map.of("success",true,"type","WORK_STATUS","conversationId",conversation,"workId","parent","goal",complete))
+                .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        var work = room+"/work/parent";
+        var paused = ok(chat(work,null));
+        assertThat(json(paused)).contains("Which list?").doesNotContain("not reviewed");
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).containsEntry("workId","parent");
+        assertThat(ok(chat(room+"/messages",body).header("Idempotency-Key","send"))).isEqualTo(accepted);
+        mvc.perform(chat(room+"/messages",body).header("Idempotency-Key","again")).andExpect(status().isConflict());
+        var done = ok(chat(work,null));
+        assertThat(done).containsEntry("goal",complete);
+        assertThat(ok(chat(work,null))).isEqualTo(done);
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).doesNotContainKey("workId");
+        verify(runtime,times(1)).exchange(endsWith("/messages"),eq("send"),anyMap(),anyString(),eq(202));
+        verify(runtime,times(2)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isOne();
+    }
+
+    @Test
+    void engageTimeoutKeepsOnlyOneGrantAndNoReplayUntilReconciled() throws Exception {
+        openChat();
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        doThrow(ReviewRuntimeClient.unavailable()).when(runtime).exchange(endsWith("/messages"),eq("key"),anyMap(),anyString(),eq(202));
+        mvc.perform(chat(room+"/messages",body).header("Idempotency-Key","key")).andExpect(status().isBadGateway());
+        for (String key : List.of("key","replacement"))
+            mvc.perform(chat(room+"/messages",body).header("Idempotency-Key",key)).andExpect(status().isConflict());
+        verify(runtime,times(1)).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_target='engage'",Integer.class)).isOne();
+    }
+
+    @Test
+    void engageParentFinishAllowsOnlyPinnedCleanupAndNoEarlySlotReuse() throws Exception {
+        openChat();
+        db.update("update review_allowances set monthly_starts=2,daily_starts=2 where owner_id=?",owner.getId());
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        ok(chat(room+"/messages",body).header("Idempotency-Key","send"));
+        ref = db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+        grant = Map.of("snapshotRef", grants.lock(ref).snapshotRef());
+        var allowed = ok(signed(AUTH,authorization()));
+        evidence = (String)((List<?>)allowed.get("evidenceScope")).getFirst();
+        var receipt = sourceTool("start",start());
+        doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent","goal",Map.of("state","CANCELLED","terminal",true,
+                "requestRevision",1),"conversationId",room.substring(room.lastIndexOf('/')+1)))
+                .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        ok(chat(room+"/work/parent",null));
+        ok(chat(room+"/work/parent",null));
+        assertThat(ok(signed(AUTH,authorization()))).isEqualTo(allowed);
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).contains("in progress");
+        assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,steer(receipt))).hasMessageContaining("403");
+        var cancel = args("stop");
+        cancel.put("reason","Parent cancelled");
+        cancel.put("jobId",receipt.get("jobId"));
+        assertThat(sourceTool("cancel",cancel)).containsEntry("status","cancelled");
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).contains("in progress");
+        when(delivery.post(any(),any())).thenReturn(new ReviewDelivery.Result("confirmed",false,0));
+        outbox.deliverNext();
+        assertThat(ok(signed(AUTH,authorization()))).isEqualTo(allowed);
+        assertThat(ReviewAllowance.note(db,owner.getId(),200000)).isNull();
+        assertThat(grants.lock(ref).outcome()).isNull();
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(200000);
+    }
+
+    @Test
+    void engageCancelClosesWorkAndReplaysLateRequestsWithoutStartingAgain() throws Exception {
+        openChat();
+        ok(chat(room+"/messages",Map.of("query",question)).header("Idempotency-Key","send"));
+        String work = room+"/work/parent";
+        var control = Map.of("command","CANCEL","requestRevision",1);
+        doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent","goal",Map.of("state","CANCELLED","terminal",true),
+                "conversationId", room.substring(room.lastIndexOf('/')+1)))
+                .when(runtime).exchange(endsWith("/control"),eq("cancel"),anyMap(),anyString(),eq(200));
+        var done = ok(chat(work+"/control",control).header("Idempotency-Key","cancel"));
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).doesNotContainKey("workId");
+        assertThat(ok(chat(work,null))).isEqualTo(done);
+        assertThat(ok(chat(work+"/control",control).header("Idempotency-Key","cancel"))).isEqualTo(done);
+        verify(runtime,times(2)).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+    }
+
+    @Test
+    void engageStaleOrDeclinedConsentNeverAdmitsWork() throws Exception {
+        openChat();
+        String path = room+"/specialist-approvals";
+        var pending = ok(chat(path, Map.of("query",question)));
+        var preview = ok(chat(path+"/review",null));
+        ok(chat(path+"/decision",Map.of("decisionId",preview.get("decisionId"),"approve",false)));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",pending.get("approvalHandle"))))).containsEntry("state","DECLINED");
+        mvc.perform(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",pending.get("approvalHandle")))
+                .header("Idempotency-Key","no")).andExpect(status().isForbidden());
+        String handle = approveChat();
+        db.update("update engage_approvals set expires_at=0 where handle_hash=?",hash(handle));
+        assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","EXPIRED");
+        mvc.perform(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",handle))
+                .header("Idempotency-Key","expired")).andExpect(status().isForbidden());
+        verify(runtime,never()).exchange(anyString(),anyString(),anyMap(),anyString(),anyInt());
+    }
+
+    @Test
+    void engageInternalHasNoGrantAndRequiresPrivateSessionAndCsrf() throws Exception {
+        openChat();
+        String send = room+"/messages";
+        var message = Map.of("query",question);
+        mvc.perform(chat(send,message)).andExpect(status().isBadRequest());
+        mvc.perform(chat(send,Map.of("query",question,"reviewGrantRef","x")).header("Idempotency-Key","k"))
+                .andExpect(status().isBadRequest());
+        mvc.perform(chat(CHAT+"/conversations/other/messages",message).header("Idempotency-Key","k"))
+                .andExpect(status().isForbidden());
+        mvc.perform(post(send).cookie(cookie).header("Origin",ORIGIN).contentType("application/json").content(json(message)))
+                .andExpect(status().isForbidden());
+        ok(chat(send,message).header("Idempotency-Key","k"));
+        verify(runtime).exchange(endsWith("/messages"),eq("k"),eq(Map.of("query",question,"applicationTask","CONVERSATION",
+                "specialistApprovals", List.of())),startsWith("Bearer rpa1."),eq(202));
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_target='engage'",Integer.class)).isZero();
+        mvc.perform(chat(CHAT+"/logout",Map.of())).andExpect(status().isOk());
+        mvc.perform(chat(CHAT+"/conversations",Map.of())).andExpect(status().isForbidden());
+    }
+
+    private ReviewRepository engineeringSource(int allowance, int pool) throws Exception {
+        config.setPilotId("repo");
+        config.setConnectedRepositories(true);
+        config.setSkillStudioEnabled(true);
+        var target = connectFixture((UUID) approval.get("productId"), "team/orders", "a".repeat(40),
+                as(owner, post(REVIEWS + "/repositories")));
+        db.update("update review_allowances set monthly_worker_micros=?,daily_worker_micros=? where owner_id=?",
+                allowance, allowance, owner.getId());
+        db.update("""
+                insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                values(1,'repo','pilot',?,?,?)
+                """, pool, config.admissionScope(ReviewProperties.Mode.SOURCE), System.currentTimeMillis());
+        publishLibrary();
+        var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1);
+        when(runtime.start(any())).thenReturn(summary);
+        when(runtime.status("run")).thenReturn(summary);
+        return target;
+    }
+
+    private void publishLibrary() {
+        config.setSkillStudioEnabled(true);
+        StudioLibrary.seed(db);
+        db.update("update review_pilot_budget set studio_seen_at=source_last_seen");
+    }
+
+    private static final List<String> LIBRARY = ReviewPlan.SUPPORTED.stream().map(StudioLibrary::area).sorted().toList();
+
+    private void selectPublished(Map<String,Object> request, List<String> areas) {
+        request.put("reviewAreas", areas);
+        var digests = new HashMap<String,String>();
+        for (var skill : StudioCatalog.offers(db,config))
+            if (areas.contains(skill.area())) digests.put(skill.area(), skill.digest());
+        request.put("approvedSkillDigests", digests);
+    }
+
+    private Map<String,Object> engineeringRequest(ReviewRepository target, List<String> areas) {
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds", List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot", target.digest());
+        request.put("approvedSourceRevision", target.revision());
+        request.put("approveNativeCheckout", true);
+        if (areas != null) selectPublished(request, areas);
+        request.put("approvedReservationMicros", config.admissionReservation(ReviewProperties.Mode.SOURCE,
+                ReviewPlan.approved(areas, true)));
+        return request;
+    }
+
+    private void capacity(ReviewRepository target, List<String> areas, int max) throws Exception {
+        var options = get(REVIEWS).param("productId", approval.get("productId").toString())
+                .param("repositoryId", target.sourceId().toString());
+        mvc.perform(as(owner, options)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.availableAreas").value(org.hamcrest.Matchers.equalTo(areas)))
+                .andExpect(jsonPath("$.reviewPackages.length()").value(ReviewPackage.forCatalogue(areas).size()))
+                .andExpect(jsonPath("$.maxReviewAreas").value(max)).andExpect(jsonPath("$.maxAreas").value(max))
+                .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
+        if (areas.isEmpty()) return;
+        mvc.perform(as(owner, get(REVIEWS).param("productId", approval.get("productId").toString())
+                        .param("repositoryId", target.sourceId().toString())))
+                .andExpect(jsonPath("$.reservationMicrosPerTurn").value(config.isExtendedRepositoryReview() ? 300000 : 100000))
+                .andExpect(jsonPath("$.reservationStarts").value(1)).andExpect(jsonPath("$.timeLimitSeconds").value(900))
+                .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
+    }
+
+    private void approvedSource(Map<String,Object> request) throws Exception {
+        ref = id(startReview(request), "ref");
+        var saved = grants.lock(ref);
+        grant = Map.of("snapshotRef", saved.snapshotRef());
+        evidence = grants.verify(saved).ids().keySet().iterator().next();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"chat","direct","tampered"})
+    void productEvidenceSurvivesWorkerCleanupWithoutBrowser(String scenario) throws Exception {
+        boolean conversational = "chat".equals(scenario);
+        UUID product=(UUID)approval.get("productId");
+        if (conversational) {
+            openChat();
+            ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
+                    .header("Idempotency-Key","retained"));
+            ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+            grant=Map.of("snapshotRef",grants.lock(ref).snapshotRef());
+            evidence=(String)((List<?>)ok(signed(AUTH,authorization())).get("evidenceScope")).getFirst();
+        } else {
+            var request=engineeringRequest(engineeringSource(700000,700000),List.of("SK_LIB_PERFORMANCE"));
+            request.put("retainFindings",true);
+            approvedSource(request);
+        }
+        var pin=grants.connectedSource(grants.lock(ref));
+        var session=mock(CodexSession.class);
+        when(session.ready()).thenReturn(true);
+        when(provider.ready()).thenReturn(true);
+        var thread=UUID.randomUUID();
+        try(var ignored=mockConstruction(CodexReadiness.class,(reviewer, context)->{
+            when(reviewer.ready()).thenReturn(true);
+            when(reviewer.review(any(),any())).thenAnswer(invocation->{
+                CodexReadiness.Task task=invocation.getArgument(0);
+                var issue=ReviewSourceTest.issue();
+                issue.put("path","api/Inbox.java");
+                var findings=task.phase().equals("OVERVIEW") ? List.of() : List.of(issue);
+                return Optional.of(new CodexReadiness.Result(thread,json(Map.of(
+                        "revision",pin.revision(),"topic",task.phase(),"findings",findings)),500,50));
+            });
+        })) {
+            var receipt=commands.execute(ReviewTool.START,start());
+            var instance=privateWorker();
+            ReflectionTestUtils.setField(instance,"connectedSession",session);
+            instance.poll();
+            var next=steer(receipt);
+            next.put("instruction","Continue the approved scope");
+            commands.execute(ReviewTool.STEER,next);
+            instance.poll();
+        }
+        assertThat(observations.saved(owner,product).getFirst()).containsEntry("result","pending");
+        if ("tampered".equals(scenario)) {
+            db.update("update review_finding_handoff set observation_digest=? where grant_ref=?","f".repeat(64),ref);
+            retained.receive();
+            var rejected = observations.saved(owner,product).getFirst();
+            assertThat(rejected).containsEntry("result","incomplete");
+            assertThat(json(rejected)).doesNotContain("api/Inbox.java");
+            assertThat(observations.groups(owner,product,(UUID)rejected.get("ref"))).isEmpty();
+            return;
+        }
+        retained.receive();
+        retained.receive();
+        var record=observations.saved(owner,product).getFirst();
+        var saved=(UUID)record.get("ref");
+        assertThat(record).containsEntry("result","pending").containsEntry("origin",conversational?"chat":"review");
+        assertThat(json(record)).contains("api/Inbox.java","Late limit").doesNotContain("jobId","manager_instruction","snapshotRef");
+        assertThat(observations.groups(owner,product,saved)).isEmpty();
+        if(conversational){
+            assertThat(saved.toString()).isNotEqualTo(ref);
+            doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent",
+                    "goal",Map.of("state","COMPLETE","reviewedByManager",true,"terminal",true,"answer","Reviewed",
+                    "assignments",List.of(Map.of("execution","EXTERNAL","profile","repository-review","state","COMPLETE"))),
+                    "conversationId",room.substring(room.lastIndexOf('/')+1)))
+                    .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+            ok(chat(room+"/work/parent",null));
+            assertThat(grants.lock(ref).outcome()).isNull();
+        } else {
+            var terminal=output("final","done");
+            terminal.putAll(Map.of("status","completed","coverage",List.of(evidence),"gaps",List.of()));
+            ok(signed(OUTPUT,terminal));
+        }
+        var before=observations.identity(owner,product,saved,1,0);
+        assertThat(json(record)).contains(before);
+        var row=db.queryForMap("select r.*,o.method_pin,o.findings from product_review_runs r join product_review_observations o using(review_id) where r.review_id=?",saved);
+        var item=object(json(((List<?>)object((String)row.get("findings")).get("findings")).getFirst()));
+        item.put("file",99);
+        row.put("review_id",UUID.randomUUID());
+        assertThat(ProductReviewFindings.identity(row,item)).isEqualTo(before);
+        row.put("revision","another-commit");
+        assertThat(ProductReviewFindings.identity(row,item)).isNotEqualTo(before);
+        db.update("update review_grants set expires_at=0 where grant_ref=?",ref);
+        outbox.purge();
+        assertThat(observations.saved(owner,product)).hasSize(1);
+        assertThat(observations.identity(owner,product,saved,1,0)).isEqualTo(before);
+        assertThat(observations.saved(owner,UUID.randomUUID())).isEmpty();
+        assertThat(observations.saved(User.builder().id(UUID.randomUUID()).role(User.UserRole.PRODUCT_OWNER).build(),product)).isEmpty();
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",pin.sourceId());
+        assertThat(observations.saved(owner,product)).isEmpty();
+        assertThat(observations.groups(owner,product,saved)).isEmpty();
+    }
+
+    @Test
+    void connectedReviewRequiresTheExactDisplayedReservationBeforeAdmission() throws Exception {
+        var target = engineeringSource(2_100_000, 2_100_000);
+        var request = engineeringRequest(target, List.of("SK_LIB_CONTROLS", "SK_LIB_DEVOPS"));
+        assertThat(request.remove("approvedReservationMicros")).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+        for (Object amount : Arrays.asList(null, 300_000, 900_001, 900_000.5, "900000")) {
+            if (amount != null) request.put("approvedReservationMicros", amount);
+            mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                    .andExpect(status().isPreconditionFailed());
+        }
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).isZero();
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_request_id=?",
+                Integer.class, request.get("requestId"))).isZero();
+        verify(runtime, never()).start(any());
+
+        request.put("approvedReservationMicros", 900_000);
+        var key = startReview(request).get("ref");
+        assertThat(startReview(request)).containsEntry("ref", key);
+        request.put("approvedReservationMicros", 300_000);
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        request.remove("approvedReservationMicros");
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        assertThat(db.queryForList("select worker_micros from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).containsExactly(900_000);
+        verify(runtime).start(any());
+    }
+
+    @Test
+    void areaCapacityHonorsBothBudgetsAndMethodScopeWithoutExpandingNullSelections() throws Exception {
+        var target = engineeringSource(500_000, 700_000);
+        capacity(target, LIBRARY, 4);
+        db.update("update review_pilot_budget set reserved_micros=300001");
+        capacity(target, LIBRARY, 2);
+        var three = engineeringRequest(target, List.of("SK_LIB_DEVOPS", "SK_LIB_CONTROLS", "SK_LIB_MAINTAINABILITY"));
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
+                .andExpect(status().isServiceUnavailable());
+        db.update("update review_pilot_budget set reserved_micros=0");
+        db.update("update review_allowances set daily_worker_micros=399999 where owner_id=?", owner.getId());
+        mvc.perform(as(owner, post(REVIEWS)).contentType("application/json").content(json(three)))
+                .andExpect(status().isTooManyRequests());
+        db.update("update review_pilot_budget set source_scope_hash=?", "0".repeat(64));
+        capacity(target, List.of(), 0);
+        db.update("update review_pilot_budget set source_scope_hash=?", config.admissionScope(ReviewProperties.Mode.SOURCE));
+        capacity(target, LIBRARY, 2);
+        for (var areas : Arrays.asList(null, List.of("PERFORMANCE"), List.of("SK_LIB_DEVOPS", "CONTROLS")))
+            mvc.perform(as(owner, post(REVIEWS)).contentType("application/json")
+                    .content(json(engineeringRequest(target, areas)))).andExpect(status().isForbidden());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?", Integer.class,
+                owner.getId())).isZero();
+        verify(runtime, never()).start(any());
+        var selection = List.of("SK_LIB_PERFORMANCE","SK_LIB_RELIABILITY");
+        approvedSource(engineeringRequest(target, selection));
+        var saved = grants.lock(ref);
+        assertThat(saved.plan().areas()).isEqualTo(selection);
+        assertThat(saved.methodDigest()).isEqualTo(hash(saved.skillSnapshot()));
+        mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                .andExpect(jsonPath("$.specialistId").value("repository-review"))
+                .andExpect(jsonPath("$.workerMethodMapDigest").doesNotExist());
+        var wrong = authorization();
+        wrong.put("specialistId", "different-profile");
+        mvc.perform(signed(AUTH, wrong)).andExpect(status().isForbidden());
+        assertThat(saved.sourceBudgetMicros()).isEqualTo(300_000);
+        config.setExtendedRepositoryReview(true);
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
+        config.setExtendedRepositoryReview(false);
+        db.update("update review_grants set method_digest=? where grant_ref=?", "0".repeat(64), ref);
+        assertThatThrownBy(() -> commands.execute(ReviewTool.START, start())).hasMessageContaining("403");
+        mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isForbidden());
+        verify(runtime, never()).status(any());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isZero();
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+            "PERFORMANCE,RELIABILITY,MAINTAINABILITY,DEVOPS,ARCHITECTURE,CONTROLS",
+            "LIVE_FUNCTIONS,FEATURE_GAPS,API_CONTRACTS,CRITICAL_FLOW,DATA_INTEGRITY",
+            "PAYMENTS,BUSINESS_RULES,DATA_INTEGRITY,INTEGRATIONS,TEST_GAPS,ERROR_RECOVERY",
+            "AI_CODE_CLEANUP,OBSERVABILITY,ENV_CONFIG,AI_QUALITY,RESOURCE_COST,DEVOPS",
+            "SQL_QUERIES,REQUEST_LATENCY,CODE_SIZE,FRONTEND_WEIGHT,DELIVERY_PIPELINE",
+            "CONTROLS,ARCHITECTURE,DEVOPS,MAINTAINABILITY", "DEVOPS"})
+    void eachApprovedTurnNeedsItsOwnCommandObservationAndMethodBeforeCompletion(String selection) throws Exception {
+        var expected = ReviewRepositorySessionTest.selection(List.of(selection.split(",")));
+        var areas = expected.areas();
+        int turns = areas.size() + 1;
+        config.setExtendedRepositoryReview(true);
+        var digest = expected.selectionDigest();
+        var target = engineeringSource(2_100_000, 2_100_000);
+        capacity(target, LIBRARY, 6);
+        var request = engineeringRequest(target, areas);
+        approvedSource(request);
+        assertThat(db.queryForObject("select worker_micros from review_allowance_starts where owner_id=?",
+                Integer.class, owner.getId())).isEqualTo(300_000 * turns);
+        var terminal = output("final", "done");
+        terminal.putAll(Map.of("status", "completed", "coverage", List.of(evidence), "gaps", List.of()));
+        var thread = UUID.randomUUID();
+        var executed = new ArrayList<String>();
+        var session = mock(CodexSession.class);
+        when(session.ready()).thenReturn(true);
+        when(provider.ready()).thenReturn(true);
+        // Exercise the real claim, receipts, budget, events, database and API. Never dispatch to a CLI or provider.
+        try (var reviewers = mockConstruction(CodexReadiness.class, (reviewer, context) -> {
+            when(reviewer.ready()).thenReturn(true);
+            when(reviewer.review(any(), any())).thenAnswer(invocation -> {
+                CodexReadiness.Task task = invocation.getArgument(0);
+                assertThat(task.thread()).isEqualTo(executed.isEmpty() ? null : thread);
+                assertThat(task.previous().stream().map(CodexReadiness.Turn::phase)).containsExactlyElementsOf(executed);
+                assertThat(task.methodDigest()).isEqualTo(digest);
+                assertThat(task.phase()).isEqualTo(executed.isEmpty() ? "OVERVIEW" : areas.get(executed.size() - 1));
+                executed.add(task.phase());
+                var result = json(Map.of("revision", target.revision(), "topic", task.phase(), "findings", List.of()));
+                return Optional.of(new CodexReadiness.Result(thread, result, 500, 50));
+            });
+        })) {
+            var receipt = commands.execute(ReviewTool.START, start());
+            for (int i = 0; i < turns; i++) {
+                if (i > 0) {
+                    var next = steer(receipt);
+                    next.put("commandId", "step-" + i);
+                    next.put("expectedJobRevision", i);
+                    next.put("instruction", "private direction " + i);
+                    var wrong = new HashMap<>(next);
+                    wrong.put("instruction", areas.get(i - 1).equals("DEVOPS") ? "ARCHITECTURE" : "DEVOPS");
+                    assertThatThrownBy(() -> commands.execute(ReviewTool.STEER, wrong)).hasMessageContaining("409");
+                    receipt = commands.execute(ReviewTool.STEER, next);
+                    assertThat(commands.execute(ReviewTool.STEER, next)).isEqualTo(receipt);
+                    next.put("commandId", "late-" + i);
+                    assertThat(commands.execute(ReviewTool.STEER, next)).containsEntry("status", "stale");
+                }
+                assertThat(receipt).containsEntry("jobRevision", i+1).containsEntry("status", i == 0 ? "accepted" : "applied");
+                var instance = privateWorker();
+                ReflectionTestUtils.setField(instance, "connectedSession", session);
+                instance.poll();
+                var status = commands.execute(ReviewTool.STATUS, args("read"));
+                boolean last = i+1 == turns;
+                assertThat(status).containsEntry("eventWatermark", i+1).containsEntry("jobRevision", i+1)
+                        .containsEntry("jobState", last ? "completed" : "running")
+                        .containsEntry("coverage", last ? List.of(evidence) : List.of());
+                var events = (List<?>)status.get("events");
+                var event = object(json(events.getLast()));
+                assertThat(event).containsEntry("type", last ? "completed" : "observation");
+                var data = (Map<?,?>)event.get("data");
+                var update = object((String)data.get("text"));
+                assertThat(update).containsEntry("remainingTopics", areas.subList(i, areas.size()));
+                if (i == 0 && expected.focused()) {
+                    assertThat((String)data.get("text")).startsWith("{\"coveragePhase\":\"ORIENTATION\",\"remainingTopics\":");
+                    assertThat(data.get("decisionRequired")).isEqualTo(true);
+                    assertThat(data.get("evidenceRefs")).isEqualTo(List.of(evidence));
+                    assertThat(update).containsEntry("topic", "OVERVIEW").containsEntry("findings", List.of())
+                            .containsEntry("coveragePhase", "ORIENTATION").containsEntry("findingsExpected", false)
+                            .containsEntry("completedTopics", List.of()).containsEntry("nextOperation", "STEER");
+                } else {
+                    assertThat(update).doesNotContainKeys("coveragePhase", "findingsExpected", "completedTopics", "nextOperation");
+                }
+                assertThat(json(status)).doesNotContain("private direction");
+                if (!last) mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isConflict());
+            }
+            assertThat(reviewers.constructed()).hasSize(turns);
+        }
+        assertThat(executed).containsExactlyElementsOf(java.util.stream.Stream.concat(
+                java.util.stream.Stream.of("OVERVIEW"), areas.stream()).toList());
+        var pins = expected.skills().stream().map(s -> s.method().pin()).toList();
+        db.update("update review_pilot_calls set delivered_method=null where step=2");
+        assertThat(commands.execute(ReviewTool.STATUS, args("read"))).containsEntry("coverage", List.of())
+                .containsEntry("jobState", "failed");
+        mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isConflict());
+        db.update("update review_pilot_calls set delivered_method=? where step=2", pins.getFirst());
+        mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isAccepted());
+        assertThat(startReview(request)).containsEntry("outcome", "completed").containsEntry("deliveredMethods", pins)
+                .containsEntry("reviewAreas", areas);
+        verify(runtime).start(any());
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class)).isEqualTo(turns * 300_000);
+        assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls", Integer.class)).isEqualTo(turns * 300_000);
+        db.update("update review_skill_studio set published=null");
+        mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.outcome").value("completed"))
+                .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
+        when(delivery.post(any(), any())).thenReturn(new ReviewDelivery.Result("stored",false,0));
+        outbox.deliverNext();
+        verify(delivery).post(any(), any());
+        db.update("update review_grants set method_digest=? where grant_ref=?", "0".repeat(64), ref);
+        outbox.deliverNext();
+        verifyNoMoreInteractions(delivery);
+        db.update("update review_grants set method_digest=?,expires_at=0 where grant_ref=?", digest, ref);
+        outbox.purge();
+        var archived = mvc.perform(as(owner, get(REVIEWS + "/" + ref))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.archived").value(true))
+                .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)))
+                .andExpect(jsonPath("$.reviewAreas").value(org.hamcrest.Matchers.equalTo(areas)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(archived).doesNotContain("private direction", "cli_thread", "manager_instruction");
+        verify(provider, never()).nativeResponse(any(), anyInt());
+    }
+
+    private static String previousRepositoryDigest(ReviewRepository target) {
+        return hash(json(List.of("repository-reliability-performance-v1",target.sourceId(),
+                target.provider(),target.name(),target.branch(),target.revision(),4,60,12000,10000)));
+    }
+
+    private static final String STUDIO = "/api/admin/review-skills";
+
+    private MockHttpServletRequestBuilder studio(User admin, String action, Map<String,?> data) {
+        var role = new org.springframework.security.core.authority.SimpleGrantedAuthority("ROLE_ADMIN");
+        return post(STUDIO + "/" + action).with(authentication(
+                UsernamePasswordAuthenticationToken.authenticated(admin, null, List.of(role))))
+                .contentType("application/json").content(json(data));
+    }
+
+    private User administrator() {
+        return users.save(User.builder().role(User.UserRole.ADMIN).email(UUID.randomUUID()+"@example.invalid").build());
+    }
+
+    @Test
+    void publishWithoutRestartPinsOnlySelectedSkillsAndKeepsRunningApprovals() throws Exception {
+        var admin = administrator();
+        var target = engineeringSource(900000,900000);
+        var file = StudioSkillTest.FILE;
+        var selected = List.of("SK_CACHE_POLICY","SK_LIB_RELIABILITY");
+        var draft = new HashMap<String,Object>();
+        draft.put("markdown",file);
+        mvc.perform(as(owner,get(STUDIO))).andExpect(status().isForbidden());
+        mvc.perform(as(owner,post(STUDIO+"/publish")).contentType("application/json").content(json(draft)))
+                .andExpect(status().isForbidden());
+        mvc.perform(studio(admin,"validate",draft)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.card.name").value("Cache efficiency"));
+        mvc.perform(studio(admin,"test",draft)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.prompt").value(org.hamcrest.Matchers.containsString("Trace repeated fetches")));
+        var token = mvc.perform(studio(admin,"draft",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        draft.put("token", ((Map<?,?>)((List<?>)object(token).get("entries")).getFirst()).get("token"));
+        draft.put("area", selected.getFirst());
+        config.setSkillStudioEnabled(true);
+        db.update("update review_pilot_budget set studio_seen_at=source_last_seen");
+        StudioLibrary.seed(db);
+        var library = StudioCatalog.offers(db, config);
+        assertThat(library).hasSize(26);
+        assertThat(ReviewPackage.forCatalogue(library.stream().map(StudioSkill.Card::area).toList())).hasSize(10);
+        var legacy = engineeringRequest(target, List.of("PERFORMANCE"));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(legacy)))
+                .andExpect(status().isForbidden());
+        var published = mvc.perform(studio(admin,"publish",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        mvc.perform(studio(admin,"publish",draft)).andExpect(status().isConflict());
+        config.setSkillStudioEnabled(false);
+        capacity(target, List.of(), 0);
+        config.setSkillStudioEnabled(true);
+        var body = mvc.perform(as(owner,get(REVIEWS).param("productId",approval.get("productId").toString())
+                .param("repositoryId",target.sourceId().toString()))).andExpect(status().isOk())
+                .andExpect(jsonPath("$.skills[0].digest").value(hash(file)))
+                .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("Trace repeated fetches");
+        var request = engineeringRequest(target, selected);
+        request.remove("approvedSkillDigests");
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isPreconditionFailed());
+        request.put("approvedSkillDigests", Map.of("SK_CACHE_POLICY",hash(file),
+                "SK_LIB_RELIABILITY", StudioLibrary.convert(PhaseMethod.ALL.get(1)).card().digest()));
+        approvedSource(request);
+        var saved = grants.lock(ref);
+        draft.put("token", ((Map<?,?>)((List<?>)object(published).get("entries")).getFirst()).get("token"));
+        draft.put("markdown",file.replace("Trace repeated fetches","Use new wording"));
+        var edited = mvc.perform(studio(admin,"publish",draft)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray();
+        var stale = new HashMap<>(request);
+        stale.put("requestId", UUID.randomUUID());
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(stale)))
+                .andExpect(status().isPreconditionFailed());
+        draft.put("token", ((Map<?,?>)((List<?>)object(edited).get("entries")).getFirst()).get("token"));
+        mvc.perform(studio(admin,"disable",draft)).andExpect(status().isOk());
+        db.update("update review_skill_studio set published=null where area='SK_LIB_RELIABILITY'");
+        StudioLibrary.seed(db);
+        assertThat(StudioCatalog.offers(db,config)).hasSize(25);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(stale)))
+                .andExpect(status().isPreconditionFailed());
+        assertThat(startReview(request)).containsEntry("ref",ref);
+        var active = grants.lock(ref);
+        assertThat(active.plan().method(active.methodDigest(),"SK_CACHE_POLICY").instructions()).isEqualTo(file);
+        assertThat(grants.verify(active).ref()).isEqualTo(saved.snapshotRef());
+        db.update("update review_grants set skill_snapshot=? where grant_ref=?",
+                active.skillSnapshot().replace("Trace repeated fetches","Changed while running"),ref);
+        assertThatThrownBy(() -> grants.verify(grants.lock(ref))).isInstanceOf(ResponseStatusException.class);
+        verify(runtime, times(1)).start(any());
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void studioMixedCli(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        config.setConnectedRepositories(true);
+        config.setSkillStudioEnabled(true);
+        runRepository(RepositoryFixture.create(root,"orders"), Files.createDirectory(root.resolve("homes")),
+                List.of("SK_CACHE_POLICY","SK_LIB_PERFORMANCE"), true);
+    }
+
+    private UUID runRepository(RepositoryFixture repo, Path homes, List<String> areas, boolean connected) throws Exception {
+        int turns = areas == null ? 3 : areas.size() + 1;
+        boolean focused = ReviewPlan.approved(areas, true).focused();
+        var product = (UUID)approval.get("productId");
+        config.setPilotId("repo");
+        var target = connected ? connectFixture(product,"team/"+repo.name(),repo.revision(),
+                as(owner,post(REVIEWS+"/repositories"))) : repo.target(db.queryForObject(
+                "select id from scan_sources where product_profile_id=?",UUID.class,product));
+        var source = target.sourceId();
+        if (!connected) {
+            config.setSourceOwnerId(owner.getId());
+            config.setSourceProductId(product);
+            config.setRepository(target);
+        }
+        int budget = focused ? turns * SourceReadiness.RESERVATION : 300_000;
+        if (focused) db.update("update review_allowances set monthly_worker_micros=?,daily_worker_micros=? where owner_id=?",
+                budget, budget, owner.getId());
+        db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'repo','pilot',?)", budget);
+        when(provider.ready()).thenReturn(true);
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(call -> {
+            byte[] payload = call.getArgument(0);
+            int index = calls.getAndIncrement();
+            if (connected) {
+                var current = (List<?>)object(payload).get("input");
+                var rules = json(current.stream().filter(item -> item instanceof Map<?,?> part && "user".equals(part.get("role"))).toList().getLast());
+                String phase = index < 3 ? "OVERVIEW" : areas.get(index / 3 - 1);
+                assertThat(rules.contains("Trace repeated fetches")).isEqualTo(phase.equals("SK_CACHE_POLICY"));
+                for (var method : PhaseMethod.ALL)
+                    assertThat(rules.contains("id: LIB_" + method.phase()))
+                            .isEqualTo(phase.equals(StudioLibrary.area(method.phase())));
+            }
+            if (focused) {
+                if (index == 2) return RepositoryFixture.response(RepositoryFixture.finalMessage(List.of()));
+                return repo.respond(payload, index % 3 + 1);
+            }
+            return repo.respond(payload,index+1);
+        });
+        var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
+        var checkout = new RepositoryCheckout(target,homes,null,repo.path());
+        Runnable poll = () -> {
+            var worker = privateWorker();
+            if (connected) {
+                org.springframework.test.util.ReflectionTestUtils.setField(worker,"connectedSession",session);
+                // Keep the real worker and CLI. Only replace the network checkout with the local Git fixture.
+                try (var ignored = mockConstruction(RepositoryCheckout.class,
+                        withSettings().defaultAnswer(org.mockito.AdditionalAnswers.delegatesTo(checkout)),
+                        (mock,context) -> assertThat(context.arguments().getFirst()).isEqualTo(target))) {
+                    worker.poll();
+                }
+                return;
+            }
+            org.springframework.test.util.ReflectionTestUtils.setField(worker,"codex",new CodexReadiness(config,session,provider,checkout));
+            worker.poll();
+        };
+        poll.run();
+        if (config.isSkillStudioEnabled()) {
+            StudioLibrary.seed(db);
+            mvc.perform(studio(administrator(),"publish",Map.of("markdown", StudioSkillTest.FILE)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.workerReady").value(true));
+        }
+        var options=get(REVIEWS).param("productId",product.toString());
+        if (connected) options.param("repositoryId",source.toString());
+        else {
+            mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()))).andExpect(status().isForbidden());
+            db.update("update scan_sources set provider_type='GITHUB',external_repository_full_name=? where id=?",target.name(),source);
+        }
+        mvc.perform(as(owner,options)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()))
+                .andExpect(jsonPath("$.source.files").isEmpty());
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds",List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot",target.digest());
+        request.put("approvedSourceRevision",target.revision());
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request))).andExpect(status().isForbidden());
+        var obsolete = new HashMap<>(request);
+        obsolete.put("approveRepositoryReview",true);
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(obsolete))).andExpect(status().is4xxClientError());
+        request.put("approveNativeCheckout",true);
+        if (connected) request.put("approvedReservationMicros", turns * SourceReadiness.RESERVATION);
+        var old = new HashMap<>(request);
+        old.put("approvedCodexSnapshot",previousRepositoryDigest(target));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(old))).andExpect(status().isForbidden());
+        if (areas != null) request.put("reviewAreas", areas);
+        if (connected) selectPublished(request, areas);
+        when(runtime.start(any())).thenAnswer(call -> {
+            ReviewGrants.Grant saved = call.getArgument(0);
+            ref = saved.grantRef();
+            grant = Map.of("snapshotRef",saved.snapshotRef());
+            return Map.of("runId","run","status","RUNNING","revision",1);
+        });
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        startReview(request);
+        var scope = grants.verify(grants.lock(ref)).ids().keySet().stream().toList();
+        var events = new ArrayList<Map<String,Object>>();
+        when(delivery.post(any(),any())).thenAnswer(call -> {
+            events.add(object((byte[])call.getArgument(1)));
+            return new ReviewDelivery.Result(UUID.randomUUID().toString(),false,0);
+        });
+        UUID thread = null;
+        try (var manager = new ReviewSourceTest.Manager(ref, grant.get("snapshotRef").toString(), scope)) {
+            for (int i=0; i<turns; i++) {
+                var cmd = manager.next(i,events,turns);
+                if (i > 0 && areas != null) cmd.put("instruction","Examine the next approved area.");
+                else if (i > 0 && !manager.connected()) cmd.put("instruction", repo.name().equals("orders")
+                        ? "Continue with the next check. Focus on reliability of the order flow." : i == 1 ? "RELIABILITY" : "PERFORMANCE");
+                var receipt = sourceTool(i == 0 ? "start" : "steer",cmd);
+                assertThat(receipt).containsEntry("status",i == 0 ? "accepted" : "applied").containsEntry("jobRevision",i+1);
+                assertThat(sourceTool(i == 0 ? "start" : "steer",cmd)).isEqualTo(receipt);
+                assertThat(grants.managerTurn(grants.lock(ref),i+1).orElseThrow().instruction())
+                        .isEqualTo(cmd.get("instruction"));
+                manager.receipt(receipt);
+                if (i == 0 && !manager.connected()) {
+                    var early = manager.next(1,events);
+                    early.put("commandId","early");
+                    assertThat(sourceTool("steer",early)).containsEntry("status","rejected").containsEntry("jobRevision",1);
+                }
+                poll.run();
+                outbox.deliverNext();
+                assertThat(events).hasSize(i+1);
+                assertThat(events.getLast()).containsEntry("type",i == turns-1 ? "completed" : "observation").containsEntry("sequence",i+1);
+                var data = object(json(events.getLast().get("data")));
+                assertThat(data).containsEntry("evidenceRefs", scope);
+                var update = object((String)data.get("text"));
+                assertThat(update).containsEntry("lastReceipt",Map.of("jobRevision",i+1,"status",receipt.get("status")));
+                if (i == turns-1 && turns > 3) assertThat(update).containsKey("earlierEngineeringFindings");
+                else assertThat(update).doesNotContainKey("earlierEngineeringFindings");
+                if (areas != null) assertThat(update).containsEntry("topic",i == 0 ? "OVERVIEW" : areas.get(i-1))
+                        .containsEntry("remainingTopics",areas.subList(i,areas.size()));
+                else if (i > 0 && !manager.connected()) assertThat(update).containsEntry("topic",
+                        (i == 1) == repo.name().equals("orders") ? "PERFORMANCE" : "RELIABILITY");
+                if (i == 1 && !manager.connected() && areas == null) {
+                    var duplicate = manager.next(2,events);
+                    duplicate.put("commandId","repeat");
+                    duplicate.put("instruction",update.get("topic"));
+                    assertThat(sourceTool("steer",duplicate)).containsEntry("status","already_applied")
+                            .containsEntry("jobRevision",2);
+                }
+                if (i == turns-1) assertThat(grants.lock(ref).jobState()).isEqualTo("completed");
+                assertDecision(events.getLast(), i < turns-1 ? (String)cmd.get("commandId") : null);
+                assertThat(json(events)).doesNotContain("export const","data.readAll","never-send","Focus on reliability of the order flow.");
+                var actual = db.queryForObject("select cli_thread from review_grants where grant_ref=?",UUID.class,ref);
+                if (thread != null) assertThat(actual).isEqualTo(thread);
+                thread = actual;
+                assertThat(thread).isNotNull();
+                assertThat(calls.get()).isEqualTo(3*(i+1));
+                var report=mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                        .andExpect(jsonPath("$.sourceUpdates.length()").value(i+1))
+                        .andExpect(jsonPath("$.sourceUpdates[0].eligibleFiles").doesNotExist())
+                        .andExpect(jsonPath("$.sourceUpdates[0].reviewedLines").doesNotExist());
+                if (focused && i == 0) report.andExpect(jsonPath("$.sourceUpdates[0].findings").isEmpty());
+                else {
+                    var path = "$.sourceUpdates[" + (focused ? i : 0) + "].findings[0]";
+                    report.andExpect(jsonPath(path + ".path").value("b.ts"))
+                          .andExpect(jsonPath(path + ".line").value(2));
+                }
+                if (connected) {
+                    var frozen = grants.lock(ref).plan();
+                    var pins = frozen.skills().subList(0, i).stream().map(s -> s.method().pin()).toList();
+                    report.andExpect(jsonPath("$.selectionDigest").value(hash(frozen.snapshot())))
+                            .andExpect(jsonPath("$.deliveredMethods").value(org.hamcrest.Matchers.equalTo(pins)));
+                } else report.andExpect(jsonPath("$.deliveredMethods").doesNotExist());
+            }
+            poll.run();
+            outbox.deliverNext();
+            assertThat(events).hasSize(turns);
+            var reopened = mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk());
+            for (int step=focused ? 1 : 0; step<(focused ? turns : 2); step++) {
+                var data = object(json(events.get(step).get("data")));
+                var findings = (List<?>)object((String)data.get("text")).get("findings");
+                var stored = (Map<?,?>)findings.getFirst();
+                for (String field : List.of("impact","reason","recommendation","verify")) {
+                    String expected = (String)ReviewSourceTest.issue().get(field);
+                    assertThat(stored.get(field)).isEqualTo(expected);
+                    reopened.andExpect(jsonPath("$.sourceUpdates["+step+"].findings[0]."+field).value(expected));
+                }
+            }
+            var args = manager.next(turns,events,turns);
+            if (!manager.connected()) args.put("fromSequence",turns+1);
+            var status = sourceTool("status",args);
+            assertThat(status).containsEntry("eventWatermark",turns).containsEntry("coverage",scope)
+                    .containsEntry("jobState","completed").containsEntry("jobRevision",turns);
+            if (!manager.connected()) assertThat(status).containsEntry("events",List.of());
+            manager.receipt(status);
+            if (manager.connected()) {
+                for (var item : manager.timeline())
+                    mvc.perform(signed(OUTPUT,object(json(item)))).andExpect(status().isAccepted());
+            } else {
+                var result = output("final","done");
+                result.putAll(Map.of("status","completed","coverage",scope,"gaps",List.of()));
+                mvc.perform(signed(OUTPUT,result)).andExpect(status().isAccepted());
+            }
+            mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("completed"))
+                    .andExpect(jsonPath("$.sourceUpdates.length()").value(turns));
+            assertThat(db.queryForList("select input_tokens from review_pilot_calls order by step",Integer.class))
+                    .containsExactlyElementsOf(Collections.nCopies(turns,3300));
+        }
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
+        mvc.perform(as(owner,get(REVIEWS+"/"+ref))).andExpect(status().isForbidden());
+        return thread;
+    }
+
+    private String reviewBearer(User user) {
+        user.setSupabaseId(UUID.randomUUID().toString());
+        users.save(user);
+        var claims = json(Map.of("iss", IDENTITY + "/auth/v1", "sub", user.getSupabaseId(), "email", user.getEmail()));
+        return "Bearer eyJhbGciOiJIUzI1NiJ9." + Base64.getUrlEncoder().withoutPadding()
+                .encodeToString(claims.getBytes(UTF_8)) + ".Zml4dHVyZQ";
+    }
+
+    // Only replace the outbound identity check. Spring still parses each bearer and resolves the local user.
+    private static AutoCloseable localIdentities(SupabaseJwtAuthenticationFilter filter, Set<String> accepted)
+            throws Exception {
+        var transport = mock(HttpClient.class);
+        var valid = mock(HttpResponse.class);
+        var denied = mock(HttpResponse.class);
+        when(valid.statusCode()).thenReturn(200);
+        when(denied.statusCode()).thenReturn(401);
+        when(transport.send(any(), any())).thenAnswer(call -> {
+            HttpRequest check = call.getArgument(0);
+            assertThat(check.method()).isEqualTo("GET");
+            assertThat(check.uri().toString()).isEqualTo(IDENTITY + "/auth/v1/user");
+            assertThat(check.headers().firstValue("apikey")).contains("fixture");
+            return accepted.contains(check.headers().firstValue("Authorization").orElse("")) ? valid : denied;
+        });
+        var original = ReflectionTestUtils.getField(filter, "authClient");
+        ReflectionTestUtils.setField(filter, "authClient", transport);
+        return () -> ReflectionTestUtils.setField(filter, "authClient", original);
+    }
+
+    private MockHttpServletRequestBuilder reviewPost(String bearer, Map<String,Object> request) {
+        return post(REVIEWS).header("Authorization", bearer).contentType("application/json").content(json(request));
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PRODUS_STAGING_SESSION", matches=".+")
+    @org.junit.jupiter.api.condition.DisabledIfEnvironmentVariable(named="PRODUS_TEST_FRAMEWORK_CP", matches=".*")
+    void stagingNativeOwnerJourney(@Autowired SupabaseJwtAuthenticationFilter filter,
+                                   @org.junit.jupiter.api.io.TempDir Path scratch) throws Exception {
+        var other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID() + "@example.invalid").build());
+        var bearer = reviewBearer(owner);
+        var outsider = reviewBearer(other);
+        try (var identities = localIdentities(filter, Set.of(bearer, outsider));
+             var session = new StagingReviewSession(scratch)) {
+            var revision = session.hello();
+            for (var identity : Map.of(bearer, owner, outsider, other).entrySet()) {
+                mvc.perform(get("/api/users/me").header("Authorization", identity.getKey()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.id").value(identity.getValue().getId().toString()));
+            }
+            config.setPilotId("public");
+            config.setConnectedRepositories(true);
+            publishLibrary();
+            var product = (UUID)approval.get("productId");
+            var target = connectFixture(product, "team/orders", revision,
+                    post(REVIEWS + "/repositories").header("Authorization", bearer));
+            assertThat(target).isEqualTo(new ReviewRepository(target.sourceId(), "GITHUB", "team/orders", "main", revision));
+            allowOneReview(other.getId());
+            db.update("insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros) values(1,'public','pilot',300000)");
+            when(provider.ready()).thenReturn(true);
+            var pilot = privateWorker();
+            ReflectionTestUtils.setField(pilot, "connectedSession", session.connectedSession());
+            stagingIdlePoll(pilot);
+
+            var options = get(REVIEWS).header("Authorization", bearer).param("productId", product.toString())
+                    .param("repositoryId", target.sourceId().toString());
+            mvc.perform(options).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                    .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()))
+                    .andExpect(jsonPath("$.codexSnapshot").value(target.digest()));
+            var request = selection();
+            request.remove("scanId");
+            request.put("evidenceIds", List.of(target.source().repositoryId()));
+            selectPublished(request, ReviewPlan.ORIGINAL.stream().map(StudioLibrary::area).toList());
+            request.put("approvedSourceRevision", revision);
+            request.put("approvedCodexSnapshot", target.digest());
+            mvc.perform(reviewPost(bearer, request)).andExpect(status().isForbidden());
+            request.put("approveNativeCheckout", true);
+            request.put("approvedReservationMicros", 300_000);
+            mvc.perform(reviewPost(outsider, request)).andExpect(status().isForbidden());
+            verify(runtime, never()).start(any());
+
+            when(runtime.start(any())).thenReturn(Map.of("runId", "run", "status", "RUNNING", "revision", 1));
+            var started = object(mvc.perform(reviewPost(bearer, request)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.started").value(true)).andReturn().getResponse().getContentAsByteArray());
+            ref = id(started, "ref");
+            grant = Map.of("snapshotRef", grants.lock(ref).snapshotRef());
+            mvc.perform(get(REVIEWS + "/" + ref).header("Authorization", outsider)).andExpect(status().isForbidden());
+            var authorized = object(mvc.perform(signed(AUTH, authorization())).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.authorized").value(true))
+                    .andExpect(jsonPath("$.specialistId").value("repository-review"))
+                    .andReturn().getResponse().getContentAsByteArray());
+            var scope = refs(json(authorized.get("evidenceScope")));
+            var events = new ArrayList<Map<String,Object>>();
+            var updates = stagingTurns(session, pilot, target, scope, events);
+            var summary = session.summary(events);
+            var result = output("final", "done");
+            result.putAll(Map.of("status", "completed", "coverage", scope, "gaps", List.of(), "summary", summary));
+            mvc.perform(signed(OUTPUT, result)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.disposition").value("stored"));
+            var report = stagingReport(bearer, ref);
+            assertThat(report).containsEntry("outcome", "completed").containsEntry("sourceUpdates", updates)
+                    .containsEntry("reviewAreas", request.get("reviewAreas")).containsEntry("codexSnapshot", target.digest())
+                    .containsEntry("deliveredMethods", grants.lock(ref).plan().skills().stream()
+                            .map(s -> s.method().pin()).toList())
+                    .containsEntry("timeline", List.of(Map.of("cursor", "done", "type", "final", "status", "completed",
+                            "coverage", scope, "gaps", List.of(), "summary", summary)));
+
+            mvc.perform(signed(OUTPUT, result)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.disposition").value("duplicate"));
+            var replay = mvc.perform(reviewPost(bearer, request)).andExpect(status().isAccepted())
+                    .andReturn().getResponse().getContentAsByteArray();
+            assertThat(object(replay)).isEqualTo(report);
+            stagingIdlePoll(pilot);
+            outbox.deliverNext();
+            assertThat(events).hasSize(3);
+            assertThat(count("review_pilot_calls")).isEqualTo(3);
+            verify(runtime).start(any());
+            verify(runtime, never()).status(any());
+            assertThat(db.queryForObject("select reserved_micros from review_pilot_budget", Integer.class))
+                    .isEqualTo(3 * SourceReadiness.RESERVATION);
+            record Debit(UUID ownerId, UUID requestId, int micros) {}
+            assertThat(db.query("select owner_id,request_id,worker_micros from review_allowance_starts where owner_id in (?,?)",
+                    (rs, row) -> new Debit(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)),
+                    owner.getId(), other.getId()))
+                    .containsExactly(new Debit(owner.getId(), (UUID)request.get("requestId"), 3 * SourceReadiness.RESERVATION));
+
+            var recent = object(mvc.perform(options).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.recent[0].ref").value(ref)).andExpect(jsonPath("$.recent[0].outcome").value("completed"))
+                    .andReturn().getResponse().getContentAsByteArray());
+            var saved = (Map<?,?>)((List<?>)recent.get("recent")).getFirst();
+            var reopened = stagingReport(bearer, (String)saved.get("ref"));
+            assertThat(reopened).isEqualTo(report);
+            mvc.perform(get(REVIEWS + "/" + ref).header("Authorization", outsider)).andExpect(status().isForbidden());
+            session.report(report, reopened);
+        }
+    }
+
+    private Map<String,Object> stagingReport(String bearer, String key) throws Exception {
+        return object(mvc.perform(get(REVIEWS + "/" + key).header("Authorization", bearer)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsByteArray());
+    }
+
+    private List<Map<String,Object>> stagingTurns(StagingReviewSession session, PilotReviewWorker pilot,
+            ReviewRepository target, List<String> scope, List<Map<String,Object>> events) throws Exception {
+        when(delivery.post(any(), any())).thenAnswer(call -> {
+            String id = call.getArgument(0);
+            byte[] body = call.getArgument(1);
+            var headers = signatures.signEvent(body);
+            assertThat(headers.get(ReviewSignatures.SIGNATURE)).isEqualTo(ReviewSignatures.sign(WORKER, "POST",
+                    config.eventUri().getRawPath(), headers.get(ReviewSignatures.TIMESTAMP),
+                    headers.get(ReviewSignatures.NONCE), body));
+            var event = object(body);
+            assertThat(event).containsEntry("eventId", id).containsEntry("reviewGrantRef", ref)
+                    .containsEntry("snapshotRef", grant.get("snapshotRef"));
+            events.add(event);
+            return ReviewDelivery.receipt(id, Map.of("eventId", id, "receiptId", UUID.randomUUID().toString(),
+                    "disposition", "stored", "contiguousThrough", events.size()));
+        });
+        var phases = List.of("OVERVIEW", "SK_LIB_PERFORMANCE", "SK_LIB_RELIABILITY");
+        var receipts = new ArrayList<Map<String,Object>>();
+        var history = new ArrayList<CodexReadiness.Turn>();
+        UUID thread = null;
+        try (var manager = new ReviewSourceTest.Manager(ref, (String)grant.get("snapshotRef"), scope)) {
+            for (int i = 0; i < phases.size(); i++) {
+                var phase = phases.get(i);
+                var instruction = session.brief(phase);
+                // A real manager brief can outlast the admission heartbeat.
+                if (i == 0) stagingIdlePoll(pilot);
+                var cmd = manager.next(i, events);
+                cmd.put("instruction", instruction);
+                String action = i == 0 ? "start" : "steer";
+                var receipt = sourceTool(action, cmd);
+                assertThat(receipt).containsEntry("status", i == 0 ? "accepted" : "applied")
+                        .containsEntry("jobRevision", i + 1).containsEntry("commandId", cmd.get("commandId"));
+                assertThat(sourceTool(action, cmd)).isEqualTo(receipt);
+                receipts.add(receipt);
+                manager.receipt(receipt);
+
+                var job = UUID.fromString(id(receipt, "jobId"));
+                var files = List.of(target.source().repositoryId());
+                var expected = new CodexReadiness.Task(job, thread, phase, List.copyOf(history), files, files,
+                        instruction, grants.lock(ref).plan(), grants.lock(ref).methodDigest());
+                var result = stagingPoll(session, pilot, target, expected);
+                if (thread != null) assertThat(result.thread()).isEqualTo(thread);
+                thread = result.thread();
+                assertThat(db.queryForObject("select cli_thread from review_grants where grant_ref=?", UUID.class, ref))
+                        .isEqualTo(thread);
+                history.add(new CodexReadiness.Turn(phase, result.finding(), instruction));
+                var update = object(result.finding());
+                assertThat(update).containsEntry("topic", phase).containsEntry("revision", target.revision());
+                assertThat(update.get("findings")).isInstanceOf(List.class);
+                outbox.deliverNext();
+                assertThat(events).hasSize(i + 1);
+                var event = events.getLast();
+                boolean last = i == phases.size() - 1;
+                assertThat(event).containsEntry("sequence", i + 1).containsEntry("jobId", job.toString())
+                        .containsEntry("type", last ? "completed" : "observation");
+                assertDecision(event, last ? null : id(cmd, "commandId"));
+                var data = object(json(event.get("data")));
+                assertThat(data).containsEntry("evidenceRefs", scope);
+                update.put("lastReceipt", Map.of("jobRevision", i + 1, "status", receipt.get("status")));
+                update.put("remainingTopics", phases.subList(i + 1, phases.size()));
+                assertThat(object((String)data.get("text"))).isEqualTo(update);
+            }
+            var status = sourceTool("status", manager.next(phases.size(), events));
+            assertThat(status).containsEntry("jobState", "completed").containsEntry("jobRevision", phases.size())
+                    .containsEntry("coverage", scope).containsEntry("eventWatermark", phases.size())
+                    .containsEntry("receipts", receipts).containsEntry("events", events);
+            manager.receipt(status);
+        }
+        assertThat(db.queryForObject("""
+                select count(*) from review_events where grant_ref=? and delivery='stored'
+                    and receipt_id is not null and attempts=1
+                """, Integer.class, ref)).isEqualTo(phases.size());
+        return history.stream().map(turn -> object(turn.finding())).toList();
+    }
+
+    private void stagingIdlePoll(PilotReviewWorker pilot) {
+        try (var idle = mockConstruction(CodexReadiness.class)) {
+            pilot.poll();
+            assertThat(idle.constructed()).isEmpty();
+        }
+    }
+
+    private CodexReadiness.Result stagingPoll(StagingReviewSession session, PilotReviewWorker pilot,
+            ReviewRepository target, CodexReadiness.Task expected) {
+        var results = new ArrayList<CodexReadiness.Result>();
+        try (var reviewers = mockConstruction(CodexReadiness.class, (reviewer, context) -> {
+            assertThat(context.arguments().getFirst()).isEqualTo(target);
+            when(reviewer.ready()).thenAnswer(call -> session.ready());
+            when(reviewer.review(any(), any())).thenAnswer(call -> {
+                assertThat(results).isEmpty();
+                CodexReadiness.Task actual = call.getArgument(0);
+                assertThat(actual).isEqualTo(expected);
+                var result = session.review(actual, target.sourceId(), call.getArgument(1));
+                results.add(result);
+                return Optional.of(result);
+            });
+        })) {
+            pilot.poll();
+            assertThat(reviewers.constructed()).hasSize(1);
+        }
+        assertThat(results).hasSize(1);
+        var result = results.getFirst();
+        assertThat(db.queryForObject("""
+                select count(*) from review_pilot_calls where job_id=? and step=? and state='received'
+                    and finding=? and input_tokens=? and output_tokens=?
+                """, Integer.class, expected.job().toString(), expected.previous().size() + 1,
+                result.finding(), result.inputTokens(), result.outputTokens())).isOne();
+        return result;
+    }
+
+    @Test
+    void authenticatedNativeCheckoutRejectsOldApprovalsAndOtherOwnersAndDebitsOnce(
+            @Autowired SupabaseJwtAuthenticationFilter filter) throws Exception {
+        var other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID() + "@example.invalid").build());
+        var ownerToken = reviewBearer(owner);
+        var otherToken = reviewBearer(other);
+        try (var ignored = localIdentities(filter, Set.of(ownerToken, otherToken))) {
+            for (var identity : Map.of(ownerToken, owner, otherToken, other).entrySet()) {
+                mvc.perform(get("/api/users/me").header("Authorization", identity.getKey()))
+                        .andExpect(status().isOk())
+                        .andExpect(jsonPath("$.id").value(identity.getValue().getId().toString()))
+                        .andExpect(jsonPath("$.role").value("PRODUCT_OWNER"));
+            }
+            config.setPilotId("public");
+            config.setConnectedRepositories(true);
+            var product = (UUID)approval.get("productId");
+            var target = connectFixture(product, "team/orders", "7".repeat(40),
+                    post(REVIEWS + "/repositories").header("Authorization", ownerToken));
+            allowOneReview(other.getId());
+            db.update("""
+                    insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                    values(1,'public','pilot',300000,?,?)
+                    """,config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+            publishLibrary();
+            var repository = target.source().repositoryId();
+            var snapshot = hash(json(List.of("repository-native-checkout-v2", repository,
+                    target.provider(), target.name(), target.branch(), target.revision())));
+            mvc.perform(get(REVIEWS).header("Authorization", ownerToken).param("productId", product.toString())
+                            .param("repositoryId", target.sourceId().toString()))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                    .andExpect(jsonPath("$.source.repositoryId").value(repository.toString()))
+                    .andExpect(jsonPath("$.codexSnapshot").value(snapshot));
+
+            var request = selection();
+            var requestId = (UUID)request.get("requestId");
+            request.remove("scanId");
+            request.put("evidenceIds", List.of(repository));
+            selectPublished(request, List.of("SK_LIB_PERFORMANCE", "SK_LIB_RELIABILITY"));
+            request.put("approvedSourceRevision", target.revision());
+            request.put("approvedCodexSnapshot", snapshot);
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            request.put("approveRepositoryReview", true);
+            mvc.perform(reviewPost(ownerToken, request))
+                    .andExpect(result -> assertThat(result.getResponse().getStatus()).isIn(400, 403));
+            request.remove("approveRepositoryReview");
+            request.put("approveNativeCheckout", true);
+            request.put("approvedReservationMicros", 300_000);
+            request.put("approvedCodexSnapshot", previousRepositoryDigest(target));
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            request.put("approvedCodexSnapshot", snapshot);
+            mvc.perform(reviewPost(ownerToken + "AA", request)).andExpect(status().isForbidden());
+            mvc.perform(reviewPost(otherToken, request)).andExpect(status().isForbidden());
+            verify(runtime, never()).start(any());
+            assertThat(db.queryForObject("select count(*) from review_grants where owner_request_id=?",
+                    Integer.class, requestId)).isZero();
+            assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id in (?,?)",
+                    Integer.class, owner.getId(), other.getId())).isZero();
+
+            var summary = Map.<String,Object>of("runId", "run", "status", "RUNNING", "revision", 1);
+            when(runtime.start(any())).thenReturn(summary);
+            when(runtime.status("run")).thenReturn(summary);
+            var report = object(mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.started").value(true)).andExpect(jsonPath("$.codexSnapshot").value(snapshot))
+                    .andReturn().getResponse().getContentAsByteArray());
+            String key = (String)report.get("ref");
+            assertThat(report).containsEntry("reviewAreas", request.get("reviewAreas"));
+            mvc.perform(get(REVIEWS + "/" + key).header("Authorization", otherToken)).andExpect(status().isForbidden());
+            mvc.perform(reviewPost(otherToken, request)).andExpect(status().isForbidden());
+            verify(runtime, never()).status(any());
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.ref").value(key)).andExpect(jsonPath("$.started").value(true));
+
+            // A valid, unexpired snapshot still cannot use an archive-only target for grant replay or control.
+            when(runtime.previousArchiveTarget()).thenReturn("test-target");
+            when(runtime.target()).thenReturn("new-target");
+            mvc.perform(reviewPost(ownerToken, request)).andExpect(status().isForbidden());
+            mvc.perform(get(REVIEWS + "/" + key).header("Authorization", ownerToken)).andExpect(status().isForbidden());
+            mvc.perform(post(REVIEWS + "/" + key + "/recover").header("Authorization", ownerToken))
+                    .andExpect(status().isForbidden());
+            verify(runtime).start(argThat(g -> g.ownerId().equals(owner.getId()) && g.productId().equals(product)
+                    && g.grantRef().equals(key) && g.source()));
+            verify(runtime).status("run");
+            verify(runtime, atLeastOnce()).target();
+            verify(runtime).previousArchiveTarget();
+            verify(runtime).nativeArchiveTarget();
+            verifyNoMoreInteractions(runtime);
+            record Debit(UUID ownerId, UUID requestId, int micros) {}
+            assertThat(db.query("""
+                    select owner_id,request_id,worker_micros from review_allowance_starts where owner_id in (?,?)
+                    """, (rs, row) -> new Debit(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getInt(3)),
+                    owner.getId(), other.getId()))
+                    .containsExactly(new Debit(owner.getId(), requestId, 3 * SourceReadiness.RESERVATION));
+        }
+    }
+
+    @Test
+    void connectedReviewRequiresExactOwnerCommitAndAllowanceAndRevalidatesRevocation() throws Exception {
+        config.setPilotId("public");
+        config.setOwnerEvidenceEnabled(true);
+        config.setConnectedRepositories(true);
+        var product = (UUID)approval.get("productId");
+        var other = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER)
+                .email(UUID.randomUUID()+"@example.invalid").build());
+        var branch = "release/review";
+        var revision = "7".repeat(40);
+        var connect = json(Map.of("productId",product,"url","https://github.com/example/review",
+                "branch",branch,"authorized",true));
+        var path = REVIEWS + "/repositories";
+        mvc.perform(as(other,post(path)).contentType("application/json").content(connect))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(github);
+        when(github.resolve(any())).thenReturn(new ConnectedGitHub.Head("example/review",branch,revision));
+        var response = mvc.perform(as(owner,post(path)).contentType("application/json").content(connect))
+                .andExpect(status().is2xxSuccessful()).andReturn().getResponse().getContentAsByteArray();
+        UUID source = UUID.fromString((String)object(response).get("id"));
+        var target = ConnectedRepositories.require(db,owner.getId(),product,source);
+        assertThat(target.revision()).isEqualTo(revision);
+        db.update("""
+                insert into review_pilot_budget(singleton,pilot_id,binding_id,ceiling_micros,source_scope_hash,source_last_seen)
+                values(1,'public','pilot',300000,?,?)
+                """,config.admissionScope(ReviewProperties.Mode.SOURCE),System.currentTimeMillis());
+        publishLibrary();
+        var options = get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString());
+        mvc.perform(as(owner,options)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.sourceAvailable").value(false));
+        var now = java.time.LocalDate.now(java.time.ZoneOffset.UTC).withDayOfMonth(1);
+        db.update("""
+                insert into review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
+                    monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
+                values(?,?,?,?,1,1,300000,300000,'fixture')
+                """,owner.getId(),now,now.atStartOfDay(),now.plusMonths(1).atStartOfDay());
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true))
+                .andExpect(jsonPath("$.codexSnapshot").value(target.digest()))
+                .andExpect(jsonPath("$.source.repositoryId").value(target.source().repositoryId().toString()));
+        var request = selection();
+        request.remove("scanId");
+        request.put("evidenceIds",List.of(target.source().repositoryId()));
+        request.put("approvedCodexSnapshot",target.digest());
+        request.put("approveNativeCheckout",true);
+        request.put("approvedSourceRevision","8".repeat(40));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        request.put("approvedSourceRevision",revision);
+        mvc.perform(as(other,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isForbidden());
+        for (var invalid : List.of(List.of(), List.of("SECURITY"), List.of("PERFORMANCE", "PERFORMANCE"))) {
+            request.put("reviewAreas",invalid);
+            mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                    .andExpect(status().isBadRequest());
+        }
+        db.update("update review_pilot_budget set ceiling_micros=200000");
+        mvc.perform(as(owner,get(REVIEWS).param("productId",product.toString()).param("repositoryId",source.toString())))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.maxReviewAreas").value(1));
+        selectPublished(request, List.of("SK_LIB_RELIABILITY"));
+        request.put("approvedReservationMicros",200_000);
+        when(runtime.start(any())).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        when(runtime.status("run")).thenReturn(Map.of("runId","run","status","RUNNING","revision",1));
+        var report = startReview(request);
+        var key = (String)report.get("ref");
+        assertThat(startReview(request)).containsEntry("ref",key);
+        assertThat(report).containsEntry("reviewAreas", List.of("SK_LIB_RELIABILITY"));
+        selectPublished(request, List.of("SK_LIB_PERFORMANCE"));
+        mvc.perform(as(owner,post(REVIEWS)).contentType("application/json").content(json(request)))
+                .andExpect(status().isConflict());
+        verify(runtime,times(1)).start(any());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class,owner.getId())).isOne();
+        db.update("update scan_sources set authorization_status='REVOKED' where id=?",source);
+        mvc.perform(as(owner,get(REVIEWS+"/"+key))).andExpect(status().isForbidden());
+    }
+
     private Map<String,Object> sourceTool(String action, Map<String,Object> args) throws Exception {
         var params = Map.of("name","produs.review."+action,"arguments",args);
         var body = json(Map.of("jsonrpc","2.0","id","source","method","tools/call","params",params));
@@ -1067,6 +2992,8 @@ class ReviewIntegrationTest {
 
     private Map<String, Object> authorization() {
         var body = base();
+        body.put("version", 2);
+        body.put("specialistId", "repository-review");
         body.put("bindingId", "pilot");
         body.put("applicationSubject", "produs-backend");
         return body;
