@@ -6,6 +6,8 @@ Status: implementation plan - aligned to current staging direct-runtime integrat
 
 Audience: ProdUS backend, frontend, scanner, MCP, product, and LoomAI integration owners
 
+Related proposal (2026-12-18, not yet enabled): [Two-way worker orchestration and MCP progress delivery](LOOMAI_DURABLE_WORKER_ORCHESTRATION_CHANGE_REQUEST.md).
+
 ## 1. Purpose
 
 This document defines the AI functionality ProdUS needs from LoomAI and the exact integration contract ProdUS should use for staging and production.

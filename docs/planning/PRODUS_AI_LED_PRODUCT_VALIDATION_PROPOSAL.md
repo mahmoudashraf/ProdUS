@@ -17,6 +17,10 @@ Start with the decision the founder faces today. Let AI do the research and prep
 
 See [how to involve a person from the first step](#human-help-from-the-first-step), [what AI can do without another approval](#7-what-the-ai-may-actually-do) and [the first pilot](#8-what-to-build-first).
 
+**[Try the specialist walkthrough](produs-customer-journey/specialist-help.html)** | [Before typing](produs-customer-journey/specialist-first.png) | [Desktop](produs-customer-journey/specialist-desktop.png) | [Phone](produs-customer-journey/specialist-phone.png) | [Compare scope and cost](produs-customer-journey/specialist-scope.png)
+
+This local design example uses fictional people, offers and replies. Nothing is sent, booked or charged. The six example decisions are shortcuts for reviewing the design, not a new product menu or required sequence.
+
 ## 1. The experience to aim for
 
 An owner should be able to say:
@@ -253,6 +257,17 @@ In D, the smaller pilot is a **proposal**, not permission to use real files. Ope
 
 **The owner chooses how much help they want for this task, not a permanent AI or human mode.** Before an idea is saved, offer a role and a concrete first conversation. A person can lead it; no AI analysis or code access is required. After the owner gives context, show a relevant person, what they would return, how soon and the expected total. The same pattern applies to C and D: a business developer can challenge the pilot offer; an operations specialist can review the time budget.
 
+#### The first five minutes
+
+1. **Before typing anything:** Under the idea prompt, show **Talk it through with a business analyst** with the smallest available offer, duration, written outcome and total. Open the same scope page used later. Someone who prefers a human should not have to first explain their business to an AI. Use a short editable question for the request. Keep the draft private until the owner explicitly shares it.
+2. **After one sentence:** Put the decision in the heading. Give one suggested next action and a reason. Beside it, answer "Who could help me with this exact question?" Show the person's name, role, concrete outcome, total and turnaround. Make **See scope and cost** secondary to the owner's own next step. Do not require a hiring decision to continue.
+3. **When the owner asks for help:** Open a dedicated view. Compare a short review with handing over a bounded piece of work, including what the founder must still do. Offer a colleague brief and an independent route. A selected offer is a draft, not a booking. Show the recipient and exact message before requesting a quote.
+4. **When the owner returns:** Put any reply or waiting state where the offer used to be. Keep the draft usable. For feedback, show the proposed change alongside the original and let the owner keep, edit or decline it. A saved opinion and a verified result must look different.
+
+**Try it in the walkthrough.** Open **First idea → See scope and cost → Let Maya lead → Preview request**. Simulate a request, leave to work on the interview, then return for the reply. Check **Help budget**: only the selected scope counts, committed and spent remain zero. Try **Operating costs** with AI guidance off. The specialist and the manual path stay available. The example stores drafts for this browser tab only; it is not a live matching, booking or AI service.
+
+**When the offer cannot be shown:** No verified specialist? Show the role, what to ask for and **Prepare a brief for my team**. A verified specialist but no current fee? Use **Quote needed**. A price over the owner's limit? Offer a smaller scope if one actually exists or let them continue independently. No response? Keep the request visible with an option to withdraw it. Never fill a gap with a fictitious profile or an hourly rate presented as a total.
+
 **Layout.** On desktop, use the main column for the decision, evidence and primary action. Put one compact "Who can help?" block alongside it instead of the generic owner controls. On a phone, place the role, outcome and price immediately after the primary action, before evidence details and above the chat dock. Keep the choice visible outside chat. Show one match, not a marketplace. Open comparisons, profile, brief and quote as focused pages with one return path to the originating step. Persist the draft, selected person and product on return. If the owner chooses a person to lead, make their next task the primary action. If they decline, collapse the offer to a quiet link.
 
 | Current decision | Person who can help | What the owner receives |
@@ -346,5 +361,6 @@ Defer full market dashboards, automated outreach, paid data subscriptions, conti
 - [FinOps Foundation: unit economics](https://www.finops.org/framework/capabilities/unit-economics/), [Google SRE: repetitive operational work](https://sre.google/sre-book/eliminating-toil/) and [running a live service](https://www.gov.uk/service-manual/agile-delivery/how-the-live-phase-works) inform the cost, workload and support model.
 - ProdUS constraints: [owner UI playbook](OWNER_UI_UX_REDEFINITION_REFACTORING_PLAYBOOK.md), [service-owned findings](SERVICE_OWNED_WORKSPACE_FINDINGS_CHANGE_PLAN.md) and [workspace model](WORKSPACE_AS_MAIN_FIELD_CHANGE_PLAN.md).
 - [Upwork's consultation setup](https://support.upwork.com/hc/en-us/articles/4411743730963-How-to-set-up-a-consultation) provides a reference for pricing time and specifying written deliverables. It is not a source for the illustrative amounts above.
+- The GOV.UK Design System's [question pages](https://design-system.service.gov.uk/patterns/question-pages/) and [check answers](https://design-system.service.gov.uk/patterns/check-answers/) patterns inform the focused scope page and editable review before sharing a request.
 
 **Decision requested:** Approve the idea-to-evidence pilot and the screen changes in principle. Keep the existing launch-review route for owners who already have a product. Implementation, paid research and deployment are separate decisions.
