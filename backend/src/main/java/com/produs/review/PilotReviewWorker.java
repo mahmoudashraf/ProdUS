@@ -409,6 +409,13 @@ class PilotReviewWorker {
         remaining.remove(call.task().phase());
         if (remaining.size() != grant.plan().turns() - call.step()) throw ReviewJson.conflict();
         var data = ReviewJson.object(text);
+        // An orientation has no findings by design. The manager sees this event, not the CLI prompt.
+        if (call.repository() != null && call.task().verification() == null && RepositorySession.orientationOnly(call.task())) {
+            data.put("coveragePhase", "ORIENTATION");
+            data.put("findingsExpected", false);
+            data.put("completedTopics", List.of());
+            data.put("nextOperation", "STEER");
+        }
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
         String observation = ReviewJson.json(data);

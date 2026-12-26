@@ -1759,6 +1759,33 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void engageWaitingWorkReopensAndOnlyStoresTheTerminalAnswerOnce() throws Exception {
+        openChat();
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        var accepted = ok(chat(room+"/messages",body).header("Idempotency-Key","send"));
+        var conversation = accepted.get("conversationId");
+        var waiting = Map.of("state","WAITING_FOR_INPUT","canResume",true,"terminal",false,
+                "questions", List.of("Which list?"), "answer","not reviewed");
+        var complete = Map.of("state","COMPLETE","terminal",true,"reviewedByManager",true,"answer","Reviewed result");
+        doReturn(Map.of("success",true,"type","WORK_STATUS","conversationId",conversation,"workId","parent","goal",waiting),
+                 Map.of("success",true,"type","WORK_STATUS","conversationId",conversation,"workId","parent","goal",complete))
+                .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        var work = room+"/work/parent";
+        var paused = ok(chat(work,null));
+        assertThat(json(paused)).contains("Which list?").doesNotContain("not reviewed");
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).containsEntry("workId","parent");
+        assertThat(ok(chat(room+"/messages",body).header("Idempotency-Key","send"))).isEqualTo(accepted);
+        mvc.perform(chat(room+"/messages",body).header("Idempotency-Key","again")).andExpect(status().isConflict());
+        var done = ok(chat(work,null));
+        assertThat(done).containsEntry("goal",complete);
+        assertThat(ok(chat(work,null))).isEqualTo(done);
+        assertThat(ok(chat(CHAT+"/conversations",Map.of()))).doesNotContainKey("workId");
+        verify(runtime,times(1)).exchange(endsWith("/messages"),eq("send"),anyMap(),anyString(),eq(202));
+        verify(runtime,times(2)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isOne();
+    }
+
+    @Test
     void engageTimeoutKeepsOnlyOneGrantAndNoReplayUntilReconciled() throws Exception {
         openChat();
         var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
@@ -2073,7 +2100,17 @@ class ReviewIntegrationTest {
                 var event = object(json(events.getLast()));
                 assertThat(event).containsEntry("type", last ? "completed" : "observation");
                 var data = (Map<?,?>)event.get("data");
-                assertThat(object((String)data.get("text"))).containsEntry("remainingTopics", areas.subList(i, areas.size()));
+                var update = object((String)data.get("text"));
+                assertThat(update).containsEntry("remainingTopics", areas.subList(i, areas.size()));
+                if (i == 0 && expected.focused()) {
+                    assertThat(data.get("decisionRequired")).isEqualTo(true);
+                    assertThat(data.get("evidenceRefs")).isEqualTo(List.of(evidence));
+                    assertThat(update).containsEntry("topic", "OVERVIEW").containsEntry("findings", List.of())
+                            .containsEntry("coveragePhase", "ORIENTATION").containsEntry("findingsExpected", false)
+                            .containsEntry("completedTopics", List.of()).containsEntry("nextOperation", "STEER");
+                } else {
+                    assertThat(update).doesNotContainKeys("coveragePhase", "findingsExpected", "completedTopics", "nextOperation");
+                }
                 assertThat(json(status)).doesNotContain("private direction");
                 if (!last) mvc.perform(signed(OUTPUT, terminal)).andExpect(status().isConflict());
             }

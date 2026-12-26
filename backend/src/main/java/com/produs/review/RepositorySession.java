@@ -178,7 +178,7 @@ final class RepositorySession {
                 + lens + "\n";
     }
 
-    private static boolean orientationOnly(Task task) {
+    static boolean orientationOnly(Task task) {
         return "OVERVIEW".equals(task.phase()) && task.plan().focused();
     }
 
