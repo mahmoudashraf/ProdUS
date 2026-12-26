@@ -207,10 +207,30 @@ export function reviewPlan(areas?: ReviewArea[] | null) {
 }
 
 export type ReviewAllowance = {
+  decisionProfile?: {
+    pin: string;
+    profile: { id: 'adaptive.v1' };
+    maxSteers: number;
+    maxFollowUps: number;
+    turnSeconds: number;
+    deadlineSeconds: number;
+  };
   reservationStarts?: number | null;
   reservationMicrosPerTurn?: number | null;
   timeLimitSeconds?: number | null;
 };
+
+export function reservedFollowUps(profile: ReviewAllowance['decisionProfile'], topics: number) {
+  return profile && topics > 0 && topics < profile.maxSteers ? profile.maxFollowUps : 0;
+}
+
+export function reviewDuration({ deadlineSeconds }: NonNullable<ReviewAllowance['decisionProfile']>) {
+  if (!Number.isSafeInteger(deadlineSeconds) || deadlineSeconds <= 0) return 'Review time limit unavailable.';
+  const minutes = deadlineSeconds % 60 === 0;
+  const value = minutes ? deadlineSeconds / 60 : deadlineSeconds;
+  const unit = minutes ? 'minute' : 'second';
+  return `Review runs for up to ${value} ${unit}${value === 1 ? '' : 's'} after it starts.`;
+}
 
 export type ReviewPackage = {
   id: string;
@@ -268,6 +288,7 @@ export function reviewCapacity(options: ReviewOptions) {
 }
 
 export type ReviewSelection = {
+  approvedDecisionProfile?: string;
   retainFindings?: true;
   approvedSkillDigests?: Record<string, string>;
   verification?: FixSelection;

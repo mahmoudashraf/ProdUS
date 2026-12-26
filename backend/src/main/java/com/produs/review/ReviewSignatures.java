@@ -57,6 +57,12 @@ class ReviewSignatures {
     }
 
     Map<String, Object> verify(HttpServletRequest request, String binding, String action) throws IOException {
+        return authenticated(request,binding,action).payload();
+    }
+
+    record Verified(Map<String,Object> payload, String digest) {}
+
+    Verified authenticated(HttpServletRequest request, String binding, String action) throws IOException {
         String path = request.getRequestURI();
         if (!config.ready() || !binding.equals(config.getBindingId()) || request.getQueryString() != null
                 || !path.equals(ReviewController.BASE + binding + "/" + action)
@@ -79,7 +85,7 @@ class ReviewSignatures {
         } catch (DuplicateKeyException duplicate) {
             throw unauthorized();
         }
-        return object(body);
+        return new Verified(object(body),"sha256:"+hash(body));
     }
 
     private String single(HttpServletRequest request, String name) {

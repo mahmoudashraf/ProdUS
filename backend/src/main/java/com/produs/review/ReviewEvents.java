@@ -140,7 +140,11 @@ public class ReviewEvents {
                 "decisionRequired", true, "respondingToCommandId", commandId));
     }
 
-    private String append(Grant grant, String type, Map<String, Object> data) {
+    String append(Grant grant, String type, Map<String, Object> data) {
+        return appendWithin(grant,type,data,Integer.MAX_VALUE).orElseThrow();
+    }
+
+    java.util.Optional<String> appendWithin(Grant grant, String type, Map<String, Object> data, int maxBytes) {
         int sequence = grant.watermark() + 1;
         String eventId = UUID.randomUUID().toString();
         String body = json(Map.ofEntries(entry("version", 1), entry("runId", grant.runId()),
@@ -148,9 +152,11 @@ public class ReviewEvents {
                 entry("reviewGrantRef", grant.grantRef()), entry("jobId", grant.jobId()), entry("eventId", eventId),
                 entry("sequence", sequence), entry("type", type), entry("observedAt", Instant.now().toString()),
                 entry("data", data)));
+        if (maxBytes!=Integer.MAX_VALUE && body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length>maxBytes)
+            return java.util.Optional.empty();
         db.update("insert into review_events(grant_ref,event_id,seq,payload,due_at) values(?,?,?,?,?)",
                 grant.grantRef(), eventId, sequence, body, System.currentTimeMillis());
         db.update("update review_grants set watermark=? where grant_ref=?", sequence, grant.grantRef());
-        return eventId;
+        return java.util.Optional.of(eventId);
     }
 }

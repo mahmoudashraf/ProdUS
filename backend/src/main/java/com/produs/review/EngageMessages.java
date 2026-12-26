@@ -32,6 +32,13 @@ class EngageMessages {
         return tx.execute(status -> {
             var room = approvals.lock(id);
             if (room.workId() != null) return Map.of("conversationId",id,"workId",room.workId());
+            if (review.adaptive() && room.pendingKey()!=null && room.workGrant()!=null) {
+                var recovered=approvals.recoverTerminal(room);
+                if (recovered!=null) {
+                    db.update("update engage_conversations set work_id=?,pending_key=null where conversation_id=?",recovered,id);
+                    return Map.of("conversationId",id,"workId",recovered);
+                }
+            }
             return Map.of("conversationId",id);
         });
     }
@@ -89,6 +96,12 @@ class EngageMessages {
         tx.executeWithoutResult(status -> {
             var room = approvals.lock(id);
             if (!key.equals(room.pendingKey())) throw conflict();
+            if (review.adaptive() && work==null && room.workGrant()!=null && db.update("""
+                    update product_review_admissions set parent_goal=?
+                    where route='chat' and conversation_digest=? and request_digest=? and (parent_goal is null or parent_goal=?)
+                    and review_id=(select review_id from product_review_runs where grant_ref=?)
+                    """,id(response,"workId"), hash(id), hash(json(List.of(id,key))),id(response,"workId"),room.workGrant())!=1)
+                throw conflict();
             db.update("update engage_requests set reply=? where conversation_id=? and request_key=?",json(response),id,key);
             if (terminal(response)) finish(id,response);
             else db.update("update engage_conversations set pending_key=null,work_id=? where conversation_id=?",response.get("workId"),id);

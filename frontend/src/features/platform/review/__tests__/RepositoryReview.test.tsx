@@ -359,6 +359,33 @@ function renderPackages(
   return start;
 }
 
+test('adaptive review quotes a maximum and a changed profile clears consent', () => {
+  const start = jest.fn();
+  const form = (pin: string) => <SourceReviewForm
+    options={{
+      ...sourceOptions(github), maxAreas: 1, availableAreas: ['SK_LIB_PERFORMANCE'],
+      reservationMicrosPerTurn: 300000,
+      decisionProfile: { pin, profile: { id: 'adaptive.v1' }, maxSteers: 6,
+        maxFollowUps: 1, turnSeconds: 60, deadlineSeconds: 300 },
+      skills: [{ area: 'SK_LIB_PERFORMANCE', name: 'Performance', category: 'Performance',
+        description: 'Check work.', service: 'Performance', digest: 'b'.repeat(64) }],
+    }}
+    starting={false} refreshing={false} onStart={start}
+  />;
+  const { rerender } = render(form('pin1'));
+  expect(screen.getByText(/1 optional follow-up/)).toBeVisible();
+  expect(screen.getByText('Review runs for up to 5 minutes after it starts.')).toBeVisible();
+  expect(screen.getByText(/Budget reservation: USD 0.90/)).toBeVisible();
+  approve();
+  rerender(form('pin2'));
+  expect(button('Review repository')).toBeDisabled();
+  approve();
+  fireEvent.click(button('Review repository'));
+  expect(start).toHaveBeenCalledWith(expect.objectContaining({
+    approvedDecisionProfile: 'pin2', approvedReservationMicros: 900000, retainFindings: true,
+  }));
+});
+
 test('an empty Studio catalogue never offers built-in defaults', () => {
   expect(reviewCapacity({ ...sourceOptions(github), skills: [], availableAreas: areas, maxAreas: 6 }))
     .toEqual({ availableAreas: [], maxAreas: 0 });

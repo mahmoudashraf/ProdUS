@@ -109,7 +109,12 @@ final class CodexReadiness {
         }
     }
     record Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
-                String instruction, ReviewPlan plan, String methodDigest, Map<String,Object> verification) {
+                String instruction, ReviewPlan plan, String methodDigest, Map<String,Object> verification,
+                AdaptiveTurn adaptive) {
+        Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
+             String instruction, ReviewPlan plan, String methodDigest, Map<String,Object> verification) {
+            this(job,thread,phase,previous,files,focus,instruction,plan,methodDigest,verification,null);
+        }
         Task {
             if (verification != null) verification = Map.copyOf(verification);
         }

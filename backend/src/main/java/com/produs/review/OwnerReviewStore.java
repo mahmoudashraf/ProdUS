@@ -34,7 +34,7 @@ class OwnerReviewStore {
                      boolean approveSyntheticReview, String approvedCodexSnapshot, String approvedSourceRevision,
                      boolean approveOwnerEvidence, boolean approveNativeCheckout, boolean approveSecurityGuidance,
                      List<String> reviewAreas, JsonNode approvedReservationMicros, JsonNode verification,
-                     Map<String,String> approvedSkillDigests, boolean retainFindings) {
+                     Map<String,String> approvedSkillDigests, boolean retainFindings, String approvedDecisionProfile) {
         // Do not let JSON number coercion truncate a fractional approval or accept a string.
         boolean approves(Integer reservation) {
             return reservation != null && approvedReservationMicros != null
@@ -48,7 +48,9 @@ class OwnerReviewStore {
                    String codexSnapshot, ReviewSource source, UUID sourceScanId, boolean ownerEvidence,
                    boolean sourceAvailable, boolean evidenceAvailable, String admissionNote, int maxReviewAreas,
                    List<String> availableAreas, Integer reservationMicrosPerTurn, Integer reservationStarts,
-                   Integer timeLimitSeconds, List<StudioSkill.Card> skills) {
+                   Integer timeLimitSeconds, List<StudioSkill.Card> skills,
+                   @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                   Map<String,Object> decisionProfile) {
         @com.fasterxml.jackson.annotation.JsonProperty("maxAreas")
         int maxAreas() { return maxReviewAreas; }
 
@@ -112,27 +114,31 @@ class OwnerReviewStore {
                 new Choice(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
                         rs.getTimestamp(3).toLocalDateTime().toString(), rs.getString(4), rs.getString(5), rs.getString(6)));
         var recent = archive.recent(owner.getId(), product, runtime.target(), runtime.previousArchiveTarget(),
-                runtime.nativeArchiveTarget(), choices, source);
+                runtime.nativeArchiveTarget(), config.adaptive()?runtime.fixedArchiveTarget():null, choices, source);
         boolean repository = source != null && source.repositoryId() != null;
         var skills = repository ? StudioCatalog.offers(db, config) : List.<StudioSkill.Card>of();
+        if (config.adaptive()) skills=skills.stream()
+                .filter(skill -> StudioSkill.topic(skill.area()) && !ReviewPlan.inventory(skill.area())).toList();
         var areas = repository && !config.isConnectedRepositories() ? ReviewPlan.ORIGINAL
                 : skills.stream().map(StudioSkill.Card::area).toList();
         int workerMicros = source == null ? 0 : grants.availableMicros(Mode.SOURCE);
         String codeNote = null;
         if (config.isConnectedRepositories() && source != null) {
-            var allowance = ReviewAllowance.capacity(db, owner.getId(), 2 * config.reservation(Mode.SOURCE));
+            var allowance = ReviewAllowance.capacity(db, owner.getId(),
+                    (config.adaptive() ? 3 : 2) * config.reservation(Mode.SOURCE));
             workerMicros = Math.min(workerMicros, allowance.micros());
             codeNote = allowance.reason();
         }
         // All choices have the same cost. Reserve one turn for the overview, not an area.
         int perJob = Math.min(ReviewPlan.MAX_AREAS, areas.size());
         int maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, perJob);
+        if (config.adaptive()) maxAreas = AdaptivePolicy.maxAreas(config, perJob, workerMicros);
         boolean canReadCode = source != null && (source.repositoryId() == null
                 ? workerMicros >= config.admissionReservation(Mode.SOURCE) : maxAreas > 0);
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
         String note = null;
         if (config.isConnectedRepositories()) {
-            String evidenceNote = ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.EVIDENCE));
+            String evidenceNote = config.adaptive()?null:ReviewAllowance.note(db, owner.getId(), config.admissionReservation(Mode.EVIDENCE));
             if (maxAreas > 0 && maxAreas < perJob) codeNote = maxAreas == 1
                     ? "The remaining budget covers one review area."
                     : "The remaining budget covers up to " + maxAreas + " review areas.";
@@ -148,16 +154,25 @@ class OwnerReviewStore {
             maxAreas = 0;
             note = "Private GitHub access needs to be renewed. Saved reports are still available.";
         }
-        return new Options(canReadCode || canReadEvidence, choices, recent, config.synthetic(),
+        return new Options(canReadCode || canReadEvidence, config.adaptive()?List.of():choices, recent, config.synthetic(),
                 source != null || config.synthetic() ? digest : null, source,
-                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled(), canReadCode,
+                source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled() && !config.adaptive(), canReadCode,
                 canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : config.repositoryBudget().micros,
-                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : ReviewRuntimeClient.START_ASSERTION_SECONDS,
-                config.isConnectedRepositories() ? skills : null);
+                areas.isEmpty() ? null : 1, areas.isEmpty() ? null : config.adaptive()
+                        ? config.getAdaptiveDeadlineSeconds() : ReviewRuntimeClient.START_ASSERTION_SECONDS,
+                config.isConnectedRepositories() ? skills : null,
+                config.adaptive() ? Map.of("pin", AdaptivePolicy.pin(config), "profile", AdaptivePolicy.PROFILE,
+                        "maxFollowUps", 1, "maxSteers", 6, "turnSeconds",config.getAdaptiveTurnSeconds(),
+                        "deadlineSeconds", config.getAdaptiveDeadlineSeconds()) : null);
     }
 
     @Transactional
     public Grant approve(User owner, Selection selection) {
+        return approve(owner, selection, null, null);
+    }
+
+    Grant approve(User owner, Selection selection, String conversation, String requestKey) {
+        if ((conversation==null)!=(requestKey==null)) throw invalid();
         check(owner);
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
@@ -175,6 +190,9 @@ class OwnerReviewStore {
                 UUID.class, selection.productId(), owner.getId()).isEmpty()) throw denied();
         String approved = mode == Mode.EVIDENCE ? null : config.getCodexSnapshot();
         boolean verifying = selection.verification()!=null && !selection.verification().isNull();
+        if (connected) AdaptivePolicy.approve(config, plan, selection.approvedDecisionProfile(),
+                selection.retainFindings(), verifying);
+        else if (selection.approvedDecisionProfile()!=null || config.adaptive()) throw denied();
         if (selection.retainFindings() && (!connected || verifying)) throw invalid();
         if (verifying && (!connected || !plan.ordered() || plan.areas().size()!=1 || plan.includesInventory()))
             throw denied();
@@ -221,8 +239,18 @@ class OwnerReviewStore {
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);
         var grant = grants.lock(ref);
+        UUID reviewId = conversation==null ? UUID.fromString(ref) : UUID.randomUUID();
         if (selection.retainFindings())
-            ProductReviewFindings.register(db, config, grant, grants.connectedSource(grant));
+            ProductReviewFindings.register(db, config, grant, grants.connectedSource(grant),reviewId,conversation!=null);
+        if (connected && config.adaptive()) {
+            db.update("""
+                    insert into product_review_admissions(review_id,authority_hash,profile_hash,route,request_digest,
+                        conversation_digest,follow_ups,reserved_micros,projection) values(?,?,?,?,?,?,?,?,?)
+                    """,reviewId,config.authority(),AdaptivePolicy.pin(config),conversation==null?"direct":"chat",
+                    conversation==null?hash("start:"+ref):hash(json(List.of(conversation,requestKey))),
+                    conversation==null?null:hash(conversation),
+                    AdaptivePolicy.optional(plan.areas().size()), grant.sourceBudgetMicros(), config.getManagerProjection());
+        }
         return grant;
     }
 
@@ -251,7 +279,8 @@ class OwnerReviewStore {
         String stored = db.queryForObject("select owner_target from review_grants where grant_ref=?", String.class, ref);
         if (stored == null) throw denied();
         if (stored.equals(runtime.target())) return;
-        if (archived && (stored.equals(runtime.previousArchiveTarget()) || stored.equals(runtime.nativeArchiveTarget()))) return;
+        if (archived && (stored.equals(runtime.previousArchiveTarget()) || stored.equals(runtime.nativeArchiveTarget())
+                || config.adaptive() && stored.equals(runtime.fixedArchiveTarget()))) return;
         throw denied();
     }
 

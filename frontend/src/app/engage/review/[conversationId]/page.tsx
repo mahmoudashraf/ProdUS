@@ -15,7 +15,7 @@ import { useEffect, useState } from 'react';
 
 import { engage, watchPrivateAdapter } from '@/features/platform/engage/privateAdapter';
 import ReviewAreas from '@/features/platform/review/ReviewAreas';
-import type { ReviewArea, SkillCard } from '@/features/platform/review/reviewModel';
+import { reservedFollowUps, reviewDuration, type ReviewAllowance, type ReviewArea, type SkillCard } from '@/features/platform/review/reviewModel';
 
 type Preview = {
   query: string;
@@ -26,6 +26,7 @@ type Preview = {
   skills: SkillCard[];
   maxAreas: number;
   perTurn: number;
+  decisionProfile?: ReviewAllowance['decisionProfile'];
   expiresAt: number;
 };
 
@@ -73,7 +74,8 @@ export default function ReviewApproval() {
   }, [path]);
 
   const preview = intent?.preview;
-  const reservationMicros = (areas.length + 1) * (preview?.perTurn ?? 0);
+  const optional = reservedFollowUps(preview?.decisionProfile, areas.length);
+  const reservationMicros = (areas.length + 1 + optional) * (preview?.perTurn ?? 0);
   const decide = async (approve: boolean) => {
     if (!intent || !preview || busy || (approve && (!checked || !areas.length))) return;
     setBusy(true);
@@ -86,6 +88,7 @@ export default function ReviewApproval() {
           ? {
               approve,
               retainFindings: true,
+              ...(preview.decisionProfile ? { approvedDecisionProfile: preview.decisionProfile.pin } : {}),
               decisionId,
               repository,
               revision,
@@ -164,6 +167,7 @@ export default function ReviewApproval() {
                 ? 'Overview + ' +
                   areas.length +
                   (areas.length === 1 ? ' review' : ' reviews') +
+                  (optional ? ' + 1 optional follow-up on those findings in the same session' : '') +
                   ' · Worker reservation: $' +
                   (reservationMicros / 1000000).toFixed(2)
                 : 'No reviews selected'}
@@ -173,6 +177,9 @@ export default function ReviewApproval() {
               The reservation excludes manager usage. Approval expires at{' '}
               {new Date(preview.expiresAt).toLocaleTimeString()}.
             </Typography>
+            {preview.decisionProfile && (
+              <Typography variant="body2">{reviewDuration(preview.decisionProfile)}</Typography>
+            )}
             <FormControlLabel
               control={
                 <Checkbox

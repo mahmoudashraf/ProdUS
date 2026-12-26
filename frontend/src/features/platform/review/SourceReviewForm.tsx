@@ -11,6 +11,8 @@ import {
   areaLabel,
   type SkillCard,
   reviewCapacity,
+  reservedFollowUps,
+  reviewDuration,
   type ReviewAllowance,
   type ReviewArea,
   type ReviewOptions,
@@ -44,12 +46,14 @@ function AllowanceImpact({
 }) {
   const { reservationStarts, timeLimitSeconds } = allowance;
   const starts = reservationStarts ?? 1;
-  const turns = 1 + topics;
+  const optional = reservedFollowUps(allowance.decisionProfile, topics);
+  const turns = 1 + topics + optional;
   return (
     <Box aria-live="polite">
       <Typography variant="body2" fontWeight={600}>
         Allowance: {starts} {starts === 1 ? 'start' : 'starts'} · {turns} turns (1 overview +{' '}
-        {topics} selected {topics === 1 ? 'topic' : 'topics'})
+        {topics} selected {topics === 1 ? 'topic' : 'topics'}
+        {optional > 0 && ' + 1 optional follow-up on those findings in the same session'})
       </Typography>
       <Typography variant="body2" color="text.secondary">
         {micros != null
@@ -62,7 +66,8 @@ function AllowanceImpact({
           : 'Budget reservation unavailable. Refresh to check the amount before approving.'}
       </Typography>
       <Typography variant="body2" color="text.secondary">
-        {timeLimitSeconds != null && timeLimitSeconds > 0 && Number.isSafeInteger(timeLimitSeconds)
+        {allowance.decisionProfile ? reviewDuration(allowance.decisionProfile)
+          : timeLimitSeconds != null && timeLimitSeconds > 0 && Number.isSafeInteger(timeLimitSeconds)
           ? `Start authorization: up to ${timeLimitSeconds} seconds. This is not a review duration estimate.`
           : 'Start authorization time limit unavailable.'}
       </Typography>
@@ -92,6 +97,7 @@ export default function SourceReviewForm({
         options.skills,
         options.reservationStarts,
         options.reservationMicrosPerTurn,
+        options.decisionProfile?.pin,
         options.timeLimitSeconds,
       ])}
       allowance={options}
@@ -144,7 +150,10 @@ function SourceSelection({
   );
   const chosenSkills = skills.filter(skill => areas.includes(skill.area));
   const retain = !recheckTopic && chosenSkills.some(skill => !isInventory(skill.area));
-  const reservation = reservationTotal(allowance.reservationMicrosPerTurn, areas.length);
+  const reservation = reservationTotal(
+    allowance.reservationMicrosPerTurn,
+    areas.length + reservedFollowUps(allowance.decisionProfile, areas.length)
+  );
   const valid =
     !!selected.length &&
     (!repositoryId ||
@@ -152,7 +161,8 @@ function SourceSelection({
         areas.length <= maxAreas &&
         areas.every(area => availableAreas.includes(area))));
   const [requestId, setRequestId] = useState('');
-  const canApprove = valid && (!repositoryId || reservation !== null);
+  const canApprove = valid && (!repositoryId || reservation !== null) &&
+    (!allowance.decisionProfile || (retain && !areas.some(isInventory)));
   const all = selected.length === source.files.length;
   const change = (ids: string[]) => {
     setSelected(ids);
@@ -183,6 +193,7 @@ function SourceSelection({
                 ...(retain ? { retainFindings: true as const } : {}),
                 reviewAreas: areas,
                 approvedReservationMicros: reservation,
+                ...(allowance.decisionProfile ? { approvedDecisionProfile: allowance.decisionProfile.pin } : {}),
                 ...(chosenSkills.length
                   ? {
                       approvedSkillDigests: Object.fromEntries(

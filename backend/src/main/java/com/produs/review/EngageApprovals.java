@@ -38,6 +38,25 @@ class EngageApprovals {
                 .findFirst().orElseThrow(ReviewJson::denied);
     }
 
+    // Called with the original authenticated conversation locked. Only reattach a
+    // terminal work pointer; never replay the message or synthesize its response.
+    String recoverTerminal(Conversation room) {
+        var parents=db.queryForList("""
+                select a.parent_goal from product_review_admissions a
+                join product_review_runs r using(review_id)
+                join product_review_outcomes o using(review_id)
+                where a.route='chat' and r.origin='chat' and a.conversation_digest=? and a.request_digest=?
+                  and a.authority_hash=? and a.profile_hash=? and o.terminal
+                  and r.owner_id=? and r.product_id=? and r.grant_ref=?
+                  and a.job_id is not null and a.assignment_id is not null and a.parent_goal is not null
+                """,String.class,hash(room.conversationId()),hash(json(List.of(room.conversationId(),room.pendingKey()))),
+                review.authority(),AdaptivePolicy.pin(review),settings.getOwnerId(),settings.getProductId(),room.workGrant());
+        if (parents.size()!=1) return null;
+        var grant=grants.lock(room.workGrant());
+        grants.authorized(Map.of("reviewGrantRef",grant.grantRef(),"snapshotRef",grant.snapshotRef()));
+        return parents.getFirst();
+    }
+
     private Intent intent(String id) {
         return db.query("select * from engage_approvals where conversation_id=?",
                 org.springframework.jdbc.core.DataClassRowMapper.newInstance(Intent.class), id).stream()
@@ -81,9 +100,11 @@ class EngageApprovals {
         var target = repository();
         var options = store.options(user, settings.getProductId(), settings.getSourceId());
         if (!options.sourceAvailable() || options.maxAreas() < 1 || options.skills() == null) throw conflict();
-        return Map.of("decisionId",intent.decisionId(),"query",intent.question(),"expiresAt",intent.expiresAt(),
+        var preview = new LinkedHashMap<String,Object>(Map.of("decisionId",intent.decisionId(),"query",intent.question(),"expiresAt",intent.expiresAt(),
                 "repository", target.name(), "revision",target.revision(), "specialist",review.getSpecialistId(),
-                "skills",options.skills(),"maxAreas",options.maxAreas(),"perTurn",options.reservationMicrosPerTurn());
+                "skills",options.skills(),"maxAreas",options.maxAreas(),"perTurn",options.reservationMicrosPerTurn()));
+        if (options.decisionProfile()!=null) preview.put("decisionProfile",options.decisionProfile());
+        return preview;
     }
 
     @Transactional
@@ -98,6 +119,7 @@ class EngageApprovals {
         }
         var fields = new HashSet<>(Set.of("decisionId","approve","repository","revision","specialist","areas","digests","reservationMicros"));
         if (Boolean.TRUE.equals(body.get("retainFindings"))) fields.add("retainFindings");
+        if (review.adaptive()) fields.add("approvedDecisionProfile");
         if (!Boolean.TRUE.equals(body.get("approve")) || !body.keySet().equals(fields))
             throw invalid();
         var choice = selection(body);
@@ -122,11 +144,13 @@ class EngageApprovals {
             areas.add(area);
         }
         var plan = new ReviewPlan(areas,true);
+        String profile = body.containsKey("approvedDecisionProfile") ? id(body,"approvedDecisionProfile") : null;
+        AdaptivePolicy.approve(review,plan,profile,Boolean.TRUE.equals(body.get("retainFindings")),false);
         int quote = review.admissionReservation(ReviewProperties.Mode.SOURCE, plan);
         if (!Integer.valueOf(quote).equals(body.get("reservationMicros"))) throw conflict();
         return new OwnerReviewStore.Selection(settings.getProductId(), null, List.of(target.source().repositoryId()),
                 true, UUID.randomUUID(), false, target.digest(), target.revision(), false, true, false,
-                areas, IntNode.valueOf(quote), null, digests, Boolean.TRUE.equals(body.get("retainFindings")));
+                areas, IntNode.valueOf(quote), null, digests, Boolean.TRUE.equals(body.get("retainFindings")),profile);
     }
 
     // The caller holds the conversation lock. Issue and debit only at explicit send.
@@ -134,11 +158,9 @@ class EngageApprovals {
         var intent = intent(id);
         if (!intent.handleHash().equals(hash(handle)) || !"APPROVED".equals(intent.state())
                 || !intent.questionHash().equals(hash(query))) throw denied();
-        var grant = store.approve(user, selection(object(intent.selection())));
+        var grant = store.approve(user, selection(object(intent.selection())), id, key);
         if (!review.matches(grant) || !grant.source()) throw denied();
         db.update("update review_grants set owner_target='engage' where grant_ref=?",grant.grantRef());
-        db.update("update product_review_runs set origin='chat',review_id=? where grant_ref=?",
-                UUID.randomUUID(),grant.grantRef());
         db.update("update engage_approvals set bound_key=? where conversation_id=?",key,id);
         return grant.grantRef();
     }

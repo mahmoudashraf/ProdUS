@@ -295,9 +295,27 @@ final class RepositoryCheckout {
     }
 
     void remove(UUID job) throws IOException {
-        deleteExport(export(job));
-        FileSystemUtils.deleteRecursively(directory(job));
+        remove(root,job);
+    }
+
+    private static void remove(Path root, UUID job) throws IOException {
+        deleteExport(root.resolve("workspace-" + job));
         FileSystemUtils.deleteRecursively(root.resolve(job.toString()));
+        // Keep the directory used for discovery until the rest is gone.
+        FileSystemUtils.deleteRecursively(root.resolve("repo-" + job));
+    }
+
+    static void reapTerminal(Path root, java.util.function.Predicate<UUID> settled) throws IOException {
+        if (!Files.isDirectory(root,NOFOLLOW_LINKS)) throw denied();
+        try (var dirs = Files.newDirectoryStream(root,"repo-*")) {
+            for (Path dir : dirs) {
+                String name=dir.getFileName().toString();
+                if (!name.matches("repo-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+                        || !Files.isDirectory(dir,NOFOLLOW_LINKS)) continue;
+                UUID job=UUID.fromString(name.substring(5));
+                if (settled.test(job)) remove(root,job);
+            }
+        }
     }
 
     // A job may be cancelled or the worker restarted while waiting for the next steering receipt.

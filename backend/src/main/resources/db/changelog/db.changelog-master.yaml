@@ -127,3 +127,5 @@ databaseChangeLog:
       file: db/changelog/V062__talent_finding_fix.sql
   - include:
       file: db/changelog/V063__talent_activity.sql
+  - include:
+      file: db/changelog/V064__review_decisions.sql

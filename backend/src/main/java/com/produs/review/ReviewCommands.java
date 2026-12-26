@@ -23,7 +23,8 @@ public class ReviewCommands {
 
     @Transactional
     public Map<String, Object> execute(ReviewTool tool, Map<String, Object> args) {
-        envelope(args, tool.fields);
+        boolean adaptive = config.adaptive();
+        envelope(args, tool.fields(adaptive));
         var checked = grants.authorized(args);
         Grant grant = checked.grant();
         String ref = grant.grantRef();
@@ -65,10 +66,20 @@ public class ReviewCommands {
         String pendingRefs = null;
         String phase = null;
         String brief = null;
+        AdaptiveSteering.Choice choice = null;
         String status;
         switch (tool) {
             case START -> {
                 grants.requireAdmission(grant.mode(), grant.plan());
+                long remaining=deadline-System.currentTimeMillis();
+                if (adaptive && (remaining>config.getAdaptiveDeadlineSeconds()*1000L
+                        || remaining<=AdaptivePolicy.needed(config,grant.plan().areas().size())
+                        || db.update("""
+                        update product_review_admissions set run_id=?,delegation_id=?
+                        where review_id=(select review_id from product_review_runs where grant_ref=?)
+                        and authority_hash=? and profile_hash=? and reserved_micros=? and run_id is null
+                        """,run,delegation,ref,config.authority(),AdaptivePolicy.pin(config),grant.sourceBudgetMicros())!=1))
+                    throw conflict();
                 if (grant.source() && config.isConnectedRepositories())
                     grants.connectedSource(grant).access(config, grant.ownerId(), grant.productId());
                 if (jobId != null || grant.outcome() != null) throw conflict();
@@ -91,6 +102,10 @@ public class ReviewCommands {
                     if (grant.ownerEvidence()) prepaid = budget;
                 }
                 jobId = UUID.randomUUID().toString();
+                if (adaptive && db.update("""
+                        update product_review_admissions set job_id=? where authority_hash=? and run_id=?
+                        and delegation_id=? and job_id is null
+                        """,jobId,config.authority(),run,delegation)!=1) throw conflict();
                 revision = 1;
                 db.update("""
                         update review_grants set run_id=?,delegation_id=?,job_id=?,deadline=?,job_state='running',
@@ -100,12 +115,28 @@ public class ReviewCommands {
             }
             case STEER -> {
                 id(args, "jobId");
-                String instruction = instruction(args);
+                String instruction = adaptive ? null : instruction(args);
                 var requested = evidence(args.get("evidenceRefs"), grant.scope());
                 if (requested.isEmpty()) throw invalid();
                 int expected = positive(args, "expectedJobRevision");
                 if (!grant.active() || revision > MAX_STEERS) status = "rejected";
                 else if (expected != revision) status = "stale";
+                else if (adaptive) {
+                    choice=AdaptiveSteering.check(db,config,grants,grant,args);
+                    revision++;
+                    status="applied";
+                    if (!choice.finish()) {
+                        phase=choice.phase();
+                        brief=choice.instruction();
+                        pendingRefs=json(requested);
+                    }
+                    // A delayed scheduler cannot extend the manager's decision window.
+                    long now=System.currentTimeMillis();
+                    if (db.update("""
+                            update review_grants set revision=?,next_step=?
+                            where grant_ref=? and next_step>? and deadline>? and job_state='running'
+                            """,revision,choice.finish()?null:now,ref,now,now)!=1) throw conflict();
+                }
                 else if (grant.source() && config.repositoryReview() && grant.watermark() != revision)
                     status = "rejected";
                 else if (grant.ownerEvidence() && (revision != 1 || grant.watermark() != 1
@@ -152,10 +183,24 @@ public class ReviewCommands {
                 insert into review_commands(grant_ref,command_id,request_hash,receipt,pending_refs,revision,cli_phase,manager_instruction)
                 values(?,?,?,?,?,?,?,?)
                 """, ref, command, digest, json(result), pendingRefs, revision, pendingRefs == null ? null : phase, brief);
+        if (choice!=null) {
+            db.update("""
+                    insert into review_steers(grant_ref,command_id,event_id,event_seq,revision,operation,targets)
+                    values(?,?,?,?,?,?,?)
+                    """,ref,command,args.get("eventId"),args.get("eventSeq"),revision,choice.operation(),
+                    json(Map.of("resultRefs",choice.targets())));
+            if (choice.finish()) {
+                // Same transaction as the receipt and consumed decision. No worker queue or model call.
+                events.append(grant,"completed",Map.of("text","Approved checks complete.",
+                        "decisionRequired",false,"evidenceRefs",grant.scope(),"respondingToCommandId",command,
+                        "jobRevision",revision,"results",List.of()));
+                events.stop(ref,"completed");
+            }
+        }
         return result;
     }
 
-    private static String instruction(Map<String,Object> args) {
+    static String instruction(Map<String,Object> args) {
         String value = text(args, "instruction", 2048);
         if (value.indexOf(0) >= 0 || !java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(value))
             throw invalid();
@@ -244,8 +289,11 @@ public class ReviewCommands {
         int from = args.containsKey("fromSequence") ? positive(args, "fromSequence") : 1;
         var replay = db.query("""
                 select payload from review_events where grant_ref=? and seq>=? order by seq limit 16
-                """, (rs, i) -> object(rs.getString(1)), grant.grantRef(), from);
-        result.put("events", replay);
+                """, (rs, i) -> rs.getString(1), grant.grantRef(), from);
+        if (config.adaptive()) {
+            result.put("events",List.of());
+            result.put("eventBodies",replay);
+        } else result.put("events",replay.stream().map(ReviewJson::object).toList());
         result.put("replayAvailable", from <= grant.watermark() + 1 && from + replay.size() > grant.watermark());
         return result;
     }

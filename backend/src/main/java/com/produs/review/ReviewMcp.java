@@ -31,7 +31,7 @@ public class ReviewMcp {
     }
 
     public ResponseEntity<Map<String, Object>> allowlist() {
-        return ResponseEntity.ok(Map.of("ready", true, "profile", "produs-review-v1", "tools", ReviewTool.catalog()));
+        return ResponseEntity.ok(Map.of("ready", true, "profile", "produs-review-v1", "tools", ReviewTool.catalog(config.adaptive())));
     }
 
     public ResponseEntity<Map<String, Object>> handle(HttpServletRequest http, HttpServletResponse response)
@@ -54,7 +54,7 @@ public class ReviewMcp {
                         "serverInfo", Map.of("name", "produs-review", "version", "1.0.0"));
             }
             case "ping" -> result = Map.of();
-            case "tools/list" -> result = Map.of("tools", ReviewTool.catalog());
+            case "tools/list" -> result = Map.of("tools", ReviewTool.catalog(config.adaptive()));
             case "tools/call" -> {
                 var tool = ReviewTool.find(String.valueOf(params.get("name"))).orElseThrow(ReviewJson::denied);
                 if (!(params.get("arguments") instanceof Map<?, ?> args)) throw invalid();

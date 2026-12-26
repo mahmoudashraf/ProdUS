@@ -20,6 +20,7 @@ class ReviewController {
     private final ReviewGrants grants;
     private final ReviewSignatures signatures;
     private final ReviewOutputs outputs;
+    private final ReviewOutcomeInbox outcomes;
 
     @PostMapping(OWNER)
     Map<String, Object> approve(@AuthenticationPrincipal User owner, @RequestBody ReviewGrants.Approval approval) {
@@ -44,6 +45,8 @@ class ReviewController {
 
     @PostMapping(BASE + "{bindingId}/events")
     ResponseEntity<Map<String, Object>> events(@PathVariable String bindingId, HttpServletRequest request) throws IOException {
-        return ResponseEntity.accepted().body(outputs.receive(signatures.verify(request, bindingId, "events")));
+        var body=signatures.authenticated(request,bindingId,"events");
+        return ResponseEntity.accepted().body(body.payload().containsKey("scope")
+                ? outcomes.receive(body) : outputs.receive(body.payload()));
     }
 }

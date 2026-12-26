@@ -248,6 +248,54 @@ class ReviewArchiveTest {
         verifyNoMoreInteractions(runtime);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans={true,false})
+    void adaptiveReceiverCanOnlyReadExpiredReportsFromThePinnedFixedRelease(boolean sourceMode) {
+        config.setConnectedRepositories(true);
+        config.setPilotId("pilot");
+        config.setOwnerEvidenceEnabled(true);
+        if (sourceMode) savedSource(true);
+        else db.update("update review_grants set review_mode='EVIDENCE'");
+        var http=mock(HttpClient.class);
+        var reader=previousRelease("placeholder",http);
+        var client=new ReviewRuntimeClient(config,http);
+        var fixed=client.target();
+        var nativeKey=client.nativeArchiveTarget();
+        db.update("update review_grants set owner_target=?",fixed);
+        config.setArchivedFixedRelease(config.getReleaseId());
+        config.setArchivedFixedRevision(config.getBindingRevision());
+        config.setReleaseId("rel-adaptive");
+        config.setBindingRevision(config.getBindingRevision()+1);
+        config.setAdaptiveRelease(config.getReleaseId());
+        config.setAdaptiveRevision(config.getBindingRevision());
+        config.setSkillStudioEnabled(true);
+        config.setExtendedRepositoryReview(true);
+        config.setAdaptiveTurnSeconds(140);
+        config.setManagerProjection("shadow");
+        config.setAdaptiveFollowUps(true);
+        assertThat(client.target()).isNotEqualTo(fixed);
+        assertThat(client.nativeArchiveTarget()).isEqualTo(nativeKey);
+        assertThat(client.fixedArchiveTarget()).isEqualTo(fixed);
+        var options=reader.options(owner,product,null);
+        assertThat(options.recent()).hasSize(1);
+        assertThat(options.choices()).isEmpty();
+        assertThat(options.ownerEvidence()).isFalse();
+        assertThat(options.evidenceAvailable()).isFalse();
+        assertThat(grants.available(ReviewProperties.Mode.EVIDENCE)).isFalse();
+        assertThat(grants.availableMicros(ReviewProperties.Mode.EVIDENCE)).isZero();
+        assertThat(reader.read(owner,"ref")).containsEntry("archived",true);
+        config.setArchivedFixedRelease("other");
+        assertThat(reader.options(owner,product,null).recent()).isEmpty();
+        assertThatThrownBy(()->reader.read(owner,"ref")).hasMessageContaining("403");
+        config.setArchivedFixedRelease("rel-test");
+        assertThat(client.fixedArchiveTarget()).isEqualTo(fixed);
+        db.update("update review_grants set expires_at=?",System.currentTimeMillis()+60000);
+        assertThat(reader.options(owner,product,null).recent()).isEmpty();
+        assertThatThrownBy(()->reader.read(owner,"ref")).hasMessageContaining("403");
+        assertThatThrownBy(()->reader.recover(owner,"ref")).hasMessageContaining("403");
+        verifyNoInteractions(http,github);
+    }
+
     // Frozen e017e2e targets, independent of the new reader and its current policy.
     private OwnerReviewController previousRelease(String target, HttpClient http) {
         config.setRuntimeOrigin(URI.create("https://runtime.invalid"));

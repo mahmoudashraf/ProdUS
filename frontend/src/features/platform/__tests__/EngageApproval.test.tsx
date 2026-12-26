@@ -73,6 +73,27 @@ it('requires fresh consent for each scope change and does not send a message on 
   });
 });
 
+it('shows the same maximum in chat and approves only the pinned profile', async () => {
+  send.mockReset().mockResolvedValueOnce({
+    decisionId: 'intent', query: 'Review this', repository: 'acme/booking', revision: 'a'.repeat(40),
+    specialist: 'repository-review', expiresAt: Date.now() + 300000, maxAreas: 1, perTurn: 300000,
+    decisionProfile: { pin: 'approved-pin', maxFollowUps: 1, maxSteers: 6, deadlineSeconds: 600 },
+    skills: [{ area: 'SK_LIB_PERFORMANCE', name: 'Performance', category: 'Performance',
+      description: 'Load', digest: 'p' }],
+  }).mockResolvedValueOnce({ state: 'APPROVED' });
+  render(<ReviewApproval />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Performance/ }));
+  expect(screen.getByText(/1 optional follow-up.*0.90/)).toBeVisible();
+  expect(screen.getByText('Review runs for up to 10 minutes after it starts.')).toBeVisible();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Approve for this message' }));
+  await screen.findByText(/Return to your conversation/);
+  expect(send).toHaveBeenLastCalledWith(path + '/decision', headers, expect.objectContaining({
+    approvedDecisionProfile: 'approved-pin', reservationMicros: 900000, retainFindings: true,
+  }));
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('allows declining without selecting or sending any skills', async () => {
   render(<ReviewApproval />);
   send.mockResolvedValueOnce({ state: 'DECLINED' });

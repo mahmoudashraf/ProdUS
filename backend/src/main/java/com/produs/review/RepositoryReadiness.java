@@ -63,20 +63,28 @@ final class RepositoryReadiness {
         if (!task.plan().supportedBy(task.methodDigest())
                 || !scope.equals(task.files()) || !scope.equals(task.focus())
                 || task.previous().isEmpty() != (task.thread() == null)
-                || !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();
+                || task.adaptive()==null && !task.plan().permits(task.previous().size() + 1, task.phase())) throw denied();
+        if (task.adaptive()!=null) task.adaptive().check(task);
         if (task.verification() != null) checkVerification(task);
         var topics = new HashSet<>(task.plan().areas());
         topics.add("OVERVIEW");
         int step = 1;
         for (var turn : task.previous()) {
             var observation = object(turn.finding());
-            if (!task.plan().permits(step++, turn.phase()) || !topics.remove(turn.phase())
-                    || !turn.phase().equals(observation.get("topic")) || !target.revision().equals(observation.get("revision")))
+            if (task.adaptive()==null) {
+                if (!task.plan().permits(step, turn.phase()) || !topics.remove(turn.phase())) throw denied();
+            } else {
+                if (!task.adaptive().state().phases().get(step-1).equals(turn.phase())) throw denied();
+                topics.remove(turn.phase());
+            }
+            step++;
+            if (!turn.phase().equals(observation.get("topic")) || !target.revision().equals(observation.get("revision")))
                 throw denied();
             if (task.verification() != null && (!List.of().equals(observation.get("findings"))
                     || observation.containsKey("verification"))) throw denied();
         }
-        if (!topics.remove(task.phase()) || task.instruction() == null || task.instruction().isBlank()
+        if ((!topics.remove(task.phase()) && (task.adaptive()==null || !task.adaptive().followUp()))
+                || task.instruction() == null || task.instruction().isBlank()
                 || task.instruction().length() > 2048) throw denied();
         return topics;
     }
@@ -92,7 +100,8 @@ final class RepositoryReadiness {
             var workspace = checkout.workspace(task.job(), first, current);
             var result = RepositorySession.run(session, task, target, workspace, turn, current);
             if (!current.getAsBoolean()) throw denied();
-            retain = !topics.isEmpty();
+            retain = task.adaptive()==null ? !topics.isEmpty() :
+                    task.adaptive().keepSession(task.plan().areas().size(),result.finding());
             return Optional.of(result);
         } catch (IOException | RuntimeException stopped) {
             turn.diagnose(stopped);

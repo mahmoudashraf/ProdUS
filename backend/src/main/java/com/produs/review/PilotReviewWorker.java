@@ -72,6 +72,20 @@ class PilotReviewWorker {
         }
     }
 
+    // FINISH runs on the receiver, without another model turn to release this worker's files.
+    @Scheduled(fixedDelayString = "${produs.review.checkout-cleanup-ms:15000}")
+    void reapSettled() throws java.io.IOException {
+        if (connectedSession==null || !config.adaptive()) return;
+        RepositoryCheckout.reapTerminal(connectedSession.root(), job -> db.queryForObject("""
+                select count(*) from review_grants g where g.job_id=? and g.review_mode='SOURCE'
+                and g.binding_id=? and g.binding_revision=? and g.application_subject=?
+                and g.specialist_release_id=? and g.specialist_id=?
+                and g.job_state in ('completed','failed','cancelled','expired')
+                and not exists (select 1 from review_pilot_calls c where c.job_id=g.job_id and c.state='reserved')
+                """,Integer.class,job.toString(),config.getBindingId(),config.getBindingRevision(),
+                config.getApplicationSubject(),config.getReleaseId(),config.getSpecialistId())==1);
+    }
+
     @Scheduled(fixedDelayString = "${produs.review.poll-ms:2000}")
     void poll() {
         if (!provider.ready() || (config.getCodexSnapshot() != null) != (codex != null)
@@ -168,6 +182,10 @@ class PilotReviewWorker {
                     order by revision limit 1
                     """, (rs, i) -> Map.entry(rs.getString(1), refs(rs.getString(2))), grant.grantRef());
             if (pending.isEmpty()) {
+                if (config.adaptive()) {
+                    fail(grant,"The manager did not confirm the next decision within the approved window.");
+                    return null;
+                }
                 if (grant.ownerEvidence()) {
                     closeEvidence(grant);
                     return null;
@@ -186,7 +204,8 @@ class PilotReviewWorker {
             command = pending.getFirst().getKey();
             keys = pending.getFirst().getValue();
         }
-        int step = grant.watermark() + 1;
+        var adaptive=config.adaptive()?AdaptiveTurn.load(db,config,grant):null;
+        int step = adaptive==null ? grant.watermark() + 1 : grant.revision();
         if (grant.ownerEvidence() && (grant.evidenceReservedMicros() != config.admissionReservation(grant.mode())
                 || step > 2 || step != grant.revision() || step == 2 && keys.size() != 1)) {
             fail(grant, "The two-step review or its reservation could not be confirmed.");
@@ -211,6 +230,15 @@ class PilotReviewWorker {
         }
         var budget = grant.source() ? ReviewEvents.turnBudget(grant.plan(), grant.watermark(),
                 grant.deadline() - now, config.repositoryBudget()) : null;
+        if (adaptive!=null) {
+            int pending=grant.plan().areas().size()-adaptive.state().advanced();
+            if (grant.deadline()-now<=AdaptivePolicy.needed(config,1+pending,pending)
+                    || step*config.reservation(grant.mode())>grant.sourceBudgetMicros()) {
+                fail(grant,"The remaining approved turns no longer fit.");
+                return null;
+            }
+            budget=config.repositoryBudget();
+        }
         int requiredMillis = budget != null ? budget.windowMillis() :
                 codex == null && category == null ? 16_000 : 24_000;
         if (grant.source() && budget == null || grant.deadline() - now < requiredMillis
@@ -253,12 +281,13 @@ class PilotReviewWorker {
                     String.class, grant.grantRef(), command);
             var thread = db.queryForObject("select cli_thread from review_grants where grant_ref=?", UUID.class, grant.grantRef());
             if (previous.size()!=step-1 || (step==1)!=(thread==null) || phase == null
-                    || previous.stream().anyMatch(item -> item == null || phase.equals(item.phase()))) {
+                    || previous.stream().anyMatch(item -> item == null || adaptive==null && phase.equals(item.phase()))) {
                 fail(grant, "Review thread or phase could not be confirmed.");
                 return null;
             }
             if (grant.source()) {
-                if (step != grant.revision() || !grant.plan().permits(step, phase)) {
+                if (step != grant.revision() || !(adaptive==null ? grant.plan().permits(step,phase)
+                        : adaptive.state().phases().getLast().equals(phase))) {
                     fail(grant, "The requested check is outside this review.");
                     return null;
                 }
@@ -275,7 +304,7 @@ class PilotReviewWorker {
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
                     instruction, grant.plan(), grant.methodDigest(),
-                    grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()));
+                    grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()),adaptive);
         }
         int reserve = config.reservation(grant.mode());
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
@@ -312,7 +341,7 @@ class PilotReviewWorker {
 
     private Grant current(Call call) {
         Grant grant = grants.lock(call.ref());
-        if (!call.job().equals(grant.jobId()) || grant.watermark() + 1 != call.step()
+        if (!call.job().equals(grant.jobId()) || (config.adaptive()?grant.revision():grant.watermark()+1) != call.step()
                 || System.currentTimeMillis() >= call.reservedAt() + leaseMillis() || verified(grant) == null)
             return null;
         return grant;
@@ -357,6 +386,13 @@ class PilotReviewWorker {
         if (!observe(grant, call, result == null ? details(call, decision) : result.finding())) return;
         if (call.command() != null) db.update("update review_commands set pending_refs=null where grant_ref=? and command_id=?",
                 grant.grantRef(), call.command());
+        if (config.adaptive()) {
+            // Terminal decisions were committed by observe. Never schedule a second completion.
+            db.update("""
+                    update review_grants set next_step=? where grant_ref=? and job_state='running'
+                    """, System.currentTimeMillis()+AdaptivePolicy.DECISION_MS,grant.grantRef());
+            return;
+        }
         if (grant.source() && config.repositoryReview() && call.step() == grant.plan().turns()) {
             events.stop(grant.grantRef(), "completed");
             return;
@@ -407,7 +443,9 @@ class PilotReviewWorker {
         var remaining = new ArrayList<>(grant.plan().areas());
         for (var turn : call.task().previous()) remaining.remove(turn.phase());
         remaining.remove(call.task().phase());
-        if (remaining.size() != grant.plan().turns() - call.step()) throw ReviewJson.conflict();
+        var adaptive=call.task().adaptive();
+        if (remaining.size() != grant.plan().turns()-call.step()+(adaptive==null?0:adaptive.state().followed()))
+            throw ReviewJson.conflict();
         var data = ReviewJson.object(text);
         // Keep the phase and approved remainder ahead of the deliberately empty findings.
         if (call.repository() != null && call.task().verification() == null && RepositorySession.orientationOnly(call.task())) {
@@ -426,11 +464,43 @@ class PilotReviewWorker {
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
         String observation = ReviewJson.json(data);
-        if (observation.length() > 4096) throw ReviewJson.conflict();
+        if (observation.length() > 4096) {
+            if (adaptive==null) throw ReviewJson.conflict();
+            fail(grant,"Review exceeds the approved observation limit.");
+            return false;
+        }
         // One wake for the last check: a separate terminal event could overtake
         // the manager's final decision and leave it without reconciled coverage.
         String event;
-        if (remaining.isEmpty() && config.repositoryReview()) {
+        if (adaptive!=null) {
+            var results=adaptive.results(call.job(),call.step(),data);
+            long left=grant.deadline()-System.currentTimeMillis();
+            if (left<=AdaptivePolicy.needed(config,remaining.size(),remaining.size())) {
+                fail(grant,"Not enough time remains to confirm the approved review.");
+                return false;
+            }
+            var choices=adaptive.state().options(config,grant.plan().areas().size(),!results.isEmpty(),left);
+            if (choices.isEmpty() && (!remaining.isEmpty() || !grants.sourceCallsComplete(grant))) {
+                fail(grant,"The approved coverage could not be confirmed.");
+                return false;
+            }
+            var signed=new LinkedHashMap<String,Object>();
+            signed.put("text",observation);
+            signed.put("evidenceRefs",call.keys());
+            signed.put("decisionRequired",!choices.isEmpty());
+            signed.put("jobRevision",receipt.revision());
+            signed.put("respondingToCommandId",receipt.commandId());
+            signed.put("results",results);
+            if (!choices.isEmpty()) signed.put("decisionOptions",choices);
+            var appended=events.appendWithin(grant,choices.isEmpty()?"completed":"observation",signed,
+                    config.getAdaptiveMaxEventBytes());
+            if (appended.isEmpty()) {
+                fail(grant,"Review exceeds the approved event size.");
+                return false;
+            }
+            event=appended.get();
+            if (choices.isEmpty()) events.stop(grant.grantRef(),"completed");
+        } else if (remaining.isEmpty() && config.repositoryReview()) {
             if (!grants.sourceCallsComplete(grant)) {
                 fail(grant, "The final check could not be confirmed.");
                 return false;

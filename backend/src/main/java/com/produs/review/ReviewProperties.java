@@ -43,6 +43,28 @@ public class ReviewProperties {
     private boolean connectedRepositories;
     private boolean extendedRepositoryReview;
     private boolean skillStudioEnabled;
+    private boolean adaptiveFollowUps;
+    private String managerProjection = "off";
+    private int adaptiveTurnSeconds;
+    private int adaptiveDeadlineSeconds = 600;
+    private int adaptiveMaxEventBytes = 8192;
+    private String adaptiveRelease;
+    private long adaptiveRevision;
+    private String archivedFixedRelease;
+    private long archivedFixedRevision;
+
+    boolean adaptive() {
+        if (!adaptiveFollowUps) return false;
+        // Never reinterpret an existing release, an evidence worker or an unapproved time limit.
+        if (!studioEnabled() || !extendedRepositoryReview || !bound()
+                || !releaseId.equals(adaptiveRelease) || bindingRevision != adaptiveRevision
+                || !"shadow".equals(managerProjection)
+                || adaptiveMaxEventBytes < 4096 || adaptiveMaxEventBytes > ReviewJson.MAX_BODY
+                || adaptiveTurnSeconds < 3 || adaptiveTurnSeconds > RepositoryBudget.EXTENDED.seconds
+                || adaptiveDeadlineSeconds < 1 || adaptiveDeadlineSeconds > Math.min(600,ReviewRuntimeClient.START_ASSERTION_SECONDS))
+            throw ReviewJson.denied();
+        return true;
+    }
 
     boolean studioEnabled() {
         return skillStudioEnabled && connectedRepositories;
@@ -72,6 +94,7 @@ public class ReviewProperties {
     }
 
     RepositoryBudget repositoryBudget() {
+        if (adaptive()) return new RepositoryBudget(RepositoryBudget.EXTENDED.micros, adaptiveTurnSeconds);
         return connectedRepositories && extendedRepositoryReview ? RepositoryBudget.EXTENDED : RepositoryBudget.STANDARD;
     }
 
@@ -192,9 +215,10 @@ public class ReviewProperties {
         if (mode == Mode.EVIDENCE) return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
                 "owner-evidence-v1", OpenAiEvidenceClient.MODEL)));
         // The worker advertises the policy; each grant separately pins the owner, product and immutable commit.
-        if (mode == Mode.SOURCE && connectedRepositories) return ReviewJson.hash(ReviewJson.json(List.of(
+        if (mode == Mode.SOURCE && adaptive()) return ReviewJson.hash(ReviewJson.json(List.of(
                 pilotId, bindingId, applicationSubject, "owner-public-github-v1", ReviewRepository.POLICY,
-                CodexReadiness.MODEL)));
+                CodexReadiness.MODEL, AdaptivePolicy.pin(this))));
+        if (mode == Mode.SOURCE && connectedRepositories) return fixedRepositoryScope();
         if (mode == Mode.SOURCE && repository != null) return ReviewJson.hash(ReviewJson.json(List.of(pilotId,
                 bindingId, applicationSubject, sourceOwnerId, sourceProductId, ReviewRepository.POLICY,
                 CodexReadiness.MODEL, repository.digest())));
@@ -206,13 +230,19 @@ public class ReviewProperties {
                         : "codex-v1:" + CodexReadiness.MODEL + ":" + codexSnapshot)));
     }
 
+    String fixedRepositoryScope() {
+        if (!connectedRepositories || !pilotConfigured()) throw ReviewJson.denied();
+        return ReviewJson.hash(ReviewJson.json(List.of(pilotId, bindingId, applicationSubject,
+                "owner-public-github-v1", ReviewRepository.POLICY, CodexReadiness.MODEL)));
+    }
+
     int admissionReservation(Mode mode) {
         return admissionReservation(mode, ReviewPlan.LEGACY);
     }
 
     int admissionReservation(Mode mode, ReviewPlan plan) {
         return reservation(mode) * switch (mode) {
-            case SOURCE -> plan.turns();
+            case SOURCE -> plan.turns() + (adaptive() ? AdaptivePolicy.optional(plan.areas().size()) : 0);
             case EVIDENCE -> 2;
             case LEGACY -> 1;
         };
@@ -248,8 +278,18 @@ public class ReviewProperties {
     // Freeze the reviewed recipient independently of the owner's per-run selection.
     String authority() {
         if (!bound()) throw ReviewJson.denied();
+        return recipientHash(releaseId,bindingRevision);
+    }
+
+    String archivedFixedRecipient() {
+        if (!adaptive() || !ReviewJson.validId(archivedFixedRelease) || archivedFixedRelease.equals(releaseId)
+                || archivedFixedRevision<1 || archivedFixedRevision>=bindingRevision) return null;
+        return recipientHash(archivedFixedRelease,archivedFixedRevision);
+    }
+
+    private String recipientHash(String release,long revision) {
         return ReviewJson.hash(ReviewJson.json(List.of("external-specialist-v2", tenantId, customerId,
-                deploymentId, releaseId, connectionId, bindingId, bindingRevision, applicationSubject, specialistId)));
+                deploymentId, release, connectionId, bindingId, revision, applicationSubject, specialistId)));
     }
 
     // This pilot has one dedicated connection and one issuer per direction, never a shared catalog key.

@@ -17,6 +17,7 @@ final class NativeFindings {
     private static final int MAX_OBSERVATION = 4096 - 288;
     private static final Set<String> METADATA = Set.of(".git", ".hg", ".svn", ".codex", ".agents", ".env");
     private static final List<String> OUTCOMES = List.of("supported", "still-open", "inconclusive");
+    private static final List<String> RELATIONS = List.of("supports","revises","contradicts","insufficient");
     private static final int PROOF_PATH_LIMIT = 512;
     private static final int MIN_REASON = 12;
     private static final int MAX_REASON = 200;
@@ -50,6 +51,43 @@ final class NativeFindings {
                 "path", PATH, "line", LINE,
                 "evidenceKind", Map.of("type", "string", "enum", EvidenceKind.values()),
                 "title", prose(100), "reason", prose(200)));
+    }
+
+    static Map<String,Object> followUpSchema() {
+        return closed(Map.of("revisions",Map.of("type","array","minItems",1,"maxItems",2,
+                "items",closed(Map.of("ref",prose(128),"revision",LINE,
+                        "relation",Map.of("type","string","enum",RELATIONS),
+                        "reason",sentence(200),"path",Map.of("type","string","maxLength",PROOF_PATH_LIMIT),
+                        "line",Map.of("type","integer","minimum",0))))));
+    }
+
+    static String validateTurn(Path workspace, ReviewRepository target, CodexReadiness.Task task, String answer,
+                               boolean verification) throws IOException {
+        if (task.adaptive()==null || !task.adaptive().followUp())
+            return validate(workspace,target,task.phase(),answer,verification);
+        if (verification || answer==null || !Files.isDirectory(workspace,NOFOLLOW_LINKS)) throw invalid();
+        var data=object(answer);
+        var targets=task.adaptive().targets();
+        if (data.size()!=1 || !(data.get("revisions") instanceof List<?> revisions)
+                || revisions.size()!=targets.size()) throw invalid();
+        for (int i=0;i<targets.size();i++) {
+            var row=object(json(revisions.get(i)));
+            if (!row.keySet().equals(Set.of("ref","revision","relation","reason","path","line"))
+                    || !id(row,"ref").equals(targets.get(i).get("ref"))
+                    || !Integer.valueOf(positive(row,"revision")).equals(targets.get(i).get("revision"))
+                    || !RELATIONS.contains(row.get("relation"))) throw invalid();
+            String reason=text(row,"reason",MAX_REASON);
+            if (reason.chars().anyMatch(Character::isISOControl) || RepositoryCheckout.sensitive(reason)) throw invalid();
+            if ("insufficient".equals(row.get("relation"))) {
+                if (!"".equals(row.get("path")) || !Integer.valueOf(0).equals(row.get("line"))) throw invalid();
+            } else {
+                int line=positive(row,"line");
+                var source=lines(workspace,verificationPath(row),List.of(line),List.of(reason));
+                if (line>source.size() || source.get(line-1).isBlank()) throw new SourceReadiness.UnusableCitation();
+            }
+        }
+        return bounded(Map.of("topic",task.phase(),"revision",target.revision(),"findings",List.of(),
+                "focus",List.of(),"paths",List.of(),"revisions",revisions));
     }
 
     static Map<String,Object> verificationSchema(String phase) {

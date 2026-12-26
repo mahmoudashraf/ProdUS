@@ -29,16 +29,17 @@ class ProductReviewFindings {
                 config.getBindingId(), config.getApplicationSubject(), config.getSpecialistId())));
     }
 
-    static void register(JdbcTemplate db, ReviewProperties config, Grant grant, ReviewRepository pin) {
+    static void register(JdbcTemplate db, ReviewProperties config, Grant grant, ReviewRepository pin,
+                         UUID reviewId, boolean chat) {
         if (grant.methodDigest() == null || grant.plan().skills().isEmpty()) throw invalid();
         db.update("""
                 insert into product_review_runs(review_id,grant_ref,owner_id,product_id,source_id,repository,
                     private_id,revision,authority_scope,snapshot_digest,selection_digest,skills,origin,result,started_ms,expires_ms)
-                values(?,?,?,?,?,?,?,?,?,?,?,?,'review','pending',?,?)
-                """, UUID.fromString(grant.grantRef()), grant.grantRef(), grant.ownerId(), grant.productId(),
+                values(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)
+                """, reviewId, grant.grantRef(), grant.ownerId(), grant.productId(),
                 pin.sourceId(), pin.name(), pin.privateRepositoryId(), pin.revision(), scope(config),
                 hash(grant.snapshotRef()), grant.methodDigest(), json(Map.of("skills",grant.plan().skills().stream()
-                        .map(StudioSkill::card).toList())), System.currentTimeMillis(), grant.expiresAt());
+                        .map(StudioSkill::card).toList())), chat?"chat":"review", System.currentTimeMillis(), grant.expiresAt());
     }
 
     // This consumer runs only on the receiver. Never call a provider, poll Runtime
@@ -79,7 +80,7 @@ class ProductReviewFindings {
         }
     }
 
-    private void capture(Grant grant, UUID review) {
+    void capture(Grant grant, UUID review) {
         if (!grant.source() || grant.jobId() == null || grant.verificationContext() != null
                 || !config.matches(grant) || !grant.plan().supportedBy(grant.methodDigest())) throw denied();
         var pin = grants.connectedSource(grant);
@@ -89,12 +90,13 @@ class ProductReviewFindings {
                 """,Integer.class,grant.grantRef(),grant.ownerId(),grant.productId(),pin.sourceId(),
                 pin.revision(),grant.methodDigest(),hash(grant.snapshotRef()),scope(config)) != 1) throw denied();
         var plan = grant.plan();
+        var adaptive = config.adaptive()?AdaptiveSteering.State.history(db,grant):null;
         var rows = db.queryForList("""
-                select h.*,c.receipt,c.cli_phase,p.delivered_method,p.finding,e.payload
+                select h.*,c.receipt,c.cli_phase,p.delivered_method,p.finding,e.payload,e.seq as event_seq
                 from review_finding_handoff h
                 left join review_commands c on c.grant_ref=h.grant_ref and c.command_id=h.command_id
                     and c.revision=h.step and c.pending_refs is null
-                left join review_events e on e.grant_ref=h.grant_ref and e.seq=h.step and e.event_id=h.event_id
+                left join review_events e on e.grant_ref=h.grant_ref and e.event_id=h.event_id
                 left join review_pilot_calls p on p.job_id=h.job_id and p.step=h.step
                     and p.state='received' and p.cli_phase=c.cli_phase
                 where h.grant_ref=? order by h.step
@@ -102,9 +104,11 @@ class ProductReviewFindings {
         for (var row : rows) {
             int step = (int) row.get("step");
             long when = (long) row.get("created_ms");
-            if (step < 2 || step > grant.watermark() || !grant.jobId().equals(row.get("job_id"))
+            if (step < 2 || !(row.get("event_seq") instanceof Integer seq) || seq>grant.watermark()
+                    || adaptive==null && step!=seq || !grant.jobId().equals(row.get("job_id"))
                     || when >= grant.expiresAt() || grant.deadline() == null || when >= grant.deadline()
-                    || !(row.get("cli_phase") instanceof String phase) || !plan.permits(step, phase)
+                    || !(row.get("cli_phase") instanceof String phase) || !(adaptive==null ? plan.permits(step,phase)
+                        : step<=adaptive.phases().size() && adaptive.phases().get(step-1).equals(phase))
                     || !(row.get("finding") instanceof String raw) || !hash(raw).equals(row.get("observation_digest"))
                     || !(row.get("receipt") instanceof String receipt) || !(row.get("payload") instanceof String payload))
                 throw denied();
@@ -118,8 +122,9 @@ class ProductReviewFindings {
                     || !"applied".equals(command.get("status")) || !Integer.valueOf(step).equals(command.get("jobRevision"))
                     || !row.get("command_id").equals(command.get("commandId"))
                     || !grant.grantRef().equals(event.get("reviewGrantRef")) || !grant.snapshotRef().equals(event.get("snapshotRef"))
-                    || !Integer.valueOf(step).equals(event.get("sequence")) || !row.get("event_id").equals(event.get("eventId"))
-                    || !(step == plan.turns() ? "completed" : "observation").equals(event.get("type"))
+                    || !seq.equals(event.get("sequence")) || !row.get("event_id").equals(event.get("eventId"))
+                    || !(adaptive==null ? (step==plan.turns() ? "completed":"observation").equals(event.get("type"))
+                            : Set.of("completed","observation").contains(event.get("type")))
                     || !(event.get("data") instanceof Map<?,?> data) || !(data.get("text") instanceof String text))
                 throw denied();
             for (var message : List.of(command,event))
@@ -130,7 +135,18 @@ class ProductReviewFindings {
                     || !(observation.get("lastReceipt") instanceof Map<?,?> last)
                     || !"applied".equals(last.get("status")) || !Integer.valueOf(step).equals(last.get("jobRevision"))
                     || !pin.revision().equals(observation.get("revision"))) throw denied();
-            var safe = ReviewPlan.inventory(phase) ? List.of() : items.stream().map(ProductReviewFindings::item).toList();
+            List<Map<String,Object>> safe = ReviewPlan.inventory(phase) ? List.of() : items.stream().map(ProductReviewFindings::item).toList();
+            if (adaptive!=null) {
+                int base=plan.areas().indexOf(phase)+2;
+                if (!Integer.valueOf(step).equals(data.get("jobRevision"))
+                        || observation.containsKey("revisions")!=result.containsKey("revisions")
+                        || !Objects.equals(observation.get("revisions"),result.get("revisions"))
+                        || !row.get("command_id").equals(data.get("respondingToCommandId"))
+                        || !grant.scope().equals(data.get("evidenceRefs"))) throw denied();
+                indexRevisions(grant,review,row,base,step,result,data,safe,payload);
+                if (result.containsKey("revisions")) continue; // Do not overwrite the original finding or its identity.
+                step=base;
+            }
             var prior = db.queryForList("""
                     select event_id,observation_digest from product_review_observations where review_id=? and step=?
                     """,review,step);
@@ -143,6 +159,66 @@ class ProductReviewFindings {
                     insert into product_review_observations(review_id,step,event_id,method_pin,observation_digest,observed_ms,findings)
                     values(?,?,?,?,?,?,?)
                     """, review,step,row.get("event_id"),pinId,hash(raw),when,json(Map.of("findings",safe)));
+        }
+    }
+
+    private void indexRevisions(Grant grant, UUID review, Map<String,Object> row, int base, int step,
+                                Map<String,Object> result, Map<?,?> data, List<Map<String,Object>> safe, String payload) {
+        var choice=db.queryForMap("select operation,targets from review_steers where grant_ref=? and revision=?",
+                grant.grantRef(),step);
+        boolean follow="FOLLOW_UP".equals(choice.get("operation"));
+        var details=follow ? result.get("revisions"):safe;
+        if (follow!=result.containsKey("revisions") || !(details instanceof List<?> items)
+                || !(data.get("results") instanceof List<?> refs) || refs.size()!=items.size() || refs.size()>2
+                || !(object((String)choice.get("targets")).get("resultRefs") instanceof List<?> targets)
+                || follow && (targets.size()!=items.size() || targets.isEmpty() || !safe.isEmpty())
+                || !follow && !"ADVANCE".equals(choice.get("operation"))) throw denied();
+        for (int i=0;i<items.size();i++) {
+            var ref=object(json(refs.get(i)));
+            if (!ref.keySet().equals(Set.of("ref","revision","summary","contraryRefs"))) throw denied();
+            String key=id(ref,"ref");
+            int revision=positive(ref,"revision");
+            int index=i;
+            String relation=null;
+            List<String> contrary=List.of();
+            if (follow) {
+                var detail=object(json(items.get(i)));
+                if (!detail.keySet().equals(Set.of("ref","revision","relation","reason","path","line"))
+                        || !Map.of("ref",key,"revision",1).equals(targets.get(i)) || !key.equals(detail.get("ref"))
+                        || positive(detail,"revision")!=1 || revision!=2) throw denied();
+                var previous=db.queryForList("""
+                        select item_index from product_review_revisions
+                        where review_id=? and base_step=? and result_ref=? and revision=1
+                        """,Integer.class,review,base,key);
+                if (previous.size()!=1) throw conflict();
+                index=previous.getFirst();
+                String kind=id(detail,"relation");
+                if (!List.of("supports","revises","contradicts","insufficient").contains(kind)
+                        || RepositoryCheckout.sensitive(text(detail,"reason",200))) throw denied();
+                if ("insufficient".equals(kind)) {
+                    if (!"".equals(detail.get("path")) || !Integer.valueOf(0).equals(detail.get("line"))) throw denied();
+                } else {
+                    NativeFindings.verificationPath(detail);
+                    positive(detail,"line");
+                }
+                if ("contradicts".equals(kind)) contrary=List.of(AdaptiveTurn.reference(grant.jobId(),step,i));
+                relation=json(detail);
+            } else if (revision!=1 || !key.equals(AdaptiveTurn.reference(grant.jobId(),step,i))) throw denied();
+            if (!contrary.equals(ref.get("contraryRefs"))) throw denied();
+            var saved=db.queryForList("""
+                    select event_id,event_digest from product_review_revisions
+                    where review_id=? and result_ref=? and revision=?
+                    """,review,key,revision);
+            String digest="sha256:"+hash(payload);
+            if (!saved.isEmpty()) {
+                if (!saved.getFirst().get("event_id").equals(row.get("event_id"))
+                        || !digest.equals(saved.getFirst().get("event_digest"))) throw conflict();
+                continue;
+            }
+            db.update("""
+                    insert into product_review_revisions(review_id,result_ref,revision,event_id,event_seq,
+                        event_digest,base_step,item_index,contrary_refs,relation_detail) values(?,?,?,?,?,?,?,?,?,?)
+                    """,review,key,revision,row.get("event_id"),row.get("event_seq"),digest,base,index,json(contrary),relation);
         }
     }
 

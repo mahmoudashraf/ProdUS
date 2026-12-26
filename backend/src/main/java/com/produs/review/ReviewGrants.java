@@ -91,6 +91,8 @@ class ReviewGrants {
 
     boolean available(Mode mode, ReviewPlan plan) {
         if (!config.bound() || !config.supports(mode)) return false;
+        if (config.adaptive() && (mode!=Mode.SOURCE || !plan.ordered() || plan.includesInventory()
+                || !AdaptivePolicy.fits(config,plan.areas().size()))) return false;
         if (mode == Mode.SOURCE && config.isConnectedRepositories()) {
             if (!plan.ordered() || plan.skills().size() != plan.areas().size()
                     || !StudioCatalog.ready(db, config)) return false;
@@ -105,6 +107,7 @@ class ReviewGrants {
     }
 
     int availableMicros(Mode mode) {
+        if (config.adaptive() && mode!=Mode.SOURCE) return 0;
         if (!config.supports(mode) || !config.pilotConfigured() || !config.isStartsEnabled()
                 || !config.isDeliveryEnabled()) return 0;
         String heartbeat = mode == Mode.SOURCE ? "source_scope_hash=? and source_last_seen>?" : "scope_hash=? and last_seen>?";
@@ -231,6 +234,19 @@ class ReviewGrants {
     }
 
     boolean sourceComplete(Grant grant) {
+        if (config.adaptive()) {
+            if (!"completed".equals(grant.jobState()) || !sourceCallsComplete(grant)) return false;
+            var terminal=db.queryForList("select payload from review_events where grant_ref=? order by seq",
+                    String.class,grant.grantRef());
+            if (terminal.isEmpty() || terminal.size()!=grant.watermark()) return false;
+            for (int i=0;i<terminal.size();i++) {
+                var event=object(terminal.get(i));
+                if (!Integer.valueOf(i+1).equals(event.get("sequence"))
+                        || !grant.jobId().equals(event.get("jobId"))
+                        || !(i+1==terminal.size()?"completed":"observation").equals(event.get("type"))) return false;
+            }
+            return true;
+        }
         int turns = grant.plan().turns();
         // File exports append a separate completion event. Repository jobs do not.
         return (grant.watermark() == turns || !config.repositoryReview() && grant.watermark() == turns + 1)
@@ -241,17 +257,30 @@ class ReviewGrants {
     // and its method receipt before appending it, then check the watermark on readback.
     boolean sourceCallsComplete(Grant grant) {
         var plan = grant.plan();
+        if (config.adaptive()) {
+            var state=AdaptiveSteering.State.history(db,grant);
+            return state.advanced()==plan.areas().size()
+                    && grant.revision()==state.phases().size()+(state.finished()?1:0)
+                    && confirmedCalls(grant,state.phases());
+        }
         if (grant.jobId() == null || grant.revision() != plan.turns()) return false;
+        return confirmedCalls(grant,null);
+    }
+
+    boolean confirmedCalls(Grant grant, List<String> expected) {
+        var plan = grant.plan();
         var phases = db.query("""
                 select step,cli_phase,state,finding,delivered_method from review_pilot_calls where job_id=? order by step
                 """, (rs, i) -> {
             String phase = rs.getString(2);
-            if (rs.getInt(1) != i + 1 || !plan.permits(i + 1, phase) || !"received".equals(rs.getString(3))
+            if (rs.getInt(1) != i + 1 || !(expected==null ? plan.permits(i + 1, phase)
+                    : i<expected.size() && expected.get(i).equals(phase)) || !"received".equals(rs.getString(3))
                     || rs.getString(4) == null || !phase.equals(object(rs.getString(4)).get("topic"))) return null;
             var method = plan.method(grant.methodDigest(), phase);
             return java.util.Objects.equals(method == null ? null : method.pin(), rs.getString(5)) ? phase : null;
         }, grant.jobId());
-        return phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
+        return expected!=null ? phases.equals(expected) :
+                phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
     }
 
     Authorized authorized(Map<String, Object> payload) {
@@ -264,6 +293,8 @@ class ReviewGrants {
     }
 
     void requireCurrentMethod(Grant grant) {
+        if (config.adaptive() && (!grant.source() || grant.verificationContext()!=null
+                || grant.plan().includesInventory() || !AdaptivePolicy.fits(config,grant.plan().areas().size()))) throw denied();
         if (!grant.source()) {
             if (grant.methodDigest() != null || grant.skillSnapshot() != null || grant.reviewAreas() != null
                     || grant.verificationContext() != null || grant.sourceBudgetMicros() != null) throw denied();

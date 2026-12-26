@@ -93,6 +93,7 @@ class ReviewIntegrationTest {
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired EngageProperties engage;
+    @Autowired ReviewOutcomeInbox inbox;
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
     @MockBean ReviewDelivery delivery;
@@ -125,6 +126,7 @@ class ReviewIntegrationTest {
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        config.setAdaptiveFollowUps(false);
         config.setSkillStudioEnabled(false);
         db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
@@ -1685,7 +1687,8 @@ class ReviewIntegrationTest {
     }
 
     private void openChat() throws Exception {
-        var source = engineeringSource(700000,700000);
+        int available=config.isAdaptiveFollowUps()?900000:700000;
+        var source = engineeringSource(available,available);
         engage.setOwnerId(owner.getId());
         engage.setProductId((UUID)approval.get("productId"));
         engage.setSourceId(source.sourceId());
@@ -1721,7 +1724,12 @@ class ReviewIntegrationTest {
                 "revision",preview.get("revision"),"specialist",preview.get("specialist"),
                 "areas",List.of(first.get("area")),"digests",Map.of(first.get("area"),first.get("digest")),
                 "reservationMicros",2*(int)preview.get("perTurn"),"retainFindings",true);
-        ok(chat(path+"/decision",decision));
+        var approved=new HashMap<String,Object>(decision);
+        if (config.isAdaptiveFollowUps()) {
+            approved.put("reservationMicros",3*(int)preview.get("perTurn"));
+            approved.put("approvedDecisionProfile",((Map<?,?>)preview.get("decisionProfile")).get("pin"));
+        }
+        ok(chat(path+"/decision",approved));
         assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
         return handle;
@@ -1946,6 +1954,227 @@ class ReviewIntegrationTest {
                 .andExpect(jsonPath("$.reservationMicrosPerTurn").value(config.isExtendedRepositoryReview() ? 300000 : 100000))
                 .andExpect(jsonPath("$.reservationStarts").value(1)).andExpect(jsonPath("$.timeLimitSeconds").value(900))
                 .andExpect(jsonPath("$.sourceAvailable").value(max > 0));
+    }
+
+    private Map<String,Object> adaptiveChoice(Map<String,Object> receipt,int seq,String option) {
+        var event=object(db.queryForObject("select payload from review_events where grant_ref=? and seq=?",
+                String.class,ref,seq));
+        var data=object(json(event.get("data")));
+        var command=steer(receipt);
+        command.put("commandId","decision-"+seq);
+        command.put("expectedJobRevision",data.get("jobRevision"));
+        command.put("respondingToCommandId",data.get("respondingToCommandId"));
+        command.put("eventId",event.get("eventId"));
+        command.put("eventSeq",seq);
+        command.put("option",option);
+        if (option.equals("FINISH")) command.remove("instruction");
+        if (option.equals("FOLLOW_UP")) {
+            var item=object(json(((List<?>)data.get("results")).getFirst()));
+            command.put("resultRefs",List.of(Map.of("ref",item.get("ref"),"revision",item.get("revision"))));
+        }
+        return command;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
+            "direct-late","direct-overflow","chat-oversize"})
+    void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        boolean chat=scenario.startsWith("chat");
+        boolean follow=scenario.endsWith("follow");
+        config.setAdaptiveRelease(config.getReleaseId());
+        config.setAdaptiveRevision(config.getBindingRevision());
+        config.setExtendedRepositoryReview(true);
+        config.setAdaptiveTurnSeconds(140);
+        config.setAdaptiveDeadlineSeconds(600);
+        config.setManagerProjection("shadow");
+        config.setAdaptiveFollowUps(true);
+        deadline=Instant.now().plusSeconds(598).toString();
+        if (chat) {
+            openChat();
+            ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
+                    .header("Idempotency-Key","only-send"));
+            ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+            grant=Map.of("snapshotRef",grants.lock(ref).snapshotRef());
+            evidence=(String)((List<?>)ok(signed(AUTH,authorization())).get("evidenceScope")).getFirst();
+        } else {
+            var request=engineeringRequest(engineeringSource(900000,900000),List.of("SK_LIB_PERFORMANCE"));
+            request.put("retainFindings",true);
+            request.put("approvedDecisionProfile",AdaptivePolicy.pin(config));
+            approvedSource(request);
+        }
+        var pin=grants.connectedSource(grants.lock(ref));
+        var session=mock(CodexSession.class);
+        when(session.ready()).thenReturn(true);
+        when(provider.ready()).thenReturn(true);
+        var thread=UUID.randomUUID();
+        var calls=new java.util.concurrent.atomic.AtomicInteger();
+        try (var ignored=mockConstruction(CodexReadiness.class,(reviewer,context)->{
+            when(reviewer.ready()).thenReturn(true);
+            when(reviewer.review(any(),any())).thenAnswer(invocation->{
+                CodexReadiness.Task task=invocation.getArgument(0);
+                task.adaptive().check(task);
+                assertThat(task.thread()).isEqualTo(calls.getAndIncrement()==0?null:thread);
+                var result=new HashMap<String,Object>();
+                result.put("revision",pin.revision());
+                result.put("topic",task.phase());
+                result.put("findings",List.of());
+                if (scenario.endsWith("overflow")) result.put("summary","\u754c".repeat(3000));
+                if (scenario.endsWith("oversize")) result.put("summary","a".repeat(4097));
+                if (task.adaptive().followUp()) {
+                    var target=task.adaptive().targets().getFirst();
+                    result.put("revisions",List.of(Map.of("ref",target.get("ref"),"revision",1,
+                            "relation","insufficient","reason","No query log is available.","path","","line",0)));
+                } else if (!task.phase().equals("OVERVIEW")) {
+                    var issue=ReviewSourceTest.issue();
+                    issue.put("path","api/Inbox.java");
+                    result.put("findings",List.of(issue));
+                }
+                return Optional.of(new CodexReadiness.Result(thread,json(result),500,50));
+            });
+        })) {
+            var beyond=start();
+            beyond.put("deadline",Instant.now().plusSeconds(610).toString());
+            assertThatThrownBy(()->commands.execute(ReviewTool.START,beyond)).isInstanceOf(ResponseStatusException.class);
+            assertThat(grants.lock(ref).jobId()).isNull();
+            var receipt=commands.execute(ReviewTool.START,start());
+            var instance=privateWorker();
+            ReflectionTestUtils.setField(instance,"connectedSession",session);
+            when(session.root()).thenReturn(root);
+            Path checkout=java.nio.file.Files.createDirectory(root.resolve("repo-"+receipt.get("jobId")));
+            Path tree=java.nio.file.Files.createDirectory(root.resolve("workspace-"+receipt.get("jobId")));
+            Path home=java.nio.file.Files.createDirectory(root.resolve(receipt.get("jobId").toString()));
+            Path other=java.nio.file.Files.createDirectory(root.resolve("repo-"+UUID.randomUUID()));
+            instance.reapSettled();
+            assertThat(checkout).exists();
+            instance.poll();
+            if (scenario.endsWith("overflow") || scenario.endsWith("oversize")) {
+                instance.poll();
+                assertThat(calls.get()).isOne();
+                assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+                assertThat(grants.lock(ref).watermark()).isOne();
+                var event=db.queryForObject("select payload from review_events where grant_ref=?",String.class,ref);
+                assertThat(object(event)).containsEntry("type","failed");
+                assertThat(event).contains(scenario.endsWith("overflow")?"event size":"observation limit");
+                return;
+            }
+            var next=adaptiveChoice(receipt,1,"ADVANCE");
+            if (scenario.endsWith("late")) {
+                db.update("update review_grants set next_step=? where grant_ref=?",System.currentTimeMillis()-1,ref);
+                assertThatThrownBy(()->commands.execute(ReviewTool.STEER,next)).isInstanceOf(ResponseStatusException.class);
+                instance.poll();
+                instance.poll();
+                assertThat(calls.get()).isOne();
+                assertThat(grants.lock(ref).jobState()).isEqualTo("failed");
+                assertThat(grants.lock(ref).watermark()).isEqualTo(2);
+                assertThat(grants.lock(ref).revision()).isOne();
+                return;
+            }
+            var wrong=new HashMap<>(next);
+            wrong.put("eventId","other");
+            assertThatThrownBy(()->commands.execute(ReviewTool.STEER,wrong)).isInstanceOf(ResponseStatusException.class);
+            var ack=commands.execute(ReviewTool.STEER,next);
+            assertThat(commands.execute(ReviewTool.STEER,next)).isEqualTo(ack);
+            instance.poll();
+            var decision=adaptiveChoice(receipt,2,follow?"FOLLOW_UP":"FINISH");
+            var bad=new HashMap<>(decision);
+            if (follow) bad.put("resultRefs",List.of(Map.of("ref","unknown","revision",1)));
+            else bad.put("instruction","spend more");
+            assertThatThrownBy(()->commands.execute(ReviewTool.STEER,bad)).isInstanceOf(ResponseStatusException.class);
+            var applied=commands.execute(ReviewTool.STEER,decision);
+            assertThat(commands.execute(ReviewTool.STEER,decision)).isEqualTo(applied);
+            instance.poll();
+            instance.reapSettled();
+            instance.reapSettled();
+            assertThat(checkout).doesNotExist();
+            assertThat(tree).doesNotExist();
+            assertThat(home).doesNotExist();
+            assertThat(other).exists();
+        }
+        assertThat(calls.get()).isEqualTo(follow?3:2);
+        var saved=grants.lock(ref);
+        assertThat(grants.sourceComplete(saved)).isTrue();
+        assertThat(saved.watermark()).isEqualTo(3);
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(900000);
+        var status=commands.execute(ReviewTool.STATUS,args("read"));
+        assertThat((List<?>)status.get("events")).isEmpty();
+        assertThat((List<?>)status.get("eventBodies")).hasSize(3);
+        if (!chat) {
+            var terminal=output("final","final-1");
+            terminal.putAll(Map.of("status","completed","coverage",saved.scope(),"gaps",List.of(),"proposals",List.of()));
+            ok(signed(OUTPUT,terminal));
+        }
+        retained.receive();
+        var record=db.queryForMap("""
+                select r.* from product_review_revisions r join product_review_runs p using(review_id)
+                where p.grant_ref=? and r.revision=?
+                """,ref,follow?2:1);
+        var result=new HashMap<String,Object>(Map.of("ref",record.get("result_ref"),"revision",record.get("revision"),
+                "eventId",record.get("event_id"),"eventSeq",record.get("event_seq"),"digest",record.get("event_digest"),
+                "decision","inconclusive","reason","No query log is available."));
+        assertThat(result.get("eventSeq")).isEqualTo(follow?3:2);
+        var payload=Map.of("kind","reviewed-outcome.v1","outcomeRevision",1,"committedAt",Instant.now().toString(),
+                "outcome","completed","terminalSequence",3,"results",List.of(result));
+        var correlation=new HashMap<String,Object>(Map.of("runId","run","delegationId","delegation","jobId",saved.jobId()));
+        if (chat) correlation.putAll(Map.of("assignmentId","assignment","parentGoalId","parent"));
+        var scope=Map.ofEntries(Map.entry("tenant",config.getTenantId()),Map.entry("customer",config.getCustomerId()),
+                Map.entry("deployment",config.getDeploymentId()),Map.entry("release",config.getReleaseId()),
+                Map.entry("bindingId",config.getBindingId()),Map.entry("bindingRevision",config.getBindingRevision()),
+                Map.entry("specialistId",config.getSpecialistId()),Map.entry("applicationSubject",config.getApplicationSubject()),
+                Map.entry("reviewGrantRef",ref),Map.entry("snapshotRef",saved.snapshotRef()),Map.entry("route",chat?"chat":"direct"),
+                Map.entry("decisionProfile",AdaptivePolicy.PROFILE),Map.entry("executionCutoff",saved.deadline()),
+                Map.entry("consentExpiry",saved.expiresAt()),Map.entry("deliveryCutoff",saved.deadline()+60_000L));
+        Map<String,Object> request=Map.of("scope",scope,"correlation",correlation,"payload",payload);
+        if (chat && follow) {
+            // The send was committed remotely but its response never reached the adapter.
+            db.update("update product_review_admissions set parent_goal=null where review_id=?",record.get("review_id"));
+            db.update("update engage_requests set reply=null where request_key='only-send'");
+            db.update("update engage_conversations set pending_key='different',work_id=null where work_grant=?",ref);
+            mvc.perform(signed(OUTPUT,request)).andExpect(status().isForbidden());
+            db.update("update engage_conversations set pending_key='only-send' where work_grant=?",ref);
+        }
+        result.put("digest","sha256:"+"0".repeat(64));
+        mvc.perform(signed(OUTPUT,request)).andExpect(status().isForbidden());
+        result.put("digest",record.get("event_digest"));
+        var ack=ok(signed(OUTPUT,request));
+        if (chat && follow) assertThat(ok(chat(CHAT+"/conversations",Map.of()))).containsEntry("workId","parent");
+        assertThat(ack).containsEntry("bodyDigest","sha256:"+hash(json(request)));
+        assertThat(ok(signed(OUTPUT,request))).isEqualTo(ack);
+        // Opt-in synthetic fixtures only; no identity cookies, keys, credentials or real checkout data.
+        String directory=System.getenv("PRODUS_ADAPTIVE_FIXTURES");
+        if (directory!=null) {
+            var fixture=Map.of("status",status,"expected",request,"receipt",ack);
+            java.nio.file.Files.writeString(Path.of(directory).resolve(scenario+".json"),json(fixture),
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
+        }
+        result.put("decision","retain");
+        mvc.perform(signed(OUTPUT,request)).andExpect(status().isConflict());
+        assertThat(db.queryForObject("select count(*) from product_review_outcomes where review_id=?",
+                Integer.class,record.get("review_id"))).isOne();
+        if (chat) {
+            var conversation=room.substring(room.lastIndexOf('/')+1);
+            var complete=Map.of("state","COMPLETE","terminal",true,"reviewedByManager",true,
+                    "answer","Reviewed result","assignments",List.of(Map.of("profile",config.getSpecialistId(),
+                            "execution","EXTERNAL","state","COMPLETE")));
+            doReturn(Map.of("success",true,"type","WORK_STATUS","conversationId",conversation,
+                    "workId","parent","goal",complete)).when(runtime)
+                    .exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+            inbox.reconcile();
+            assertThat(db.queryForObject("select owner_target from review_grants where grant_ref=?",String.class,ref))
+                    .isEqualTo("engage:claimed");
+            when(delivery.post(any(),any())).thenReturn(new ReviewDelivery.Result("confirmed",false,0));
+            for(int i=0;i<3;i++) outbox.deliverNext();
+            inbox.reconcile();
+            inbox.reconcile();
+            verify(runtime,never()).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+            assertThat(db.queryForObject("select owner_target from review_grants where grant_ref=?",String.class,ref))
+                    .isEqualTo("engage:terminal");
+            assertThat(db.queryForObject("select result from product_review_runs where grant_ref=?",String.class,ref))
+                    .isEqualTo("complete");
+            assertThat(ok(chat(room+"/work/parent",null))).containsEntry("goal",complete);
+            assertThat(ok(chat(room+"/work/parent",null))).containsEntry("goal",complete);
+            verify(runtime,times(1)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        }
     }
 
     private void approvedSource(Map<String,Object> request) throws Exception {
