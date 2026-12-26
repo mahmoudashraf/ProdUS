@@ -228,8 +228,16 @@ export function Availability({ person: m }: { person: Candidate | Match }) {
           </Typography>
         </Stack>
         <Typography fontWeight={600}>
-          {m.until<date()?'Offer expired':m.remaining===0?'Fully booked':m.starts>m.until?'Dates do not overlap':
-          (m.starts <= date() ? 'Available now' : displayDate(m.starts)) + ' · '+m.remaining+(m.remaining===1?' opening':' openings')}
+          {m.until < date()
+            ? 'Offer expired'
+            : m.remaining === 0
+              ? 'Fully booked'
+              : m.starts > m.until
+                ? 'Dates do not overlap'
+                : (m.starts <= date() ? 'Available now' : displayDate(m.starts)) +
+                  ' · ' +
+                  m.remaining +
+                  (m.remaining === 1 ? ' opening' : ' openings')}
         </Typography>
       </Box>
     </Stack>
@@ -253,6 +261,10 @@ export function Jump({
       sx={{
         display: 'flex',
         textAlign: 'left',
+        whiteSpace: 'normal',
+        overflowWrap: 'anywhere',
+        '& .MuiTypography-root': { whiteSpace: 'normal', overflowWrap: 'anywhere' },
+        '& > svg': { flexShrink: 0 },
         justifyContent: 'start',
         gap: 1.5,
         borderBottom: 1,

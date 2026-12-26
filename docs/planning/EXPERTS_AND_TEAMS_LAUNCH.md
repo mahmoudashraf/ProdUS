@@ -102,9 +102,38 @@ server. LinkedIn is authentication, not professional vetting.
   finding and product-side verification distinct. No purchase, contract
   signature, repository permission or workspace membership is implied.
 
+## Role-specific experience
+
+All routes use the existing account. A product owner can offer services
+without changing roles or losing products. The view parameter controls
+navigation only. The server checks identity and permissions on each operation.
+
+| Audience | Entry | What they see |
+| --- | --- | --- |
+| Product owner | Product overview, finding or `/experts` | One eligible provider, reasons and gaps, alternative offers on demand, editable brief and own-team route. |
+| Applicant | `?view=apply` | Profile, expertise and availability steps with a live preview. Drafts stay private. LinkedIn sign-in, professional review and pool selection are different states. |
+| Expert | `?view=workspace`, `opportunities`, `engagements` | Incoming briefs and quotes, work in progress, evidence and outstanding decisions. |
+| Expert or lead | `?view=rates`, `reputation` | Offer dates, capacity, pricing and visibility. Counts reflect accepted deliveries for that lead and listing, not ratings. Owner feedback is private. |
+| Lead or member | `?view=teams` | A lead manages listings and pending invitations. Invitees accept or decline. Membership exposes the team roster, not the owner's work. |
+| Admin | `/experts` | Review one application at a time, filter by status and search name, lead or skills. Decisions and curated membership are separate. |
+
+V062 connects an eligible saved finding to a single service in the brief.
+Agreeing to the quote creates or links the workspace, service and tracked fix
+in one transaction. Neither submitting the brief nor accepting delivery
+marks the finding verified. Check the original finding to record verification.
+
+V063 records each request transition in the same transaction as the change.
+`GET /api/talent/requests/{id}/activity` returns newest first and requires
+the original sender or the named delivery lead. Earlier evidence and revision
+requests remain readable after resubmission. For older requests only the
+known initial contact date is backfilled. No inferred decisions or timestamps.
+
 ## AI boundary
 
-Match and assignment work without AI. `produs.talent.assistance` is off by
+The editable brief takes the recommendation and verification criteria from
+the selected finding and the stack from the product. This reuses saved
+review results and does not make a fresh inference. Match and assignment
+work without AI. `produs.talent.assistance` is off by
 default. When explicitly enabled, the owner can request a brief check via
 the existing LoomAI query adapter. It sends service names, outcome, proof,
 stack, due date and whether a limit exists. Review that text for sensitive
@@ -119,7 +148,7 @@ cached suggestions with the operator before enabling any broader retrieval.
 
 ## Launch and recovery
 
-1. Back up the database. Rehearse Liquibase through V061 on a disposable
+1. Back up the database. Rehearse Liquibase through V063 on a disposable
    copy. No demo badges, old verifications or contact records become
    approved network listings. Expect an empty pool. Keep new AI assistance off.
 2. In a controlled environment check the LinkedIn OIDC redirect allowlist,
@@ -152,10 +181,10 @@ cached suggestions with the operator before enabling any broader retrieval.
   Local test identities and seeded provider enrollment only. Application,
   review, pool, expert match, request, quote, assignment, delivery and
   accepted-state reload passed. Verified no additional workspace member.
-  Captures at 1360 and 390 pixels and overflow checks at 320. Browser
-  coverage is an individual request; the team path was checked in backend
-  tests. Rerun after integration for notifications, request deep links and
-  the separate finding-to-verification handoff.
+  Captures at 1360 and 390 pixels and overflow checks at 320. Also covers
+  team application, review, curation, lead invitation and member acceptance.
+  The separate `ReviewFlowBrowserTest` exercises the saved finding,
+  owner agreement, workspace, service lead and verification handoff.
 - Reproduce using a fresh local PostgreSQL database owned by
   `produs_local`, local test profile only, UI on loopback with mock auth.
   From backend run `JOURNEY_UI_PORT=3497 mvn -Dtest=TalentBrowserTest -Dprodus.local.talent=true -Dprodus.test.port=55643 -Dprodus.test.db=<fresh_database> test`.

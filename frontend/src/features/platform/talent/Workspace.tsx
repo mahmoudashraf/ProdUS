@@ -39,10 +39,19 @@ export function WorkRows({ items }: { items: Work[] }) {
                 {w.team ? 'Team' : 'Expert'} · {w.name} · Due {displayDate(w.due)}
               </span>
               <span>{w.outcome}</span>
+              {w.state === 'ACCEPTED' && w.response && <span>Owner feedback: {w.response}</span>}
               <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
                 <Chip
                   size="small"
-                  label={status(w.state)}
+                  label={
+                    !w.mine && w.state === 'SENT'
+                      ? 'Send a quote'
+                      : !w.mine && w.state === 'ASSIGNED'
+                        ? w.response
+                          ? 'Revise delivery'
+                          : 'Submit evidence'
+                        : status(w.state)
+                  }
                   color={w.state === 'ACCEPTED' ? 'success' : 'default'}
                 />
                 <Typography variant="body2" color="text.primary" fontWeight={600}>
@@ -190,7 +199,16 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
       <Sheet
         aside={
           <>
-            {solo ? (
+            {rates ? (
+              <>
+                <Typography variant="h4">Taking new work</Typography>
+                <Caption>
+                  Individual and team work share the lead’s capacity. Accepted deliveries free an
+                  opening. Pausing requests keeps current agreements in place.
+                </Caption>
+                <Caption>Changes to rates and dates require another review.</Caption>
+              </>
+            ) : solo ? (
               <>
                 <Identity person={solo} verified={solo.state === 'VERIFIED'} />
                 <Tags skills={solo.skills} />
@@ -212,18 +230,22 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
               <Caption>Your profile stays private until approval and opt-in.</Caption>
             )}
             <Stack>
-              <Jump
-                href="/experts?view=rates"
-                label="Availability & rates"
-                leading={<IconCalendar size={20} />}
-              />
+              {!rates && (
+                <Jump
+                  href="/experts?view=rates"
+                  label="Availability & rates"
+                  leading={<IconCalendar size={20} />}
+                />
+              )}
               <Jump href="/experts?view=teams" label="My teams" leading={<IconUsers size={20} />} />
-              <Jump
-                href="/experts?view=reputation"
-                label="Reputation"
-                detail="Owner-accepted deliveries"
-                leading={<IconCircleCheck size={20} />}
-              />
+              {!rep && (
+                <Jump
+                  href="/experts?view=reputation"
+                  label="Reputation"
+                  detail="Owner-accepted deliveries"
+                  leading={<IconCircleCheck size={20} />}
+                />
+              )}
             </Stack>
           </>
         }

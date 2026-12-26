@@ -43,10 +43,23 @@ module.exports = async function run({
         scrollTo(0, 0);
       });
       await p.waitForTimeout(350);
-      assert(
-        await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-        name + ' overflow ' + size.width
+      const overflow = await p.evaluate(() => {
+        if (document.documentElement.scrollWidth <= innerWidth) return [];
+        return Array.from(document.querySelectorAll('body *'))
+          .filter(element => element.getBoundingClientRect().right > innerWidth + 1)
+          .slice(-8)
+          .map(el => [
+            el.tagName,
+            el.className.toString().slice(0, 48),
+            getComputedStyle(el).whiteSpace,
+          ]);
+      });
+      assert.deepEqual(
+        overflow,
+        [],
+        name + ' overflow ' + size.width + ' ' + JSON.stringify(overflow)
       );
+      assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (label !== 'small') {
         await p.setViewportSize({
           ...size,
@@ -194,6 +207,27 @@ module.exports = async function run({
     await button(p, 'Verify').click();
     await button(p, 'Add to pool').click();
     await button(p, 'Remove from pool').waitFor();
+    await p.close();
+    p = await open(owner, 'find');
+    await select(p);
+    await fill(p, 'Desired outcome', 'Speed up reports for our largest customers.');
+    await fill(p, 'How to verify', 'Compare the query plan on the same data before and after.');
+    await fill(p, 'Budget limit', '250');
+    await button(p, 'Find a match').click();
+    await text(p, 'No available match for this brief').waitFor();
+    await text(p, 'Continue with my team').waitFor();
+    assert.equal(await text(p, 'Maya Lawson').count(), 0);
+    await snap(p, 'unavailable');
+    await button(p, 'Edit brief').click();
+    await fill(p, 'Budget limit', '1200');
+    await button(p, 'Find a match').click();
+    await button(p, 'Choose Maya Lawson').waitFor();
+    await text(p, 'Compare 1 alternative').click();
+    await button(p, 'View Fieldwork Studio').waitFor();
+    await snap(p, 'compare');
+    await button(p, 'View Fieldwork Studio').click();
+    await button(p, 'Choose Fieldwork Studio').waitFor();
+    await snap(p, 'team-match');
     await p.close();
     p = await open(peer, 'teams');
     await fill(p, 'Teammate email', owner.user.email);

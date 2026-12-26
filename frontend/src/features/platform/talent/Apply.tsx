@@ -189,7 +189,12 @@ function Application({ me, target, close }: { me: Me; target: Selection; close: 
             Editing this profile removes it from matching until it is reviewed again.
           </Alert>
         )}
-        <Stack component="fieldset" disabled={page!==0 && page!==2} spacing={2} sx={{border:0,p:0,m:0,minWidth:0, display: page === 0 ? 'flex' : 'none' }}>
+        <Stack
+          component="fieldset"
+          disabled={page !== 0 && page !== 2}
+          spacing={2}
+          sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: page === 0 ? 'flex' : 'none' }}
+        >
           <Pair>
             <TextField
               label={target.team ? 'Team name' : 'Display name'}
@@ -217,7 +222,12 @@ function Application({ me, target, close }: { me: Me; target: Selection; close: 
             placeholder="https://"
           />
         </Stack>
-        <Stack component="fieldset" disabled={page===0} spacing={2} sx={{border:0,p:0,m:0,minWidth:0, display: page === 1 ? 'flex' : 'none' }}>
+        <Stack
+          component="fieldset"
+          disabled={page === 0}
+          spacing={2}
+          sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: page === 1 ? 'flex' : 'none' }}
+        >
           <Services
             choices={me.services}
             value={services}
@@ -251,7 +261,12 @@ function Application({ me, target, close }: { me: Me; target: Selection; close: 
             inputProps={{ maxLength: 255 }}
           />
         </Stack>
-        <Stack component="fieldset" disabled={page!==2} spacing={2} sx={{border:0,p:0,m:0,minWidth:0, display: page === 2 ? 'flex' : 'none' }}>
+        <Stack
+          component="fieldset"
+          disabled={page !== 2}
+          spacing={2}
+          sx={{ border: 0, p: 0, m: 0, minWidth: 0, display: page === 2 ? 'flex' : 'none' }}
+        >
           <Pair>
             <TextField
               required={page === 2}
@@ -422,8 +437,8 @@ export function Apply({ me }: { me: Me }) {
                   .join(' · ')}
               </Caption>
               <Typography>
-                {price(a.fee, a.currency)} · {a.remaining} {a.remaining===1?'opening':'openings'} · Valid to{' '}
-                {displayDate(a.until)}
+                {price(a.fee, a.currency)} · {a.remaining}{' '}
+                {a.remaining === 1 ? 'opening' : 'openings'} · Valid to {displayDate(a.until)}
               </Typography>
               {a.note && <Alert severity="info">{a.note}</Alert>}
               {a.state === 'VERIFIED' && (

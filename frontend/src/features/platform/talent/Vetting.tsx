@@ -47,11 +47,12 @@ function Review({ app, me }: { app: Candidate; me: Me }) {
     <Stack spacing={1.5} sx={{ pt: 2, borderTop: 1, borderColor: 'divider' }}>
       <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
         <Identity person={app} verified={app.state === 'VERIFIED'} />
-        {app.state!=='VERIFIED'&&<Chip label={status(app.state)} size="small" />}
+        {app.state !== 'VERIFIED' && <Chip label={status(app.state)} size="small" />}
         {app.curated && <Chip color="primary" size="small" label="Launch pool" />}
       </Stack>
       <Caption>
-        LinkedIn sign-in confirmed · {app.optedIn ? 'Opted in' : 'Private'} · Capacity: {app.capacity}
+        LinkedIn sign-in confirmed · {app.optedIn ? 'Opted in' : 'Private'} · Capacity:{' '}
+        {app.capacity}
       </Caption>
       <Typography variant="h4">Experience & expertise</Typography>
       <Typography>{app.experience}</Typography>
@@ -183,7 +184,7 @@ export function Vetting({ me }: { me: Me }) {
                   Send in-app invitation
                 </Button>
                 {save.isSuccess && save.variables.path === 'admin/invite' && (
-                  <Caption>Invitation sent to the profile inbox.</Caption>
+                  <Caption>Invitation sent to the applicant.</Caption>
                 )}
               </Stack>
               <details>

@@ -9,7 +9,7 @@ import { Heading, Identity, Person, Sheet, Tags } from './Network';
 import { Caption, Trouble } from './Fields';
 import { status, type Me } from './model';
 
-const role = (s: string) => s.charAt(0)+s.slice(1).toLowerCase().replaceAll('_', ' ');
+const role = (s: string) => s.charAt(0) + s.slice(1).toLowerCase().replaceAll('_', ' ');
 function useTeamInfo<T>(path: string, enabled = true) {
   const { user } = useAuth();
   return useQuery({
@@ -147,7 +147,8 @@ function Roster({ team, lead, me }: { team: Team; lead: boolean; me: Me }) {
               .join(' · ')}
           </Typography>
           <Caption>
-            {offer.remaining} {offer.remaining===1?'opening':'openings'} · {offer.completed} accepted {offer.completed===1?'delivery':'deliveries'}
+            {offer.remaining} {offer.remaining === 1 ? 'opening' : 'openings'} · {offer.completed}{' '}
+            accepted {offer.completed === 1 ? 'delivery' : 'deliveries'}
           </Caption>
         </>
       ) : (
@@ -158,7 +159,7 @@ function Roster({ team, lead, me }: { team: Team; lead: boolean; me: Me }) {
       )}
       {lead && (
         <Button component={Link} href="/experts?view=apply" sx={{ alignSelf: 'start' }}>
-          {offer ? 'Manage team offer · '+status(offer.state) : 'Apply for a team listing'}
+          {offer ? 'Manage team offer · ' + status(offer.state) : 'Apply for a team listing'}
         </Button>
       )}
       <Typography variant="h4">Team members</Typography>
@@ -173,7 +174,7 @@ function Roster({ team, lead, me }: { team: Team; lead: boolean; me: Me }) {
             gap={1.5}
             sx={{ borderTop: 1, borderColor: 'divider', pt: 1.5 }}
           >
-            <Person size={36} person={{ name: m.user.email || 'Member' }} />
+            <Person size={36} person={{ name: m.user.email?.toUpperCase() || 'Member' }} />
             <Stack>
               <Typography fontWeight={600}>{m.user.email || 'Member'}</Typography>
               <Caption>{role(m.role)}</Caption>
@@ -191,10 +192,7 @@ export function Teams({ me }: { me: Me }) {
   const selected = mine.data?.find(t => t.id === id) ?? mine.data?.[0];
   return (
     <>
-      <Heading
-        title="My teams"
-        sub="Memberships, invitations and delivery leads"
-      />
+      <Heading title="My teams" sub="Memberships, invitations and delivery leads" />
       <Trouble error={inbox.error ?? mine.error ?? save.error} />
       {inbox.data
         ?.filter(i => i.status === 'PENDING')
@@ -240,7 +238,9 @@ export function Teams({ me }: { me: Me }) {
           lead={me.teams.some(t => t.id === selected.id)}
         />
       ) : (
-        mine.data && inbox.data && !inbox.data.some(i=>i.status==='PENDING') && (
+        mine.data &&
+        inbox.data &&
+        !inbox.data.some(i => i.status === 'PENDING') && (
           <Sheet>
             <Typography variant="h3">No team memberships yet</Typography>
             <Caption>A verified lead can create a team listing. Invitations appear here.</Caption>

@@ -1,6 +1,17 @@
-import { Alert, Box, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import {
+  Alert,
+  Box,
+  Button,
+  Chip,
+  LinearProgress,
+  MenuItem,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material';
+import useAuth from '@/hooks/useAuth';
 import { IconArrowRight, IconBriefcase, IconEdit, IconListCheck } from '@tabler/icons-react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
@@ -92,11 +103,17 @@ function Brief({
     !['later', 'dismissed'].includes(note.disposition ?? '');
   const fixService = track ? need.services[0] : undefined;
   const [selected, choose] = useState<Match>();
-  const [index, show] = useState(0);
+  const [viewed, show] = useState<string>();
   const [command, rekey] = useState(() => crypto.randomUUID());
-  const match = useMutation({
-    mutationFn: () => postJson<Match[], Need>('/talent/match', need),
+  const [requested, setRequested] = useState(false);
+  const { user } = useAuth();
+  const match = useQuery({
+    queryKey: ['talent', user?.id, 'shortlist', need],
+    enabled: requested,
+    queryFn: () => postJson<Match[], Need>('/talent/match', need),
     retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: 'always',
   });
   const advice = useMutation({
     mutationFn: () =>
@@ -110,9 +127,9 @@ function Brief({
   const change = (patch: Partial<Need>) => {
     set({ ...need, ...patch });
     choose(undefined);
-    show(0);
+    show(undefined);
     copy(false);
-    match.reset();
+    setRequested(false);
     advice.reset();
     save.reset();
     rekey(crypto.randomUUID());
@@ -138,7 +155,10 @@ function Brief({
         </Button>
       </Stack>
     );
+  const index = Math.max(0, match.data?.findIndex(m => m.id === viewed) ?? 0);
   const best = match.data?.[index];
+  const selectedIsCurrent =
+    selected && best?.id === selected.id && best.revision === selected.revision;
   const ownTeam = (
     <Button
       component={Link}
@@ -181,7 +201,14 @@ function Brief({
       {ownTeam}
     </>
   );
-  if (match.data)
+  if (requested && match.isFetching && !sending)
+    return (
+      <Sheet aside={summary}>
+        <LinearProgress />
+        <Caption>Checking current availability...</Caption>
+      </Sheet>
+    );
+  if (requested && !match.error && match.data)
     return (
       <Sheet aside={summary}>
         {best ? (
@@ -191,7 +218,7 @@ function Brief({
               {index === 0 && <Chip label="Best fit" size="small" color="success" />}
             </Stack>
             <Profile match={best} />
-            {selected ? (
+            {selectedIsCurrent ? (
               <Stack spacing={1.25} role="region" aria-label="Share brief">
                 <Typography variant="h4">Request a quote from {selected.name}</Typography>
                 <Caption>
@@ -244,7 +271,7 @@ function Brief({
                           <Availability person={m} />
                           <Button
                             onClick={() => {
-                              show(i);
+                              show(m.id);
                               window.scrollTo({ top: 0 });
                             }}
                             variant="outlined"
@@ -313,7 +340,10 @@ function Brief({
         onSubmit={e => {
           e.preventDefault();
           choose(undefined);
-          if (ready && !match.isPending) match.mutate();
+          if (ready) {
+            if (requested) void match.refetch();
+            else setRequested(true);
+          }
         }}
       >
         {note && (
@@ -389,14 +419,14 @@ function Brief({
           </Alert>
         )}
         <Trouble error={advice.error} />
-        <Trouble error={match.error} />
+        {requested && <Trouble error={match.error} />}
         <Button
-          disabled={!ready || match.isPending || sending}
+          disabled={!ready || match.isFetching || sending}
           type="submit"
           variant="contained"
           endIcon={<IconArrowRight size={18} />}
         >
-          {match.isPending ? 'Finding matches...' : 'Find a match'}
+          Find a match
         </Button>
       </Stack>
     </Sheet>
@@ -470,7 +500,11 @@ export function Find({ me }: { me: Me }) {
           />
         </>
       ) : (
-        !options.isLoading && <Button component={Link} href="/products" sx={{alignSelf:'start'}}>Choose a product</Button>
+        !options.isLoading && (
+          <Button component={Link} href="/products" sx={{ alignSelf: 'start' }}>
+            Choose a product
+          </Button>
+        )
       )}
     </Stack>
   );
