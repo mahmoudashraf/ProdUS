@@ -15,12 +15,22 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * The worker holds the OpenAI key and charges every request to the active grant.
  */
 final class RepositoryTurn {
+    private static final int NORMAL_OUTPUT = 4096;
+    private static final int DISCOVERY_OUTPUT = 8192;
+    enum Rejection {
+        OUTPUT_LIMIT, INCOMPLETE, STATUS, PROVIDER_ERROR, MODEL, INPUT_USAGE, OUTPUT_USAGE,
+        EXCESS_OUTPUT, RESERVATION, INACTIVE, EMPTY_OUTPUT
+    }
+
     final String token = UUID.randomUUID().toString();
     private final OpenAiEvidenceClient provider;
     private final BooleanSupplier active;
     private final long deadline;
     private final int reservation;
     private final boolean overview;
+    private final boolean extendedOutput;
+    private Rejection rejection;
+    private int requestedLimit;
     private int responses;
     private int inputTokens;
     private int lastInputTokens;
@@ -34,11 +44,17 @@ final class RepositoryTurn {
 
     RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline,
                    ReviewProperties.RepositoryBudget budget, boolean overview) {
+        this(provider, active, deadline, budget, overview, false);
+    }
+
+    RepositoryTurn(OpenAiEvidenceClient provider, BooleanSupplier active, long deadline,
+                   ReviewProperties.RepositoryBudget budget, boolean overview, boolean discovery) {
         this.provider = provider;
         this.active = active;
         this.deadline = deadline;
         this.reservation = budget.micros;
         this.overview = overview;
+        this.extendedOutput = discovery && !overview && budget.micros == ReviewProperties.RepositoryBudget.EXTENDED.micros;
     }
 
     // Never log prompts, provider payloads, checkout names, or exception messages.
@@ -48,9 +64,9 @@ final class RepositoryTurn {
                 if (!site.getClassName().startsWith("com.produs.review.")
                         || site.getClassName().equals(ReviewJson.class.getName())) continue;
                 System.getLogger(RepositoryTurn.class.getName()).log(System.Logger.Level.WARNING,
-                        "Repository turn stopped at {0}.{1}:{2}; responses={3}, input={4}, output={5}, expired={6}",
+                        "Repository turn stopped at {0}.{1}:{2}; responses={3}, input={4}, output={5}, expired={6}, rejection={7}, limit={8}",
                         site.getClassName(), site.getMethodName(), site.getLineNumber(), responses,
-                        inputTokens, outputTokens, System.nanoTime() >= deadline);
+                        inputTokens, outputTokens, System.nanoTime() >= deadline, rejection, requestedLimit);
                 break;
             }
         }
@@ -58,6 +74,12 @@ final class RepositoryTurn {
 
     int inputTokens() { return inputTokens; }
     int outputTokens() { return outputTokens; }
+    Rejection rejection() { return rejection; }
+
+    private RuntimeException reject(Rejection reason) {
+        rejection = reason;
+        return invalid();
+    }
 
     synchronized void verify(String answer) {
         if (failed || answer == null || !answer.equals(finalText) || !active.getAsBoolean()) throw denied();
@@ -107,7 +129,7 @@ final class RepositoryTurn {
         // The native thread grows across topics. Before another exploration call,
         // estimate three context replays (explore, answer, correct) with room
         // for new tool output. This is a scheduling hint, not the spend guard.
-        long explorationHeadroom = 3L * 3 * (lastInputTokens + 8192) + 18L * (4096 + 2048 + 1024);
+        long explorationHeadroom = 3L * 3 * (lastInputTokens + 8192) + 18L * (NORMAL_OUTPUT + 2048 + 1024);
         boolean finish = responses > 0 && (seconds <= 32
                 || remaining < explorationHeadroom
                 || remaining <= reservation * (overview ? 3 : 1.5));
@@ -124,7 +146,7 @@ final class RepositoryTurn {
         int estimate = json(request).getBytes(UTF_8).length + 1024;
         // Native history contains encrypted reasoning. Bytes become a poor upper bound as
         // a thread grows; count the actual input before denying an otherwise funded call.
-        if (remaining > 18 * 512 && remaining < 3 * estimate + 18 * 4096) {
+        if (remaining > 18 * 512 && remaining < 3 * estimate + 18 * NORMAL_OUTPUT) {
             var countInput = new LinkedHashMap<>(request);
             countInput.keySet().retainAll(Set.of("model","instructions","input","tools","text","reasoning","tool_choice"));
             var raw = provider.nativeTokenCount(json(countInput).getBytes(UTF_8),Math.min(8,seconds));
@@ -138,17 +160,32 @@ final class RepositoryTurn {
             seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
             if (seconds < 2 || !active.getAsBoolean()) throw denied();
         }
-        int limit = Math.min(4096,(remaining - 3 * estimate) / 18);
-        if (limit < 512) throw denied();
+        // Only spend surplus on longer native reasoning. Leave two context replays,
+        // a normal answer and a citation correction before raising the output ceiling.
+        long reserve = 2L * 3 * (Math.max(estimate, lastInputTokens) + 8192) + 18L * (NORMAL_OUTPUT + 2048);
+        int available = remaining - 3 * estimate;
+        int limit = extendedOutput && available >= reserve + 18L * DISCOVERY_OUTPUT
+                ? DISCOVERY_OUTPUT : Math.min(NORMAL_OUTPUT, available / 18);
+        if (limit < 512 || !active.getAsBoolean() || System.nanoTime() >= deadline) throw denied();
+        requestedLimit = limit;
         request.put("max_output_tokens",limit);
         var reply = object(provider.nativeResponse(json(request).getBytes(UTF_8),Math.min(45,seconds)).orElseThrow());
-        if (!"completed".equals(reply.get("status")) || reply.get("error")!=null || reply.get("incomplete_details")!=null
-                || !List.of(MODEL,MODEL+"-2026-03-17").contains(reply.get("model"))
-                || !(reply.get("usage") instanceof Map<?,?> usage)
-                || !(usage.get("input_tokens") instanceof Integer in) || in <= 0
-                || !(usage.get("output_tokens") instanceof Integer out) || out <= 0 || out > limit
-                || 3L*in + 18L*out > remaining || !active.getAsBoolean()
-                || !(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw invalid();
+        if (reply.get("error") != null) throw reject(Rejection.PROVIDER_ERROR);
+        if ("incomplete".equals(reply.get("status")) || reply.get("incomplete_details") != null) {
+            boolean capped = reply.get("incomplete_details") instanceof Map<?,?> details
+                    && "max_output_tokens".equals(details.get("reason"));
+            throw reject(capped ? Rejection.OUTPUT_LIMIT : Rejection.INCOMPLETE);
+        }
+        if (!"completed".equals(reply.get("status"))) throw reject(Rejection.STATUS);
+        if (!(reply.get("model") instanceof String model) || !List.of(MODEL, MODEL+"-2026-03-17").contains(model))
+            throw reject(Rejection.MODEL);
+        if (!(reply.get("usage") instanceof Map<?,?> usage)
+                || !(usage.get("input_tokens") instanceof Integer in) || in <= 0) throw reject(Rejection.INPUT_USAGE);
+        if (!(usage.get("output_tokens") instanceof Integer out) || out <= 0) throw reject(Rejection.OUTPUT_USAGE);
+        if (out > limit) throw reject(Rejection.EXCESS_OUTPUT);
+        if (3L*in + 18L*out > remaining) throw reject(Rejection.RESERVATION);
+        if (!active.getAsBoolean()) throw reject(Rejection.INACTIVE);
+        if (!(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw reject(Rejection.EMPTY_OUTPUT);
         responses++;
         lastInputTokens = in;
         inputTokens += in;

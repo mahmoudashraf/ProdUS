@@ -3,6 +3,8 @@ package com.produs.review;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.*;
 import java.net.URI;
@@ -99,6 +101,95 @@ class ReviewRepositoryTurnTest {
         assertThat(object(calls.get(3))).containsEntry("tool_choice", "none");
         assertThat(turn.inputTokens()).isEqualTo(328000);
         assertThat(turn.outputTokens()).isEqualTo(4000);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false,true,4096", "true,true,true,4096", "true,false,false,4096", "true,false,true,8192"})
+    void onlyFundedDiscoverySkillTurnsCanUseMoreOutput(boolean extended, boolean overview,
+                                                       boolean discovery, int expected) throws Exception {
+        var budget = extended ? ReviewProperties.RepositoryBudget.EXTENDED : ReviewProperties.RepositoryBudget.STANDARD;
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                budget, overview, discovery);
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        answer.put("usage", Map.of("input_tokens", 5000, "output_tokens", 5000));
+        when(provider.nativeResponse(any(), anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+        exchange(nativeRequest(), expected == 8192 ? 200 : 400);
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider).nativeResponse(sent.capture(),anyInt());
+        assertThat(object(sent.getValue())).containsEntry("max_output_tokens", expected);
+        if (expected == 8192) {
+            turn.verify("{\"findings\":[]}");
+            assertThat(turn.outputTokens()).isEqualTo(5000);
+        } else assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.EXCESS_OUTPUT);
+    }
+
+    @Test
+    void longDiscoveryPromptKeepsNormalLimitWithoutExtraProviderRequests() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED, false, true);
+        var request = nativeRequest();
+        request.put("input",List.of(Map.of("role","user","content","history ".repeat(18000))));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        exchange(request,200);
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider).nativeResponse(sent.capture(),anyInt());
+        verifyNoMoreInteractions(provider);
+        assertThat(object(sent.getValue())).containsEntry("max_output_tokens",4096);
+        turn.verify("{\"findings\":[]}");
+    }
+
+    @Test
+    void discoveryDoesNotSpendTheCorrectionReserveOrExceedTheGrant() throws Exception {
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                ReviewProperties.RepositoryBudget.EXTENDED, false, true);
+        var inspect = object(RepositoryFixture.response(RepositoryFixture.command("call_1","ls")).orElseThrow());
+        inspect.put("usage", Map.of("input_tokens", 120000, "output_tokens", 1000));
+        var over = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        over.put("usage",Map.of("input_tokens", 274000, "output_tokens", 1));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(inspect).getBytes(UTF_8)),
+                Optional.of(json(over).getBytes(UTF_8)));
+        exchange(nativeRequest(),200);
+        exchange(nativeRequest(),400);
+        assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.RESERVATION);
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(2)).nativeResponse(sent.capture(),anyInt());
+        assertThat(object(sent.getAllValues().getFirst())).containsEntry("max_output_tokens",8192);
+        assertThat(object(sent.getValue())).containsEntry("max_output_tokens",4096).containsEntry("tool_choice","none");
+        assertThat(turn.inputTokens()).isEqualTo(120000);
+    }
+
+    @ParameterizedTest
+    @CsvSource({"OUTPUT_LIMIT", "INCOMPLETE", "STATUS", "PROVIDER_ERROR", "MODEL", "INPUT_USAGE",
+            "OUTPUT_USAGE", "EXCESS_OUTPUT", "RESERVATION", "INACTIVE", "EMPTY_OUTPUT"})
+    void rejectedResponseLeavesOnlyClosedDiagnosticsAndNeverReplays(RepositoryTurn.Rejection reason) throws Exception {
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        switch (reason) {
+            case OUTPUT_LIMIT, INCOMPLETE -> {
+                answer.put("status","incomplete");
+                answer.put("incomplete_details",Map.of("reason", reason == RepositoryTurn.Rejection.OUTPUT_LIMIT
+                        ? "max_output_tokens" : "untrusted detail"));
+            }
+            case STATUS -> answer.put("status","failed");
+            case PROVIDER_ERROR -> answer.put("error","untrusted error");
+            case MODEL -> answer.remove("model");
+            case INPUT_USAGE -> answer.remove("usage");
+            case OUTPUT_USAGE -> answer.put("usage",Map.of("input_tokens",100,"output_tokens",0));
+            case EXCESS_OUTPUT -> answer.put("usage",Map.of("input_tokens",100,"output_tokens",4097));
+            case RESERVATION -> answer.put("usage",Map.of("input_tokens",200000,"output_tokens",1));
+            case EMPTY_OUTPUT -> answer.put("output",List.of());
+            case INACTIVE -> { /* revoke after dispatch */ }
+        }
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(call -> {
+            if (reason == RepositoryTurn.Rejection.INACTIVE) active = false;
+            return Optional.of(json(answer).getBytes(UTF_8));
+        });
+        assertThat(exchange(nativeRequest(),400)).isEmpty();
+        assertThat(turn.rejection()).isEqualTo(reason);
+        assertThat(turn.inputTokens()).isZero();
+        assertThat(turn.outputTokens()).isZero();
+        assertThat(exchange(nativeRequest(),400)).isEmpty();
+        verify(provider).nativeResponse(any(),anyInt());
+        assertThatThrownBy(() -> turn.verify("{\"findings\":[]}")).isInstanceOf(RuntimeException.class);
     }
 
     @Test
