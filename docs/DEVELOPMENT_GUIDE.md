@@ -515,6 +515,25 @@ Login and registration default to email only. For each provider, before enabling
 
 Buttons also require a matching true flag under `external` in live settings. Registration additionally requires `disable_signup: false`. A missing route, unavailable settings or empty list leaves email sign-in usable. An enabled flag alone does not verify the provider's client credentials.
 
+#### LinkedIn-first demos with Supabase Cloud
+
+Use a dedicated Cloud project for authentication only. Keep the ProdUS application database, owner records, review history and workers in place. Never link accounts by email alone or promote a new login to an expert or administrator. Existing sessions issued by the self-hosted service will not work with the new issuer.
+
+1. Configure [LinkedIn OpenID Connect](https://supabase.com/docs/guides/auth/social-sign-in/auth-linkedin) in Cloud. Register the callback from Supabase, normally `https://<project-ref>.supabase.co/auth/v1/callback`, in LinkedIn. Enter the LinkedIn client secret in Supabase only.
+2. Set the Supabase site URL to `https://produs.demos.loomai.pro` and [allow the app return URL](https://supabase.com/docs/guides/auth/redirect-urls) `https://produs.demos.loomai.pro/auth/callback`. Route that exact GET to Studio before the gateway's broad auth denial. Do not proxy Cloud's Auth API through the demo gateway. Confirm the browser can reach Cloud, and the API can reach both Cloud Auth and LinkedIn userinfo.
+3. Keep new signups disabled during isolated tests. For the planned public launch, enable LinkedIn enrollment only after verifying server-side provider restrictions, terms and privacy links, the existing identity mapping, and continued server-side owner checks for private Engage. The invite-only flag also gates Studio's private Engage client; do not disable it independently or grant chat to the public. Password and email links are fallback sign-in methods for existing accounts.
+4. Set the public repository variables `PRODUS_SUPABASE_URL` (project origin, no trailing slash) and `PRODUS_SUPABASE_PUBLISHABLE_KEY` (`sb_publishable_...`). Never supply service-role, secret or LinkedIn keys to the build. Dispatch **Verify and package owner review** on tested main with `cloud_auth=true`. Only Studio publishes, tagged `<sha>-cloud`, with LinkedIn first. Pin the resulting digest separately. Normal pushes still package self-hosted defaults. Neither operation deploys.
+5. Back up identity and application databases and test restoring them away from serving data. Compare the authenticated subjects, product ownership and historical access before and after [migrating Auth users](https://supabase.com/kb/troubleshooting/migrating-auth-users-between-projects). Preserve UUIDs, email identities, verification state and password hashes through a protected database connection. Do not copy sessions or signing keys. Stop on unexpected accounts, schema conflicts or any lost ownership.
+6. Insert `ops/demos/auth-return-routes.conf` before the demo gateway's general auth denial. Test and reload the gateway. Verify both GET pages are uncached, nested paths are denied and protected routes stay closed. At cutover deploy the matching Studio image and API settings together: `SUPABASE_URL` and `SUPABASE_API_KEY` must refer to the same project and public key. Preserve the previous image, environment and gateway configuration for a coordinated rollback. Do not interrupt a running operator test.
+7. Verify a real owner sign-in, cancellation and retry, password fallback, and expert sign-in from `/join-experts` on desktop and mobile. Verify isolation from old test products. A fresh LinkedIn session starts a private application; admin vetting and curated membership remain separate.
+
+#### Passwordless email
+
+- Keep `NEXT_PUBLIC_MAGIC_LINK_ENABLED` off until the email provider and [magic-link template](https://supabase.com/docs/guides/auth/auth-email-passwordless) are ready. Use `{{ .ConfirmationURL }}` in the template. Supabase's [built-in sender](https://supabase.com/docs/guides/auth/auth-smtp) is for team testing only. Use custom SMTP for external recipients.
+- Allow the exact callback URL for each environment, plus the known `?start=` values `idea`, `product`, `services`, `teams`, and `experts` for returns from new tabs. Keep password recovery on `/auth/reset-password`. Never send tokens or arbitrary return URLs through the application API.
+- For local testing use `NEXT_PUBLIC_MAGIC_LINK_ENABLED=true`. For the Cloud release set `PRODUS_MAGIC_LINK_ENABLED=true` alongside the paired public project settings. This does not create accounts or enable signups. There is no magic-link flow in mock mode.
+- Use a confirmed test identity. Check a single email delivery, the signed-in API profile and the correct owner destination. Test expiry, resend, switching to password, and that email alone cannot enroll an expert. The neutral email prompt is not proof of delivery. Never record or forward a one-time link or callback fragment.
+
 ## Common Troubleshooting
 
 Port already in use:

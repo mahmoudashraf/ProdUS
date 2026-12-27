@@ -89,18 +89,6 @@ export default function AuthSupabaseRegister() {
       <h1>Create your account</h1>
       <p className={css.description}>{intent.description}</p>
       <form className={css.fields} onSubmit={submit}>
-        <div className={css.names}>
-          <label className={css.field}>
-            First name
-            <input name="firstName" autoComplete="given-name" required maxLength={100} />
-          </label>
-          <label className={css.field}>
-            Last name
-            <input name="lastName" autoComplete="family-name" required maxLength={100} />
-          </label>
-        </div>
-        <EmailField email={email} onChange={setEmail} />
-        <PasswordField create />
         <label className={css.consent}>
           <input
             required
@@ -120,6 +108,19 @@ export default function AuthSupabaseRegister() {
             .
           </span>
         </label>
+        <SocialLoginButtons registration consent={agreed} />
+        <div className={css.names}>
+          <label className={css.field}>
+            First name
+            <input name="firstName" autoComplete="given-name" required maxLength={100} />
+          </label>
+          <label className={css.field}>
+            Last name
+            <input name="lastName" autoComplete="family-name" required maxLength={100} />
+          </label>
+        </div>
+        <EmailField email={email} onChange={setEmail} />
+        <PasswordField create />
         {error && (
           <p role="alert" className={css.issue}>
             {error}
@@ -127,7 +128,6 @@ export default function AuthSupabaseRegister() {
         )}
         <Submit busy={busy} label="Create account" pending="Creating account…" />
       </form>
-      <SocialLoginButtons registration consent={agreed} />
       <div className={css.alternatives}>
         <Link className={base.link} href={'/login' + intent.suffix}>
           <span>Already registered?</span> Sign in

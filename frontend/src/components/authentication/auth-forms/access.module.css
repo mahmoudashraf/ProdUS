@@ -126,7 +126,28 @@
 }
 .providers {
   gap: 12px;
+}
+.fields .providers {
+  margin-top: 0;
+}
+.providers + .fields {
   margin-top: 16px;
+}
+.main .providers .linkedin {
+  background: #0a66c2;
+  color: white;
+}
+.main .providers .linkedin:hover {
+  background: #004b96;
+}
+.main:has(.linkedin) .fields button[type='submit'] {
+  background: white;
+  border-color: var(--line);
+  color: var(--ink);
+}
+.main:has(.linkedin) .fields button[type='submit']:hover {
+  background: #f4f6ff;
+  border-color: var(--ink);
 }
 .main .legal {
   color: var(--muted);

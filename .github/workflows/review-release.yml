@@ -2,6 +2,13 @@ name: Verify and package owner review
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      cloud_auth:
+        description: Build the separate invite-only Supabase Cloud Studio candidate
+        type: boolean
+        required: true
+        default: false
 
 permissions:
   contents: read
@@ -140,6 +147,7 @@ jobs:
       - run: npm test -- --runInBand --ci
       - run: npm run build
   package:
+    if: github.ref == 'refs/heads/main'
     needs: [review, studio, disconnected]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -154,11 +162,40 @@ jobs:
             backend/src
             frontend
           sparse-checkout-cone-mode: true
+      - name: Validate public Studio authentication settings
+        id: auth
+        shell: bash
+        env:
+          BUILD_CLOUD: ${{ inputs.cloud_auth || false }}
+          CLOUD_URL: ${{ vars.PRODUS_SUPABASE_URL }}
+          CLOUD_KEY: ${{ vars.PRODUS_SUPABASE_PUBLISHABLE_KEY }}
+          MAGIC_LINK: ${{ vars.PRODUS_MAGIC_LINK_ENABLED }}
+        run: |
+          if [[ "$BUILD_CLOUD" != true ]]; then
+            echo "url=https://produs.demos.loomai.pro" >> "$GITHUB_OUTPUT"
+            echo "key=produs-review-client" >> "$GITHUB_OUTPUT"
+            echo "magic_link=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ -n "$MAGIC_LINK" && "$MAGIC_LINK" != true && "$MAGIC_LINK" != false ]]; then
+            echo "::error::PRODUS_MAGIC_LINK_ENABLED must be true or false."
+            exit 1
+          fi
+          echo "magic_link=${MAGIC_LINK:-false}" >> "$GITHUB_OUTPUT"
+          if [[ "$CLOUD_URL" =~ ^https://[a-z0-9]{20}\.supabase\.co$ && "$CLOUD_KEY" =~ ^sb_publishable_[a-zA-Z0-9_-]+$ ]]; then
+            echo "url=$CLOUD_URL" >> "$GITHUB_OUTPUT"
+            echo "key=$CLOUD_KEY" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Cloud requires the Supabase project origin and sb_publishable_ key."
+            exit 1
+          fi
       - uses: actions/download-artifact@v4
+        if: ${{ !inputs.cloud_auth }}
         with:
           name: tested-backend
           path: ${{ runner.temp }}/artifact
       - name: Check the package before building any images
+        if: ${{ !inputs.cloud_auth }}
         working-directory: ${{ runner.temp }}/artifact
         run: |
           sha256sum -c SHA256SUMS
@@ -172,6 +209,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish the reviewed API image without configuration
+        if: ${{ !inputs.cloud_auth }}
         id: api
         uses: docker/build-push-action@v6
         with:
@@ -185,17 +223,8 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
-      - name: Reuse the verified same-origin Studio only for the identical frontend tree
-        id: unchanged
-        run: |
-          if [ "$(git rev-parse HEAD:frontend)" = '3c6566e1cb581df46f4b8dcd8748aa68a5c3b8c4' ]; then
-            ref=ghcr.io/${{ github.repository_owner }}/produs-review-studio
-            digest=sha256:f497aa1b037cc211b2ee7a0a5ce9e616ca02ff4a33a5ab74d7566dcf08771e6a
-            docker buildx imagetools inspect "$ref@$digest"
-            echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Publish the owner Studio with same-origin sign-in
-        if: steps.unchanged.outputs.digest == ''
+      # Public auth settings are compiled into Studio, not part of the frontend tree hash.
+      - name: Publish the owner Studio with the selected sign-in provider
         id: studio
         uses: docker/build-push-action@v6
         with:
@@ -207,16 +236,19 @@ jobs:
             NEXT_PUBLIC_API_URL=/api
             NEXT_PUBLIC_OWNER_DEMO=true
             NEXT_PUBLIC_INVITE_ONLY=true
+            NEXT_PUBLIC_MAGIC_LINK_ENABLED=${{ steps.auth.outputs.magic_link }}
             NEXT_PUBLIC_TERMS_URL=${{ vars.PRODUS_TERMS_URL }}
             NEXT_PUBLIC_PRIVACY_URL=${{ vars.PRODUS_PRIVACY_URL }}
-            NEXT_PUBLIC_SUPABASE_URL=https://produs.demos.loomai.pro
-            NEXT_PUBLIC_SUPABASE_ANON_KEY=produs-review-client
+            NEXT_PUBLIC_SOCIAL_PROVIDERS=${{ inputs.cloud_auth && 'linkedin_oidc,' || '' }}${{ vars.PRODUS_SOCIAL_PROVIDERS }}
+            NEXT_PUBLIC_SUPABASE_URL=${{ steps.auth.outputs.url }}
+            NEXT_PUBLIC_SUPABASE_ANON_KEY=${{ steps.auth.outputs.key }}
             NEXT_PUBLIC_MOCK_AUTH_ENABLED=false
-          tags: ghcr.io/${{ github.repository_owner }}/produs-review-studio:${{ github.sha }}
+          tags: ghcr.io/${{ github.repository_owner }}/produs-review-studio:${{ github.sha }}${{ inputs.cloud_auth && '-cloud' || '' }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Confirm the skill loads in two disposable offline Linux jobs
+        if: ${{ !inputs.cloud_auth }}
         run: |
           docker buildx build --load --platform linux/amd64 -f backend/Dockerfile.review \
             --target private-worker --build-context artifact="$RUNNER_TEMP/artifact" \
@@ -229,6 +261,7 @@ jobs:
             -Dloader.path=/probe.jar -Dloader.main=com.produs.review.ReviewWorkerSmoke \
             -cp /app/app.jar org.springframework.boot.loader.launch.PropertiesLauncher
       - name: Publish the evidence worker with the same verified CLI and no Git
+        if: ${{ !inputs.cloud_auth }}
         id: evidence
         uses: docker/build-push-action@v6
         with:
@@ -246,6 +279,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Publish the scoped source worker without customer files or credentials
+        if: ${{ !inputs.cloud_auth }}
         id: source
         uses: docker/build-push-action@v6
         with:
@@ -263,6 +297,7 @@ jobs:
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
       - name: Publish separate Git-enabled repository worker
+        if: ${{ !inputs.cloud_auth }}
         id: repository
         uses: docker/build-push-action@v6
         with:
@@ -279,10 +314,18 @@ jobs:
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record Cloud Studio digest
+        if: inputs.cloud_auth
+        env:
+          STUDIO: ${{ steps.studio.outputs.digest }}
+        run: |
+          test -n "$STUDIO"
+          printf 'Cloud Studio %s %s\n' "$GITHUB_SHA" "$STUDIO" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Record digest
+        if: ${{ !inputs.cloud_auth }}
         env:
           DIGEST: ${{ steps.api.outputs.digest }}
-          STUDIO: ${{ steps.unchanged.outputs.digest || steps.studio.outputs.digest }}
+          STUDIO: ${{ steps.studio.outputs.digest }}
           EVIDENCE: ${{ steps.evidence.outputs.digest }}
           SOURCE: ${{ steps.source.outputs.digest }}
           REPOSITORY: ${{ steps.repository.outputs.digest }}

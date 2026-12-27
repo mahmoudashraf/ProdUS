@@ -8,9 +8,11 @@ import css from './access.module.css';
 export function EmailField({
   email,
   onChange,
+  disabled = false,
 }: {
   email: string;
   onChange: (next: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <label className={css.field}>
@@ -18,6 +20,7 @@ export function EmailField({
       <input
         name="email"
         type="email"
+        disabled={disabled}
         value={email}
         onChange={e => onChange(e.target.value)}
         autoComplete="email"
@@ -72,13 +75,15 @@ export function Submit({
   busy,
   label,
   pending,
+  disabled = false,
 }: {
   busy: boolean;
   label: string;
   pending: string;
+  disabled?: boolean;
 }) {
   return (
-    <button className={base.primary} type="submit" disabled={busy}>
+    <button className={base.primary} type="submit" disabled={busy || disabled}>
       {busy ? (
         <>
           <IconLoader2 className={css.spinner} size={20} />

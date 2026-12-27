@@ -14,9 +14,9 @@ import { privacyUrl, rememberStart, termsUrl } from '@/utils/founderStart';
 import css from './access.module.css';
 
 const options = [
+  { provider: 'linkedin_oidc', name: 'LinkedIn', Icon: LinkedIn },
   { provider: 'google', name: 'Google', Icon: Google },
   { provider: 'apple', name: 'Apple', Icon: Apple },
-  { provider: 'linkedin_oidc', name: 'LinkedIn', Icon: LinkedIn },
   { provider: 'facebook', name: 'Facebook', Icon: Facebook },
 ] as const;
 
@@ -47,9 +47,11 @@ async function providers(registration: boolean, signal: AbortSignal): Promise<Pr
 export default function SocialLoginButtons({
   registration = false,
   consent = false,
+  disabled = false,
 }: {
   registration?: boolean;
   consent?: boolean;
+  disabled?: boolean;
 }) {
   const { signInWithOAuth } = useSupabaseAuth();
   const [available, setAvailable] = useState<Provider[]>([]);
@@ -96,7 +98,6 @@ export default function SocialLoginButtons({
   if (!available.length) return null;
   return (
     <div className={css.providers}>
-      <div className={css.divider}>or</div>
       {error && (
         <p className={css.issue} role="alert">
           Could not start sign-in. Please try again or use email.
@@ -113,9 +114,11 @@ export default function SocialLoginButtons({
           <button
             key={provider}
             type="button"
-            className={base.secondary}
+            className={
+              provider === 'linkedin_oidc' ? base.primary + ' ' + css.linkedin : base.secondary
+            }
             onClick={() => void signIn(provider)}
-            disabled={!!loading}
+            disabled={disabled || !!loading}
           >
             <Icon fontSize="small" />
             {loading === provider ? 'Connecting to ' : 'Continue with '}
@@ -133,6 +136,7 @@ export default function SocialLoginButtons({
           </a>
         </p>
       )}
+      <div className={css.divider}>or use email</div>
     </div>
   );
 }

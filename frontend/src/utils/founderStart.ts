@@ -44,6 +44,8 @@ export function startHint(search: string) {
 export function rememberStart() {
   const choice = startChoice(window.location.search);
   try {
+    // Starting a regular sign-in supersedes any abandoned expert application.
+    sessionStorage.removeItem('provider-sign-in');
     if (choice) sessionStorage.setItem(key, JSON.stringify({ choice, until: Date.now() + 900000 }));
     else sessionStorage.removeItem(key);
   } catch {
