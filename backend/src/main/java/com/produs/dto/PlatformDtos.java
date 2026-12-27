@@ -325,7 +325,10 @@ public final class PlatformDtos {
             TeamResponse team,
             CurrentUserSummary user,
             TeamMember.MemberRole role,
-            boolean active
+            boolean active,
+            String displayName,
+            boolean rosterOnly,
+            String responsibility
     ) {}
 
     public record TeamInvitationResponse(
@@ -337,7 +340,8 @@ public final class PlatformDtos {
             String email,
             TeamMember.MemberRole role,
             String message,
-            TeamInvitation.InvitationStatus status
+            TeamInvitation.InvitationStatus status,
+            LocalDateTime expiresAt
     ) {}
 
     public record TeamJoinRequestResponse(
@@ -1091,6 +1095,10 @@ public final class PlatformDtos {
     }
 
     public static TeamMemberResponse toTeamMemberResponse(TeamMember member) {
+        return toTeamMemberResponse(member, null, member!=null && !member.isRosterOnly());
+    }
+
+    public static TeamMemberResponse toTeamMemberResponse(TeamMember member, String name, boolean showContact) {
         if (member == null) {
             return null;
         }
@@ -1099,9 +1107,10 @@ public final class PlatformDtos {
                 member.getCreatedAt(),
                 member.getUpdatedAt(),
                 toTeamResponse(member.getTeam()),
-                toCurrentUserSummary(member.getUser()),
+                showContact ? toCurrentUserSummary(member.getUser())
+                        : new CurrentUserSummary(member.getUser().getId(),null,null),
                 member.getRole(),
-                member.isActive()
+                member.isActive(), name, member.isRosterOnly(), member.getResponsibility()
         );
     }
 
@@ -1114,11 +1123,11 @@ public final class PlatformDtos {
                 invitation.getCreatedAt(),
                 invitation.getUpdatedAt(),
                 toTeamResponse(invitation.getTeam()),
-                toCurrentUserSummary(invitation.getInvitedBy()),
+                null,
                 invitation.getEmail(),
                 invitation.getRole(),
                 invitation.getMessage(),
-                invitation.getStatus()
+                invitation.getStatus(), invitation.getExpiresAt()
         );
     }
 

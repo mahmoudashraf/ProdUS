@@ -1,27 +1,41 @@
 'use client';
 
-import { Button, LinearProgress, MenuItem, Stack, TextField } from '@mui/material';
+import { Button, LinearProgress, Stack } from '@mui/material';
+import {
+  IconArrowUpRight,
+  IconBook2,
+  IconBriefcase,
+  IconUser,
+  IconUsers,
+} from '@tabler/icons-react';
 import Link from 'next/link';
-import { useRouter, useSearchParams } from 'next/navigation';
-import useAuth from '@/hooks/useAuth';
-import { Find } from '@/features/platform/talent/Find';
-import { Requests } from '@/features/platform/talent/Requests';
+import { useSearchParams } from 'next/navigation';
+
 import { Apply } from '@/features/platform/talent/Apply';
-import { Vetting } from '@/features/platform/talent/Vetting';
-import { Teams } from '@/features/platform/talent/Teams';
-import { Workspace } from '@/features/platform/talent/Workspace';
-import { type Me, useTalent } from '@/features/platform/talent/model';
 import { Trouble } from '@/features/platform/talent/Fields';
-import { IconArrowUpRight } from '@tabler/icons-react';
+import { Find } from '@/features/platform/talent/Find';
+import { Knowledge } from '@/features/platform/talent/Knowledge';
+import { type Me, useTalent } from '@/features/platform/talent/model';
+import { Opportunities } from '@/features/platform/talent/Opportunities';
+import { Requests } from '@/features/platform/talent/Requests';
+import { Teams } from '@/features/platform/talent/Teams';
+import { Vetting } from '@/features/platform/talent/Vetting';
+import { Workspace } from '@/features/platform/talent/Workspace';
+import useAuth from '@/hooks/useAuth';
 
 const provider = {
-  workspace: 'Workspace',
-  opportunities: 'Opportunities',
-  engagements: 'Engagements',
-  apply: 'My profile',
+  workspace: 'Work',
   teams: 'Teams',
-  rates: 'Rates',
-  reputation: 'Reputation',
+  knowledge: 'Knowledge',
+  apply: 'My profile',
+};
+const icons = { workspace: IconBriefcase, teams: IconUsers, knowledge: IconBook2, apply: IconUser };
+const subviews: Record<string, string> = {
+  checks: 'workspace',
+  opportunities: 'workspace',
+  engagements: 'workspace',
+  rates: 'apply',
+  reputation: 'workspace',
 };
 const path = (view: string) => '/experts?view=' + view;
 
@@ -29,7 +43,6 @@ export default function Experts() {
   const { user } = useAuth();
   const me = useTalent<Me>('me');
   const params = useSearchParams();
-  const router = useRouter();
   const view = params?.get('view') ?? '';
   const admin = user?.role === 'ADMIN';
   const owner = user?.role === 'PRODUCT_OWNER';
@@ -37,22 +50,25 @@ export default function Experts() {
   if (!me.data || !user) return <LinearProgress />;
   const home = me.data.enrolled ? 'workspace' : 'apply';
   const section =
-    view === 'requests'
-      ? 'requests'
-      : admin
-        ? 'vetting'
-        : Object.hasOwn(provider, view)
-          ? view
-          : owner
-            ? 'find'
-            : home;
-  const partner = Object.hasOwn(provider, section) || (!owner && !admin);
+    view === 'notices' && owner
+      ? 'notices'
+      : view === 'requests'
+        ? 'requests'
+        : admin
+          ? 'vetting'
+          : Object.hasOwn(provider, view) || Object.hasOwn(subviews, view)
+            ? view
+            : owner
+              ? 'find'
+              : home;
+  const partner =
+    Object.hasOwn(provider, section) || Object.hasOwn(subviews, section) || (!owner && !admin);
   const pages: Record<string, string> = admin
     ? { vetting: 'Provider review', requests: 'Requests' }
     : partner
       ? provider
-      : { find: 'Find help', requests: 'Requests' };
-  const current = partner && section === 'requests' ? 'engagements' : section;
+      : { find: 'Find help', notices: 'My checks', requests: 'Requests' };
+  const current = partner && section === 'requests' ? 'workspace' : (subviews[section] ?? section);
   return (
     <Stack
       key={user.id}
@@ -70,70 +86,68 @@ export default function Experts() {
       <Stack
         component="nav"
         aria-label="Experts and teams"
-        direction="row"
-        alignItems="center"
-        gap={1}
+        direction={{ xs: 'column', sm: 'row' }}
+        alignItems={{ xs: 'stretch', sm: 'center' }}
+        gap={{ xs: partner ? 0 : 1, sm: 1 }}
         sx={{ borderBottom: 1, borderColor: 'divider', pb: { xs: 1, md: 0 } }}
       >
-        {partner && (
-          <TextField
-            select
-            size="small"
-            value={current}
-            label="Expert menu"
-            onChange={e => router.push(path(e.target.value))}
-            sx={{ display: { md: 'none' }, flex: 1, minWidth: 0 }}
-          >
-            {Object.entries(pages).map(([id, name]) => (
-              <MenuItem key={id} value={id}>
+        <Stack direction="row" sx={{ flex: 1, minWidth: 0 }}>
+          {Object.entries(pages).map(([id, name]) => {
+            const Icon = icons[id as keyof typeof icons];
+            return (
+              <Button
+                key={id}
+                component={Link}
+                href={path(id)}
+                aria-current={id === current ? 'page' : undefined}
+                sx={{
+                  minWidth: 0,
+                  gap: 0.75,
+                  flex: { xs: '1 1 auto', sm: 'none' },
+                  flexDirection: { xs: 'column', md: 'row' },
+                  px: { xs: 0.5, sm: 1, md: 1.5 },
+                  fontSize: { xs: 12, sm: 14 },
+                  py: 1.25,
+                  borderRadius: 0,
+                  borderBottom: 2,
+                  borderColor: id === current ? 'primary.main' : 'transparent',
+                  color: id === current ? 'primary.main' : 'text.secondary',
+                }}
+              >
+                {Icon && <Icon size={18} aria-hidden />}
                 {name}
-              </MenuItem>
-            ))}
-          </TextField>
-        )}
-        <Stack
-          direction="row"
-          flexWrap="wrap"
-          sx={{ display: { xs: partner ? 'none' : 'flex', md: 'flex' } }}
-        >
-          {Object.entries(pages).map(([id, name]) => (
-            <Button
-              key={id}
-              component={Link}
-              href={path(id)}
-              aria-current={id === current ? 'page' : undefined}
-              sx={{
-                px: { xs: 1, md: 1.5 },
-                py: 1.25,
-                borderRadius: 0,
-                borderBottom: 2,
-                borderColor: id === current ? 'primary.main' : 'transparent',
-                color: id === current ? 'primary.main' : 'text.secondary',
-              }}
-            >
-              {name}
-            </Button>
-          ))}
+              </Button>
+            );
+          })}
         </Stack>
         {owner && (
           <Button
             size="small"
             component={Link}
-            sx={{ ml: 'auto', minWidth: 0 }}
+            sx={{
+              ml: 'auto',
+              minWidth: 0,
+              alignSelf: 'center',
+              display: { xs: partner ? 'none' : 'inline-flex', sm: 'inline-flex' },
+            }}
             href={path(partner ? 'find' : home)}
             endIcon={<IconArrowUpRight size={16} />}
           >
-            {partner ? 'Find help' : me.data.enrolled ? 'My workspace' : 'Offer services'}
+            {partner ? 'Find an expert' : me.data.enrolled ? 'My workspace' : 'Offer services'}
           </Button>
         )}
       </Stack>
       <Stack gap={2.5} key={params?.toString()}>
-        {section === 'requests' || section === 'engagements' ? (
+        {section === 'notices' || section === 'checks' ? (
+          <Opportunities me={me.data} mine={section === 'notices'} />
+        ) : section === 'requests' || section === 'engagements' ? (
           <Requests providerOnly={section === 'engagements'} />
         ) : section === 'vetting' ? (
           <Vetting me={me.data} />
         ) : section === 'apply' ? (
           <Apply me={me.data} />
+        ) : section === 'knowledge' ? (
+          <Knowledge owner={owner} me={me.data} />
         ) : section === 'teams' ? (
           <Teams me={me.data} />
         ) : section === 'find' ? (

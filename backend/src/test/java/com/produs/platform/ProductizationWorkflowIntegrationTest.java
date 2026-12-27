@@ -472,7 +472,8 @@ class ProductizationWorkflowIntegrationTest {
     }
 
     @Test
-    @org.springframework.test.context.jdbc.Sql("/db/changelog/V061__expert_network.sql")
+    @org.springframework.test.context.jdbc.Sql({"/db/changelog/V061__expert_network.sql",
+            "/db/changelog/V066__milestone_contributions.sql","/db/changelog/V071__team_coverage.sql"})
     void ownerCanRunProductizationWorkflowWithMockedPlatformData() throws Exception {
         User owner = saveUser("owner-workflow@produs.test", User.UserRole.PRODUCT_OWNER);
         User anotherOwner = saveUser("other-owner@produs.test", User.UserRole.PRODUCT_OWNER);

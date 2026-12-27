@@ -248,7 +248,9 @@ function Priority({
         })
       : undefined;
   const quote =
-    request && ['SENT', 'QUOTED', 'DELIVERED', 'ASSIGNED'].includes(request.state) && !failed
+    request &&
+    ['SENT', 'TEAM_REVIEW', 'QUOTED', 'DELIVERED', 'ASSIGNED'].includes(request.state) &&
+    !failed
       ? request
       : undefined;
   const label = quote
@@ -273,7 +275,7 @@ function Priority({
         ? 'Delivery accepted. Verify the change against the original finding.'
         : quote?.state === 'QUOTED'
           ? 'Review the price, deliverables and due date before assigning this work.'
-          : quote?.state === 'SENT'
+          : quote?.state === 'SENT' || quote?.state === 'TEAM_REVIEW'
             ? 'Your brief is with ' + quote.name + '. No work has been assigned.'
             : assigned
               ? taskSummary(n)
@@ -331,6 +333,7 @@ function Priority({
                 {
                   QUOTED: 'Review quote',
                   SENT: 'View request',
+                  TEAM_REVIEW: 'View request',
                   ASSIGNED: 'View delivery',
                   DELIVERED: 'Review delivery',
                 } as Record<string, string>

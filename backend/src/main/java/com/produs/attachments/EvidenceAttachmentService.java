@@ -254,7 +254,7 @@ public class EvidenceAttachmentService {
 
     private boolean isAssignedTeamMember(User user, DisputeCase dispute) {
         Team team = dispute.getTeam();
-        return team != null && teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrue(team.getId(), user.getId());
+        return team != null && teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrueAndRosterOnlyFalse(team.getId(), user.getId());
     }
 
     private void validateFile(MultipartFile file) {

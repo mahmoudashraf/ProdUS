@@ -11,7 +11,9 @@ import {
   Typography,
 } from '@mui/material';
 import { useState } from 'react';
-import { Heading, Identity, Sheet, Tags, Availability } from './Network';
+
+import { KnowledgeReview } from './Exchange';
+import { Caption, Trouble } from './Fields';
 import {
   type Candidate,
   type Me,
@@ -21,7 +23,8 @@ import {
   useTalent,
   useSave,
 } from './model';
-import { Caption, Trouble } from './Fields';
+import { Heading, Identity, Sheet, Tags, Availability } from './Network';
+import { PeerReports } from './PeerProfile';
 
 function Review({ app, me }: { app: Candidate; me: Me }) {
   const save = useSave();
@@ -121,6 +124,8 @@ export function Vetting({ me }: { me: Me }) {
   const current = rows.find(a => a.id === selected) ?? rows[0];
   return (
     <Stack gap={2.5}>
+      <PeerReports />
+      <KnowledgeReview me={me} />
       <Heading
         title="Provider review"
         sub={
@@ -189,8 +194,8 @@ export function Vetting({ me }: { me: Me }) {
               </Stack>
               <details>
                 <summary>Decision history</summary>
-                {panel.data?.recent.map((r, i) => (
-                  <Typography key={i} variant="body2" my={1}>
+                {panel.data?.recent.map(r => (
+                  <Typography key={r.at + ':' + r.subject + ':' + r.action} variant="body2" my={1}>
                     {r.at.slice(0, 16)} · {r.action} ·{' '}
                     {panel.data?.applications.find(c => c.id === r.subject)?.name ?? 'Network'}{' '}
                     {r.note}

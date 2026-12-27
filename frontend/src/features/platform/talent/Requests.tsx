@@ -1,14 +1,17 @@
 import { Alert, Button, Chip, MenuItem, Stack, TextField, Typography } from '@mui/material';
+import { IconButton, Tooltip, Box, LinearProgress } from '@mui/material';
+import { IconRefresh } from '@tabler/icons-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
-import { Heading, Sheet } from './Network';
-import { WorkRows } from './Workspace';
-import { IconRefresh } from '@tabler/icons-react';
-import { IconButton, Tooltip, Box, LinearProgress } from '@mui/material';
+
 import { paths } from '../delivery/model';
+
+import { AgreedRoles, RolePicker } from './Coverage';
+import { Caption, Trouble } from './Fields';
 import {
   type Product,
+  type Part,
   type Activity,
   displayDate,
   type Work,
@@ -19,10 +22,12 @@ import {
   useSave,
   notePath,
 } from './model';
-import { Caption, Trouble } from './Fields';
+import { Heading, Sheet } from './Network';
+import { WorkRows } from './Workspace';
 
 const events: Record<string, string> = {
   SEND: 'Brief sent',
+  TEAM_REVIEW: 'Team reviewing roles',
   QUOTE: 'Quote offered',
   ASSIGN: 'Agreement & assignment',
   DELIVER: 'Evidence submitted',
@@ -65,7 +70,11 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
   const [validUntil, setValid] = useState(w.due);
   const save = useSave();
   const product = products.find(p => p.id === w.product);
-  const waiting = ['SENT', 'QUOTED'].includes(w.state);
+  const [parts, setParts] = useState<Part[]>([]);
+  const choices = w.choices ?? [];
+  const needsPerson = choices.some(p => !p.lead && !parts.some(s => s.service === p.service));
+  const roles = w.roles ?? [];
+  const waiting = ['SENT', 'TEAM_REVIEW', 'QUOTED'].includes(w.state);
   const active = w.available && (!w.validUntil || w.validUntil >= date());
   const send = (action: string, fields: object = {}) =>
     save.mutate({ path: 'requests/' + w.id, data: { action, revision: w.revision, ...fields } });
@@ -92,6 +101,7 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
             {active && !w.mine && w.state === 'SENT' && (
               <>
                 <Typography variant="h4">Your quote</Typography>
+                <RolePicker places={choices} parts={parts} change={setParts} />
                 <TextField
                   label="Scope and deliverables"
                   multiline
@@ -119,17 +129,22 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
                   disabled={
                     save.isPending ||
                     !message.trim() ||
+                    needsPerson ||
+                    parts.some(p => !p.terms.trim()) ||
                     !(money > 0) ||
                     money > (w.budget ?? 100000000) ||
                     validUntil < date() ||
                     validUntil > w.due
                   }
                   variant="contained"
-                  onClick={() => send('QUOTE', { total: money, scope: message, validUntil })}
+                  onClick={() => send('QUOTE', { total: money, scope: message, validUntil, parts })}
                 >
-                  Offer to deliver
+                  {parts.length ? 'Request team agreement' : 'Offer to deliver'}
                 </Button>
               </>
+            )}
+            {w.state === 'TEAM_REVIEW' && active && (
+              <Caption>The team is confirming roles. No work has been assigned.</Caption>
             )}
             {active && w.mine && w.state === 'QUOTED' && product && (
               <>
@@ -182,6 +197,9 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
             )}
             {w.state === 'ASSIGNED' && !w.mine && (
               <>
+                {roles.some(r => !r.evidence) && (
+                  <Caption>Waiting for contributor proof before final delivery.</Caption>
+                )}
                 <TextField
                   label="Evidence of delivery"
                   multiline
@@ -192,7 +210,7 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
                 />
                 <Button
                   variant="contained"
-                  disabled={save.isPending || !message.trim()}
+                  disabled={save.isPending || !message.trim() || roles.some(r => !r.evidence)}
                   onClick={() => send('DELIVER', { delivery: message })}
                 >
                   Submit evidence
@@ -225,9 +243,14 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
               </>
             )}
             {w.workspace && (
-              <Button component={Link} href={paths(w.product, w.workspace).home}>
-                Open workspace
-              </Button>
+              <>
+                <Button component={Link} href={paths(w.product, w.workspace).home}>
+                  Open workspace
+                </Button>
+                <Button component={Link} href={paths(w.product, w.workspace).proof('steps')}>
+                  Milestones & contributions
+                </Button>
+              </>
             )}
             {w.finding && (
               <Button component={Link} href={notePath(w.product, w.finding)}>
@@ -260,6 +283,7 @@ function Request({ w, products }: { w: Work; products: Product[] }) {
             <Typography>{w.scope}</Typography>
           </>
         )}
+        <AgreedRoles roles={roles} lead={w.quotedLead ?? null} services={w.services} />
         {w.delivery && (
           <>
             <Typography variant="h4">Evidence</Typography>
@@ -284,7 +308,7 @@ export function Requests({ providerOnly = false }: { providerOnly?: boolean }) {
     w =>
       filter === 'all' ||
       (filter === 'brief'
-        ? ['SENT', 'QUOTED']
+        ? ['SENT', 'TEAM_REVIEW', 'QUOTED']
         : filter === 'work'
           ? ['ASSIGNED', 'DELIVERED']
           : ['ACCEPTED', 'DECLINED', 'CANCELLED']

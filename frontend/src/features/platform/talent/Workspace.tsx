@@ -1,14 +1,20 @@
 import { Box, Button, Chip, Stack, Typography } from '@mui/material';
 import {
   IconArrowRight,
+  IconBook2,
   IconBriefcase,
   IconCalendar,
   IconCircleCheck,
   IconInbox,
   IconSettings,
   IconUsers,
+  IconReportAnalytics,
 } from '@tabler/icons-react';
 import Link from 'next/link';
+
+import { MyContributions } from './Contributions';
+import { TeamJobs } from './Coverage';
+import { Caption, Trouble } from './Fields';
 import {
   type Candidate,
   type Me,
@@ -22,8 +28,117 @@ import {
   useTalent,
   useSave,
 } from './model';
-import { Caption, Trouble } from './Fields';
 import { Availability, Heading, Identity, Jump, Sheet, Tags, Tick } from './Network';
+import { releaseChecks } from './releaseChecks';
+
+function NextAction({ work }: { work: Work }) {
+  const quote = work.state === 'SENT';
+  return (
+    <Stack spacing={1.75}>
+      <Stack
+        direction="row"
+        gap={1}
+        alignItems="center"
+        justifyContent="space-between"
+        flexWrap="wrap"
+      >
+        <Typography fontWeight={600} color="primary.main">
+          {work.services.join(', ')}
+        </Typography>
+        <Caption>Due {displayDate(work.due)}</Caption>
+      </Stack>
+      <Typography variant="h3">{work.outcome}</Typography>
+      <Caption>
+        {work.team ? 'Team' : 'Expert'} · {work.name} ·{' '}
+        {work.total
+          ? price(work.total, work.currency)
+          : work.budget
+            ? 'Up to ' + price(work.budget, work.currency)
+            : 'Quote in ' + work.currency}
+      </Caption>
+      {work.response && <Typography>Requested changes: {work.response}</Typography>}
+      <Box sx={{ borderLeft: 3, borderColor: 'success.main', pl: 2 }}>
+        <Stack direction="row" alignItems="center" gap={1} mb={0.75}>
+          <IconReportAnalytics size={18} />
+          <Typography variant="h4">How to verify</Typography>
+        </Stack>
+        <Typography>{work.proof}</Typography>
+      </Box>
+      <Button
+        component={Link}
+        href={requestPath(work)}
+        variant="contained"
+        sx={{ alignSelf: 'start' }}
+        endIcon={<IconArrowRight size={18} />}
+      >
+        {quote ? 'Review brief' : work.response ? 'Revise delivery' : 'Submit evidence'}
+      </Button>
+    </Stack>
+  );
+}
+
+function Checks() {
+  return (
+    <Stack gap={1.5}>
+      <Stack direction="row" gap={1} alignItems="center">
+        <IconBook2 size={20} />
+        <Typography variant="h3">Release checks</Typography>
+      </Stack>
+      <Box
+        sx={{
+          display: 'grid',
+          gridTemplateColumns: { xs: '1fr', sm: 'repeat(3,minmax(0,1fr))' },
+          gap: 2,
+        }}
+      >
+        {releaseChecks.map(c => (
+          <Button
+            key={c.id}
+            component={Link}
+            href={'/experts?view=knowledge&check=' + c.id}
+            sx={{
+              display: 'flex',
+              flexDirection: { xs: 'row', sm: 'column' },
+              alignItems: { xs: 'center', sm: 'stretch' },
+              textAlign: 'left',
+              p: 0,
+              gap: 1.5,
+              color: 'text.primary',
+              whiteSpace: 'normal',
+            }}
+          >
+            <Box
+              component="img"
+              src={'/assets/images/profile/' + c.image}
+              alt=""
+              sx={{
+                width: { xs: 76, sm: '100%' },
+                height: { xs: 68, sm: 104 },
+                objectFit: 'cover',
+                objectPosition: '70% 62%',
+                borderRadius: 1,
+              }}
+            />
+            <Stack
+              direction="row"
+              gap={1}
+              alignItems="center"
+              justifyContent="space-between"
+              flex={1}
+              pb={0.75}
+            >
+              <Box>
+                <Typography fontWeight={650}>{c.title}</Typography>
+                <Caption>{c.partner}</Caption>
+              </Box>
+              <IconArrowRight size={18} style={{ flexShrink: 0 }} />
+            </Stack>
+          </Button>
+        ))}
+      </Box>
+    </Stack>
+  );
+}
 
 export function WorkRows({ items }: { items: Work[] }) {
   return (
@@ -44,7 +159,7 @@ export function WorkRows({ items }: { items: Work[] }) {
                 <Chip
                   size="small"
                   label={
-                    !w.mine && w.state === 'SENT'
+                    !w.mine && w.state === 'SENT' && w.available
                       ? 'Send a quote'
                       : !w.mine && w.state === 'ASSIGNED'
                         ? w.response
@@ -128,20 +243,28 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
   const solo = me.applications.find(c => !c.team);
   const rows = (work.data ?? []).filter(w => !w.mine);
   const incoming = rows.filter(w => w.state === 'SENT');
-  const active = rows.filter(w => ['QUOTED', 'ASSIGNED', 'DELIVERED'].includes(w.state));
+  const active = rows.filter(w =>
+    ['TEAM_REVIEW', 'QUOTED', 'ASSIGNED', 'DELIVERED'].includes(w.state)
+  );
   const completed = rows.filter(w => w.state === 'ACCEPTED');
   const personal = me.applications.filter(c => openOffer(c, me));
   const rep = view === 'reputation';
   const rates = view === 'rates';
   const offers = view === 'opportunities';
   const focus = offers ? incoming : rep ? completed : [...incoming, ...active];
+  const home = view === 'workspace';
+  const next = home
+    ? focus
+        .filter(w => w.state === 'ASSIGNED' || (w.state === 'SENT' && w.available))
+        .sort((a, b) => a.due.localeCompare(b.due))[0]
+    : undefined;
   const title = rates
     ? 'Availability & rates'
     : rep
       ? 'Delivery history'
       : offers
-        ? 'Opportunities'
-        : 'Expert workspace';
+        ? 'Incoming requests'
+        : 'Your work';
   const history = rows.filter(w => w.state === 'CANCELLED' || w.state === 'DECLINED');
   return (
     <>
@@ -159,15 +282,18 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
         action={
           <Button
             component={Link}
-            href="/experts?view=apply"
+            href={home ? '/experts?view=engagements' : '/experts?view=apply'}
             variant="outlined"
-            startIcon={<IconSettings size={17} />}
+            startIcon={home ? <IconBriefcase size={17} /> : <IconSettings size={17} />}
           >
-            {solo ? 'Manage profile' : 'Set up profile'}
+            {home ? 'All engagements' : solo ? 'Manage profile' : 'Set up profile'}
           </Button>
         }
       />
       <Trouble error={work.error} />
+      {home && me.enrolled && <TeamJobs />}
+      {home && <MyContributions />}
+      {home && work.data && <Typography variant="h3">Service engagements</Typography>}
       {work.data && !offers && !rates && !rep && (
         <Stack
           direction="row"
@@ -186,7 +312,7 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
               sx={{ flex: 1, gap: 1.5, minWidth: 0, flexDirection: { xs: 'column', sm: 'row' } }}
             >
               <Icon size={21} />
-              <Box>
+              <Box textAlign={{ xs: 'center', sm: 'left' }}>
                 <Typography fontSize={23} fontWeight={700} color="text.primary">
                   {n}
                 </Typography>
@@ -212,7 +338,7 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
               <>
                 <Identity person={solo} verified={solo.state === 'VERIFIED'} />
                 <Tags skills={solo.skills} />
-                <Tick>LinkedIn connected</Tick>
+                {me.enrolled && <Tick>LinkedIn connected</Tick>}
                 <Caption>
                   {status(solo.state)} · {personal.length} active{' '}
                   {personal.length === 1 ? 'listing' : 'listings'}
@@ -230,6 +356,14 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
               <Caption>Your profile stays private until approval and opt-in.</Caption>
             )}
             <Stack>
+              {(home || offers) && personal.length > 0 && (
+                <Jump
+                  href="/experts?view=checks"
+                  label="Open release checks"
+                  detail="Products looking for help"
+                  leading={<IconReportAnalytics size={20} />}
+                />
+              )}
               {!rates && (
                 <Jump
                   href="/experts?view=rates"
@@ -258,9 +392,19 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
           )
         ) : (
           <>
-            <Typography variant="h3">
-              {rep ? 'Accepted deliveries' : offers ? 'Awaiting your quote' : 'Your work'}
-            </Typography>
+            {next ? (
+              <NextAction work={next} />
+            ) : (
+              <Typography variant="h3">
+                {rep
+                  ? 'Accepted deliveries'
+                  : offers
+                    ? 'Awaiting your quote'
+                    : focus.length
+                      ? 'Open requests'
+                      : 'Next up'}
+              </Typography>
+            )}
             {work.isLoading && <Caption>Loading requests...</Caption>}
             {work.data &&
               (!focus.length ? (
@@ -271,20 +415,30 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
                       ? 'No accepted deliveries yet'
                       : offers
                         ? 'No new requests'
-                        : 'No open engagements'}
+                        : 'No open service requests'}
                   </Typography>
+                  {home && solo?.state === 'SUBMITTED' && (
+                    <Caption>Your application is under review.</Caption>
+                  )}
                   {!rep && (
                     <Button
                       component={Link}
-                      href={'/experts?view=' + (personal.length ? 'requests' : 'apply')}
+                      href={
+                        '/experts?view=' +
+                        (home && solo ? 'teams' : personal.length ? 'engagements' : 'apply')
+                      }
                       endIcon={<IconArrowRight size={16} />}
                     >
-                      {personal.length ? 'All requests' : 'Review my profile'}
+                      {home && solo
+                        ? 'View teams & invitations'
+                        : personal.length
+                          ? 'All engagements'
+                          : 'Review my profile'}
                     </Button>
                   )}
                 </Stack>
               ) : (
-                <WorkRows items={focus} />
+                <WorkRows items={focus.filter(w => w !== next)} />
               ))}
             {offers && !!history.length && (
               <details>
@@ -295,6 +449,7 @@ export function Workspace({ me, view }: { me: Me; view: string }) {
           </>
         )}
       </Sheet>
+      {home && <Checks />}
     </>
   );
 }

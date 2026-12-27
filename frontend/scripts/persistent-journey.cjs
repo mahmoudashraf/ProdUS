@@ -116,8 +116,12 @@ async function run() {
   const browser = await chromium.launch({ channel: 'chrome' });
   let p;
   try {
+    if (process.env.PEER_TEAMS_PRODUCT)
+      return await require('./peer-teams.cjs')({browser, page, api, owner, peer, other, admin, desktop, phone, errors});
+    if (process.env.SHARED_MILESTONE_PRODUCT)
+      return await require('./milestone-contributions.cjs')({browser, page, api, owner, peer, other, admin, desktop, phone, errors});
     if (process.env.TALENT_PRODUCT)
-      return await require('./talent-flow.cjs')({browser, page, api, owner, peer, admin, desktop, phone, errors});
+      return await require('./talent-flow.cjs')({browser, page, api, owner, peer, other, admin, desktop, phone, errors});
     if (process.env.INBOX_PRODUCT)
       await require('./finding-delivery.cjs')({browser, page, api, owner, peer, desktop, phone, errors});
     if (process.env.GROUP14)

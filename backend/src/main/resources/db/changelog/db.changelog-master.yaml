@@ -131,3 +131,15 @@ databaseChangeLog:
       file: db/changelog/V064__review_decisions.sql
   - include:
       file: db/changelog/V065__review_discovery.sql
+  - include:
+      file: db/changelog/V066__milestone_contributions.sql
+  - include:
+      file: db/changelog/V067__peer_teams.sql
+  - include:
+      file: db/changelog/V068__milestone_handoffs.sql
+  - include:
+      file: db/changelog/V069__peer_knowledge.sql
+  - include:
+      file: db/changelog/V070__release_opportunities.sql
+  - include:
+      file: db/changelog/V071__team_coverage.sql

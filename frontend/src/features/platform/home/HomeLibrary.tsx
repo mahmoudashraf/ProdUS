@@ -51,6 +51,11 @@ export function HelpHome({ data }: { data: HomeData }) {
           />
         </Group>
       )}
+      <Group title="Collaborate">
+        <Row title="My contributions" href="/experts?view=workspace" icon={IconBriefcase} detail="Respond to milestone invitations, submit evidence and see owner feedback." />
+        <Row title="My teams & invitations" href="/experts?view=teams" icon={IconUsers} detail="Review invitations or bring a teammate into your team." />
+        <Row title="Release checks" href="/experts?view=knowledge" icon={IconListCheck} detail="Start a brief or a team check for a user journey, performance or recovery." />
+      </Group>
       <Group title="Explore">
         <Row title="Offer your services" href="/experts?view=apply" icon={IconBriefcase} detail="Manage your application and availability." />
         <Row

@@ -28,7 +28,8 @@ import static com.produs.journey.JourneyData.*;
     "produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=offline",
     "produs.journey.task-hash=offline","produs.journey.assessment=true"})
 @ActiveProfiles("test")
-@Sql({"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql"})
+@Sql({"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql",
+        "/db/changelog/V066__milestone_contributions.sql","/db/changelog/V071__team_coverage.sql"})
 class JourneyBrowserTest {
     @LocalServerPort int port;
     @Autowired MockUserService login;

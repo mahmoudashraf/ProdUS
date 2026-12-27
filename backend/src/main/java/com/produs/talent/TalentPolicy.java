@@ -46,7 +46,14 @@ public class TalentPolicy {
                  and w.candidate=a.id and w.lead=a.lead) as completed,
               person.starts as lead_starts,
               (select count(*) from talent_requests w where w.state in ('ASSIGNED','DELIVERED')
-                 and w.lead=a.lead) as used_slots,
+                 and (w.lead=a.lead or exists(select 1 from quote_roles qr
+                     where qr.request_id=w.id and qr.contributor=a.lead and qr.agreed))) +
+              (select count(*) from milestone_contributions c
+                 join milestones m on m.id=c.milestone_id
+                 join project_workspaces ws on ws.id=m.workspace_id
+                 join package_instances pkg on pkg.id=ws.package_instance_id
+                 where c.expert_id=a.lead and c.state in ('ACTIVE','SUBMITTED','CHANGES')
+                 and m.status<>'ACCEPTED' and ws.status<>'CLOSED' and pkg.status<>'CLOSED') as used_slots,
               case when p.active and p.availability in ('AVAILABLE','LIMITED')
                  and ((not a.team and a.id=p.id and p.solo_mode) or
                    (a.team and t.active and t.manager_id=a.lead and t.verification_status<>'SUSPENDED'
@@ -114,6 +121,19 @@ public class TalentPolicy {
     }
     public boolean enrolled(User user){
         return db.queryForObject("select count(*) from talent_enrollment where user_id=?",Integer.class,user.getId())==1;
+    }
+
+    public Map<UUID,String> rosterNames(UUID team) {
+        return db.query("""
+            select m.user_id,p.display_name from team_members m
+            join expert_profiles p on p.user_id=m.user_id and p.active
+            join talent_applications a on a.id=p.id and a.lead=m.user_id and not a.team
+            where m.team_id=? and m.active and a.state='VERIFIED'
+            """,r->{
+            var names=new HashMap<UUID,String>();
+            while(r.next())names.put(r.getObject(1,UUID.class),r.getString(2));
+            return names;
+        },team);
     }
 
     static void require(boolean allowed){

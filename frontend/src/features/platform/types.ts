@@ -1188,6 +1188,9 @@ export interface TeamCapability extends BaseRecord {
 }
 
 export interface TeamMember extends BaseRecord {
+  displayName?: string | null;
+  rosterOnly?: boolean;
+  responsibility?: string | null;
   team?: Team;
   user: CurrentUserSummary;
   role: 'LEAD' | 'DELIVERY_MANAGER' | 'SPECIALIST' | 'ADVISOR' | 'QUALITY_REVIEWER';
@@ -1195,6 +1198,7 @@ export interface TeamMember extends BaseRecord {
 }
 
 export interface TeamInvitation extends BaseRecord {
+  expiresAt?: string;
   team?: Team;
   invitedBy?: CurrentUserSummary;
   email: string;

@@ -7,6 +7,7 @@ import { useState } from 'react';
 
 import { postJson } from '../api';
 import { formatLabel } from '../PlatformComponents';
+import { SharedMilestone } from '../talent/Contributions';
 import { ReviewPage, Next, Row, Split } from '../technical/ReviewLayout';
 import { NoteRow } from '../technical/ReviewNote';
 import { reviewsFor } from '../technical/reviews';
@@ -123,6 +124,9 @@ export default function Milestones({ w }: Props) {
         }
       >
         {m.description && <Typography>{m.description}</Typography>}
+        {d.participantList.some(p => p.active && p.role === 'OWNER' && p.user.id === w.viewer) && (
+          <SharedMilestone key={m.id} milestone={m} />
+        )}
         {(w.notes ?? [])
           .filter(n =>
             n.tasks.some(

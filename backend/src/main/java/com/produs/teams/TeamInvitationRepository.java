@@ -12,6 +12,6 @@ public interface TeamInvitationRepository extends JpaRepository<TeamInvitation, 
     Optional<TeamInvitation> findForReview(UUID id);
 
     List<TeamInvitation> findByTeamIdOrderByCreatedAtDesc(UUID teamId);
-    List<TeamInvitation> findByEmailOrderByCreatedAtDesc(String email);
+    List<TeamInvitation> findByRecipientIdOrderByCreatedAtDesc(UUID recipientId);
     Optional<TeamInvitation> findByTeamIdAndEmail(UUID teamId, String email);
 }

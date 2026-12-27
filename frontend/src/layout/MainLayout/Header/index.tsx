@@ -49,11 +49,17 @@ const Header = () => {
         {(layout === LAYOUT_CONST.VERTICAL_LAYOUT ||
           (layout === LAYOUT_CONST.HORIZONTAL_LAYOUT && matchDownMd)) && (
           <Avatar
-            component="div"
+            component="button"
+            type="button"
+            aria-label="Toggle navigation"
+            aria-expanded={drawerOpen}
             variant="rounded"
             sx={{
               ...theme.typography.commonAvatar,
               ...theme.typography.mediumAvatar,
+              padding: 0,
+              cursor: 'pointer',
+              '&:focus-visible': { outline: '2px solid currentColor', outlineOffset: 3 },
               overflow: 'hidden',
               transition: 'all .2s ease-in-out',
               background: theme.palette.background.paper,

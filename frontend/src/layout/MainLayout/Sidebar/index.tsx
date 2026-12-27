@@ -76,6 +76,9 @@ const Sidebar = () => {
     [matchUpMd, drawerOpen, drawerType]
   );
 
+  // A desktop-to-phone resize can interrupt the exit transition and leave a hidden tap target.
+  if (matchDownMd && !drawerOpen) return null;
+
   return (
     <Box
       component="nav"
@@ -98,7 +101,6 @@ const Sidebar = () => {
               borderRight: `1px solid ${theme.palette.divider}`,
             },
           }}
-          ModalProps={{ keepMounted: true }}
           color="inherit"
         >
           {matchDownMd && logo}

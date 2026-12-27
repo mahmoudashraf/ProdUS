@@ -24,6 +24,7 @@ import static com.produs.talent.TalentPolicy.*;
 @RequiredArgsConstructor
 public class TalentMatching {
     private final TalentPolicy policy;
+    private final TeamCoverage coverage;
     private final ProductProfileRepository products;
     private final ServiceModuleRepository modules;
     private final ProjectWorkspaceRepository workspaces;
@@ -38,9 +39,11 @@ public class TalentMatching {
                 @Min(1) @Max(100000000) Integer budget,@NotNull @Pattern(regexp="USD|EUR|GBP") String currency,
                 @Pattern(regexp="[a-zA-Z0-9_:\\-]{1,128}") String finding) {}
 
+    public record Coverage(String service,String person,boolean lead) {}
     public record Match(UUID id,String name,boolean team,String lead,String skills,String portfolio,String experience,
                         int remaining,LocalDate starts,LocalDate until,Integer fee,String currency,long revision,
-                        List<String> reasons,List<String> gaps,int score,String photo,String headline,int completed) {}
+                        List<String> reasons,List<String> gaps,int score,String photo,String headline,int completed,
+                        List<Coverage> coverage) {}
 
     record Label(UUID id,String name) {}
     record Product(UUID id,String name,String stack,List<Label> workspaces) {}
@@ -71,9 +74,13 @@ public class TalentMatching {
                 .collect(Collectors.toCollection(TreeSet::new));
     }
 
-    static Optional<Match> fit(Candidate c,Need n){
+    private Optional<Match> fit(Candidate c,Need n,UUID owner){
         if(!c.services().containsAll(n.services()) || c.starts().isAfter(n.due())
                 || c.remaining()<1 || !c.ready())return Optional.empty();
+        var places=coverage.places(c,owner,n.services(),n.due());
+        if(!TeamCoverage.covered(places))return Optional.empty();
+        var people=places.stream().map(p->new Coverage(p.label(),
+                p.lead()?c.leadName():p.members().getFirst().name(),p.lead())).toList();
         List<String> reasons=new ArrayList<>(),gaps=new ArrayList<>();
         int score=40;
         reasons.add(n.services().size()==1?"Offers this service":"Covers all "+n.services().size()+" services");
@@ -107,16 +114,23 @@ public class TalentMatching {
         }
         return Optional.of(new Match(c.id(),c.name(),c.team(),c.leadName(),c.skills(),c.portfolio(),
                 c.experience(),c.remaining(),c.starts(),c.until(),c.fee(),c.currency(),c.revision(),reasons,gaps,score,
-                c.photo(),c.headline(),c.completed()));
+                c.photo(),c.headline(),c.completed(),people));
     }
 
     @PostMapping("/match")
     public List<Match> match(@AuthenticationPrincipal User owner,@Valid @RequestBody Need need){
         validate(owner,need);
-        return policy.pool(" and a.lead<>?",owner.getId()).stream()
-                .flatMap(c->fit(c,need).stream())
+        return ranked(owner,need).stream().limit(5).toList();
+    }
+
+    List<Match> ranked(User owner,Need need) {
+        return policy.pool("""
+                and a.lead<>? and not exists(select 1 from peer_blocks b
+                 where (b.blocker=? and b.blocked=a.lead) or (b.blocked=? and b.blocker=a.lead))
+                """,owner.getId(),owner.getId(),owner.getId()).stream()
+                .flatMap(c->fit(c,need,owner.getId()).stream())
                 .sorted(Comparator.comparingInt(Match::score).reversed().thenComparing(Match::starts).thenComparing(Match::id))
-                .limit(5).toList();
+                .toList();
     }
 
     // A one-off, explicit request can only select questions from a closed set.

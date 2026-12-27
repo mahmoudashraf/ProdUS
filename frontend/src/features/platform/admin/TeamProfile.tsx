@@ -145,7 +145,7 @@ export function AdminTeamProfile({
             key={m.id}
             sx={{ py: 1.5, borderTop: 1, borderColor: 'divider' }}
           >
-            <strong>{m.user.email}</strong>
+            <strong>{m.displayName || m.user.email || 'Team member'}</strong>
             {human(m.role) + (m.active ? '' : ' · Inactive')}
           </Stack>
         ))}

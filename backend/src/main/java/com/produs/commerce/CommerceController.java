@@ -81,7 +81,7 @@ public class CommerceController {
             case ADMIN -> proposalRepository.findAll().stream();
             case PRODUCT_OWNER -> proposalRepository.findByPackageInstanceOwnerIdOrderByCreatedAtDesc(user.getId()).stream();
             case TEAM_MANAGER -> proposalRepository.findByTeamManagerIdOrderByCreatedAtDesc(user.getId()).stream();
-            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueAndRosterOnlyFalseOrderByCreatedAtDesc(user.getId()).stream()
                     .flatMap(member -> proposalRepository.findByTeamIdOrderByCreatedAtDesc(member.getTeam().getId()).stream());
         };
         return sortDistinct(proposals).stream()
@@ -383,7 +383,7 @@ public class CommerceController {
             case ADMIN -> supportRequestRepository.findAll().stream();
             case PRODUCT_OWNER -> supportRequestRepository.findByOwnerIdOrderByCreatedAtDesc(user.getId()).stream();
             case TEAM_MANAGER -> supportRequestRepository.findByTeamManagerIdOrderByCreatedAtDesc(user.getId()).stream();
-            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueAndRosterOnlyFalseOrderByCreatedAtDesc(user.getId()).stream()
                     .flatMap(member -> supportRequestRepository.findByTeamIdOrderByCreatedAtDesc(member.getTeam().getId()).stream());
         };
         return sortDistinct(requests).stream()
@@ -530,7 +530,7 @@ public class CommerceController {
             case ADMIN -> disputeRepository.findAll().stream();
             case PRODUCT_OWNER -> disputeRepository.findByWorkspaceOwnerIdOrderByCreatedAtDesc(user.getId()).stream();
             case TEAM_MANAGER -> disputeRepository.findByTeamManagerIdOrderByCreatedAtDesc(user.getId()).stream();
-            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+            case SPECIALIST, ADVISOR -> teamMemberRepository.findByUserIdAndActiveTrueAndRosterOnlyFalseOrderByCreatedAtDesc(user.getId()).stream()
                     .flatMap(member -> disputeRepository.findByTeamIdOrderByCreatedAtDesc(member.getTeam().getId()).stream());
         };
         return sortDistinct(disputes).stream()
@@ -873,7 +873,7 @@ public class CommerceController {
     }
 
     private java.util.function.Predicate<Team> visibleTeams(User user) {
-        Set<UUID> memberships = teamMemberRepository.findByUserIdAndActiveTrueOrderByCreatedAtDesc(user.getId()).stream()
+        Set<UUID> memberships = teamMemberRepository.findByUserIdAndActiveTrueAndRosterOnlyFalseOrderByCreatedAtDesc(user.getId()).stream()
                 .map(TeamMember::getTeam)
                 .map(Team::getId)
                 .collect(java.util.stream.Collectors.toSet());
@@ -908,7 +908,7 @@ public class CommerceController {
     }
 
     private boolean isTeamMember(User user, Team team) {
-        return team != null && teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrue(team.getId(), user.getId());
+        return team != null && teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrueAndRosterOnlyFalse(team.getId(), user.getId());
     }
 
     private ProjectWorkspace resolveWorkspace(UUID workspaceId) {

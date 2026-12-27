@@ -167,6 +167,22 @@ public class TalentApplications {
                 where id=? and lead=? and revision=? and state='VERIFIED'
                 """,toggle.enabled(),id,user.getId(),toggle.revision())==1);
         audit(user,id,toggle.enabled()?"OPT_IN":"OPT_OUT",null);
+        keepPeerConsent(id,toggle.revision());
+    }
+
+    // A commercial visibility decision changes no shared profile fields or team terms.
+    private void keepPeerConsent(UUID id,long revision){
+        policy.db.update("""
+            update peer_preferences set profile_revision=profile_revision+1 where profile_id=? and profile_revision=?
+            """,id,revision);
+        policy.db.update("""
+            update peer_applications set applicant_revision=applicant_revision+1
+            where applicant_profile=? and applicant_revision=? and state in ('INVITED','APPLIED')
+            """,id,revision);
+        policy.db.update("""
+            update peer_openings set lead_revision=lead_revision+1 where lead_revision=? and state='OPEN'
+            and manager_id in (select lead from talent_applications where id=? and not team)
+            """,revision,id);
     }
 
     record Audit(UUID subject,String action,String note,String at) {}
@@ -240,6 +256,7 @@ public class TalentApplications {
             team.setVerificationStatus("VERIFIED".equals(state)?Team.VerificationStatus.VERIFIED:Team.VerificationStatus.APPLIED);
         }
         audit(user,id,d.action(),d.note());
+        if(!app.team() && Set.of("ADD","REMOVE").contains(d.action()))keepPeerConsent(id,d.revision());
         notifyProvider(users.findById(app.lead()).orElseThrow(),user,"Provider status updated",id);
     }
 

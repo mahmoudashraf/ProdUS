@@ -5,6 +5,7 @@ import com.produs.catalog.ServiceModuleRepository;
 import com.produs.entity.User;
 import com.produs.packages.*;
 import com.produs.repository.UserRepository;
+import com.produs.talent.TeamCoverage.Part;
 import com.produs.workspace.*;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.LockModeType;
@@ -29,6 +30,7 @@ public class TalentRequests {
     private final TalentPolicy policy;
     private final com.produs.notifications.NotificationService notifications;
     private final TalentMatching matching;
+    private final TeamCoverage coverage;
     private final com.produs.journey.ExpertFindingFix fixes;
     private final WorkspaceController workspace;
     private final ProjectWorkspaceRepository spaces;
@@ -42,11 +44,18 @@ public class TalentRequests {
     }
     public record Action(@NotBlank String action,long revision,@Size(max=1000) String scope,
                   @Min(1) @Max(100000000) Integer total, LocalDate validUntil, UUID workspace,
-                  @Size(max=120) String newWorkspace,@Size(max=1600) String delivery,@Size(max=500) String response) {}
+                  @Size(max=120) String newWorkspace,@Size(max=1600) String delivery,@Size(max=500) String response,
+                  @Size(max=6) List<@Valid @NotNull Part> parts) {
+        public Action(String action,long revision,String scope,Integer total,LocalDate validUntil,UUID workspace,
+                      String newWorkspace,String delivery,String response){
+            this(action,revision,scope,total,validUntil,workspace,newWorkspace,delivery,response,null);
+        }
+    }
     public record Work(UUID id,boolean mine,UUID product,String finding,UUID workspace,String name, List<String> services,
                 String outcome,String proof,String stack,LocalDate due,Integer budget,String currency,String state,String scope,
                 Integer total,LocalDate validUntil,String delivery,String response,long revision,boolean available,String fixService,
-                boolean team,LocalDateTime created) {}
+                boolean team,LocalDateTime created,List<TeamCoverage.Place> choices,List<TeamCoverage.Credit> roles,
+                String quotedLead) {}
     public record Activity(long revision,String action,LocalDateTime recorded,String detail) {}
 
     private static final String SELECT="""
@@ -63,17 +72,33 @@ public class TalentRequests {
             var due=r.getObject("due",LocalDate.class);
             var provider=r.getObject("candidate",UUID.class);
             var version=r.getLong("provider_revision");
-            boolean available=!due.isBefore(LocalDate.now()) && policy.pool(" and a.id=? and a.revision=?",provider,version)
-                    .stream().anyMatch(c->c.services().containsAll(services));
-            return new Work(r.getObject("id",UUID.class),mine,mine?r.getObject("product_id",UUID.class):null,
+            var id=r.getObject("id",UUID.class);
+            var owner=r.getObject("owner_id",UUID.class);
+            var state=r.getString("state");
+            boolean team=r.getBoolean("team");
+            var candidate=policy.pool("""
+                    and a.id=? and a.revision=? and not exists(select 1 from peer_blocks b
+                        where (b.blocker=a.lead and b.blocked=?) or (b.blocked=a.lead and b.blocker=?))
+                    """,provider,version,owner,owner).stream().filter(c->!c.starts().isAfter(due)
+                    && c.services().containsAll(services)).findFirst().orElse(null);
+            List<TeamCoverage.Place> places=team && candidate!=null && Set.of("SENT","TEAM_REVIEW","QUOTED").contains(state)
+                    ?coverage.places(candidate,owner,services,due):List.of();
+            boolean available=!due.isBefore(LocalDate.now()) && candidate!=null && (!team ||
+                    (places.size()==services.size() && ("SENT".equals(state)?TeamCoverage.covered(places):coverage.intact(id,places))));
+            boolean pending=Set.of("TEAM_REVIEW","QUOTED").contains(state);
+            boolean hide=team && mine && (pending && (!available || state.equals("TEAM_REVIEW"))
+                    || Set.of("DECLINED","CANCELLED").contains(state));
+            return new Work(id,mine,mine?r.getObject("product_id",UUID.class):null,
                     mine?r.getString("finding"):null,mine?r.getObject("workspace_id",UUID.class):null,r.getString("provider_name"),
                     catalog.findAllById(services).stream().map(ServiceModule::getName).toList(),r.getString("outcome"),
                     r.getString("proof"),r.getString("stack"),due,r.getObject("budget",Integer.class),
-                    r.getString("currency"),r.getString("state"),r.getString("scope"),r.getObject("total",Integer.class),
-                    r.getObject("valid_until",LocalDate.class),r.getString("delivery"),r.getString("response"),
+                    r.getString("currency"),state,hide?null:r.getString("scope"),hide?null:r.getObject("total",Integer.class),
+                    hide?null:r.getObject("valid_until",LocalDate.class),r.getString("delivery"),r.getString("response"),
                     r.getLong("revision"),available,mine && r.getObject("fix_service_id")!=null
                             ?catalog.findById(r.getObject("fix_service_id",UUID.class)).map(ServiceModule::getName).orElse(null):null,
-                    r.getBoolean("team"),r.getObject("created",LocalDateTime.class));
+                    team,r.getObject("created",LocalDateTime.class),
+                    !mine && state.equals("SENT")?places:List.of(),team && !hide?coverage.credits(id):List.of(),
+                    hide?null:r.getString("quoted_lead_name"));
         },user.getId(),user.getId());
     }
 
@@ -100,6 +125,12 @@ public class TalentRequests {
         var provider=matching.match(user,n).stream().filter(m->m.id().equals(contact.provider())
                 && m.revision()==contact.revision()).findFirst().orElse(null);
         current(provider!=null);
+        return create(user,contact,provider);
+    }
+
+    // Also used by the locked opportunity selection, which rechecks the exact interested provider.
+    UUID create(User user,Contact contact,Match provider) {
+        var n=contact.need();
         if(contact.fixService()!=null){
             check(n.finding()!=null && n.services().contains(contact.fixService()));
             fixes.validate(user,n.product(),n.finding());
@@ -109,7 +140,7 @@ public class TalentRequests {
         current(policy.db.queryForObject("""
                 select count(*) from talent_requests where id=? or
                  (owner_id=? and product_id=? and candidate=? and service_ids=?
-                  and state in ('SENT','QUOTED','ASSIGNED','DELIVERED'))
+                  and state in ('SENT','TEAM_REVIEW','QUOTED','ASSIGNED','DELIVERED'))
                 """,Integer.class,contact.id(),user.getId(),n.product(),c.id(),services)==0);
         policy.db.update("""
                 insert into talent_requests (id,owner_id,product_id,candidate,lead,provider_name,provider_revision,
@@ -134,10 +165,16 @@ public class TalentRequests {
         current(action.revision()==(long)w.get("revision"));
         LocalDate due=policy.db.queryForObject("select due from talent_requests where id=?",LocalDate.class,id);
         var services=ids((String)w.get("service_ids"));
+        Candidate provider=null;
+        check(action.parts()==null || "QUOTE".equals(action.action()));
         if(Set.of("QUOTE","ASSIGN").contains(action.action())){
-            current(!due.isBefore(LocalDate.now()) && policy.pool(" and a.id=? and a.lead=? and a.revision=?",
+            current(policy.db.queryForObject("""
+                    select count(*) from peer_blocks where (blocker=? and blocked=?) or (blocker=? and blocked=?)
+                    """,Integer.class,w.get("lead"),w.get("owner_id"),w.get("owner_id"),w.get("lead"))==0);
+            provider=policy.pool(" and a.id=? and a.lead=? and a.revision=?",
                     w.get("candidate"),w.get("lead"),w.get("provider_revision")).stream()
-                    .anyMatch(c->c.services().containsAll(services) && !c.starts().isAfter(due)));
+                    .filter(c->c.services().containsAll(services) && !c.starts().isAfter(due)).findFirst().orElse(null);
+            current(!due.isBefore(LocalDate.now()) && provider!=null);
             var selected=catalog.findAllById(services);
             current(selected.size()==services.size() && selected.stream().allMatch(m->m.isActive() && m.isVisible()));
         }
@@ -148,15 +185,23 @@ public class TalentRequests {
                 check(action.scope()!=null && !action.scope().isBlank() && action.total()!=null && action.total()>0
                         && action.validUntil()!=null && !action.validUntil().isBefore(LocalDate.now())
                         && !action.validUntil().isAfter(due) && (w.get("budget")==null || action.total()<=(int)w.get("budget")));
-                policy.db.update("update talent_requests set scope=?,total=?,valid_until=? where id=?",
-                        action.scope(),action.total(),action.validUntil(),id);
-                yield "QUOTED";
+                var parts=action.parts()==null ? List.<TeamCoverage.Part>of():action.parts();
+                coverage.propose(id,provider,(UUID)w.get("owner_id"),services,due,parts);
+                policy.db.update("update talent_requests set scope=?,total=?,valid_until=?,quoted_lead_name=? where id=?",
+                        action.scope(),action.total(),action.validUntil(),provider.team()?provider.leadName():null,id);
+                yield parts.isEmpty()?"QUOTED":"TEAM_REVIEW";
             }
             case "ASSIGN" -> {
                 require(mine);
                 current("QUOTED".equals(state) && !policy.db.queryForObject(
                         "select valid_until from talent_requests where id=?",LocalDate.class,id).isBefore(LocalDate.now()));
                 var product=(UUID)w.get("product_id");
+                if(provider.team()){
+                    var places=coverage.places(provider,user.getId(),services,due);
+                    current(places.size()==services.size() && coverage.intact(id,places)
+                            && coverage.credits(id).stream().allMatch(TeamCoverage.Credit::agreed));
+                    coverage.assigned(id);
+                }
                 var destination=action.workspace();
                 if(w.get("fix_service_id") instanceof UUID primary) {
                     current(services.contains(primary));
@@ -169,12 +214,13 @@ public class TalentRequests {
             }
             case "CANCEL","DECLINE" -> {
                 require(mine==action.action().equals("CANCEL"));
-                current(Set.of("SENT","QUOTED").contains(state));
+                current(Set.of("SENT","TEAM_REVIEW","QUOTED").contains(state));
                 yield mine?"CANCELLED":"DECLINED";
             }
             case "DELIVER" -> {
                 require(!mine);
                 current("ASSIGNED".equals(state));
+                current(coverage.credits(id).stream().allMatch(c->c.evidence()!=null));
                 check(action.delivery()!=null && !action.delivery().isBlank());
                 policy.db.update("update talent_requests set delivery=? where id=?",action.delivery(),id);
                 yield "DELIVERED";
@@ -190,6 +236,10 @@ public class TalentRequests {
         };
         current(policy.db.update("update talent_requests set state=?,revision=revision+1 where id=? and revision=?",
                 after,id,action.revision())==1);
+        if(after.equals("TEAM_REVIEW")){
+            recordActivity(id,action.revision()+1,"TEAM_REVIEW",null);
+            return;
+        }
         recordActivity(id,action.revision()+1,action.action(),switch(action.action()){
             case "QUOTE" -> action.scope();
             case "DELIVER" -> action.delivery();

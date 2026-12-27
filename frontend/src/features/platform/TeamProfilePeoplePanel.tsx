@@ -117,8 +117,8 @@ export default function TeamProfilePeoplePanel({
             {members.length ? members.map((member) => (
               <Stack key={member.id} direction="row" justifyContent="space-between" alignItems="center" spacing={1} sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
                 <Box sx={{ minWidth: 0 }}>
-                  <Typography sx={{ fontWeight: 800 }} noWrap>{member.user.email}</Typography>
-                  <Typography variant="body2" color="text.secondary">{member.active ? 'Active team access' : 'Inactive access'}</Typography>
+                  <Typography sx={{ fontWeight: 800 }} noWrap>{member.displayName || member.user.email || 'Team member'}</Typography>
+                  <Typography variant="body2" color="text.secondary">{!member.active ? 'Inactive access' : member.rosterOnly ? 'Roster only' : 'Active team access'}</Typography>
                 </Box>
                 <PastelChip label={formatLabel(member.role)} accent={appleColors.cyan} />
               </Stack>

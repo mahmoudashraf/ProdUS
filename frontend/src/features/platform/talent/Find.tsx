@@ -9,16 +9,20 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import useAuth from '@/hooks/useAuth';
 import { IconArrowRight, IconBriefcase, IconEdit, IconListCheck } from '@tabler/icons-react';
 import { useMutation, useQuery } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState } from 'react';
+
+import useAuth from '@/hooks/useAuth';
+
 import { postJson } from '../api';
-import { Availability, Heading, Identity, Sheet, Tags, Tick } from './Network';
-import { useReviewNotes } from '../technical/useReviewNotes';
 import { type Note, linked } from '../technical/reviewNotes';
+import { useReviewNotes } from '../technical/useReviewNotes';
+
+import { CoverageMap } from './Coverage';
+import { Caption, Money, Pair, Services, Trouble } from './Fields';
 import {
   type Match,
   type Me,
@@ -32,7 +36,9 @@ import {
   useTalent,
   notePath,
 } from './model';
-import { Caption, Money, Pair, Services, Trouble } from './Fields';
+import { Availability, Heading, Identity, Sheet, Tags, Tick } from './Network';
+import { ShareCheck } from './Opportunities';
+import { releaseCheck } from './releaseChecks';
 
 function Profile({ match: m }: { match: Match }) {
   return (
@@ -40,6 +46,7 @@ function Profile({ match: m }: { match: Match }) {
       <Identity person={m} />
       <Tags skills={m.skills} />
       <Availability person={m} />
+      <CoverageMap match={m} />
       <Box>
         <Typography variant="h4" mb={0.75}>
           Why this match
@@ -94,7 +101,12 @@ function Brief({
   service: string | undefined;
   assist: boolean;
 }) {
-  const [need, set] = useState<Need>(() => initialBrief(product.id, product.stack, service, note));
+  const params = useSearchParams();
+  const preset = !note && !service ? releaseCheck(params?.get('check')) : undefined;
+  const [need, set] = useState<Need>(() => ({
+    ...initialBrief(product.id, product.stack, service, note),
+    ...(preset && { outcome: preset.outcome, proof: preset.proof }),
+  }));
   const track =
     note?.saved?.result === 'complete' &&
     !note.tasks.length &&
@@ -309,6 +321,9 @@ function Brief({
             </Button>
           </>
         )}
+        {!selectedIsCurrent && (
+          <ShareCheck me={me} need={need} preset={preset?.id} fixService={fixService} />
+        )}
       </Sheet>
     );
   return (
@@ -331,6 +346,11 @@ function Brief({
             {need.budget ? price(need.budget, need.currency) : 'Quote in ' + need.currency}
           </Caption>
           {ownTeam}
+          {!note && !service && !need.outcome && !need.proof && !need.services.length && (
+            <Button component={Link} href="/experts?view=knowledge">
+              Browse release checks
+            </Button>
+          )}
         </>
       }
     >
@@ -352,6 +372,7 @@ function Brief({
           </Alert>
         )}
         <Typography variant="h4">Service brief</Typography>
+        {preset && <Caption>Release check: {preset.title}</Caption>}
         <Services
           choices={me.services}
           value={need.services}

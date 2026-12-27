@@ -35,7 +35,9 @@ import static com.produs.journey.JourneyStore.*;
         "produs.journey.assessment=true","produs.journey.help=true","produs.journey.max-daily-starts=3","produs.journey.release=local",
         "produs.journey.task-hash=local-hash","produs.journey.reassessment=true"})
 @ActiveProfiles("test")
-@Sql(scripts={"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql"},executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
+@Sql(scripts={"/db/changelog/V048__owner_journey.sql","/db/changelog/V061__expert_network.sql",
+        "/db/changelog/V066__milestone_contributions.sql","/db/changelog/V071__team_coverage.sql"},
+        executionPhase=Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class JourneyTest {
     // Fixture creation here is offline; the binding itself is exercised by ProductRepositorySetupTest.
     @MockBean com.produs.review.ProductRepositorySetup repositorySetup;

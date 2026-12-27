@@ -7,6 +7,7 @@ module.exports = async function run({
   api,
   owner,
   peer,
+  other,
   admin,
   desktop,
   phone,
@@ -76,6 +77,15 @@ module.exports = async function run({
   };
   let p;
   try {
+    if (process.env.LOCAL_COVERAGE)
+      return await require('./team-coverage.cjs')({
+        api, owner, peer, other, admin, product, text, button, fill, snap, errors,
+        open: async (actor, view) => {
+          if (p && !p.isClosed()) await p.close();
+          p = await open(actor, view);
+          return p;
+        },
+      });
     p = await open(peer, 'apply');
     await button(p, 'Create expert profile').click();
     await fill(p, 'Display name', 'Maya Lawson');
@@ -96,6 +106,10 @@ module.exports = async function run({
     await snap(p, 'provider');
     await button(p, 'Submit for review').click();
     await text(p, 'Under review').waitFor();
+    await snap(p, 'profile-pending');
+    await p.getByRole('link', { name: 'Teams', exact: true }).first().click();
+    await text(p, 'No team memberships yet').waitFor();
+    assert.equal(await p.getByRole('link', { name: 'Start a team' }).count(), 0);
     assert.equal((await api(owner, '/expert-profiles')).length, 0);
     await p.close();
     p = await open(admin, 'vetting');
@@ -106,6 +120,24 @@ module.exports = async function run({
     await snap(p, 'admin');
     await button(p, 'Add to pool').click();
     await text(p, 'Launch pool').waitFor();
+    await p.close();
+    p = await open(owner, 'knowledge');
+    await text(p, 'Evidence to bring back').waitFor();
+    await snap(p, 'checks');
+    await p.getByRole('combobox', { name: 'Choose a check' }).click();
+    await p.getByRole('option', { name: 'Make a slow screen faster' }).click();
+    await text(
+      p,
+      'The slowest part of a key flow meets an agreed response time without changing the results.'
+    ).waitFor();
+    await p.getByRole('link', { name: 'Use in brief' }).click();
+    await text(p, 'Release check: Make a slow screen faster').waitFor();
+    assert.match(await field(p, 'Desired outcome').inputValue(), /slowest part/);
+    assert.match(await field(p, 'How to verify').inputValue(), /dataset size/);
+    await fill(p, 'Desired outcome', 'Compare performance with the previous release.');
+    await p.goto('/experts?view=find&check=not-a-check');
+    assert.equal(await field(p, 'Desired outcome').inputValue(), '');
+    assert.equal(await field(p, 'How to verify').inputValue(), '');
     await p.close();
     p = await open(owner, 'find');
     await select(p);
@@ -182,6 +214,8 @@ module.exports = async function run({
     await snap(p, 'reputation');
     await p.close();
     p = await open(peer, 'apply');
+    await text(p, 'What I bring').waitFor();
+    await snap(p, 'profile');
     await button(p, 'Apply as a team').click();
     await fill(p, 'Team name', 'Fieldwork Studio');
     await fill(p, 'Headline', 'Data engineering and platform delivery');
@@ -228,8 +262,52 @@ module.exports = async function run({
     await button(p, 'View Fieldwork Studio').click();
     await button(p, 'Choose Fieldwork Studio').waitFor();
     await snap(p, 'team-match');
+    await text(p, 'Invite interest instead').click();
+    await p.getByRole('combobox', { name: /Release check/ }).click();
+    await p.getByRole('option', { name: 'Make a slow screen faster' }).click();
+    await p.getByRole('combobox', { name: /Open to/ }).click();
+    await p.getByRole('option', { name: 'Teams only' }).click();
+    await snap(p, 'preview-check');
+    await button(p, 'Publish release check').click();
+    await text(p, 'Interested providers (0)').waitFor({ timeout: 15000 });
     await p.close();
-    p = await open(peer, 'teams');
+    p = await open(peer, 'workspace');
+    await p.getByRole('link', { name: /Open release checks/ }).click();
+    await text(p, 'All requested services offered').waitFor({ timeout: 15000 });
+    const published = await api(peer, '/talent/opportunities');
+    assert.equal(published.length, 1);
+    assert.equal(published[0].listings.length, 1);
+    assert.equal(published[0].listings[0].team, true);
+    for (const privateValue of [
+      product,
+      owner.user.email,
+      'our largest customers',
+      'Compare the query plan',
+    ]) {
+      assert(!JSON.stringify(published).includes(privateValue));
+    }
+    await snap(p, 'open-check');
+    await button(p, "I'm interested").click();
+    await text(p, 'Interest sent').waitFor();
+    await p.reload();
+    await button(p, 'Withdraw interest').waitFor();
+    await p.close();
+    p = await open(owner, 'notices');
+    await text(p, 'Interested providers (1)').waitFor({ timeout: 15000 });
+    await snap(p, 'team-reply');
+    await button(p, 'Send brief to Fieldwork Studio').click();
+    await text(p, 'Awaiting quote').waitFor();
+    await snap(p, 'private-brief');
+    await p.close();
+    p = await open(peer, 'opportunities');
+    await text(p, 'Speed up reports for our largest customers.').waitFor();
+    await p.getByRole('link', { name: /Open release checks/ }).click();
+    await text(p, 'No matching checks right now').waitFor();
+    await p.close();
+    p = await open(peer, 'knowledge');
+    await p.getByRole('link', { name: 'Invite a teammate' }).click();
+    await text(p, 'Invite a teammate').waitFor();
+    assert.match(await field(p, 'Invitation note').inputValue(), /first-time user/);
     await fill(p, 'Teammate email', owner.user.email);
     await fill(p, 'Invitation note', 'Help us review database changes for our reporting projects.');
     await button(p, 'Send invitation').click();
@@ -241,17 +319,24 @@ module.exports = async function run({
     await snap(p, 'invitation');
     await button(p, 'Accept invitation').click();
     await text(p, 'Your membership').waitFor();
-    await text(p, owner.user.email).waitFor();
+    await text(p, 'Maya Lawson').first().waitFor();
+    assert(!(await p.locator('body').innerText()).includes(peer.user.email));
     await snap(p, 'member');
+    await p.close();
+    p = await open(peer, 'teams');
+    await text(p, 'Team member').first().waitFor();
+    await snap(p, 'together');
     assert.deepEqual(errors, []);
     console.log(
       'PASS expert enrollment fixture, application, vetting, curation, match, agreement, delivery, history and team membership'
     );
   } catch (error) {
+    if (p && !p.isClosed())
+      await p.screenshot({ path: path.join(dir, 'diagnostic.png'), fullPage: true });
     console.log(
       'Browser failure',
       error.message,
-      (await p.locator('body').innerText()).slice(-1000)
+      p && !p.isClosed() ? (await p.locator('body').innerText()).slice(-1000) : ''
     );
     throw error;
   } finally {

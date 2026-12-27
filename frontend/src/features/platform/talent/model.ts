@@ -1,5 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+
 import useAuth from '@/hooks/useAuth';
+
 import { getJson, postJson } from '../api';
 import type { Note } from '../technical/reviewNotes';
 
@@ -71,8 +73,30 @@ export type Match = Pick<
   | 'revision'
   | 'currency'
   | 'fee'
-> & { lead: string; reasons: string[]; gaps: string[] };
+> & {
+  lead: string;
+  reasons: string[];
+  gaps: string[];
+  coverage?: { service: string; person: string; lead: boolean }[];
+};
+export type Place = {
+  service: string;
+  label: string;
+  lead: boolean;
+  members: { name: string; consent: string }[];
+};
+export type Part = { service: string; consent: string; terms: string };
+export type Credit = {
+  label: string;
+  name: string;
+  terms: string;
+  agreed: boolean;
+  evidence: string | null;
+};
 export type Work = Omit<Need, 'services'> & {
+  choices?: Place[];
+  roles?: Credit[];
+  quotedLead?: string | null;
   team: boolean;
   created: string;
   fixService?: string | null;
@@ -135,6 +159,7 @@ export const status = (s: string) =>
   (
     ({
       SENT: 'Awaiting quote',
+      TEAM_REVIEW: 'Confirming team',
       QUOTED: 'Quote ready',
       ASSIGNED: 'In delivery',
       DELIVERED: 'Evidence ready',
@@ -172,6 +197,8 @@ export const useSave = () => {
       await Promise.all(
         [
           'talent',
+          'expert-teams',
+          'my-teams',
           'journey',
           'workspaces',
           'public-teams',

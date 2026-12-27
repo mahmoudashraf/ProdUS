@@ -11,4 +11,6 @@ public interface TeamMemberRepository extends JpaRepository<TeamMember, UUID> {
     List<TeamMember> findByUserIdAndActiveTrueOrderByCreatedAtDesc(UUID userId);
     Optional<TeamMember> findByTeamIdAndUserId(UUID teamId, UUID userId);
     boolean existsByTeamIdAndUserIdAndActiveTrue(UUID teamId, UUID userId);
+    List<TeamMember> findByUserIdAndActiveTrueAndRosterOnlyFalseOrderByCreatedAtDesc(UUID userId);
+    boolean existsByTeamIdAndUserIdAndActiveTrueAndRosterOnlyFalse(UUID teamId, UUID userId);
 }

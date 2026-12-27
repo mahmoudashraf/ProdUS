@@ -48,7 +48,7 @@ export const joinRequestForTeam = (requests: TeamJoinRequest[] | undefined, team
   (requests || []).find((request) => request.team?.id === teamId);
 
 export const memberForExpert = (members: TeamMember[] | undefined, expert: ExpertProfile) =>
-  (members || []).find((member) => member.active && sameEmail(member.user?.email, expert.user?.email));
+  (members || []).find((member) => member.active && ((expert.user?.id && member.user?.id === expert.user.id) || sameEmail(member.user?.email, expert.user?.email)));
 
 export const invitationForExpert = (invitations: TeamInvitation[] | undefined, expert: ExpertProfile) =>
   (invitations || []).find((invitation) => sameEmail(invitation.email, expert.user?.email));

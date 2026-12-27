@@ -39,6 +39,12 @@ public class TeamMember extends BaseEntity {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column(name = "roster_only", nullable = false)
+    private boolean rosterOnly;
+
+    @Column(length = 90)
+    private String responsibility;
+
     public enum MemberRole {
         LEAD,
         DELIVERY_MANAGER,

@@ -8,18 +8,23 @@ import {
   TextField,
   Typography,
 } from '@mui/material';
-import Link from 'next/link';
-import { useState } from 'react';
+import { IconArrowRight, IconBrandLinkedin } from '@tabler/icons-react';
 import { useQueryClient } from '@tanstack/react-query';
-import { postJson } from '../api';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { useState } from 'react';
+
 import useAuth from '@/hooks/useAuth';
 import { supabase } from '@/lib/supabase';
-import { Heading, Sheet, Person, Identity, Tick, Tags } from './Network';
-import { useSearchParams } from 'next/navigation';
-import { IconArrowRight, IconBrandLinkedin } from '@tabler/icons-react';
+
+import { postJson } from '../api';
+import ProfileHeroPanel from '../ProfileHeroPanel';
+
+import { Caption, Money, Pair, Services, Trouble } from './Fields';
 import { displayDate, openOffer } from './model';
 import { type Me, date, price, status, useSave } from './model';
-import { Caption, Money, Pair, Services, Trouble } from './Fields';
+import { Heading, Sheet, Person, Identity, Tick, Tags } from './Network';
+import { PeerPreview } from './PeerProfile';
 
 function Enroll() {
   const { signInWithOAuth } = useAuth();
@@ -345,19 +350,26 @@ function Application({ me, target, close }: { me: Me; target: Selection; close: 
 
 export function Apply({ me }: { me: Me }) {
   const params = useSearchParams();
+  const person = me.applications.find(p => !p.team);
+  const privateTeam = me.teams.find(t => t.id === params?.get('team'));
   const edit = me.applications.find(
     a => a.id === params?.get('edit') && !['PAUSED', 'REVOKED'].includes(a.state)
   );
   const [target, set] = useState<Selection | undefined>(() =>
-    edit ? { team: edit.team, id: edit.id, rates: params?.get('rates') === '1' } : undefined
+    edit
+      ? { team: edit.team, id: edit.id, rates: params?.get('rates') === '1' }
+      : params?.get('new') === 'team' && person?.state === 'VERIFIED'
+        ? privateTeam
+          ? { team: true, id: privateTeam.id }
+          : { team: true }
+        : undefined
   );
   const save = useSave();
-  const person = me.applications.find(p => !p.team);
   return (
     <Stack gap={2.5}>
       <Heading
         title={target ? 'Your application' : 'Professional profile'}
-        sub={me.enrolled ? 'Expert network' : 'Join the expert network'}
+        sub={me.enrolled ? undefined : 'Join the expert network'}
         action={
           <Button component={Link} href="/experts?view=requests">
             Service requests
@@ -376,92 +388,133 @@ export function Apply({ me }: { me: Me }) {
       ) : target ? (
         <Application me={me} target={target} close={() => set(undefined)} />
       ) : (
-        <Sheet
-          aside={
-            <>
-              <Typography variant="h4">Provider account</Typography>
-              <Chip
-                label="LinkedIn sign-in confirmed"
-                color="success"
-                sx={{ alignSelf: 'start' }}
-              />
-              <Typography>
-                Professional review is separate from identity. Team applications require a verified
-                lead.
-              </Typography>
-              {person?.state === 'VERIFIED' && (
-                <>
-                  {me.teams
-                    .filter(t => !me.applications.some(a => a.id === t.id))
-                    .map(t => (
-                      <Button key={t.id} onClick={() => set({ team: true, id: t.id })}>
-                        Apply for {t.name}
-                      </Button>
-                    ))}
-                  <Button variant="outlined" onClick={() => set({ team: true })}>
-                    Apply as a team
+        <>
+          {person && (
+            <ProfileHeroPanel
+              title={person.name}
+              subtitle={person.headline}
+              avatarUrl={person.photo || undefined}
+              coverUrl="/assets/images/profile/img-profile2.jpg"
+              status={status(person.state)}
+              statusColor={person.state === 'VERIFIED' ? 'success' : 'default'}
+              action={
+                !['REVOKED', 'PAUSED'].includes(person.state) && (
+                  <Button variant="outlined" onClick={() => set({ team: false, id: person.id })}>
+                    Edit application
                   </Button>
-                </>
-              )}
-            </>
-          }
-        >
-          <Trouble error={save.error} />
-          {!person && (
-            <Button variant="contained" onClick={() => set({ team: false })}>
-              Create expert profile
-            </Button>
+                )
+              }
+            />
           )}
-          {me.applications.map(a => (
-            <Stack key={a.id} spacing={1.5} sx={{ borderTop: 1, borderColor: 'divider', pt: 2 }}>
-              <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
-                <Identity person={a} verified={a.state === 'VERIFIED'} />
-                {openOffer(a, me) && <Chip label="Open to requests" size="small" color="success" />}
+          <Sheet
+            aside={
+              <>
+                <Typography variant="h4">Identity & availability</Typography>
                 <Chip
-                  size="small"
-                  color={a.state === 'VERIFIED' ? 'success' : 'default'}
-                  label={status(a.state)}
+                  label="LinkedIn sign-in confirmed"
+                  color="success"
+                  sx={{ alignSelf: 'start' }}
                 />
+                <Caption>Team applications require a verified lead.</Caption>
+                {person && (
+                  <Button component={Link} href="/experts?view=rates" variant="outlined">
+                    Availability & rates
+                  </Button>
+                )}
+                <Typography variant="h4">Collaboration</Typography>
+                {person && <PeerPreview />}
+                <Button component={Link} href="/experts?view=teams">
+                  My teams & invitations
+                </Button>
+                {person?.state === 'VERIFIED' && (
+                  <>
+                    {me.teams
+                      .filter(t => !me.applications.some(a => a.id === t.id))
+                      .map(t => (
+                        <Button key={t.id} onClick={() => set({ team: true, id: t.id })}>
+                          Apply for {t.name}
+                        </Button>
+                      ))}
+                    <Button variant="outlined" onClick={() => set({ team: true })}>
+                      Apply as a team
+                    </Button>
+                  </>
+                )}
+              </>
+            }
+          >
+            <Trouble error={save.error} />
+            {!person && (
+              <Button variant="contained" onClick={() => set({ team: false })}>
+                Create expert profile
+              </Button>
+            )}
+            {[...(person ? [person] : []), ...me.applications.filter(a => a.team)].map(a => (
+              <Stack
+                key={a.id}
+                spacing={1.5}
+                sx={a.team ? { borderTop: 1, borderColor: 'divider', pt: 2 } : {}}
+              >
+                {a.team ? (
+                  <Identity person={a} verified={a.state === 'VERIFIED'} />
+                ) : (
+                  <Typography variant="h3">What I bring</Typography>
+                )}
+                {(a.team || openOffer(a, me)) && (
+                  <Stack direction="row" alignItems="center" gap={1} flexWrap="wrap">
+                    {openOffer(a, me) && (
+                      <Chip label="Open to requests" size="small" color="success" />
+                    )}
+                    {a.team && (
+                      <Chip
+                        size="small"
+                        color={a.state === 'VERIFIED' ? 'success' : 'default'}
+                        label={status(a.state)}
+                      />
+                    )}
+                  </Stack>
+                )}
+                <Tags skills={a.skills} />
+                <Typography>{a.experience}</Typography>
+                <Typography variant="h4">Services</Typography>
+                <Caption>
+                  {me.services
+                    .filter(s => a.services.includes(s.id))
+                    .map(s => s.name)
+                    .join(' · ')}
+                </Caption>
+                <Typography>
+                  {price(a.fee, a.currency)} · {a.remaining}{' '}
+                  {a.remaining === 1 ? 'opening' : 'openings'} · Valid to {displayDate(a.until)}
+                </Typography>
+                <Caption>
+                  {a.team ? 'Team' : 'Individual'} ·{' '}
+                  {a.curated ? 'Launch pool' : 'Not in launch pool'} ·{' '}
+                  {a.optedIn ? 'Opted in' : 'Private'}
+                </Caption>
+                {a.note && <Alert severity="info">{a.note}</Alert>}
+                {a.state === 'VERIFIED' && (
+                  <Button
+                    disabled={save.isPending}
+                    onClick={() =>
+                      save.mutate({
+                        path: 'applications/' + a.id + '/visibility',
+                        data: { enabled: !a.optedIn, revision: a.revision },
+                      })
+                    }
+                  >
+                    {a.optedIn ? 'Stop new requests' : 'Opt in to matching'}
+                  </Button>
+                )}
+                {a.team && !['REVOKED', 'PAUSED'].includes(a.state) && (
+                  <Button variant="outlined" onClick={() => set({ team: a.team, id: a.id })}>
+                    Edit application
+                  </Button>
+                )}
               </Stack>
-              <Caption>
-                {a.team ? 'Team' : 'Individual'} ·{' '}
-                {a.curated ? 'Launch pool' : 'Not in launch pool'} ·{' '}
-                {a.optedIn ? 'Opted in' : 'Private'}
-              </Caption>
-              <Tags skills={a.skills} />
-              <Typography>{a.experience}</Typography>
-              <Caption>
-                {me.services
-                  .filter(s => a.services.includes(s.id))
-                  .map(s => s.name)
-                  .join(' · ')}
-              </Caption>
-              <Typography>
-                {price(a.fee, a.currency)} · {a.remaining}{' '}
-                {a.remaining === 1 ? 'opening' : 'openings'} · Valid to {displayDate(a.until)}
-              </Typography>
-              {a.note && <Alert severity="info">{a.note}</Alert>}
-              {a.state === 'VERIFIED' && (
-                <Button
-                  disabled={save.isPending}
-                  onClick={() =>
-                    save.mutate({
-                      path: 'applications/' + a.id + '/visibility',
-                      data: { enabled: !a.optedIn, revision: a.revision },
-                    })
-                  }
-                >
-                  {a.optedIn ? 'Stop new requests' : 'Opt in to matching'}
-                </Button>
-              )}
-              {!['REVOKED', 'PAUSED'].includes(a.state) && (
-                <Button variant="outlined" onClick={() => set({ team: a.team, id: a.id })}>
-                  Edit application
-                </Button>
-              )}
-            </Stack>
-          ))}
-        </Sheet>
+            ))}
+          </Sheet>
+        </>
       )}
     </Stack>
   );

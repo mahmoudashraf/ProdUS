@@ -32,6 +32,8 @@ import org.springframework.web.bind.annotation.RestController;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
+import java.time.LocalDateTime;
+import java.util.Locale;
 
 import static com.produs.dto.PlatformDtos.toTeamCapabilityResponse;
 import static com.produs.dto.PlatformDtos.toTeamInvitationResponse;
@@ -101,8 +103,12 @@ public class TeamController {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerAdminOrMember(user, team);
+        var names = policy.rosterNames(id);
+        boolean admin = user.getRole()==User.UserRole.ADMIN;
         return teamMemberRepository.findByTeamIdOrderByCreatedAtAsc(id).stream()
-                .map(member -> toTeamMemberResponse(member))
+                .filter(member -> admin || member.isActive())
+                .map(member -> toTeamMemberResponse(member,names.get(member.getUser().getId()),
+                        admin && !member.isRosterOnly()))
                 .toList();
     }
 
@@ -162,6 +168,7 @@ public class TeamController {
     }
 
     @PostMapping("/{id}/members")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("hasAnyRole('TEAM_MANAGER','ADMIN')")
     public TeamMemberResponse addMember(
             @AuthenticationPrincipal User manager,
@@ -171,10 +178,14 @@ public class TeamController {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerOrAdmin(manager, team);
+        policy.lock();
         User memberUser = resolveUser(request.userId(), request.email());
 
         TeamMember member = teamMemberRepository.findByTeamIdAndUserId(id, memberUser.getId())
                 .orElseGet(TeamMember::new);
+        if (member.isRosterOnly() && !member.isActive() && !Boolean.FALSE.equals(request.active())) {
+            throw new AccessDeniedException("A returning teammate needs a new invitation");
+        }
         member.setTeam(team);
         member.setUser(memberUser);
         member.setRole(request.role() == null ? TeamMember.MemberRole.SPECIALIST : request.role());
@@ -189,6 +200,7 @@ public class TeamController {
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerOrAdmin(manager, team);
         return teamInvitationRepository.findByTeamIdOrderByCreatedAtDesc(id).stream()
+                .filter(i -> i.getStatus()!=TeamInvitation.InvitationStatus.PENDING || liveInvitation(i))
                 .map(invitation -> toTeamInvitationResponse(invitation))
                 .toList();
     }
@@ -196,13 +208,15 @@ public class TeamController {
     @GetMapping("/invitations/mine")
     @PreAuthorize("isAuthenticated()")
     public List<TeamInvitationResponse> myInvitations(@AuthenticationPrincipal User user) {
-        return teamInvitationRepository.findByEmailOrderByCreatedAtDesc(user.getEmail().trim().toLowerCase()).stream()
+        return teamInvitationRepository.findByRecipientIdOrderByCreatedAtDesc(user.getId()).stream()
+                .filter(TeamController::liveInvitation)
                 .map(invitation -> toTeamInvitationResponse(invitation))
                 .toList();
     }
 
     @PostMapping("/{id}/invitations")
     @PreAuthorize("isAuthenticated()")
+    @org.springframework.transaction.annotation.Transactional
     public TeamInvitationResponse invite(
             @AuthenticationPrincipal User manager,
             @PathVariable UUID id,
@@ -211,8 +225,12 @@ public class TeamController {
         Team team = teamRepository.findById(id)
                 .orElseThrow(() -> new IllegalArgumentException("Team not found"));
         requireManagerOrAdmin(manager, team);
-        String email = request.email().trim().toLowerCase();
-        userRepository.findByEmail(email).ifPresent(user -> {
+        policy.lock();
+        if (!team.isActive() || team.getVerificationStatus()==Team.VerificationStatus.SUSPENDED ||
+                request.role()==TeamMember.MemberRole.LEAD) throw new IllegalArgumentException("Invalid team or role");
+        String email = request.email().trim().toLowerCase(Locale.ROOT);
+        var recipient = userRepository.findByEmail(email);
+        recipient.ifPresent(user -> {
             if (teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrue(team.getId(), user.getId())) {
                 throw new IllegalArgumentException("User is already an active team member");
             }
@@ -220,24 +238,27 @@ public class TeamController {
 
         TeamInvitation invitation = teamInvitationRepository.findByTeamIdAndEmail(id, email)
                 .orElseGet(TeamInvitation::new);
-        if (invitation.getId() != null && invitation.getStatus() == TeamInvitation.InvitationStatus.PENDING) {
+        if (invitation.getId() != null && invitation.getStatus() == TeamInvitation.InvitationStatus.PENDING
+                && liveInvitation(invitation)) {
             throw new IllegalArgumentException("Invitation is already pending. Cancel it before inviting again.");
         }
         invitation.setTeam(team);
         invitation.setInvitedBy(manager);
         invitation.setEmail(email);
+        invitation.setRecipientId(recipient.map(User::getId).orElse(null));
+        invitation.setExpiresAt(LocalDateTime.now().plusDays(14));
         invitation.setRole(request.role() == null ? TeamMember.MemberRole.SPECIALIST : request.role());
         invitation.setMessage(request.message());
         invitation.setStatus(TeamInvitation.InvitationStatus.PENDING);
 
-        userRepository.findByEmail(email).ifPresent(user -> {
+        recipient.ifPresent(user -> {
             notificationService.notify(
                     user,
-                    manager,
+                    null,
                     PlatformNotification.NotificationType.NETWORK_TEAM_INVITATION,
                     PlatformNotification.NotificationPriority.NORMAL,
                     "Invitation to join " + team.getName(),
-                    request.message(),
+                    "Review the private invitation in Teams.",
                     "/experts?view=teams",
                     "TEAM_INVITATION",
                     team.getId(),
@@ -256,6 +277,7 @@ public class TeamController {
             @PathVariable UUID invitationId,
             @Valid @RequestBody TeamInvitationReviewRequest request
     ) {
+        policy.lock();
         TeamInvitation invitation = teamInvitationRepository.findForReview(invitationId)
                 .orElseThrow(() -> new IllegalArgumentException("Invitation not found"));
 
@@ -266,9 +288,10 @@ public class TeamController {
             invitation.setStatus(TeamInvitation.InvitationStatus.CANCELLED);
             return toTeamInvitationResponse(teamInvitationRepository.save(invitation));
         }
+        if (!liveInvitation(invitation)) throw new IllegalArgumentException("Invitation expired");
         if (request.status() == TeamInvitation.InvitationStatus.ACCEPTED) {
             requireInvitationRecipient(user, invitation);
-            ensureMember(invitation.getTeam(), user, invitation.getRole());
+            joinRoster(invitation.getTeam(), user, invitation.getRole());
             invitation.setStatus(TeamInvitation.InvitationStatus.ACCEPTED);
             return toTeamInvitationResponse(teamInvitationRepository.save(invitation));
         }
@@ -366,7 +389,7 @@ public class TeamController {
         joinRequest.setReviewedBy(user);
         joinRequest.setReviewNote(request.reviewNote());
         if (request.status() == TeamJoinRequest.RequestStatus.APPROVED) {
-            ensureMember(joinRequest.getTeam(), joinRequest.getRequester(), TeamMember.MemberRole.SPECIALIST);
+            joinRoster(joinRequest.getTeam(), joinRequest.getRequester(), TeamMember.MemberRole.SPECIALIST);
         }
         TeamJoinRequest saved = teamJoinRequestRepository.save(joinRequest);
         notificationService.notify(
@@ -387,15 +410,20 @@ public class TeamController {
     }
 
     @PutMapping("/members/{memberId}")
+    @org.springframework.transaction.annotation.Transactional
     @PreAuthorize("hasAnyRole('TEAM_MANAGER','ADMIN')")
     public TeamMemberResponse updateMember(
             @AuthenticationPrincipal User manager,
             @PathVariable UUID memberId,
             @Valid @RequestBody TeamMemberUpdateRequest request
     ) {
+        policy.lock();
         TeamMember member = teamMemberRepository.findById(memberId)
                 .orElseThrow(() -> new IllegalArgumentException("Team member not found"));
         requireManagerOrAdmin(manager, member.getTeam());
+        if (member.isRosterOnly() && !member.isActive() && Boolean.TRUE.equals(request.active())) {
+            throw new AccessDeniedException("A returning teammate needs a new invitation");
+        }
         if (request.role() != null) {
             member.setRole(request.role());
         }
@@ -428,8 +456,14 @@ public class TeamController {
         throw new AccessDeniedException("Team belongs to another manager");
     }
 
+    private static boolean liveInvitation(TeamInvitation invitation) {
+        return invitation.getExpiresAt()!=null && invitation.getExpiresAt().isAfter(LocalDateTime.now())
+                && invitation.getTeam().isActive()
+                && invitation.getTeam().getVerificationStatus()!=Team.VerificationStatus.SUSPENDED;
+    }
+
     private void requireInvitationRecipient(User user, TeamInvitation invitation) {
-        if (invitation.getEmail().equalsIgnoreCase(user.getEmail())) {
+        if (user.getId().equals(invitation.getRecipientId())) {
             return;
         }
         throw new AccessDeniedException("Invitation belongs to another user");
@@ -456,12 +490,20 @@ public class TeamController {
         throw new IllegalArgumentException("User id or email is required");
     }
 
+    private void joinRoster(Team team, User user, TeamMember.MemberRole role) {
+        if (teamMemberRepository.existsByTeamIdAndUserIdAndActiveTrue(team.getId(),user.getId()))
+            throw new IllegalArgumentException("Already a member");
+        ensureMember(team, user, role);
+    }
+
     private void ensureMember(Team team, User user, TeamMember.MemberRole role) {
         TeamMember member = teamMemberRepository.findByTeamIdAndUserId(team.getId(), user.getId())
                 .orElseGet(TeamMember::new);
         member.setTeam(team);
         member.setUser(user);
         member.setRole(role);
+        member.setRosterOnly(!team.getManager().getId().equals(user.getId()));
+        member.setResponsibility(null);
         member.setActive(true);
         teamMemberRepository.save(member);
     }

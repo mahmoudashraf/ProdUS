@@ -35,6 +35,12 @@ public class TeamInvitation extends BaseEntity {
     @Column(nullable = false)
     private String email;
 
+    @Column(name="recipient_id")
+    private java.util.UUID recipientId;
+
+    @Column(name="expires_at")
+    private java.time.LocalDateTime expiresAt;
+
     @Enumerated(EnumType.STRING)
     @Column(nullable = false)
     private TeamMember.MemberRole role = TeamMember.MemberRole.SPECIALIST;

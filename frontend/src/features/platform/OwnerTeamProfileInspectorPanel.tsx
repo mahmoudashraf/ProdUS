@@ -82,7 +82,7 @@ export function TeamProfileInspectorPanel({
               <Stack spacing={1}>
                 {members.map((member) => (
                   <Stack key={member.id} direction="row" justifyContent="space-between" sx={{ borderTop: '1px solid', borderColor: 'divider', pt: 1 }}>
-                    <Typography variant="body2">{member.user.email}</Typography>
+                    <Typography variant="body2">{member.displayName || member.user.email || 'Team member'}</Typography>
                     <Typography variant="body2" color="text.secondary">{formatLabel(member.role)}</Typography>
                   </Stack>
                 ))}
