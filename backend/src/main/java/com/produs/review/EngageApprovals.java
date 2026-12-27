@@ -20,6 +20,7 @@ class EngageApprovals {
     private final OwnerReviewStore store;
     private final ReviewRuntimeClient worker;
     private final ReviewGrants grants;
+    private final ReviewGitHubLinks links;
 
     record Conversation(String conversationId, String workId, String pendingKey, String assignmentScope, String workGrant) {}
     record Intent(String decisionId, String handleHash, String question, String questionHash, long expiresAt,
@@ -63,25 +64,36 @@ class EngageApprovals {
                 .findFirst().orElseThrow(ReviewJson::denied);
     }
 
-    private ReviewRepository repository() {
+    record Target(ReviewRepository repository, UUID link) {
+        String binding() {
+            return hash(json(List.of(repository.digest(),link)));
+        }
+    }
+
+    private Target target(Intent intent) {
         var target = ConnectedRepositories.require(db, settings.getOwnerId(), settings.getProductId(), settings.getSourceId());
-        if (target.privateRepositoryId() != null || !"GITHUB".equals(target.provider())
+        if (!Objects.equals(target.privateRepositoryId(), settings.getPrivateRepositoryId()) || !"GITHUB".equals(target.provider())
                 || !target.revision().equals(settings.getRevision())) throw denied();
-        return target;
+        if (target.privateRepositoryId() == null) return new Target(target,null);
+        var current = new Target(target, links.requireLink(settings.getOwnerId(),settings.getProductId()));
+        if (intent != null && (intent.selection() == null
+                || !current.binding().equals(object(intent.selection()).get("privateBinding")))) throw denied();
+        return current;
     }
 
     @Transactional
     public Map<String,Object> request(String id, String query) {
         var room = lock(id);
         if (room.workId() != null || room.pendingKey() != null || !review.isStartsEnabled()) throw conflict();
-        repository();
+        var target = target(null);
         String handle = UUID.randomUUID().toString();
         long expires = System.currentTimeMillis() + 600000;
         db.update("delete from engage_approvals where conversation_id=?",id);
         db.update("""
-                insert into engage_approvals(conversation_id,decision_id,handle_hash,question,question_hash,expires_at,decision)
-                values(?,?,?,?,?,?,'PENDING')
-                """, id, UUID.randomUUID().toString(), hash(handle), query, hash(query), expires);
+                insert into engage_approvals(conversation_id,decision_id,handle_hash,question,question_hash,expires_at,decision,selection)
+                values(?,?,?,?,?,?,'PENDING',?)
+                """, id, UUID.randomUUID().toString(), hash(handle), query, hash(query), expires,
+                target.link() == null ? null : json(Map.of("privateBinding",target.binding())));
         return Map.of("reviewPath", "/engage/review/" + id, "approvalHandle", handle, "expiresAt", expires);
     }
 
@@ -97,12 +109,13 @@ class EngageApprovals {
         lock(id);
         var intent = intent(id);
         if (!"PENDING".equals(intent.state())) throw conflict();
-        var target = repository();
+        var target = target(intent).repository();
         var options = store.options(user, settings.getProductId(), settings.getSourceId());
         if (!options.sourceAvailable() || options.maxAreas() < 1 || options.skills() == null) throw conflict();
         var preview = new LinkedHashMap<String,Object>(Map.of("decisionId",intent.decisionId(),"query",intent.question(),"expiresAt",intent.expiresAt(),
                 "repository", target.name(), "revision",target.revision(), "specialist",review.getSpecialistId(),
                 "skills",options.skills(),"maxAreas",options.maxAreas(),"perTurn",options.reservationMicrosPerTurn()));
+        if (target.privateRepositoryId() != null) preview.put("privateRepository",true);
         if (options.decisionProfile()!=null) preview.put("decisionProfile",options.decisionProfile());
         return preview;
     }
@@ -120,18 +133,23 @@ class EngageApprovals {
         var fields = new HashSet<>(Set.of("decisionId","approve","repository","revision","specialist","areas","digests","reservationMicros"));
         if (Boolean.TRUE.equals(body.get("retainFindings"))) fields.add("retainFindings");
         if (review.adaptive()) fields.add("approvedDecisionProfile");
+        var target = target(intent);
+        if (target.link() != null) fields.add("approvePrivateRepository");
         if (!Boolean.TRUE.equals(body.get("approve")) || !body.keySet().equals(fields))
             throw invalid();
-        var choice = selection(body);
+        var choice = selection(body,target.repository());
         var approved = StudioCatalog.bind(db,review,new ReviewPlan(choice.reviewAreas(),true),choice.approvedSkillDigests());
         grants.requireAdmission(ReviewProperties.Mode.SOURCE,approved);
+        var selected = new HashMap<>(body);
+        if (target.link() != null) selected.put("privateBinding",target.binding());
         db.update("update engage_approvals set decision='APPROVED',selection=?,question=null where conversation_id=?",
-                json(body), id);
+                json(selected), id);
         return Map.of("state","APPROVED");
     }
 
-    private OwnerReviewStore.Selection selection(Map<String,Object> body) {
-        var target = repository();
+    private OwnerReviewStore.Selection selection(Map<String,Object> body, ReviewRepository target) {
+        if (target.privateRepositoryId() != null && (!Boolean.TRUE.equals(body.get("approvePrivateRepository"))
+                || !Boolean.TRUE.equals(body.get("retainFindings")))) throw invalid();
         if (!target.name().equals(body.get("repository")) || !target.revision().equals(body.get("revision"))
                 || !review.getSpecialistId().equals(body.get("specialist"))
                 || !(body.get("areas") instanceof List<?> selected) || selected.isEmpty() || selected.size() > ReviewPlan.MAX_AREAS
@@ -153,16 +171,67 @@ class EngageApprovals {
                 areas, IntNode.valueOf(quote), null, digests, Boolean.TRUE.equals(body.get("retainFindings")),profile);
     }
 
-    // The caller holds the conversation lock. Issue and debit only at explicit send.
-    String redeem(User user, String id, String key, String query, String handle) {
+    private Intent approved(String id, String query, String handle, String boundKey) {
         var intent = intent(id);
-        if (!intent.handleHash().equals(hash(handle)) || !"APPROVED".equals(intent.state())
+        if (!intent.handleHash().equals(hash(handle)) || !"APPROVED".equals(intent.decision())
+                || intent.expiresAt() <= System.currentTimeMillis() || !Objects.equals(intent.boundKey(),boundKey)
                 || !intent.questionHash().equals(hash(query))) throw denied();
-        var grant = store.approve(user, selection(object(intent.selection())), id, key);
+        return intent;
+    }
+
+    // Consume private consent before leaving the transaction for GitHub. A failed renewal
+    // requires fresh consent but never locks a work slot or debits the review allowance.
+    Target reservePrivate(String id, String key, String query, String handle) {
+        if (settings.getPrivateRepositoryId() == null) return null;
+        var intent = approved(id,query,handle,null);
+        var target = target(intent);
+        selection(object(intent.selection()),target.repository());
+        db.update("update engage_approvals set bound_key=? where conversation_id=?",key,id);
+        return target;
+    }
+
+    void renew(Target target) {
+        links.preparePrivate(settings.getOwnerId(),settings.getProductId(),target.repository(),target.link());
+    }
+
+    // The caller holds the conversation lock. Issue and debit only at explicit send.
+    String redeem(User user, String id, String key, String query, String handle, Target prepared) {
+        var intent = approved(id,query,handle,prepared == null ? null : key);
+        var target = target(intent);
+        if (target.link() != null && !target.equals(prepared)) throw denied();
+        var grant = store.approve(user, selection(object(intent.selection()),target.repository()), id, key);
+        // approve holds the product lock also used by disconnect and relink.
+        if (prepared != null && !prepared.equals(target(intent))) throw denied();
         if (!review.matches(grant) || !grant.source()) throw denied();
         db.update("update review_grants set owner_target='engage' where grant_ref=?",grant.grantRef());
         db.update("update engage_approvals set bound_key=? where conversation_id=?",key,id);
         return grant.grantRef();
+    }
+
+    void checkResume(Conversation room) {
+        if (room.workGrant() == null || settings.getPrivateRepositoryId() == null) return;
+        var grant = grants.lock(room.workGrant());
+        grants.verify(grant);
+        checkPrivateLink(room.conversationId(),grants.connectedSource(grant));
+    }
+
+    // Manager-issued commands need the original link too, even if a fresh token for
+    // the same repository now exists. Do not require it for status or cancellation.
+    void checkPrivateCommand(ReviewGrants.Grant grant, ReviewRepository pin) {
+        if (pin.privateRepositoryId() == null) return;
+        if (!grant.ownerId().equals(settings.getOwnerId()) || !grant.productId().equals(settings.getProductId())) throw denied();
+        var rooms = db.queryForList("""
+                select conversation_id from engage_conversations where work_grant=? and owner_id=? and target_hash=?
+                """,String.class,grant.grantRef(),grant.ownerId(),settings.target(review));
+        if (rooms.size()!=1) throw denied();
+        checkPrivateLink(rooms.getFirst(),pin);
+    }
+
+    private void checkPrivateLink(String id, ReviewRepository pin) {
+        var choice = intent(id);
+        if (!"APPROVED".equals(choice.decision()) || choice.boundKey()==null
+                || !pin.equals(target(choice).repository())) throw denied();
+        pin.access(review,settings.getOwnerId(),settings.getProductId());
     }
 
     EngageRuntime.Approval assignment(String ref) {

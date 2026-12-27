@@ -38,7 +38,7 @@ class ReviewOutputs {
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
         if (grant.jobId() == null) {
             grants.requireAdmission(grant.mode(), grant.plan());
-            if (grants.chatClosed(grant.grantRef())) throw denied();
+            grants.checkChatOpen(grant.grantRef());
             db.update("update review_grants set owner_target='engage:claimed' where grant_ref=? and owner_target='engage'",
                     grant.grantRef());
         }

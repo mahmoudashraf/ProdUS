@@ -88,7 +88,7 @@ class ReviewOutcomeInbox {
                 Map.entry("bindingId",grant.bindingId()),Map.entry("bindingRevision",grant.bindingRevision()),
                 Map.entry("specialistId",grant.specialistId()),Map.entry("applicationSubject",grant.applicationSubject()),
                 Map.entry("reviewGrantRef",grant.grantRef()),Map.entry("snapshotRef",grant.snapshotRef()),
-                Map.entry("route",chat?"chat":"direct"),Map.entry("decisionProfile",AdaptivePolicy.PROFILE),
+                Map.entry("route",chat?"chat":"direct"),Map.entry("decisionProfile",AdaptivePolicy.profile(config)),
                 Map.entry("executionCutoff",execution),Map.entry("consentExpiry",grant.expiresAt()),
                 Map.entry("deliveryCutoff",delivery));
         long start=(long)admission.get("started_ms");
@@ -199,7 +199,7 @@ class ReviewOutcomeInbox {
     }
 
     static void validate(List<?> items, List<Map<String,Object>> latest) {
-        if (items.size()>12 || items.size()!=latest.size()) throw conflict();
+        if (items.size()>AdaptivePolicy.MAX_RESULTS || items.size()!=latest.size()) throw conflict();
         var remaining=new HashMap<Object,Map<String,Object>>();
         for (var candidate:latest)
             if (remaining.put(candidate.get("result_ref"),candidate)!=null) throw conflict();

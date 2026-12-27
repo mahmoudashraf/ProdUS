@@ -8,6 +8,13 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.*;
 
 class StudioSkillTest {
+    @Test
+    void teamQueryLoadCanBeImportedWithTheStudioParser() throws Exception {
+        var markdown=java.nio.file.Files.readString(java.nio.file.Path.of("../AI-Skills/studio/team-query-load/SKILL.md"));
+        assertThat(StudioSkill.parse(markdown).method().pin())
+                .isEqualTo("SK_TEAM_QUERY_LOAD:studio-team-query-load:1:"+ReviewJson.hash(markdown));
+    }
+
     static final String FILE = """
             ---
             id: CACHE_POLICY

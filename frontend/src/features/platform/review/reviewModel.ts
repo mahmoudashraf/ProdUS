@@ -209,7 +209,7 @@ export function reviewPlan(areas?: ReviewArea[] | null) {
 export type ReviewAllowance = {
   decisionProfile?: {
     pin: string;
-    profile: { id: 'adaptive.v1' };
+    profile: { id: 'adaptive.v1' | 'adaptive.v2' };
     maxSteers: number;
     maxFollowUps: number;
     turnSeconds: number;

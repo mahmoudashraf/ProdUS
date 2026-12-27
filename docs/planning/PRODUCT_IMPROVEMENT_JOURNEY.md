@@ -120,8 +120,11 @@ live routing and a reversible deployment. No new model starts for local tests.
   desktop and mobile journeys cover existing reports, triage, advice, work
   and service links. These are controlled fixtures, not hosted AI results.
 - Hosted routing, the pinned Linux Codex binary and a paired Platform
-  exchange are separate release checks. The current review contract still
-  limits selection to six skills and native output to two findings per skill.
+  exchange are separate release checks. Selection remains at most six skills.
+  The paired adaptive.v2 profile permits 12 distinct findings across a review.
+  One optional follow-up can recheck zero to two existing refs and add new
+  findings from the same topic and session. The earlier adaptive.v1 contract
+  remains unchanged for already-pinned deployments.
 
 ## Rollout checklist (not executed)
 

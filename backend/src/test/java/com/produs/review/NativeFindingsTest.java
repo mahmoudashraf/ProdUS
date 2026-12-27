@@ -39,6 +39,39 @@ class NativeFindingsTest {
     }
 
     @Test
+    void discoveryKeepsAllCitationsAndUsesOnlyRemainingCapacity() throws IOException {
+        Files.writeString(workspace.resolve("list.ts"),"read();\n".repeat(14));
+        var state=new AdaptiveSteering.State(List.of("OVERVIEW","PERFORMANCE"),1,0,false);
+        var turn=new AdaptiveTurn("pin",state,List.of(),true,false,12);
+        var task=new CodexReadiness.Task(UUID.randomUUID(),null,"PERFORMANCE",List.of(),List.of(),List.of(),
+                "Inspect",ReviewPlan.LEGACY,null,null,turn);
+        var issues=java.util.stream.IntStream.rangeClosed(1,12).mapToObj(i->issue("list.ts",i)).toList();
+        String raw=NativeFindings.validateTurn(workspace,target,task,json(Map.of("findings",issues)),false);
+        var data=object(raw);
+        assertThat(turn.results("job",2,data)).hasSize(12);
+        var projected=object(AdaptiveTurn.projection(data,raw));
+        assertThat((List<?>)projected.get("findings")).hasSize(12);
+        assertThat(projected).containsEntry("observationDigest","sha256:"+hash(raw));
+        var over=new ArrayList<>(issues);
+        over.add(issue("list.ts",13));
+        assertThatThrownBy(()->NativeFindings.validateTurn(workspace,target,task,json(Map.of("findings",over)),false))
+                .isInstanceOf(ResponseStatusException.class);
+        var first=validate(answer(issues.getFirst()));
+        var follow=new AdaptiveTurn("pin",state,List.of(),true,true,11);
+        var next=new CodexReadiness.Task(task.job(),UUID.randomUUID(),task.phase(),
+                List.of(new CodexReadiness.Turn(task.phase(),first)),List.of(),List.of(),
+                "Explore",ReviewPlan.LEGACY,null,null,follow);
+        var valid=json(Map.of("revisions",List.of(),"findings",issues.subList(1,4)));
+        var discovered=object(NativeFindings.validateTurn(workspace,target,next,valid,false));
+        assertThat(follow.results("job",3,discovered)).hasSize(3);
+        for (var invalid:List.of(issues.getFirst(),issue("list.ts",15),issue("../list.ts",4))) {
+            String bad=json(Map.of("revisions",List.of(),"findings",List.of(invalid)));
+            assertThatThrownBy(()->NativeFindings.validateTurn(workspace,target,next,bad,false))
+                    .isInstanceOf(ResponseStatusException.class);
+        }
+    }
+
+    @Test
     void turnSchemaIsClosedAndUsesPathsWithoutFileNumbersOrExcerpts() {
         var schema = NativeFindings.schema();
         assertThat(schema).containsOnlyKeys("type", "properties", "required", "additionalProperties")
@@ -46,7 +79,7 @@ class NativeFindingsTest {
                 .containsEntry("required", List.of("findings"));
         var array = new ObjectMapper().valueToTree(schema).at("/properties/findings");
         assertThat(array.path("type").asText()).isEqualTo("array");
-        assertThat(array.path("maxItems").asInt()).isEqualTo(2);
+        assertThat(array.path("maxItems").asInt()).isEqualTo(12);
         var item = array.path("items");
         assertThat(item.path("additionalProperties").asBoolean(true)).isFalse();
         var fields = issue("orders.ts", 1).keySet();

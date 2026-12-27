@@ -58,7 +58,7 @@ final class AdaptiveSteering {
     }
 
     static Choice select(Map<String,Object> args, Map<String,Object> data, List<String> allowed,
-                         List<String> areas, int advanced) {
+                         List<String> areas, int advanced, boolean canDiscover) {
         String op=id(args,"option");
         if (!(data.get("decisionOptions") instanceof List<?> offered) || !offered.contains(op)
                 || !allowed.contains(op) || !Boolean.TRUE.equals(data.get("decisionRequired"))) throw conflict();
@@ -74,7 +74,8 @@ final class AdaptiveSteering {
             return new Choice(op,areas.get(advanced),instruction,List.of());
         }
         if (!op.equals("FOLLOW_UP") || advanced<1 || !(args.get("resultRefs") instanceof List<?> requested)
-                || requested.isEmpty() || requested.size()>2 || !(data.get("results") instanceof List<?> candidates))
+                || requested.isEmpty() && !canDiscover || requested.size()>AdaptivePolicy.MAX_RECHECKS
+                || !(data.get("results") instanceof List<?> candidates))
             throw invalid();
         var seen=new HashSet<String>();
         for (var item : requested) {
@@ -117,6 +118,7 @@ final class AdaptiveSteering {
         if (remaining>0 && left>AdaptivePolicy.needed(config,remaining,remaining-1)) allowed.add("ADVANCE");
         if (state.followed()==0 && AdaptivePolicy.optional(grant.plan().areas().size())>0
                 && left>AdaptivePolicy.needed(config,remaining+1,remaining)) allowed.add("FOLLOW_UP");
-        return select(args,data,allowed,grant.plan().areas(),state.advanced());
+        return select(args,data,allowed,grant.plan().areas(),state.advanced(),
+                config.isAdaptiveDiscovery() && AdaptiveTurn.remaining(db,grant)>0);
     }
 }

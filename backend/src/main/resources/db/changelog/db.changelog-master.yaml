@@ -129,3 +129,5 @@ databaseChangeLog:
       file: db/changelog/V063__talent_activity.sql
   - include:
       file: db/changelog/V064__review_decisions.sql
+  - include:
+      file: db/changelog/V065__review_discovery.sql

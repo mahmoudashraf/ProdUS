@@ -11,6 +11,18 @@ final class AdaptivePolicy {
             "id", "adaptive.v1",
             "decisionDigest", "sha256:2b16dbcd8d51fef21b2b7eaeb84a9bd4489dde819bc42da7a0d8d10edb9ff1f5",
             "outcomeDigest", "sha256:92627cf45f2b1de6169c65ffec5712cc08572ba44f1b90b126b6cd2237517198");
+    static final int MAX_RESULTS = 12;
+    static final int MAX_RECHECKS = 2;
+    static final int LEGACY_RESULTS = 2;
+    private static final Map<String,String> DISCOVERY = Map.of(
+            "id", "adaptive.v2",
+            "decisionDigest", "sha256:0d8a5afa25abdf04806bcab06e6843e1aa35ea7dbc78fbf278380452a5e576c9",
+            "outcomeDigest", PROFILE.get("outcomeDigest"));
+
+    static Map<String,String> profile(ReviewProperties config) {
+        return config.isAdaptiveDiscovery() ? DISCOVERY : PROFILE;
+    }
+
     static final long DECISION_MS = 30_000;
     static final long RECONCILE_MS = 15_000;
 
@@ -38,7 +50,7 @@ final class AdaptivePolicy {
 
     static String pin(ReviewProperties config) {
         if (!config.adaptive()) throw denied();
-        return hash(json(List.of(PROFILE, config.authority(), config.getManagerProjection(),
+        return hash(json(List.of(profile(config), config.authority(), config.getManagerProjection(),
                 config.getAdaptiveDeadlineSeconds(), config.getAdaptiveTurnSeconds(), config.getAdaptiveMaxEventBytes(),
                 config.repositoryBudget().micros, DECISION_MS, RECONCILE_MS, 6, 1)));
     }

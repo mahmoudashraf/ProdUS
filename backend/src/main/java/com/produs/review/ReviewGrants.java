@@ -474,8 +474,10 @@ class ReviewGrants {
                 Integer.class,ref) != 0) throw denied();
     }
 
-    boolean chatClosed(String ref) {
-        return db.queryForObject("select count(*) from review_grants where grant_ref=? and owner_target in ('engage:terminal','engage:uncertain')",
-                Integer.class,ref) == 1;
+    boolean checkChatOpen(String ref) {
+        String target = db.queryForObject("select owner_target from review_grants where grant_ref=?",String.class,ref);
+        if (target == null || !target.startsWith("engage")) return false;
+        if (!"engage".equals(target) && !"engage:claimed".equals(target)) throw denied();
+        return true;
     }
 }

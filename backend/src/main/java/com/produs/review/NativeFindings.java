@@ -28,13 +28,21 @@ final class NativeFindings {
     private NativeFindings() {}
 
     static Map<String,Object> schema() {
+        return schema(AdaptivePolicy.MAX_RESULTS);
+    }
+
+    static Map<String,Object> schema(int limit) {
+        return closed(Map.of("findings",findingArray(limit)));
+    }
+
+    private static Map<String,Object> findingArray(int limit) {
         var level = Map.of("type", "string", "enum", List.of("high", "medium", "low"));
         var fields = Map.of(
                 "path", PATH, "line", LINE,
                 "priority", level, "confidence", level,
                 "title", prose(100), "impact", sentence(200), "reason", sentence(200),
                 "recommendation", sentence(200), "verify", sentence(160), "service", prose(80));
-        return schema(fields);
+        return Map.of("type","array","maxItems",limit,"items",closed(fields));
     }
 
     enum EvidenceKind {
@@ -47,28 +55,40 @@ final class NativeFindings {
     }
 
     static Map<String,Object> inventorySchema() {
-        return schema(Map.of(
+        var fields=Map.of(
                 "path", PATH, "line", LINE,
                 "evidenceKind", Map.of("type", "string", "enum", EvidenceKind.values()),
-                "title", prose(100), "reason", prose(200)));
+                "title", prose(100), "reason", prose(200));
+        return closed(Map.of("findings",Map.of("type","array","maxItems",AdaptivePolicy.LEGACY_RESULTS,"items",closed(fields))));
     }
 
     static Map<String,Object> followUpSchema() {
-        return closed(Map.of("revisions",Map.of("type","array","minItems",1,"maxItems",2,
+        return closed(Map.of("revisions",revisionArray(1,AdaptivePolicy.MAX_RECHECKS)));
+    }
+
+    static Map<String,Object> discoverySchema(AdaptiveTurn turn) {
+        int count=turn.targets().size();
+        return closed(Map.of("revisions",revisionArray(count,count),"findings",findingArray(turn.remaining())));
+    }
+
+    private static Map<String,Object> revisionArray(int min,int max) {
+        return Map.of("type","array","minItems",min,"maxItems",max,
                 "items",closed(Map.of("ref",prose(128),"revision",LINE,
                         "relation",Map.of("type","string","enum",RELATIONS),
                         "reason",sentence(200),"path",Map.of("type","string","maxLength",PROOF_PATH_LIMIT),
-                        "line",Map.of("type","integer","minimum",0))))));
+                        "line",Map.of("type","integer","minimum",0))));
     }
 
     static String validateTurn(Path workspace, ReviewRepository target, CodexReadiness.Task task, String answer,
                                boolean verification) throws IOException {
-        if (task.adaptive()==null || !task.adaptive().followUp())
-            return validate(workspace,target,task.phase(),answer,verification);
+        var turn=task.adaptive();
+        if (turn==null || !turn.followUp())
+            return validate(workspace,target,task.phase(),answer,verification,turn);
         if (verification || answer==null || !Files.isDirectory(workspace,NOFOLLOW_LINKS)) throw invalid();
         var data=object(answer);
         var targets=task.adaptive().targets();
-        if (data.size()!=1 || !(data.get("revisions") instanceof List<?> revisions)
+        if (!data.keySet().equals(turn.discovery()?Set.of("revisions","findings"):Set.of("revisions"))
+                || !(data.get("revisions") instanceof List<?> revisions)
                 || revisions.size()!=targets.size()) throw invalid();
         for (int i=0;i<targets.size();i++) {
             var row=object(json(revisions.get(i)));
@@ -86,8 +106,27 @@ final class NativeFindings {
                 if (line>source.size() || source.get(line-1).isBlank()) throw new SourceReadiness.UnusableCitation();
             }
         }
+        if (turn.discovery()) {
+            if (!(data.get("findings") instanceof List<?> findings)) throw invalid();
+            var checked=object(validate(workspace,target,task.phase(),json(Map.of("findings",findings)),false,turn));
+            var sites=new HashSet<List<Object>>();
+            for (var prior:task.previous()) {
+                if (prior.phase().equals(task.phase())) addSites(sites,object(prior.finding()));
+            }
+            addSites(sites,checked);
+            checked.put("revisions",revisions);
+            return bounded(checked,MAX_BODY);
+        }
         return bounded(Map.of("topic",task.phase(),"revision",target.revision(),"findings",List.of(),
                 "focus",List.of(),"paths",List.of(),"revisions",revisions));
+    }
+
+    static void addSites(Set<List<Object>> sites,Map<String,Object> data) {
+        if (!(data.get("findings") instanceof List<?> findings)) throw invalid();
+        for (var row:findings) {
+            var finding=object(json(row));
+            if (!sites.add(List.of(text(finding,"path",MAX_OBSERVATION),positive(finding,"line")))) throw invalid();
+        }
     }
 
     static Map<String,Object> verificationSchema(String phase) {
@@ -106,10 +145,6 @@ final class NativeFindings {
                 "properties", fields, "required", List.copyOf(fields.keySet()));
     }
 
-    private static Map<String,Object> schema(Map<String,?> fields) {
-        return closed(Map.of("findings", Map.of("type", "array", "maxItems", 2, "items", closed(fields))));
-    }
-
     private static Map<String,Object> sentence(int limit) {
         return Map.of("type","string","minLength",1,"maxLength",limit,
                 "description","One complete sentence in plain language, preferably under 120 characters.",
@@ -126,11 +161,16 @@ final class NativeFindings {
 
     static String validate(Path workspace, ReviewRepository target, String phase, String answer,
                            boolean verification) throws IOException {
+        return validate(workspace,target,phase,answer,verification,null);
+    }
+
+    private static String validate(Path workspace, ReviewRepository target, String phase, String answer,
+                                   boolean verification, AdaptiveTurn turn) throws IOException {
         if (answer == null || !Files.isDirectory(workspace, NOFOLLOW_LINKS)) throw invalid();
         var data = object(answer);
         if (verification && !"OVERVIEW".equals(phase)) return verdict(workspace, target, phase, data);
         if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows)
-                || rows.size() > (verification ? 0 : 2)) throw invalid();
+                || rows.size() > (verification ? 0 : turn==null ? AdaptivePolicy.MAX_RESULTS : turn.remaining())) throw invalid();
 
         var numbers = new LinkedHashMap<String,Integer>();
         var findings = new ArrayList<Map<String,Object>>();
@@ -158,10 +198,12 @@ final class NativeFindings {
             files.add(new SourceReadiness.File(entry.getValue(), path, lines(workspace, path, cited, prose)));
         }
         var indexed = new CodexReadiness.Answer(json(Map.of("findings", findings)), 0, 0);
-        var checked = SourceReadiness.parse(indexed, phase, target.revision(), files, List.copyOf(numbers.values()));
+        boolean discovery=turn!=null && turn.discovery();
+        var checked = SourceReadiness.parse(indexed, phase, target.revision(), files, List.copyOf(numbers.values()),discovery);
         var observation = object(checked.finding());
         observation.put("paths", List.copyOf(numbers.keySet()));
-        return bounded(observation);
+        if (discovery) addSites(new HashSet<>(),observation);
+        return bounded(observation,discovery ? MAX_BODY : MAX_OBSERVATION);
     }
 
     private static String verdict(Path workspace, ReviewRepository target, String phase,
@@ -185,8 +227,12 @@ final class NativeFindings {
     }
 
     private static String bounded(Map<String,Object> observation) {
+        return bounded(observation,MAX_OBSERVATION);
+    }
+
+    private static String bounded(Map<String,Object> observation,int limit) {
         String result = json(observation);
-        if (result.length() > MAX_OBSERVATION) throw invalid();
+        if (result.length() > limit || result.getBytes(UTF_8).length>MAX_BODY) throw invalid();
         return result;
     }
 

@@ -149,6 +149,18 @@ class ReviewGitHubLinksTest {
         verify(github,times(2)).repositories("second");
     }
 
+    @Test void privateChatCannotRenewAgainstAReplacementLink() {
+        link();
+        var pin = new ReviewRepository(UUID.randomUUID(),"GITHUB",REPO,"main","a".repeat(40),27L);
+        var key = links.requireLink(owner,product);
+        assertThatThrownBy(()->links.preparePrivate(owner,product,pin,UUID.randomUUID())).isInstanceOf(ResponseStatusException.class);
+        verify(github,never()).issue(any(),any(),any());
+        when(github.issue("first",REPO,27L)).thenReturn(new ReviewGitHubClient.Grant("ghs_"+"1".repeat(30),27,
+                Instant.now().plusSeconds(3000)));
+        links.preparePrivate(owner,product,pin,key);
+        assertThat(config.githubAccess(owner,product).require(REPO,27L).repositoryId).isEqualTo(27L);
+    }
+
     @Test void renewRotateAndDisconnectAreScopedToOneProduct() throws Exception {
         link();
         String one = "ghs_"+"1".repeat(30);

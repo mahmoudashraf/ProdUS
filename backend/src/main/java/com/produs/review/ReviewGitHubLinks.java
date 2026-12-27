@@ -163,11 +163,21 @@ class ReviewGitHubLinks {
         }
     }
 
-    void renew(UUID owner, UUID product, String name, Long expectedId) {
-        if (!enabled()) return;
+    UUID requireLink(UUID owner, UUID product) {
         check(owner,product);
         var link = find(owner,product);
         if (link == null) throw denied();
+        return link.key;
+    }
+
+    void renew(UUID owner, UUID product, String name, Long expectedId) {
+        if (enabled()) renew(owner,product,name,expectedId,null);
+    }
+
+    private void renew(UUID owner, UUID product, String name, Long expectedId, UUID expectedLink) {
+        check(owner,product);
+        var link = find(owner,product);
+        if (link == null || expectedLink != null && !expectedLink.equals(link.key)) throw denied();
         var files = config.githubAccess(owner,product);
         ReviewGitHubClient.Grant next;
         try {
@@ -202,6 +212,11 @@ class ReviewGitHubLinks {
 
     void prepare(UUID owner,UUID product,ReviewRepository pin) {
         if (pin.privateRepositoryId() != null) renew(owner,product,pin.name(),pin.privateRepositoryId());
+    }
+
+    void preparePrivate(UUID owner, UUID product, ReviewRepository pin, UUID expectedLink) {
+        if (pin.privateRepositoryId() == null || expectedLink == null) throw denied();
+        renew(owner,product,pin.name(),pin.privateRepositoryId(),expectedLink);
     }
 
     boolean disconnect(UUID owner, UUID product) {

@@ -161,7 +161,7 @@ class OwnerReviewStore {
                 areas.isEmpty() ? null : 1, areas.isEmpty() ? null : config.adaptive()
                         ? config.getAdaptiveDeadlineSeconds() : ReviewRuntimeClient.START_ASSERTION_SECONDS,
                 config.isConnectedRepositories() ? skills : null,
-                config.adaptive() ? Map.of("pin", AdaptivePolicy.pin(config), "profile", AdaptivePolicy.PROFILE,
+                config.adaptive() ? Map.of("pin", AdaptivePolicy.pin(config), "profile", AdaptivePolicy.profile(config),
                         "maxFollowUps", 1, "maxSteers", 6, "turnSeconds",config.getAdaptiveTurnSeconds(),
                         "deadlineSeconds", config.getAdaptiveDeadlineSeconds()) : null);
     }
@@ -335,6 +335,24 @@ class OwnerReviewStore {
         return report(ownerGrant(owner, ref));
     }
 
+    private static List<Map<String,Object>> sourceUpdates(List<String> updates) {
+        var turns=new ArrayList<Map<String,Object>>();
+        for (var raw:updates) {
+            var turn=object(raw);
+            if (!turn.containsKey("revisions")) {
+                turns.add(turn);
+                continue;
+            }
+            if (turns.isEmpty() || !turn.get("topic").equals(turns.getLast().get("topic"))) throw conflict();
+            var original=turns.getLast();
+            var findings=new ArrayList<Object>((List<?>)original.get("findings"));
+            findings.addAll((List<?>)turn.get("findings"));
+            original.put("findings",findings);
+            original.put("revisions",turn.get("revisions"));
+        }
+        return turns;
+    }
+
     private Map<String, Object> report(Grant grant) {
         String ref = grant.grantRef();
         var snapshot = grants.verify(grant);
@@ -366,7 +384,7 @@ class OwnerReviewStore {
                             Integer.class,ref)==1) view.put("retainsFindings",true);
                     view.put("codexSnapshot", target.digest());
                 } else view.put("source", config.source());
-                view.put("sourceUpdates", updates.stream().map(ReviewJson::object).toList());
+                view.put("sourceUpdates", sourceUpdates(updates));
                 var plan = grant.plan();
                 view.put("reviewAreas", plan.areas());
                 view.put("skills", plan.skills().stream().map(StudioSkill::card).toList());

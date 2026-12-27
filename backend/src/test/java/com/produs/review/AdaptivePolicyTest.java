@@ -42,6 +42,22 @@ class AdaptivePolicyTest {
         assertThatThrownBy(c::adaptive).isInstanceOf(ResponseStatusException.class);
     }
 
+    @Test void discoveryRequiresANewProfileAndFreshConsent() {
+        var c=settings();
+        var plan=new ReviewPlan(List.of("SK_TEAM_QUERY_LOAD"),true);
+        c.setAdaptiveFollowUps(true);
+        var previous=AdaptivePolicy.pin(c);
+        c.setAdaptiveDiscovery(true);
+        assertThat(AdaptivePolicy.profile(c)).containsEntry("id","adaptive.v2");
+        assertThat(AdaptivePolicy.pin(c)).isNotEqualTo(previous);
+        assertThatThrownBy(()->AdaptivePolicy.approve(c,plan,previous,true,false)).isInstanceOf(ResponseStatusException.class);
+        AdaptivePolicy.approve(c,plan,AdaptivePolicy.pin(c),true,false);
+        c.setAdaptiveMaxEventBytes(8191);
+        assertThatThrownBy(c::adaptive).isInstanceOf(ResponseStatusException.class);
+        c.setAdaptiveFollowUps(false);
+        assertThatThrownBy(c::adaptive).isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void reservesTheWorstCaseAndRejectsTimeEquality() {
         var c = settings();
         c.setAdaptiveFollowUps(true);

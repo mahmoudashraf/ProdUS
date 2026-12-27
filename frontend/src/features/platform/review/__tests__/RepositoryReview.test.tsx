@@ -365,7 +365,7 @@ test('adaptive review quotes a maximum and a changed profile clears consent', ()
     options={{
       ...sourceOptions(github), maxAreas: 1, availableAreas: ['SK_LIB_PERFORMANCE'],
       reservationMicrosPerTurn: 300000,
-      decisionProfile: { pin, profile: { id: 'adaptive.v1' }, maxSteers: 6,
+      decisionProfile: { pin, profile: { id: pin === 'pin1' ? 'adaptive.v1' : 'adaptive.v2' }, maxSteers: 6,
         maxFollowUps: 1, turnSeconds: 60, deadlineSeconds: 300 },
       skills: [{ area: 'SK_LIB_PERFORMANCE', name: 'Performance', category: 'Performance',
         description: 'Check work.', service: 'Performance', digest: 'b'.repeat(64) }],
@@ -378,6 +378,7 @@ test('adaptive review quotes a maximum and a changed profile clears consent', ()
   expect(screen.getByText(/Budget reservation: USD 0.90/)).toBeVisible();
   approve();
   rerender(form('pin2'));
+  expect(screen.getByText(/discover findings in the same topic/)).toBeVisible();
   expect(button('Review repository')).toBeDisabled();
   approve();
   fireEvent.click(button('Review repository'));

@@ -53,7 +53,9 @@ function AllowanceImpact({
       <Typography variant="body2" fontWeight={600}>
         Allowance: {starts} {starts === 1 ? 'start' : 'starts'} · {turns} turns (1 overview +{' '}
         {topics} selected {topics === 1 ? 'topic' : 'topics'}
-        {optional > 0 && ' + 1 optional follow-up on those findings in the same session'})
+        {optional > 0 && (allowance.decisionProfile?.profile?.id === 'adaptive.v2'
+          ? ' + 1 optional follow-up to recheck or discover findings in the same topic and session'
+          : ' + 1 optional follow-up on those findings in the same session')})
       </Typography>
       <Typography variant="body2" color="text.secondary">
         {micros != null

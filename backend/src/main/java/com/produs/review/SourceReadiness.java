@@ -112,7 +112,7 @@ final class SourceReadiness {
                 "description","Nonempty, at most " + limit + " characters")));
         var item = Map.of("type","object","additionalProperties",false,"properties",fields,"required",fields.keySet());
         var schema = Map.of("type","object","additionalProperties",false,"required",List.of("findings"),
-                "properties", Map.of("findings",Map.of("type","array","maxItems",2,"items",item)));
+                "properties", Map.of("findings",Map.of("type","array","maxItems",AdaptivePolicy.MAX_RESULTS,"items",item)));
         return Map.of("type","json_schema","name","source_readiness","strict",true,"schema",schema);
     }
 
@@ -138,8 +138,14 @@ final class SourceReadiness {
     }
 
     static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus) {
+        return parse(answer,phase,revision,files,focus,false);
+    }
+
+    static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus,
+                        boolean compactProjection) {
         var data = object(answer.finding());
-        if (data.size() != 1 || !(data.get("findings") instanceof List<?> rows) || rows.size() > 2) throw invalid();
+        if (data.size()!=1 || !(data.get("findings") instanceof List<?> rows)
+                || rows.size()>(ReviewPlan.inventory(phase)?AdaptivePolicy.LEGACY_RESULTS:AdaptivePolicy.MAX_RESULTS)) throw invalid();
         List<Map<String,Object>> findings = new ArrayList<>();
         boolean inventory = ReviewPlan.inventory(phase);
         var prose = inventory ? INVENTORY_FIELDS : FIELDS;
@@ -180,7 +186,7 @@ final class SourceReadiness {
         update.put("findings", findings);
         String result = json(update);
         // Reserve space in the signed observation for the worker's verified receipt and remaining topics.
-        if (result.length() > 4096 - 160) throw invalid();
+        if (result.length() > (compactProjection ? MAX_BODY : 4096 - 160)) throw invalid();
         return new Answer(result, answer.input(), answer.output());
     }
 }

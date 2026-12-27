@@ -62,6 +62,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "produs.review.runtime-secret=" + ReviewIntegrationTest.RUNTIME,
         "produs.review.worker-secret=" + ReviewIntegrationTest.WORKER,
         "produs.review.mcp-key=" + ReviewIntegrationTest.MCP,
+        // Drive capture and reconciliation explicitly; background jobs otherwise race SKIP LOCKED polls.
+        "produs.review.capture-delay-ms=1800000", "produs.review.reconcile-delay-ms=1800000",
         "produs.review.delivery-delay-ms=1800000"
 })
 @ActiveProfiles("test")
@@ -72,7 +74,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
         "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
         "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql",
-        "/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql"},
+        "/db/changelog/V046__review_github_links.sql","/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String IDENTITY = "https://identity.invalid";
@@ -93,6 +95,8 @@ class ReviewIntegrationTest {
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired EngageProperties engage;
+    @Autowired ConnectedRepositories repositories;
+    @org.springframework.boot.test.mock.mockito.SpyBean ReviewGitHubLinks links;
     @Autowired ReviewOutcomeInbox inbox;
     @Autowired ReviewOutbox outbox;
     @Autowired ReviewSignatures signatures;
@@ -126,7 +130,11 @@ class ReviewIntegrationTest {
 
     @BeforeEach
     void createSnapshot() throws Exception {
+        engage.setPrivateRepositoryId(null);
+        config.setGithubCredentialsFile(null);
+        config.setGithubGrantDirectory(null);
         config.setAdaptiveFollowUps(false);
+        config.setAdaptiveDiscovery(false);
         config.setSkillStudioEnabled(false);
         db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
@@ -1687,10 +1695,34 @@ class ReviewIntegrationTest {
     }
 
     private void openChat() throws Exception {
+        openChat(null,null);
+    }
+
+    private void openChat(Path privateGrants, Long approvedId) throws Exception {
         int available=config.isAdaptiveFollowUps()?900000:700000;
         var source = engineeringSource(available,available);
         engage.setOwnerId(owner.getId());
         engage.setProductId((UUID)approval.get("productId"));
+        engage.setPrivateRepositoryId(approvedId);
+        if (privateGrants != null) {
+            var product = engage.getProductId();
+            var selected = repositories.insert(owner.getId(),product,
+                    new ConnectedGitHub.Head("team/private","main",source.revision()),System.currentTimeMillis(),27L);
+            source = repositories.require(owner.getId(),product,selected.id());
+            config.setGithubGrantDirectory(privateGrants);
+            config.setGithubCredentialsFile(privateGrants.resolve("unused"));
+            db.update("insert into review_github_links values(?,?,?,1,'test','unused')",
+                    owner.getId(),product,UUID.randomUUID());
+            doReturn(true).when(links).enabled();
+            doAnswer(call -> {
+                assertThat(org.springframework.transaction.support.TransactionSynchronizationManager.isActualTransactionActive()).isFalse();
+                ReviewRepository pin = call.getArgument(2);
+                assertThat(pin.privateRepositoryId()).isEqualTo(27L);
+                config.githubAccess(owner.getId(),product).publish(pin.name(), new ReviewGitHubClient.Grant(
+                        "ghs_"+"x".repeat(30),27L,Instant.now().plusSeconds(3000)));
+                return null;
+            }).when(links).preparePrivate(eq(owner.getId()),eq(product),eq(source),any(UUID.class));
+        }
         engage.setSourceId(source.sourceId());
         engage.setRevision(source.revision());
         cookie = mvc.perform(as(owner,post(CHAT+"/session")).contentType("application/json").content("{}")
@@ -1729,10 +1761,72 @@ class ReviewIntegrationTest {
             approved.put("reservationMicros",3*(int)preview.get("perTurn"));
             approved.put("approvedDecisionProfile",((Map<?,?>)preview.get("decisionProfile")).get("pin"));
         }
+        if (engage.getPrivateRepositoryId() != null) {
+            assertThat(preview).containsEntry("privateRepository",true).doesNotContainKeys("privateBinding","privateRepositoryId");
+            mvc.perform(chat(path+"/decision",approved)).andExpect(status().isBadRequest());
+            approved.put("approvePrivateRepository",true);
+        } else assertThat(preview).doesNotContainKey("privateRepository");
         ok(chat(path+"/decision",approved));
         assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
         return handle;
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.NullSource
+    @org.junit.jupiter.params.provider.ValueSource(longs=28)
+    void engagePrivateSourceRequiresExactOperatorPin(Long approvedId, @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        openChat(root,approvedId);
+        mvc.perform(chat(room+"/specialist-approvals",Map.of("query",question))).andExpect(status().isForbidden());
+        verify(links,never()).preparePrivate(any(),any(),any(),any());
+    }
+
+    @Test
+    void engagePrivateRenewsAtSendOnlyAndNeverResumesAfterDisconnect(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        openChat(root,27L);
+        var handle = approveChat();
+        String send = room+"/messages";
+        var body = Map.of("query",question,"specialistApprovalHandle",handle);
+        mvc.perform(chat(send,Map.of("query","changed","specialistApprovalHandle",handle))
+                .header("Idempotency-Key","send")).andExpect(status().isForbidden());
+        verify(links,never()).preparePrivate(any(),any(),any(),any());
+        var response = ok(chat(send,body).header("Idempotency-Key","send"));
+        assertThat(json(response)).doesNotContain("ghs_","privateBinding","reviewGrantRef","snapshotRef");
+        assertThat(ok(chat(send,body).header("Idempotency-Key","send"))).isEqualTo(response);
+        verify(links).preparePrivate(any(),any(),any(),any());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isOne();
+        var path = room+"/work/parent/control";
+        var resume = Map.of("command","RESUME","requestRevision",1);
+        ok(chat(path,resume).header("Idempotency-Key","first"));
+        db.update("delete from review_github_links where owner_id=?",owner.getId());
+        mvc.perform(chat(path,resume).header("Idempotency-Key","second")).andExpect(status().isForbidden());
+        ok(chat(path,Map.of("command","CANCEL","requestRevision",2)).header("Idempotency-Key","cancel"));
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings={"relinked","denied","race","missing"})
+    void engagePrivateAccessFailureNeverAdmitsOrUsesCachedAccess(String scenario,
+              @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        openChat(root,27L);
+        var body = Map.of("query",question,"specialistApprovalHandle",approveChat());
+        Runnable relink = () -> db.update("update review_github_links set link_id=? where owner_id=?", UUID.randomUUID(),owner.getId());
+        if (scenario.equals("relinked")) relink.run();
+        else doAnswer(call -> {
+            if (scenario.equals("missing")) return null;
+            config.githubAccess(owner.getId(),engage.getProductId()).publish("team/private",
+                    new ReviewGitHubClient.Grant("ghs_"+"x".repeat(30),27L,Instant.now().plusSeconds(3000)));
+            if (scenario.equals("denied")) throw denied();
+            relink.run();
+            return null;
+        }).when(links).preparePrivate(any(),any(),any(),any());
+        for (String key : List.of("send","second")) {
+            mvc.perform(chat(room+"/messages",body).header("Idempotency-Key",key)).andExpect(status().isForbidden());
+        }
+        verify(links,times(scenario.equals("relinked")?0:1)).preparePrivate(any(),any(),any(),any());
+        verify(runtime,never()).exchange(anyString(),any(),any(),anyString(),anyInt());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
+        assertThat(db.queryForObject("select count(*) from review_grants where owner_target='engage'",Integer.class)).isZero();
+        ok(chat(room+"/specialist-approvals",Map.of("query",question)));
     }
 
     @Test
@@ -1969,19 +2063,26 @@ class ReviewIntegrationTest {
         command.put("option",option);
         if (option.equals("FINISH")) command.remove("instruction");
         if (option.equals("FOLLOW_UP")) {
-            var item=object(json(((List<?>)data.get("results")).getFirst()));
-            command.put("resultRefs",List.of(Map.of("ref",item.get("ref"),"revision",item.get("revision"))));
+            command.put("resultRefs",((List<?>)data.get("results")).stream().limit(1).map(value->{
+                var item=object(json(value));
+                return Map.of("ref",item.get("ref"),"revision",item.get("revision"));
+            }).toList());
         }
         return command;
     }
 
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
-            "direct-late","direct-overflow","chat-oversize"})
+            "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
+            "direct-full","chat-private-discover","chat-private-relinked-discover"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
             @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         boolean chat=scenario.startsWith("chat");
-        boolean follow=scenario.endsWith("follow");
+        boolean empty=scenario.endsWith("discover");
+        boolean full=scenario.endsWith("full");
+        boolean discovery=empty || full || scenario.endsWith("expand");
+        boolean follow=discovery && !full || scenario.endsWith("follow");
+        config.setAdaptiveDiscovery(discovery);
         config.setAdaptiveRelease(config.getReleaseId());
         config.setAdaptiveRevision(config.getBindingRevision());
         config.setExtendedRepositoryReview(true);
@@ -1991,7 +2092,8 @@ class ReviewIntegrationTest {
         config.setAdaptiveFollowUps(true);
         deadline=Instant.now().plusSeconds(598).toString();
         if (chat) {
-            openChat();
+            if (scenario.startsWith("chat-private-")) openChat(Files.createDirectory(root.resolve("grants")),27L);
+            else openChat();
             ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
                     .header("Idempotency-Key","only-send"));
             ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
@@ -2022,13 +2124,19 @@ class ReviewIntegrationTest {
                 if (scenario.endsWith("overflow")) result.put("summary","\u754c".repeat(3000));
                 if (scenario.endsWith("oversize")) result.put("summary","a".repeat(4097));
                 if (task.adaptive().followUp()) {
-                    var target=task.adaptive().targets().getFirst();
-                    result.put("revisions",List.of(Map.of("ref",target.get("ref"),"revision",1,
-                            "relation","insufficient","reason","No query log is available.","path","","line",0)));
-                } else if (!task.phase().equals("OVERVIEW")) {
-                    var issue=ReviewSourceTest.issue();
-                    issue.put("path","api/Inbox.java");
-                    result.put("findings",List.of(issue));
+                    result.put("revisions",task.adaptive().targets().stream().map(target->Map.of("ref",target.get("ref"),"revision",1,
+                            "relation","insufficient","reason","No query log is available.","path","","line",0)).toList());
+                }
+                if (!task.phase().equals("OVERVIEW")) {
+                    int count=full?12:task.adaptive().followUp() ? (empty?3:discovery?1:0) : (empty?0:discovery?3:1);
+                    assertThat(task.adaptive().remaining()).isGreaterThanOrEqualTo(count);
+                    result.put("findings",java.util.stream.IntStream.range(0,count).mapToObj(i->{
+                        var issue=ReviewSourceTest.issue();
+                        if (full) issue.put("verify","Compare results and query counts before and after changing the query.");
+                        issue.put("path","api/Inbox.java");
+                        issue.put("line",i+1+(task.adaptive().followUp()?10:0));
+                        return issue;
+                    }).toList());
                 }
                 return Optional.of(new CodexReadiness.Result(thread,json(result),500,50));
             });
@@ -2059,6 +2167,8 @@ class ReviewIntegrationTest {
                 return;
             }
             var next=adaptiveChoice(receipt,1,"ADVANCE");
+            assertThatThrownBy(()->commands.execute(ReviewTool.STEER,adaptiveChoice(receipt,1,"FOLLOW_UP")))
+                    .isInstanceOf(ResponseStatusException.class);
             if (scenario.endsWith("late")) {
                 db.update("update review_grants set next_step=? where grant_ref=?",System.currentTimeMillis()-1,ref);
                 assertThatThrownBy(()->commands.execute(ReviewTool.STEER,next)).isInstanceOf(ResponseStatusException.class);
@@ -2077,6 +2187,31 @@ class ReviewIntegrationTest {
             assertThat(commands.execute(ReviewTool.STEER,next)).isEqualTo(ack);
             instance.poll();
             var decision=adaptiveChoice(receipt,2,follow?"FOLLOW_UP":"FINISH");
+            if (scenario.equals("chat-private-relinked-discover")) {
+                db.update("update review_github_links set link_id=? where owner_id=?",UUID.randomUUID(),owner.getId());
+                assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,decision)).hasMessageContaining("403");
+                assertThat(grants.lock(ref).revision()).isEqualTo(2);
+                assertThat(calls.get()).isEqualTo(2);
+                var cancel = args("stop");
+                cancel.put("reason","Link replaced");
+                cancel.put("jobId",receipt.get("jobId"));
+                assertThat(commands.execute(ReviewTool.CANCEL,cancel)).containsEntry("status","cancelled");
+                return;
+            }
+            if (full) {
+                var extra=adaptiveChoice(receipt,2,"FOLLOW_UP");
+                extra.put("resultRefs",List.of());
+                assertThatThrownBy(()->commands.execute(ReviewTool.STEER,extra)).isInstanceOf(ResponseStatusException.class);
+            }
+            if (follow) {
+                var missing=new HashMap<>(decision);
+                missing.remove("resultRefs");
+                assertThatThrownBy(()->commands.execute(ReviewTool.STEER,missing)).isInstanceOf(ResponseStatusException.class);
+                if (!discovery) {
+                    missing.put("resultRefs",List.of());
+                    assertThatThrownBy(()->commands.execute(ReviewTool.STEER,missing)).isInstanceOf(ResponseStatusException.class);
+                }
+            }
             var bad=new HashMap<>(decision);
             if (follow) bad.put("resultRefs",List.of(Map.of("ref","unknown","revision",1)));
             else bad.put("instruction","spend more");
@@ -2084,6 +2219,7 @@ class ReviewIntegrationTest {
             var applied=commands.execute(ReviewTool.STEER,decision);
             assertThat(commands.execute(ReviewTool.STEER,decision)).isEqualTo(applied);
             instance.poll();
+            assertThat(grants.lock(ref).jobState()).as(scenario).isEqualTo("completed");
             instance.reapSettled();
             instance.reapSettled();
             assertThat(checkout).doesNotExist();
@@ -2105,16 +2241,28 @@ class ReviewIntegrationTest {
             ok(signed(OUTPUT,terminal));
         }
         retained.receive();
-        var record=db.queryForMap("""
+        retained.receive();
+        var records=db.queryForList("""
                 select r.* from product_review_revisions r join product_review_runs p using(review_id)
-                where p.grant_ref=? and r.revision=?
-                """,ref,follow?2:1);
-        var result=new HashMap<String,Object>(Map.of("ref",record.get("result_ref"),"revision",record.get("revision"),
-                "eventId",record.get("event_id"),"eventSeq",record.get("event_seq"),"digest",record.get("event_digest"),
-                "decision","inconclusive","reason","No query log is available."));
+                where p.grant_ref=? and not exists (select 1 from product_review_revisions newer
+                    where newer.review_id=r.review_id and newer.result_ref=r.result_ref and newer.revision>r.revision)
+                order by r.item_index
+                """,ref);
+        assertThat(records).hasSize(full?12:empty?3:discovery?4:1);
+        var record=records.getFirst();
+        var decisions=records.stream().map(row->new HashMap<String,Object>(Map.of(
+                "ref",row.get("result_ref"),"revision",row.get("revision"),"eventId",row.get("event_id"),
+                "eventSeq",row.get("event_seq"),"digest",row.get("event_digest"),
+                "decision","inconclusive","reason","No query log is available."))).toList();
+        var result=decisions.getFirst();
+        assertThat(result.get("revision")).isEqualTo(follow&&!empty?2:1);
+        var reopened=observations.saved(owner,saved.productId()).getFirst();
+        var turn=(Map<?,?>)((List<?>)reopened.get("sourceUpdates")).getLast();
+        assertThat((List<?>)turn.get("findings")).hasSize(records.size());
+        assertThat(((List<?>)turn.get("identities")).stream().distinct().count()).isEqualTo(records.size());
         assertThat(result.get("eventSeq")).isEqualTo(follow?3:2);
         var payload=Map.of("kind","reviewed-outcome.v1","outcomeRevision",1,"committedAt",Instant.now().toString(),
-                "outcome","completed","terminalSequence",3,"results",List.of(result));
+                "outcome","completed","terminalSequence",3,"results",decisions);
         var correlation=new HashMap<String,Object>(Map.of("runId","run","delegationId","delegation","jobId",saved.jobId()));
         if (chat) correlation.putAll(Map.of("assignmentId","assignment","parentGoalId","parent"));
         var scope=Map.ofEntries(Map.entry("tenant",config.getTenantId()),Map.entry("customer",config.getCustomerId()),
@@ -2122,7 +2270,7 @@ class ReviewIntegrationTest {
                 Map.entry("bindingId",config.getBindingId()),Map.entry("bindingRevision",config.getBindingRevision()),
                 Map.entry("specialistId",config.getSpecialistId()),Map.entry("applicationSubject",config.getApplicationSubject()),
                 Map.entry("reviewGrantRef",ref),Map.entry("snapshotRef",saved.snapshotRef()),Map.entry("route",chat?"chat":"direct"),
-                Map.entry("decisionProfile",AdaptivePolicy.PROFILE),Map.entry("executionCutoff",saved.deadline()),
+                Map.entry("decisionProfile",AdaptivePolicy.profile(config)),Map.entry("executionCutoff",saved.deadline()),
                 Map.entry("consentExpiry",saved.expiresAt()),Map.entry("deliveryCutoff",saved.deadline()+60_000L));
         Map<String,Object> request=Map.of("scope",scope,"correlation",correlation,"payload",payload);
         if (chat && follow) {
@@ -2175,6 +2323,9 @@ class ReviewIntegrationTest {
             assertThat(ok(chat(room+"/work/parent",null))).containsEntry("goal",complete);
             verify(runtime,times(1)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
         }
+        var completeReport=observations.saved(owner,saved.productId()).getFirst();
+        assertThat(completeReport).containsEntry("result","complete");
+        assertThat(ReviewObservation.savedGroups(saved.productId(),completeReport)).hasSize(records.size());
     }
 
     private void approvedSource(Map<String,Object> request) throws Exception {

@@ -174,6 +174,11 @@ For Performance and Reliability, the [cross-file review exercise](evaluations/cr
 compares the original and corrected snapshots in both approved orders. This
 is separate from the fixed-input cases and requires an authorized worker.
 
+The [Team query load Studio import](studio/team-query-load/SKILL.md) is independent
+of the historical worker catalogue. Its real controller regression suite is
+`ReviewTeamQueryLoadTest`. Import through Studio only on a matched discovery
+release; old approvals retain their original text and delivery contract.
+
 Compare the candidate with the same inputs, model, permissions and budget.
 Check evidence, contrary cases, usefulness and scope. Record observable
 outcomes and costs, not matching phrases. File validation does not certify

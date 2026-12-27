@@ -44,6 +44,7 @@ public class ReviewProperties {
     private boolean extendedRepositoryReview;
     private boolean skillStudioEnabled;
     private boolean adaptiveFollowUps;
+    private boolean adaptiveDiscovery;
     private String managerProjection = "off";
     private int adaptiveTurnSeconds;
     private int adaptiveDeadlineSeconds = 600;
@@ -54,12 +55,15 @@ public class ReviewProperties {
     private long archivedFixedRevision;
 
     boolean adaptive() {
-        if (!adaptiveFollowUps) return false;
+        if (!adaptiveFollowUps) {
+            if (adaptiveDiscovery) throw ReviewJson.denied();
+            return false;
+        }
         // Never reinterpret an existing release, an evidence worker or an unapproved time limit.
         if (!studioEnabled() || !extendedRepositoryReview || !bound()
                 || !releaseId.equals(adaptiveRelease) || bindingRevision != adaptiveRevision
                 || !"shadow".equals(managerProjection)
-                || adaptiveMaxEventBytes < 4096 || adaptiveMaxEventBytes > ReviewJson.MAX_BODY
+                || adaptiveMaxEventBytes < (adaptiveDiscovery ? 8192 : 4096) || adaptiveMaxEventBytes > ReviewJson.MAX_BODY
                 || adaptiveTurnSeconds < 3 || adaptiveTurnSeconds > RepositoryBudget.EXTENDED.seconds
                 || adaptiveDeadlineSeconds < 1 || adaptiveDeadlineSeconds > Math.min(600,ReviewRuntimeClient.START_ASSERTION_SECONDS))
             throw ReviewJson.denied();

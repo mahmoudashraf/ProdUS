@@ -20,6 +20,7 @@ public class ReviewCommands {
     private final ReviewGrants grants;
     private final ReviewEvents events;
     private final ReviewProperties config;
+    private final EngageApprovals approvals;
 
     @Transactional
     public Map<String, Object> execute(ReviewTool tool, Map<String, Object> args) {
@@ -57,7 +58,7 @@ public class ReviewCommands {
             return object(rs.getString(2));
         }, ref, command);
         if (!prior.isEmpty()) return prior.getFirst();
-        if ((tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.chatClosed(ref)) throw denied();
+        boolean chat = (tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.checkChatOpen(ref);
         if (deadline <= System.currentTimeMillis()) throw denied();
         if (grant.jobId() == null && tool != ReviewTool.START) throw conflict();
 
@@ -80,8 +81,11 @@ public class ReviewCommands {
                         and authority_hash=? and profile_hash=? and reserved_micros=? and run_id is null
                         """,run,delegation,ref,config.authority(),AdaptivePolicy.pin(config),grant.sourceBudgetMicros())!=1))
                     throw conflict();
-                if (grant.source() && config.isConnectedRepositories())
-                    grants.connectedSource(grant).access(config, grant.ownerId(), grant.productId());
+                if (grant.source() && config.isConnectedRepositories()) {
+                    var pin = grants.connectedSource(grant);
+                    if (chat) approvals.checkPrivateCommand(grant,pin);
+                    else pin.access(config, grant.ownerId(), grant.productId());
+                }
                 if (jobId != null || grant.outcome() != null) throw conflict();
                 String instruction = instruction(args);
                 if (grant.source() || grant.ownerEvidence()) brief = instruction;
@@ -174,6 +178,8 @@ public class ReviewCommands {
             }
             default -> throw invalid();
         }
+        if (chat && tool == ReviewTool.STEER && pendingRefs != null && grant.source() && config.isConnectedRepositories())
+            approvals.checkPrivateCommand(grant,grants.connectedSource(grant));
         result.put("jobId", jobId);
         result.put("jobRevision", revision);
         result.put("status", status);

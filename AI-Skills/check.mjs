@@ -10,7 +10,7 @@ const catalog = json('catalog.json');
 const cases = json('evaluations/cases.json');
 const names = Object.keys(catalog.skills).sort();
 const entries = fs.readdirSync(root, { withFileTypes: true });
-const folders = entries.filter(e => e.isDirectory() && !['evaluations', 'portable'].includes(e.name));
+const folders = entries.filter(e => e.isDirectory() && !['evaluations', 'portable', 'studio'].includes(e.name));
 
 assert.equal(catalog.formatVersion, 1);
 assert.equal(catalog.status, 'draft');

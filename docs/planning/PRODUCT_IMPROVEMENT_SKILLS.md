@@ -26,7 +26,7 @@ Example, not a measured result: an order list reads delivery details once per ro
 ## Review contract
 
 - ProdUS sends a SOURCE objective with the approved order to the LoomAI manager. The manager starts one job and steers it once per selected topic. ProdUS validates scope and order before dispatch. The overview orients the session; it cannot contribute a finding in a focused review.
-- The worker checks out the approved revision read-only, resumes the same Codex thread and supplies the pinned method for that turn. The repository cannot supply or replace skill instructions. The native reviewer may return up to two supported findings per turn or none. The manager receives the observations, not a new grant.
+- The worker checks out the approved revision read-only, resumes the same Codex thread and supplies the pinned method for that turn. The repository cannot supply or replace skill instructions. With the matched adaptive.v2 profile a review can contain up to 12 distinct findings across all turns, within the signed event and execution limits. The manager receives the observations, not a new grant.
 - Keep complete observations with their original topic and coordinates. The owner list uses the cited observations, sorted by priority with uncertain items last; it does not parse the manager's prose or invent missing results. Only the owner can accept work. No build, benchmark or deployment is run by the review.
 - Historical null, two-method and six-method grants retain their original scope. Method receipts list only delivered topics and never an overview. Saved findings, fixed-file review and the separate business tasks are not extended by this catalogue.
 

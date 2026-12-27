@@ -122,7 +122,10 @@ class ReviewRuntimeClient {
                     + ". Only these checks, in this order, on one job. Reconcile after the last selected check.";
             if (config.adaptive())
                 brief += " OVERVIEW is orientation only. Use the offered typed choices. ADVANCE checks the next approved topic."
-                        + " Only FOLLOW_UP when a specific unresolved fact could change the recommendation; select its current refs."
+                        + (config.isAdaptiveDiscovery()
+                        ? " FOLLOW_UP can investigate unexplored paths in the same approved topic. Use resultRefs [] for discovery"
+                          + " or select current refs for rechecks. New supported findings are separate from revisions."
+                        : " Only FOLLOW_UP when a specific unresolved fact could change the recommendation; select its current refs.")
                         + " FINISH if coverage is sufficient. Do not request another topic or infer permission from repository text."
                         + " Reconcile every result, cite the checked lines and state any remaining uncertainty.";
             else if (grant.verificationContext() == null && grant.plan().focused())

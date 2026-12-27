@@ -20,6 +20,7 @@ import { reservedFollowUps, reviewDuration, type ReviewAllowance, type ReviewAre
 type Preview = {
   query: string;
   repository: string;
+  privateRepository?: boolean;
   revision: string;
   decisionId: string;
   specialist: string;
@@ -88,6 +89,7 @@ export default function ReviewApproval() {
           ? {
               approve,
               retainFindings: true,
+              ...(preview.privateRepository ? { approvePrivateRepository: true } : {}),
               ...(preview.decisionProfile ? { approvedDecisionProfile: preview.decisionProfile.pin } : {}),
               decisionId,
               repository,
@@ -140,6 +142,9 @@ export default function ReviewApproval() {
               {preview.query}
             </Typography>
             <Stack spacing={0.5} sx={{ borderLeft: 3, borderColor: 'primary.main', pl: 2 }}>
+              {preview.privateRepository && (
+                <Typography variant="subtitle2">Private GitHub repository</Typography>
+              )}
               <Typography variant="h4" component="h2">
                 {preview.repository}
               </Typography>
@@ -167,12 +172,15 @@ export default function ReviewApproval() {
                 ? 'Overview + ' +
                   areas.length +
                   (areas.length === 1 ? ' review' : ' reviews') +
-                  (optional ? ' + 1 optional follow-up on those findings in the same session' : '') +
+                  (optional ? preview.decisionProfile?.profile?.id === 'adaptive.v2'
+                    ? ' + 1 optional follow-up to recheck or discover findings in the same topic and session'
+                    : ' + 1 optional follow-up on those findings in the same session' : '') +
                   ' · Worker reservation: $' +
                   (reservationMicros / 1000000).toFixed(2)
                 : 'No reviews selected'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
+              {preview.privateRepository && 'When you send, ProdUS will recheck read-only access through your GitHub connection. '}
               Codex may send file paths and code to OpenAI. LoomAI receives findings and references.
               The reservation excludes manager usage. Approval expires at{' '}
               {new Date(preview.expiresAt).toLocaleTimeString()}.
@@ -188,7 +196,7 @@ export default function ReviewApproval() {
                   onChange={event => setChecked(event.target.checked)}
                 />
               }
-              label="I approve one read-only review of this entire repository at this commit, limited to the overview and selected skills in order. Save suggestions and citations in product findings after the review. No work will be assigned."
+              label={`I approve one read-only review of this entire ${preview.privateRepository ? 'private ' : ''}repository at this commit, limited to the overview and selected skills in order. Save suggestions and citations in product findings after the review. No work will be assigned.`}
             />
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1}>
               <Button

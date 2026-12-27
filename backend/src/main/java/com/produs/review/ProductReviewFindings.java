@@ -118,7 +118,8 @@ class ProductReviewFindings {
             var event = object(payload);
             if (!pinId.equals(row.get("delivered_method")) || !phase.equals(result.get("topic"))
                     || !pin.revision().equals(result.get("revision")) || !(result.get("findings") instanceof List<?> items)
-                    || items.size()>2
+                    || items.size()>(adaptive!=null && !config.isAdaptiveDiscovery()
+                            ? AdaptivePolicy.LEGACY_RESULTS : AdaptivePolicy.MAX_RESULTS)
                     || !"applied".equals(command.get("status")) || !Integer.valueOf(step).equals(command.get("jobRevision"))
                     || !row.get("command_id").equals(command.get("commandId"))
                     || !grant.grantRef().equals(event.get("reviewGrantRef")) || !grant.snapshotRef().equals(event.get("snapshotRef"))
@@ -131,13 +132,22 @@ class ProductReviewFindings {
                 if (!grant.jobId().equals(message.get("jobId")) || !grant.runId().equals(message.get("runId"))
                         || !grant.delegationId().equals(message.get("delegationId"))) throw denied();
             var observation = object(text);
-            if (!items.equals(observation.get("findings")) || !phase.equals(observation.get("topic"))
+            boolean discovery=adaptive!=null && config.isAdaptiveDiscovery();
+            if (!discovery && !items.equals(observation.get("findings")) || !phase.equals(observation.get("topic"))
                     || !(observation.get("lastReceipt") instanceof Map<?,?> last)
                     || !"applied".equals(last.get("status")) || !Integer.valueOf(step).equals(last.get("jobRevision"))
                     || !pin.revision().equals(observation.get("revision"))) throw denied();
             List<Map<String,Object>> safe = ReviewPlan.inventory(phase) ? List.of() : items.stream().map(ProductReviewFindings::item).toList();
             if (adaptive!=null) {
                 int base=plan.areas().indexOf(phase)+2;
+                if (discovery) {
+                    var projected=new TreeMap<>(result);
+                    projected.put("remainingTopics",plan.areas().subList(base-1,plan.areas().size()));
+                    projected.put("lastReceipt",Map.of("status","applied","jobRevision",step));
+                    if (!object(AdaptiveTurn.projection(projected,raw)).equals(observation)
+                            || text.length()>4096 || payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                                >config.getAdaptiveMaxEventBytes()) throw denied();
+                }
                 if (!Integer.valueOf(step).equals(data.get("jobRevision"))
                         || observation.containsKey("revisions")!=result.containsKey("revisions")
                         || !Objects.equals(observation.get("revisions"),result.get("revisions"))
@@ -167,13 +177,33 @@ class ProductReviewFindings {
         var choice=db.queryForMap("select operation,targets from review_steers where grant_ref=? and revision=?",
                 grant.grantRef(),step);
         boolean follow="FOLLOW_UP".equals(choice.get("operation"));
-        var details=follow ? result.get("revisions"):safe;
+        boolean discovery=config.isAdaptiveDiscovery();
+        var details=follow ? result.get("revisions"):List.of();
         if (follow!=result.containsKey("revisions") || !(details instanceof List<?> items)
-                || !(data.get("results") instanceof List<?> refs) || refs.size()!=items.size() || refs.size()>2
+                || !(data.get("results") instanceof List<?> refs) || refs.size()!=items.size()+safe.size()
+                || refs.size()>AdaptivePolicy.MAX_RESULTS
                 || !(object((String)choice.get("targets")).get("resultRefs") instanceof List<?> targets)
-                || follow && (targets.size()!=items.size() || targets.isEmpty() || !safe.isEmpty())
+                || targets.size()!=items.size() || targets.size()>AdaptivePolicy.MAX_RECHECKS
+                || follow && !discovery && (targets.isEmpty() || !safe.isEmpty())
                 || !follow && !"ADVANCE".equals(choice.get("operation"))) throw denied();
-        for (int i=0;i<items.size();i++) {
+        int originalCount=0;
+        if (discovery) {
+            var sites=new HashSet<List<Object>>();
+            if (follow) {
+                var original=object(db.queryForObject("""
+                        select findings from product_review_observations where review_id=? and step=?
+                        """,String.class,review,base));
+                NativeFindings.addSites(sites,original);
+                originalCount=sites.size();
+            }
+            NativeFindings.addSites(sites,result);
+            int prior=db.queryForObject("""
+                    select count(*) from product_review_revisions where review_id=? and revision=1 and event_seq<?
+                    """,Integer.class,review,row.get("event_seq"));
+            if (prior+safe.size()>AdaptivePolicy.MAX_RESULTS
+                    || follow && targets.isEmpty() && prior>=AdaptivePolicy.MAX_RESULTS) throw denied();
+        }
+        for (int i=0;i<refs.size();i++) {
             var ref=object(json(refs.get(i)));
             if (!ref.keySet().equals(Set.of("ref","revision","summary","contraryRefs"))) throw denied();
             String key=id(ref,"ref");
@@ -181,7 +211,9 @@ class ProductReviewFindings {
             int index=i;
             String relation=null;
             List<String> contrary=List.of();
-            if (follow) {
+            String discovered=null;
+            String summary;
+            if (i<items.size()) {
                 var detail=object(json(items.get(i)));
                 if (!detail.keySet().equals(Set.of("ref","revision","relation","reason","path","line"))
                         || !Map.of("ref",key,"revision",1).equals(targets.get(i)) || !key.equals(detail.get("ref"))
@@ -203,8 +235,15 @@ class ProductReviewFindings {
                 }
                 if ("contradicts".equals(kind)) contrary=List.of(AdaptiveTurn.reference(grant.jobId(),step,i));
                 relation=json(detail);
-            } else if (revision!=1 || !key.equals(AdaptiveTurn.reference(grant.jobId(),step,i))) throw denied();
-            if (!contrary.equals(ref.get("contraryRefs"))) throw denied();
+                summary=kind+": "+detail.get("reason");
+            } else {
+                if (revision!=1 || !key.equals(AdaptiveTurn.reference(grant.jobId(),step,i))) throw denied();
+                var finding=safe.get(i-items.size());
+                summary=finding.get("title")+": "+finding.get("reason");
+                index=originalCount+i-items.size();
+                if (follow) discovered=json(finding);
+            }
+            if (!summary.equals(ref.get("summary")) || !contrary.equals(ref.get("contraryRefs"))) throw denied();
             var saved=db.queryForList("""
                     select event_id,event_digest from product_review_revisions
                     where review_id=? and result_ref=? and revision=?
@@ -217,8 +256,9 @@ class ProductReviewFindings {
             }
             db.update("""
                     insert into product_review_revisions(review_id,result_ref,revision,event_id,event_seq,
-                        event_digest,base_step,item_index,contrary_refs,relation_detail) values(?,?,?,?,?,?,?,?,?,?)
-                    """,review,key,revision,row.get("event_id"),row.get("event_seq"),digest,base,index,json(contrary),relation);
+                        event_digest,base_step,item_index,contrary_refs,relation_detail,discovered_finding)
+                        values(?,?,?,?,?,?,?,?,?,?,?)
+                    """,review,key,revision,row.get("event_id"),row.get("event_seq"),digest,base,index,json(contrary),relation,discovered);
         }
     }
 
@@ -245,12 +285,14 @@ class ProductReviewFindings {
         var args = new ArrayList<Object>(List.of(owner.getId(),product,scope(config)));
         if (review!=null) args.add(review);
         var rows = db.queryForList("""
-                select r.*,o.step,o.findings,o.method_pin from product_review_runs r
+                select r.*,o.step,o.findings,o.method_pin,d.discovered_finding,d.item_index from product_review_runs r
                 join product_profiles p on p.id=r.product_id and p.owner_id=r.owner_id
                 left join product_review_observations o on o.review_id=r.review_id
+                left join product_review_revisions d on d.review_id=r.review_id and d.base_step=o.step
+                    and d.discovered_finding is not null
                 left join review_grants g on g.grant_ref=r.grant_ref
                 where r.owner_id=? and r.product_id=? and r.authority_scope=? and (g.revoked is null or not g.revoked)
-                """ + (review==null ? "" : " and r.review_id=?") + " order by r.started_ms desc,r.review_id,o.step",
+                """ + (review==null ? "" : " and r.review_id=?") + " order by r.started_ms desc,r.review_id,o.step,d.item_index",
                 args.toArray());
         Map<UUID,List<Map<String,Object>>> runs = new LinkedHashMap<>();
         for (var row : rows) runs.computeIfAbsent((UUID)row.get("review_id"), k -> new ArrayList<>()).add(row);
@@ -266,12 +308,20 @@ class ProductReviewFindings {
             var skills = (List<?>) object((String)header.get("skills")).get("skills");
             List<Object> turns = new ArrayList<>();
             turns.add(Map.of("topic","OVERVIEW","focus",List.of(),"findings",List.of()));
-            for (var turn : run) {
+            for (int i=0;i<run.size();) {
+                var turn=run.get(i);
                 if (turn.get("step") == null) break;
                 int step = (int)turn.get("step");
                 if (step != turns.size()+1 || step > skills.size()+1) break;
                 var topic = ((Map<?,?>)skills.get(step-2)).get("area");
-                var findings = (List<?>)object((String)turn.get("findings")).get("findings");
+                var findings = new ArrayList<Object>((List<?>)object((String)turn.get("findings")).get("findings"));
+                while (i<run.size() && turn.get("step").equals(run.get(i).get("step"))) {
+                    var row=run.get(i++);
+                    if (row.get("discovered_finding") instanceof String raw) {
+                        if (!Integer.valueOf(findings.size()).equals(row.get("item_index"))) throw conflict();
+                        findings.add(object(raw));
+                    }
+                }
                 turns.add(Map.of("topic",topic,"revision",header.get("revision"),"focus",List.of(),
                         "findings",findings,"identities",findings.stream().map(f -> identity(turn,f)).toList()));
             }

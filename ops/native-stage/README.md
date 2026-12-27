@@ -217,8 +217,14 @@ review through both paths. Never use the public demo or a production Brain.
      the exact installation strings, not a client-supplied login
    - produs.engage.owner-id, produs.engage.product-id, produs.engage.source-id:
      the pre-enrolled staging PRODUCT_OWNER, their isolated product and that
-     product's authorized public GitHub source UUID (not its evidence UUID)
+     product's authorized GitHub source UUID (not its evidence UUID)
    - produs.engage.revision: approved 40-character lowercase commit SHA
+   - Public GitHub only by default. For one explicitly approved private source,
+     also pin produs.engage.private-repository-id to its numeric GitHub repository
+     ID (not the installation ID). Require the same owner's product GitHub App
+     link and the shared read-only worker grant mount used by direct review.
+     No personal tokens, cached-only approvals or fallback to a public checkout.
+     Changing visibility or this pin requires a new session.
    - produs.engage.manager-scopes: exact comma-separated compiled default profile
      requiredScopes. Stop on unsupported scopes. Do not grant authoring or direct
      worker authority. Chat scopes and the per-message assignment are added by
@@ -238,7 +244,11 @@ review through both paths. Never use the public demo or a production Brain.
    specialist, selected order, service descriptions and quote. Decline and
    expiry must not start work. Approval lasts ten minutes at most; it is not Send.
    Only the original message and opaque approval handle in the same login can
-   consume it. Confirm no grant, snapshot, private objective, assertion or credential
+   consume it. Private approvals also bind the current GitHub link and require
+   the private repository disclosure and findings retention. Only Send renews
+   read access to that single repository. If renewal fails, request a new approval;
+   no worker budget is reserved. Disconnect or relink must block further resumes
+   without blocking cancellation. Confirm no grant, snapshot, private objective, assertion or credential
    reaches browser chat, ordinary owner reports, screenshots or client storage.
 6. After Send verify one parent, its separate child run, ordered receipts,
    same-key replay and unchanged owner identity and assignment scope on poll

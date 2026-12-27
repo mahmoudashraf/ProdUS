@@ -36,7 +36,11 @@ public enum ReviewTool {
     }
 
     static List<Map<String, Object>> catalog(boolean adaptive) {
-        return Arrays.stream(values()).map(tool -> tool.definition(adaptive)).toList();
+        return catalog(adaptive, false);
+    }
+
+    static List<Map<String, Object>> catalog(boolean adaptive, boolean discovery) {
+        return Arrays.stream(values()).map(tool -> tool.definition(adaptive, discovery)).toList();
     }
 
     Set<String> fields(boolean adaptive) {
@@ -46,7 +50,7 @@ public enum ReviewTool {
         return all;
     }
 
-    private Map<String, Object> definition(boolean adaptive) {
+    private Map<String, Object> definition(boolean adaptive, boolean discovery) {
         Map<String, Object> properties = new LinkedHashMap<>();
         var mandatory = new ArrayList<>(required);
         if (adaptive && this == STEER) {
@@ -58,7 +62,8 @@ public enum ReviewTool {
                 case "version" -> Map.of("type", "integer", "enum", List.of(1));
                 case "expectedJobRevision", "fromSequence", "eventSeq" -> Map.of("type", "integer", "minimum", 1);
                 case "option" -> Map.of("type","string","enum", List.of("ADVANCE","FOLLOW_UP","FINISH"));
-                case "resultRefs" -> Map.of("type","array","minItems",1,"maxItems",2,"uniqueItems",true,
+                case "resultRefs" -> Map.of("type","array","minItems",discovery ? 0 : 1,
+                        "maxItems",AdaptivePolicy.MAX_RECHECKS,"uniqueItems",true,
                         "items",Map.of("type","object","additionalProperties",false,"required",List.of("ref","revision"),
                                 "properties",Map.of("ref",Map.of("type","string","maxLength",128),
                                         "revision",Map.of("type","integer","minimum",1))));
@@ -68,7 +73,9 @@ public enum ReviewTool {
                 default -> Map.of("type", "string", "maxLength", 128);
             });
         }
-        return Map.of("name", name, "description", adaptive && this==STEER
+        return Map.of("name", name, "description", adaptive && discovery && this==STEER
+                        ? "Use offered operations only. ADVANCE needs instruction. FOLLOW_UP needs instruction and resultRefs: [] to investigate the same topic or current refs to recheck. FINISH takes neither."
+                        : adaptive && this==STEER
                         ? "Choose only an offered operation. ADVANCE needs instruction; FOLLOW_UP also needs current resultRefs. FINISH takes neither."
                         : description,
                 "inputSchema", Map.of("type", "object", "additionalProperties", false, "properties", properties,

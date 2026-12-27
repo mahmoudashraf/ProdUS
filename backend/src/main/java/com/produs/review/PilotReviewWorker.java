@@ -463,7 +463,8 @@ class PilotReviewWorker {
         }
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));
-        String observation = ReviewJson.json(data);
+        String observation = adaptive!=null && adaptive.discovery() && call.step()>1
+                ? AdaptiveTurn.projection(data,text) : ReviewJson.json(data);
         if (observation.length() > 4096) {
             if (adaptive==null) throw ReviewJson.conflict();
             fail(grant,"Review exceeds the approved observation limit.");
@@ -479,7 +480,7 @@ class PilotReviewWorker {
                 fail(grant,"Not enough time remains to confirm the approved review.");
                 return false;
             }
-            var choices=adaptive.state().options(config,grant.plan().areas().size(),!results.isEmpty(),left);
+            var choices=adaptive.state().options(config,grant.plan().areas().size(),adaptive.canInvestigate(results),left);
             if (choices.isEmpty() && (!remaining.isEmpty() || !grants.sourceCallsComplete(grant))) {
                 fail(grant,"The approved coverage could not be confirmed.");
                 return false;

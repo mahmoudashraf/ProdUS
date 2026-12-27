@@ -20,7 +20,9 @@ class EngageMessages {
     private final TransactionTemplate tx;
     private final JdbcTemplate db;
 
-    record Pending(EngageRuntime.Call call, Map<String,Object> replay) {}
+    record Pending(EngageRuntime.Call call, Map<String,Object> replay, EngageApprovals.Target renewal) {
+        Pending(EngageRuntime.Call call, Map<String,Object> replay) { this(call,replay,null); }
+    }
 
     static String query(Map<String,Object> body) {
         String question = text(body,"query",8000);
@@ -53,7 +55,8 @@ class EngageMessages {
         query(object(json(directive)));
     }
 
-    private Pending claim(User owner, String id, String work, String key, Map<String,Object> body) {
+    private Pending claim(User owner, String id, String work, String key, Map<String,Object> body,
+                          EngageApprovals.Target prepared) {
         var room = approvals.lock(id);
         String fingerprint = hash(json(List.of(work == null ? "messages" : "control:" + work, body)));
         var prior = db.queryForList("select body_hash,reply from engage_requests where conversation_id=? and request_key=?",id,key);
@@ -68,7 +71,12 @@ class EngageMessages {
             if (!review.isStartsEnabled()) throw denied();
             String question = query(body);
             if (body.keySet().equals(Set.of("query","specialistApprovalHandle"))) {
-                grant = approvals.redeem(owner, id, key, question, id(body,"specialistApprovalHandle"));
+                String handle = id(body,"specialistApprovalHandle");
+                if (prepared == null) {
+                    var target = approvals.reservePrivate(id,key,question,handle);
+                    if (target != null) return new Pending(null,null,target);
+                }
+                grant = approvals.redeem(owner,id,key,question,handle,prepared);
             } else {
                 if (!body.keySet().equals(Set.of("query"))) throw invalid();
                 grant = null;
@@ -77,6 +85,7 @@ class EngageMessages {
         } else {
             control(body);
             if (!review.isStartsEnabled() && !"CANCEL".equals(body.get("command"))) throw denied();
+            if ("RESUME".equals(body.get("command"))) approvals.checkResume(room);
         }
         var call = new EngageRuntime.Call(id,work,key,body,approvals.assignment(grant),room.assignmentScope());
         if (call.approval() != null && call.approval().objective().length() > 2048) throw invalid();
@@ -90,7 +99,13 @@ class EngageMessages {
         if (key == null || !key.matches("[A-Za-z0-9][A-Za-z0-9._:-]{0,119}")) throw invalid();
         // Commit admission before the synchronous signed worker callback. An ambiguous send stays
         // locked for reconciliation. Never issue a second grant or retry a timed-out request.
-        var pending = tx.execute(status -> claim(owner,id,work,key,body));
+        var pending = tx.execute(status -> claim(owner,id,work,key,body,null));
+        var renewal = pending.renewal();
+        if (renewal != null) {
+            // Never hold the admission transaction across GitHub; recheck the full scope after renewal.
+            approvals.renew(renewal);
+            pending = tx.execute(status -> claim(owner,id,work,key,body,renewal));
+        }
         if (pending.replay() != null) return pending.replay();
         var response = runtime.invoke(pending.call());
         tx.executeWithoutResult(status -> {
