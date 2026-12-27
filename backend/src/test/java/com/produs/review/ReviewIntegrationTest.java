@@ -2074,13 +2074,16 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
-            "direct-full","chat-private-discover","chat-private-relinked-discover"})
+            "direct-full","chat-private-discover","chat-private-relinked-discover",
+            "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
             @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         boolean chat=scenario.startsWith("chat");
         boolean empty=scenario.endsWith("discover");
         boolean full=scenario.endsWith("full");
-        boolean discovery=empty || full || scenario.endsWith("expand");
+        boolean citations=scenario.contains("citations");
+        boolean noAdditional=scenario.endsWith("citations");
+        boolean discovery=empty || full || scenario.endsWith("expand") || citations;
         boolean follow=discovery && !full || scenario.endsWith("follow");
         config.setAdaptiveDiscovery(discovery);
         config.setAdaptiveRelease(config.getReleaseId());
@@ -2125,15 +2128,17 @@ class ReviewIntegrationTest {
                 if (scenario.endsWith("oversize")) result.put("summary","a".repeat(4097));
                 if (task.adaptive().followUp()) {
                     result.put("revisions",task.adaptive().targets().stream().map(target->Map.of("ref",target.get("ref"),"revision",1,
-                            "relation","insufficient","reason","No query log is available.","path","","line",0)).toList());
+                            "relation",citations?"supports":"insufficient","reason","No query log is available.",
+                            "path",citations?ReviewOutcomeInboxTest.PATH:"","line",citations?81:0)).toList());
                 }
                 if (!task.phase().equals("OVERVIEW")) {
-                    int count=full?12:task.adaptive().followUp() ? (empty?3:discovery?1:0) : (empty?0:discovery?3:1);
+                    int count=full?12:empty?0:discovery?3:1;
+                    if (task.adaptive().followUp()) count=empty?3:discovery&&!noAdditional?1:0;
                     assertThat(task.adaptive().remaining()).isGreaterThanOrEqualTo(count);
                     result.put("findings",java.util.stream.IntStream.range(0,count).mapToObj(i->{
                         var issue=ReviewSourceTest.issue();
                         if (full) issue.put("verify","Compare results and query counts before and after changing the query.");
-                        issue.put("path","api/Inbox.java");
+                        issue.put("path",citations?ReviewOutcomeInboxTest.PATH:"api/Inbox.java");
                         issue.put("line",i+1+(task.adaptive().followUp()?10:0));
                         return issue;
                     }).toList());
@@ -2187,6 +2192,7 @@ class ReviewIntegrationTest {
             assertThat(commands.execute(ReviewTool.STEER,next)).isEqualTo(ack);
             instance.poll();
             var decision=adaptiveChoice(receipt,2,follow?"FOLLOW_UP":"FINISH");
+            if (noAdditional) decision.put("resultRefs",List.of());
             if (scenario.equals("chat-private-relinked-discover")) {
                 db.update("update review_github_links set link_id=? where owner_id=?",UUID.randomUUID(),owner.getId());
                 assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,decision)).hasMessageContaining("403");
@@ -2248,19 +2254,19 @@ class ReviewIntegrationTest {
                     where newer.review_id=r.review_id and newer.result_ref=r.result_ref and newer.revision>r.revision)
                 order by r.item_index
                 """,ref);
-        assertThat(records).hasSize(full?12:empty?3:discovery?4:1);
+        assertThat(records).hasSize(full?12:empty||noAdditional?3:discovery?4:1);
         var record=records.getFirst();
         var decisions=records.stream().map(row->new HashMap<String,Object>(Map.of(
                 "ref",row.get("result_ref"),"revision",row.get("revision"),"eventId",row.get("event_id"),
                 "eventSeq",row.get("event_seq"),"digest",row.get("event_digest"),
                 "decision","inconclusive","reason","No query log is available."))).toList();
         var result=decisions.getFirst();
-        assertThat(result.get("revision")).isEqualTo(follow&&!empty?2:1);
+        assertThat(result.get("revision")).isEqualTo(follow&&!empty&&!noAdditional?2:1);
         var reopened=observations.saved(owner,saved.productId()).getFirst();
         var turn=(Map<?,?>)((List<?>)reopened.get("sourceUpdates")).getLast();
         assertThat((List<?>)turn.get("findings")).hasSize(records.size());
         assertThat(((List<?>)turn.get("identities")).stream().distinct().count()).isEqualTo(records.size());
-        assertThat(result.get("eventSeq")).isEqualTo(follow?3:2);
+        assertThat(result.get("eventSeq")).isEqualTo(follow&&!noAdditional?3:2);
         var payload=Map.of("kind","reviewed-outcome.v1","outcomeRevision",1,"committedAt",Instant.now().toString(),
                 "outcome","completed","terminalSequence",3,"results",decisions);
         var correlation=new HashMap<String,Object>(Map.of("runId","run","delegationId","delegation","jobId",saved.jobId()));
@@ -2280,6 +2286,17 @@ class ReviewIntegrationTest {
             db.update("update engage_conversations set pending_key='different',work_id=null where work_grant=?",ref);
             mvc.perform(signed(OUTPUT,request)).andExpect(status().isForbidden());
             db.update("update engage_conversations set pending_key='only-send' where work_grant=?",ref);
+        }
+        if (citations) {
+            result.put("reason","Evidence at "+ReviewOutcomeInboxTest.PATH+" line 2.");
+            mvc.perform(signed(OUTPUT,request)).andExpect(status().isBadRequest());
+            for (int i=0;i<decisions.size();i++) {
+                int line=noAdditional?i+1:List.of(81,2,3,11).get(i);
+                decisions.get(i).put("reason","Evidence at "+ReviewOutcomeInboxTest.PATH+" line "+line+"; checked.");
+            }
+            result.put("revision",noAdditional?2:1);
+            mvc.perform(signed(OUTPUT,request)).andExpect(status().isForbidden());
+            result.put("revision",record.get("revision"));
         }
         result.put("digest","sha256:"+"0".repeat(64));
         mvc.perform(signed(OUTPUT,request)).andExpect(status().isForbidden());

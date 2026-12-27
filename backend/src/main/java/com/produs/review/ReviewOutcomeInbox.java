@@ -8,6 +8,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.*;
+import java.util.regex.Pattern;
 import static com.produs.review.ReviewJson.*;
 
 /** Shadow receipts never create findings, change an assignment or replace the direct report. */
@@ -161,7 +162,10 @@ class ReviewOutcomeInbox {
             if (db.queryForObject("select count(*) from product_review_observations where review_id=?",
                     Integer.class,review)!=grant.plan().areas().size()) throw conflict();
             var candidates=db.queryForList("""
-                    select r.* from product_review_revisions r where review_id=? and not exists (
+                    select r.*, o.findings as base_findings from product_review_revisions r
+                    left join product_review_observations o on o.review_id=r.review_id
+                        and o.step=r.base_step and o.event_id=r.event_id
+                    where r.review_id=? and not exists (
                       select 1 from product_review_revisions n where n.review_id=r.review_id
                         and n.result_ref=r.result_ref and n.revision>r.revision)
                     """,review);
@@ -218,9 +222,40 @@ class ReviewOutcomeInbox {
                 if (evidence(decision.get("contraryRefs"),contrary).isEmpty()) throw denied();
             } else if (!"retain".equals(kind) && !"inconclusive".equals(kind)) throw invalid();
             String reason=text(decision,"reason",240);
-            if (!fields.equals(decision.keySet()) || RepositoryCheckout.sensitive(reason)
-                    || reason.chars().anyMatch(Character::isISOControl)) throw invalid();
+            if (!fields.equals(decision.keySet()) || reason.chars().anyMatch(Character::isISOControl)
+                    || sensitiveReason(reason,expected)) throw invalid();
         }
+    }
+
+    private static boolean sensitiveReason(String reason, Map<String,Object> row) {
+        if (!RepositoryCheckout.sensitive(reason)) return false;
+
+        // Use only the retained citation of this exact, already authenticated revision.
+        // A recheck without evidence must not inherit the original finding's path.
+        Map<String,Object> citation;
+        if (row.get("relation_detail") instanceof String detail) {
+            citation=object(detail);
+            if ("insufficient".equals(citation.get("relation"))) return true;
+        } else if (row.get("discovered_finding") instanceof String discovery) {
+            citation=object(discovery);
+        } else {
+            if (!Integer.valueOf(1).equals(row.get("revision"))
+                    || !(row.get("base_findings") instanceof String base)
+                    || !(object(base).get("findings") instanceof List<?> findings)
+                    || !(row.get("item_index") instanceof Integer index)
+                    || index<0 || index>=findings.size()) return true;
+            citation=object(json(findings.get(index)));
+        }
+        String path=NativeFindings.verificationPath(citation);
+        int line=positive(citation,"line");
+        if (!path.matches("[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+")) return true;
+        var match=Pattern.compile("(?:^|[ (`'\"])("+Pattern.quote(path)+")(?: line |:)"+line
+                +"(?=$|[ ,;)`'\"]|[.:](?: |$))").matcher(reason);
+        if (!match.find()) return true;
+        // Break only the token-like run across path segments. Rescan the entire
+        // sentence, including the path itself and credentials next to the citation.
+        String checked=reason.substring(0,match.start(1))+path.replace('/','.')+reason.substring(match.end(1));
+        return RepositoryCheckout.sensitive(checked);
     }
 
     private static Map<String,Object> ack(String receipt, String digest, int revision) {
