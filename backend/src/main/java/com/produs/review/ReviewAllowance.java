@@ -82,6 +82,8 @@ final class ReviewAllowance {
             return new Capacity(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
         var day = now.toLocalDate();
         var month = day.withDayOfMonth(1);
+        // TRACK_ONLY starts are audit records, not ENFORCED quota debits.
+        // Both kinds still occupy the shared slot below.
         Capacity limit = db.query("""
                 select a.valid_from_utc, a.expires_at_utc,
                        a.monthly_starts - count(s.request_id) as month_starts,
@@ -92,6 +94,7 @@ final class ReviewAllowance {
                            (where s.started_at_utc >= ? and s.started_at_utc < ?), 0) as day_micros
                 from review_allowances a left join review_allowance_starts s
                   on s.owner_id=a.owner_id and s.started_at_utc >= ? and s.started_at_utc < ?
+                  and s.tracking_session is null
                 where a.owner_id=? and a.month_start=?
                 group by a.owner_id, a.month_start
                 """, rs -> {
@@ -101,13 +104,13 @@ final class ReviewAllowance {
                 return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has not started yet.");
             if (!now.isBefore(rs.getObject("expires_at_utc", LocalDateTime.class)))
                 return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has expired. Contact support.");
+            if (tracking != null) return new Capacity(0, null, null);
             if (rs.getLong("month_starts") <= 0)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for this month.");
-            if (tracking == null && rs.getLong("month_micros") < cost)
+            if (rs.getLong("month_micros") < cost)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough monthly allowance for this review.");
             if (rs.getLong("day_starts") <= 0)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for today (UTC).");
-            if (tracking != null) return new Capacity(0, null, null);
             if (rs.getLong("day_micros") < cost)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough daily allowance for this review today (UTC).");
             return new Capacity(Math.min(rs.getInt("month_micros"), rs.getInt("day_micros")), null, null);

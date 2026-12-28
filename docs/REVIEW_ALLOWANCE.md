@@ -101,8 +101,11 @@ worker and manager limits can still stop a run.
 ## Verification
 
 ```sql
-SELECT a.*, count(s.request_id) AS starts, coalesce(sum(s.worker_micros), 0) AS micros,
-       count(s.request_id) FILTER (WHERE s.started_at_utc::date =
+SELECT a.*, count(s.request_id) AS recorded_starts,
+       count(s.tracking_session) AS tracked_starts,
+       count(s.request_id) FILTER (WHERE s.tracking_session IS NULL) AS enforced_starts,
+       coalesce(sum(s.worker_micros), 0) AS micros,
+       count(s.request_id) FILTER (WHERE s.tracking_session IS NULL AND s.started_at_utc::date =
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date) AS starts_today,
        coalesce(sum(s.worker_micros) FILTER (WHERE s.started_at_utc::date =
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date), 0) AS micros_today
@@ -119,14 +122,18 @@ final outcome, revocation, deadline or grant expiry (one hour). An unlinked star
 blocks for one hour. UTC midnight rolls daily totals; the next month needs a new
 operator decision. These are local reservations, not provider invoices.
 
-## One-session tracking (V072)
+## TRACK_ONLY for private specialist chat (V072)
 
 Default: off. This is for an explicitly authorized private specialist chat
 exercise, not a free review. When matched, ProdUS removes worker spending and
-output-token limits, skips token estimates and reserves no money. Provider
-charges, provider limits, job and turn deadlines, start counts, read-only scope,
-validation and separate approval and send still apply. A direct review never
-uses this exception. LoomAI needs its own matching authorization.
+output-token limits, skips token estimates and reserves no money. Tracked
+starts do not check or consume the daily or monthly review-count limits.
+Every start remains in the ledger, including failures. Only ordinary starts
+with a null tracking session count toward ENFORCED limits, even after
+switching back. Both modes require an active owner window and share the
+one-active-review check. Provider charges, provider limits, deadlines,
+read-only scope, privacy checks and separate approval and send still apply.
+A direct review never uses this exception. LoomAI needs its own matching policy.
 
 1. Keep starts closed. Verify idle state, backup, migrations, rollback and the
    matching release. Apply V072 as migration owner. Only the operator may
@@ -143,8 +150,8 @@ uses this exception. LoomAI needs its own matching authorization.
    messages; keep unrelated routes closed. Do not change the skill, grant
    lifetime, spending balances or prior usage.
 3. After authenticated session creation, verify the owner, product, connection,
-   commit, private GitHub identity, published skill and assignment. Bind LoomAI
-   to the same session before showing approval. Provision a single
+   commit, private GitHub identity, published skill and assignment. Verify
+   TRACK_ONLY on the matching Brain before showing approval. Provision a single
    `review_tracking_sessions` row with the authorization reference, approved
    expiry in UTC epoch milliseconds, and these lowercase SHA-256 digests:
    `session_digest` hashes the canonical conversation UUID in UTF-8, no LF;
