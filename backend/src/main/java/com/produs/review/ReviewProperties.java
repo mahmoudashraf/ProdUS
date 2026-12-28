@@ -45,6 +45,7 @@ public class ReviewProperties {
     private boolean skillStudioEnabled;
     private boolean adaptiveFollowUps;
     private boolean adaptiveDiscovery;
+    private boolean trackOnlyChat;
     private String managerProjection = "off";
     private int adaptiveTurnSeconds;
     private int adaptiveDeadlineSeconds = 600;
@@ -55,6 +56,7 @@ public class ReviewProperties {
     private long archivedFixedRevision;
 
     boolean adaptive() {
+        if (trackOnlyChat && !adaptiveDiscovery) throw ReviewJson.denied();
         if (!adaptiveFollowUps) {
             if (adaptiveDiscovery) throw ReviewJson.denied();
             return false;
@@ -81,10 +83,20 @@ public class ReviewProperties {
 
         final int micros;
         final int seconds;
+        final java.util.function.Consumer<RepositoryTurn.Usage> recorder;
 
         private RepositoryBudget(int micros, int seconds) {
+            this(micros, seconds, null);
+        }
+
+        private RepositoryBudget(int micros, int seconds, java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
             this.micros = micros;
             this.seconds = seconds;
+            this.recorder = recorder;
+        }
+
+        RepositoryBudget track(java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
+            return new RepositoryBudget(0, seconds, java.util.Objects.requireNonNull(recorder));
         }
 
         int windowMillis() { return (seconds + OVERHEAD_SECONDS) * 1000; }
@@ -93,7 +105,7 @@ public class ReviewProperties {
             int available = (int) (windowMillis / 1000) - OVERHEAD_SECONDS;
             // RepositoryTurn needs at least two whole seconds left after setup.
             if (available < 3) return null;
-            return available >= seconds ? this : new RepositoryBudget(micros, available);
+            return available >= seconds ? this : new RepositoryBudget(micros, available, recorder);
         }
     }
 
@@ -104,6 +116,7 @@ public class ReviewProperties {
 
     String admissionScope(Mode mode) {
         String scope = ReviewJson.hash(ReviewJson.json(List.of(authority(), mode.name(), pilotScope(mode))));
+        if (mode == Mode.SOURCE && trackOnlyChat) scope = ReviewJson.hash(scope + ":chat-usage-v1");
         // Worker policy, never the list of published or selected skills.
         if (mode == Mode.SOURCE && connectedRepositories)
             scope = ReviewJson.hash(scope + ":studio-only");

@@ -98,6 +98,28 @@ it('discloses private access and approves only the pinned profile and one messag
   expect(send).toHaveBeenCalledTimes(2);
 });
 
+it('distinguishes tracking from a free review and binds consent without sending', async () => {
+  const trackingConsent = 'c'.repeat(64);
+  send.mockReset().mockResolvedValueOnce({
+    decisionId: 'intent', query: 'Review this', repository: 'acme/booking', revision: 'a'.repeat(40),
+    privateRepository: true, trackingConsent, specialist: 'repository-review',
+    expiresAt: Date.now() + 300000, maxAreas: 1, perTurn: 0,
+    decisionProfile: { pin: 'pin', profile: { id: 'adaptive.v2' }, maxFollowUps: 1, maxSteers: 6, deadlineSeconds: 600 },
+    skills: [{ area: 'SK_LIB_PERFORMANCE', name: 'Performance', category: 'Performance', description: 'Load', digest: 'p' }],
+  }).mockResolvedValueOnce({ state: 'APPROVED' });
+  render(<ReviewApproval />);
+  fireEvent.click(await screen.findByRole('checkbox', { name: /Performance/ }));
+  expect(screen.getByText(/without a token or spending cap.*Provider charges still apply/)).toBeVisible();
+  expect(screen.queryByText(/Worker reservation/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('checkbox', { name: /I approve/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'Approve for this message' }));
+  await screen.findByText(/Return to your conversation/);
+  expect(send).toHaveBeenLastCalledWith(path + '/decision', headers, expect.objectContaining({
+    approvedDecisionProfile: 'pin', trackingConsent, reservationMicros: 0, approvePrivateRepository: true,
+  }));
+  expect(send).toHaveBeenCalledTimes(2);
+});
+
 it('allows declining without selecting or sending any skills', async () => {
   render(<ReviewApproval />);
   send.mockResolvedValueOnce({ state: 'DECLINED' });

@@ -58,7 +58,8 @@ public class ReviewCommands {
             return object(rs.getString(2));
         }, ref, command);
         if (!prior.isEmpty()) return prior.getFirst();
-        boolean chat = (tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.checkChatOpen(ref);
+        boolean tracking = grant.trackingSession() != null;
+        boolean chat = (tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.checkCommand(grant,deadline);
         if (deadline <= System.currentTimeMillis()) throw denied();
         if (grant.jobId() == null && tool != ReviewTool.START) throw conflict();
 
@@ -71,7 +72,7 @@ public class ReviewCommands {
         String status;
         switch (tool) {
             case START -> {
-                grants.requireAdmission(grant.mode(), grant.plan());
+                grants.requireAdmission(grant.mode(), grant.plan(), tracking);
                 long remaining=deadline-System.currentTimeMillis();
                 if (adaptive && (remaining>config.getAdaptiveDeadlineSeconds()*1000L
                         || remaining<=AdaptivePolicy.needed(config,grant.plan().areas().size())
@@ -98,7 +99,7 @@ public class ReviewCommands {
                     // Commit the whole allowance with the job and its immutable start receipt.
                     int budget = config.admissionReservation(grant.mode(), grant.plan());
                     String scopeColumn = grant.source() ? "source_scope_hash" : "scope_hash";
-                    if (db.update("""
+                    if (!tracking && db.update("""
                             update review_pilot_budget set reserved_micros=reserved_micros+?
                             where singleton=1 and pilot_id=? and binding_id=? and %s=? and reserved_micros+?<=ceiling_micros
                             """.formatted(scopeColumn), budget, config.getPilotId(), grant.bindingId(),

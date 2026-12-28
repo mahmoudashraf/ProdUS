@@ -124,6 +124,82 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void trackingDoesNotChargeOrCapEvenLongNativeResponses() throws Exception {
+        var rows = new ArrayList<RepositoryTurn.Usage>();
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
+                budget, false, true);
+        var request = nativeRequest();
+        request.put("input", List.of(Map.of("role","user","content","history ".repeat(60000))));
+        request.put("max_output_tokens", 4096);
+        request.put("max_tokens", 1024);
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        answer.put("usage", Map.of("input_tokens", 150000, "output_tokens", 13000,
+                "input_tokens_details", Map.of("cached_tokens",11000),
+                "output_tokens_details", Map.of("reasoning_tokens",9000)));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+        exchange(request,200);
+        exchange(request,200);
+        var sent = org.mockito.ArgumentCaptor.forClass(byte[].class);
+        verify(provider,times(2)).nativeResponse(sent.capture(),anyInt());
+        verifyNoMoreInteractions(provider);
+        for (var payload:sent.getAllValues())
+            assertThat(object(payload)).doesNotContainKeys("max_output_tokens","max_tokens","tool_choice");
+        assertThat(rows).containsExactly(
+                new RepositoryTurn.Usage(1,(String)answer.get("model"),150000,13000,11000,9000,true),
+                new RepositoryTurn.Usage(2,(String)answer.get("model"),150000,13000,11000,9000,true));
+        assertThat(turn.outputTokens()).isEqualTo(26000);
+        turn.verify("{\"findings\":[]}");
+    }
+
+    @Test
+    void trackingRecordsIncompleteUsageButRejectsReplayRevocationAndExpiredTurns() throws Exception {
+        var rows = new ArrayList<RepositoryTurn.Usage>();
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+        assertThatThrownBy(() -> new RepositoryTurn(provider, () -> true, until, budget, false, false))
+                .isInstanceOf(RuntimeException.class);
+        turn = new RepositoryTurn(provider, () -> false, until, budget, true, true);
+        exchange(nativeRequest(),400);
+        turn = new RepositoryTurn(provider, () -> true, System.nanoTime(), budget, false, true);
+        exchange(nativeRequest(),400);
+        verifyNoInteractions(provider);
+        turn = new RepositoryTurn(provider, () -> active, until, budget, true, true);
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        answer.put("usage",Map.of("input_tokens",500,"output_tokens",9000));
+        answer.put("status","incomplete");
+        answer.put("incomplete_details",Map.of("reason","max_output_tokens"));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+        exchange(nativeRequest(),400);
+        assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.OUTPUT_LIMIT);
+        exchange(nativeRequest(),400);
+        verify(provider).nativeResponse(any(),anyInt());
+        assertThat(rows).containsExactly(new RepositoryTurn.Usage(1,(String)answer.get("model"),500,9000,null,null,false));
+    }
+
+    @Test
+    void trackingRejectsMalformedAccountingAndFailsClosedOnWriteFailure() throws Exception {
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        var rows = new ArrayList<RepositoryTurn.Usage>();
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+        turn = new RepositoryTurn(provider, () -> true, until, budget, false, true);
+        answer.put("usage",Map.of("input_tokens",100,"output_tokens",50,
+                "input_tokens_details",Map.of("cached_tokens",101)));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)),
+                RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        exchange(nativeRequest(),400);
+        assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.INPUT_USAGE);
+        assertThat(rows).isEmpty();
+        turn = new RepositoryTurn(provider, () -> true, until,
+                budget.track(usage -> { throw conflict(); }), false, true);
+        exchange(nativeRequest(),400);
+        exchange(nativeRequest(),400);
+        verify(provider,times(2)).nativeResponse(any(),anyInt());
+        assertThatThrownBy(() -> turn.verify("{\"findings\":[]}")).isInstanceOf(RuntimeException.class);
+    }
+
+    @Test
     void longDiscoveryPromptKeepsNormalLimitWithoutExtraProviderRequests() throws Exception {
         turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
                 ReviewProperties.RepositoryBudget.EXTENDED, false, true);

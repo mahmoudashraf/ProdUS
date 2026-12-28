@@ -118,3 +118,58 @@ or grant cleanup. It occupies the account across products and month changes unti
 final outcome, revocation, deadline or grant expiry (one hour). An unlinked start
 blocks for one hour. UTC midnight rolls daily totals; the next month needs a new
 operator decision. These are local reservations, not provider invoices.
+
+## One-session tracking (V072)
+
+Default: off. This is for an explicitly authorized private specialist chat
+exercise, not a free review. When matched, ProdUS removes worker spending and
+output-token limits, skips token estimates and reserves no money. Provider
+charges, provider limits, job and turn deadlines, start counts, read-only scope,
+validation and separate approval and send still apply. A direct review never
+uses this exception. LoomAI needs its own matching authorization.
+
+1. Keep starts closed. Verify idle state, backup, migrations, rollback and the
+   matching release. Apply V072 as migration owner. Only the operator may
+   provision the tracking row or set `revoked=true`. Give the receiver and
+   SOURCE worker SELECT on `review_tracking_sessions` and only the worker INSERT
+   on `review_response_usage`. Check column-specific grants on the new
+   `tracking_session` columns: the receiver inserts and reads both, the worker
+   reads the grant. Neither runtime login may own, create, reset, or broaden
+   an exception. Preserve existing role separation.
+2. Enable `produs.review.track-only-chat` only on the paired receiver and
+   adaptive.v2 SOURCE worker for this exercise. Verify the new matching
+   admission scope and heartbeat. Use the consent-aware Studio build. This
+   mode requires an operator pin for chat and rejects ordinary new chat
+   messages; keep unrelated routes closed. Do not change the skill, grant
+   lifetime, spending balances or prior usage.
+3. After authenticated session creation, verify the owner, product, connection,
+   commit, private GitHub identity, published skill and assignment. Bind LoomAI
+   to the same session before showing approval. Provision a single
+   `review_tracking_sessions` row with the authorization reference, approved
+   expiry in UTC epoch milliseconds, and these lowercase SHA-256 digests:
+   `session_digest` hashes the canonical conversation UUID in UTF-8, no LF;
+   `scope_digest` uses `ReviewTracking.scope` over the adaptive policy pin,
+   owner, product, repository digest, skill area and published digest.
+   Never provision from client-provided IDs or include raw credentials.
+4. Check room for the full deadline. Only the approved owner can consent and
+   send. The durable allowance start consumes the session once even on failure.
+   No automatic fallback, manual replay or second attempt. Revoke the pin to
+   block further provider dispatch; keep valid callbacks and cancellation
+   available. Close starts, reconcile both ledgers and verify signed delivery
+   before reverting the paired setting behind holds.
+
+Use this operator readback per job, separately from manager costs:
+
+```sql
+SELECT step, model, count(*) AS responses, sum(input_tokens) AS input_tokens,
+       sum(output_tokens) AS output_tokens, sum(cached_tokens) AS cached_subset,
+       sum(reasoning_tokens) AS reasoning_subset,
+       sum(uncached_quarter_micros) / 4000000.0 AS estimated_uncached_usd
+FROM review_response_usage WHERE job_id = :'job_id' GROUP BY step, model ORDER BY step;
+```
+
+These are provider-reported tokens, including incomplete responses with
+valid usage. Cached input and reasoning output are subsets, not additions.
+Missing usage is unknown, never evidence of zero spend. The uncached estimate
+uses the existing worker rates; a completed provider response is not proof
+of validated findings, a completed review or an acknowledged manager result.

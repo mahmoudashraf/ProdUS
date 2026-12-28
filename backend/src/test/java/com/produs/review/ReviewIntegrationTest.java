@@ -135,6 +135,7 @@ class ReviewIntegrationTest {
         config.setGithubGrantDirectory(null);
         config.setAdaptiveFollowUps(false);
         config.setAdaptiveDiscovery(false);
+        config.setTrackOnlyChat(false);
         config.setSkillStudioEnabled(false);
         db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
@@ -154,6 +155,7 @@ class ReviewIntegrationTest {
         config.setDeliveryEnabled(true);
         db.update("delete from review_grants");
         db.update("delete from review_pilot_budget");
+        db.update("delete from review_response_usage");
         db.update("delete from review_pilot_calls");
         worker.executeNext();
         owner = users.save(User.builder().role(User.UserRole.PRODUCT_OWNER).email(UUID.randomUUID() + "@example.invalid").build());
@@ -1766,6 +1768,13 @@ class ReviewIntegrationTest {
             mvc.perform(chat(path+"/decision",approved)).andExpect(status().isBadRequest());
             approved.put("approvePrivateRepository",true);
         } else assertThat(preview).doesNotContainKey("privateRepository");
+        if (config.isTrackOnlyChat()) {
+            assertThat(preview).containsEntry("perTurn",0);
+            mvc.perform(chat(path+"/decision",approved)).andExpect(status().isBadRequest());
+            approved.put("trackingConsent",hash("stale"));
+            mvc.perform(chat(path+"/decision",approved)).andExpect(status().isForbidden());
+            approved.put("trackingConsent",preview.get("trackingConsent"));
+        }
         ok(chat(path+"/decision",approved));
         assertThat(ok(chat(path+"/status",Map.of("approvalHandle",handle)))).containsEntry("state","APPROVED");
         assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",Integer.class,owner.getId())).isZero();
@@ -2074,11 +2083,13 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.params.ParameterizedTest
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
-            "direct-full","chat-private-discover","chat-private-relinked-discover",
+            "direct-full","chat-private-discover","chat-private-relinked-discover","chat-private-tracking-discover",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
             @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         boolean chat=scenario.startsWith("chat");
+        boolean tracking=scenario.contains("tracking");
+        config.setTrackOnlyChat(tracking);
         boolean empty=scenario.endsWith("discover");
         boolean full=scenario.endsWith("full");
         boolean citations=scenario.contains("citations");
@@ -2097,9 +2108,46 @@ class ReviewIntegrationTest {
         if (chat) {
             if (scenario.startsWith("chat-private-")) openChat(Files.createDirectory(root.resolve("grants")),27L);
             else openChat();
+            if (tracking) {
+                String conversation = room.substring(room.lastIndexOf('/')+1);
+                var source = repositories.require(owner.getId(),engage.getProductId(),engage.getSourceId());
+                var skill = StudioCatalog.offers(db,config).stream()
+                        .filter(card -> card.area().equals("SK_LIB_PERFORMANCE")).findFirst().orElseThrow();
+                String scope = ReviewTracking.scope(config,owner.getId(),engage.getProductId(),source.digest(),skill);
+                mvc.perform(chat(room+"/specialist-approvals",Map.of("query",question))).andExpect(status().isForbidden());
+                db.update("""
+                        insert into review_tracking_sessions(session_digest,scope_digest,expires_at,approval_ref)
+                        values(?,?,?,'exercise')
+                        """,hash(conversation),scope,System.currentTimeMillis()+1200000);
+                var pin = ReviewTracking.available(db,config,conversation);
+                assertThatThrownBy(() -> ReviewTracking.available(db,config,UUID.randomUUID().toString()))
+                        .isInstanceOf(ResponseStatusException.class);
+                assertThat(pin.matches(config,UUID.randomUUID(),engage.getProductId(),source.digest(),skill)).isFalse();
+                assertThat(pin.matches(config,owner.getId(),engage.getProductId(),hash("wrong revision"),skill)).isFalse();
+                assertThat(pin.matches(config,owner.getId(),UUID.randomUUID(),source.digest(),skill)).isFalse();
+                assertThat(pin.matches(config,owner.getId(),engage.getProductId(),source.digest(),
+                        StudioCatalog.offers(db,config).stream().filter(card -> !card.equals(skill)).findFirst().orElseThrow())).isFalse();
+                assertThatThrownBy(() -> pin.requireActive(pin.expiresAt()+1)).isInstanceOf(ResponseStatusException.class);
+                db.update("update review_tracking_sessions set expires_at=? where session_digest=?",
+                        System.currentTimeMillis()+5000,hash(conversation));
+                assertThatThrownBy(() -> ReviewTracking.available(db,config,conversation)).isInstanceOf(ResponseStatusException.class);
+                db.update("update review_tracking_sessions set expires_at=? where session_digest=?",pin.expiresAt(),hash(conversation));
+                db.update("update review_pilot_budget set reserved_micros=ceiling_micros");
+                db.update("update review_allowances set monthly_worker_micros=1, daily_worker_micros=1 where owner_id=?",owner.getId());
+                assertThat(ReviewAllowance.capacity(db,owner.getId(),900000).reason()).isNotNull();
+            }
             ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
                     .header("Idempotency-Key","only-send"));
             ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+            if (tracking) {
+                String conversation = room.substring(room.lastIndexOf('/')+1);
+                assertThatThrownBy(() -> ReviewTracking.available(db, config, conversation))
+                        .isInstanceOf(ResponseStatusException.class);
+                assertThat(grants.lock(ref).trackingSession()).isEqualTo(hash(conversation));
+                assertThat(grants.lock(ref).sourceBudgetMicros()).isZero();
+                assertThat(db.queryForObject("select worker_micros from review_allowance_starts where owner_id=?",
+                        Integer.class,owner.getId())).isZero();
+            }
             grant=Map.of("snapshotRef",grants.lock(ref).snapshotRef());
             evidence=(String)((List<?>)ok(signed(AUTH,authorization())).get("evidenceScope")).getFirst();
         } else {
@@ -2119,6 +2167,11 @@ class ReviewIntegrationTest {
             when(reviewer.review(any(),any())).thenAnswer(invocation->{
                 CodexReadiness.Task task=invocation.getArgument(0);
                 task.adaptive().check(task);
+                if (tracking) {
+                    var budget=(ReviewProperties.RepositoryBudget)context.arguments().getLast();
+                    assertThat(budget.micros).isZero();
+                    budget.recorder.accept(new RepositoryTurn.Usage(1,CodexReadiness.MODEL,500,50,10,5,true));
+                }
                 assertThat(task.thread()).isEqualTo(calls.getAndIncrement()==0?null:thread);
                 var result=new HashMap<String,Object>();
                 result.put("revision",pin.revision());
@@ -2151,6 +2204,12 @@ class ReviewIntegrationTest {
             assertThatThrownBy(()->commands.execute(ReviewTool.START,beyond)).isInstanceOf(ResponseStatusException.class);
             assertThat(grants.lock(ref).jobId()).isNull();
             var receipt=commands.execute(ReviewTool.START,start());
+            if (tracking) {
+                db.update("update review_tracking_sessions set revoked=true where session_digest=?",grants.lock(ref).trackingSession());
+                assertThatThrownBy(() -> ReviewTracking.find(db,config,grants.lock(ref).trackingSession())
+                        .requireActive(grants.lock(ref).deadline())).isInstanceOf(ResponseStatusException.class);
+                db.update("update review_tracking_sessions set revoked=false where session_digest=?",grants.lock(ref).trackingSession());
+            }
             var instance=privateWorker();
             ReflectionTestUtils.setField(instance,"connectedSession",session);
             when(session.root()).thenReturn(root);
@@ -2237,6 +2296,12 @@ class ReviewIntegrationTest {
         var saved=grants.lock(ref);
         assertThat(grants.sourceComplete(saved)).isTrue();
         assertThat(saved.watermark()).isEqualTo(3);
+        if (tracking) {
+            assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls",Integer.class)).isZero();
+            assertThat(db.queryForObject("select sum(input_tokens) from review_response_usage",Integer.class)).isEqualTo(1500);
+            assertThat(db.queryForObject("select sum(uncached_quarter_micros) from review_response_usage",Long.class))
+                    .isEqualTo(3L * (500 * 3 + 50 * 18));
+        }
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(900000);
         var status=commands.execute(ReviewTool.STATUS,args("read"));
         assertThat((List<?>)status.get("events")).isEmpty();

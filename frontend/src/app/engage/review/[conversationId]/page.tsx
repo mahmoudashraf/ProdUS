@@ -27,6 +27,7 @@ type Preview = {
   skills: SkillCard[];
   maxAreas: number;
   perTurn: number;
+  trackingConsent?: string;
   decisionProfile?: ReviewAllowance['decisionProfile'];
   expiresAt: number;
 };
@@ -57,6 +58,13 @@ export default function ReviewApproval() {
       void engage<Preview>(path + '/review', headers)
         .then(preview => {
           if (!active) return;
+          if (preview.trackingConsent !== undefined
+            ? !preview.privateRepository || preview.decisionProfile?.profile.id !== 'adaptive.v2'
+              || preview.perTurn !== 0 || !/^[0-9a-f]{64}$/.test(preview.trackingConsent)
+            : !Number.isSafeInteger(preview.perTurn) || preview.perTurn <= 0) {
+            close();
+            return;
+          }
           setIntent({ preview, headers });
           timer = setTimeout(
             () => setResult(previous => previous ?? 'ERROR'),
@@ -91,6 +99,7 @@ export default function ReviewApproval() {
               retainFindings: true,
               ...(preview.privateRepository ? { approvePrivateRepository: true } : {}),
               ...(preview.decisionProfile ? { approvedDecisionProfile: preview.decisionProfile.pin } : {}),
+              ...(preview.trackingConsent ? { trackingConsent: preview.trackingConsent } : {}),
               decisionId,
               repository,
               revision,
@@ -175,14 +184,15 @@ export default function ReviewApproval() {
                   (optional ? preview.decisionProfile?.profile?.id === 'adaptive.v2'
                     ? ' + 1 optional follow-up to recheck or discover findings in the same topic and session'
                     : ' + 1 optional follow-up on those findings in the same session' : '') +
-                  ' · Worker reservation: $' +
-                  (reservationMicros / 1000000).toFixed(2)
+                  (preview.trackingConsent ? '' : ' · Worker reservation: $' + (reservationMicros / 1000000).toFixed(2))
                 : 'No reviews selected'}
             </Typography>
             <Typography variant="body2" color="text.secondary">
               {preview.privateRepository && 'When you send, ProdUS will recheck read-only access through your GitHub connection. '}
               Codex may send file paths and code to OpenAI. LoomAI receives findings and references.
-              The reservation excludes manager usage. Approval expires at{' '}
+              {' '}{preview.trackingConsent
+                ? 'This review records usage without a token or spending cap. Provider charges still apply.'
+                : 'The reservation excludes manager usage.'} Approval expires at{' '}
               {new Date(preview.expiresAt).toLocaleTimeString()}.
             </Typography>
             {preview.decisionProfile && (

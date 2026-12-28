@@ -233,11 +233,14 @@ class PilotReviewWorker {
         if (adaptive!=null) {
             int pending=grant.plan().areas().size()-adaptive.state().advanced();
             if (grant.deadline()-now<=AdaptivePolicy.needed(config,1+pending,pending)
-                    || step*config.reservation(grant.mode())>grant.sourceBudgetMicros()) {
+                    || step > grant.plan().turns() + AdaptivePolicy.optional(grant.plan().areas().size())
+                    || grant.trackingSession()==null && step*config.reservation(grant.mode())>grant.sourceBudgetMicros()) {
                 fail(grant,"The remaining approved turns no longer fit.");
                 return null;
             }
             budget=config.repositoryBudget();
+            if (grant.trackingSession()!=null)
+                budget=budget.track(usage -> recordUsage(grant.jobId(), step, usage));
         }
         int requiredMillis = budget != null ? budget.windowMillis() :
                 codex == null && category == null ? 16_000 : 24_000;
@@ -306,7 +309,7 @@ class PilotReviewWorker {
                     instruction, grant.plan(), grant.methodDigest(),
                     grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()),adaptive);
         }
-        int reserve = config.reservation(grant.mode());
+        int reserve = grant.trackingSession()==null ? config.reservation(grant.mode()) : 0;
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""
                 update review_pilot_budget set reserved_micros=reserved_micros+?
                 where singleton=1 and scope_hash=? and reserved_micros+?<=ceiling_micros
@@ -324,6 +327,16 @@ class PilotReviewWorker {
                 grant.ownerId(), grant.productId(), budget);
     }
 
+    // Called outside the claim/finish transactions, before interpreting the response.
+    void recordUsage(String job, int step, RepositoryTurn.Usage usage) {
+        if (db.update("""
+                insert into review_response_usage(job_id,step,ordinal,model,input_tokens,output_tokens,
+                    cached_tokens,reasoning_tokens,provider_completed,uncached_quarter_micros) values(?,?,?,?,?,?,?,?,?,?)
+                """, job,step,usage.ordinal(),usage.model(),usage.input(),usage.output(),
+                usage.cached(),usage.reasoning(),usage.completed(),usage.uncachedQuarterMicros())!=1)
+            throw ReviewJson.conflict();
+    }
+
     private ReviewGrants.Snapshot verified(Grant grant) {
         if (!grant.active()) return null;
         if (grant.deadline() <= System.currentTimeMillis()) {
@@ -332,6 +345,8 @@ class PilotReviewWorker {
         }
         try {
             grants.requireCurrentMethod(grant);
+            if (grant.trackingSession()!=null)
+                ReviewTracking.find(db,config,grant.trackingSession()).requireActive(grant.deadline());
             return grants.verify(grant);
         } catch (ResponseStatusException blocked) {
             events.stop(grant.grantRef(), "failed");

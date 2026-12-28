@@ -143,3 +143,5 @@ databaseChangeLog:
       file: db/changelog/V070__release_opportunities.sql
   - include:
       file: db/changelog/V071__team_coverage.sql
+  - include:
+      file: db/changelog/V072__review_tracking.sql

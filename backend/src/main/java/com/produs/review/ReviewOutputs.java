@@ -37,8 +37,8 @@ class ReviewOutputs {
         if (!specialist.equals(grant.specialistId()) || !grant.bindingId().equals(request.get("bindingId"))
                 || !grant.applicationSubject().equals(request.get("applicationSubject"))) throw denied();
         if (grant.jobId() == null) {
-            grants.requireAdmission(grant.mode(), grant.plan());
-            grants.checkChatOpen(grant.grantRef());
+            grants.checkCommand(grant, System.currentTimeMillis());
+            grants.requireAdmission(grant.mode(), grant.plan(), grant.trackingSession()!=null);
             db.update("update review_grants set owner_target='engage:claimed' where grant_ref=? and owner_target='engage'",
                     grant.grantRef());
         }

@@ -78,6 +78,7 @@ class EngageMessages {
                 }
                 grant = approvals.redeem(owner,id,key,question,handle,prepared);
             } else {
+                if (review.isTrackOnlyChat()) throw denied();
                 if (!body.keySet().equals(Set.of("query"))) throw invalid();
                 grant = null;
                 db.update("delete from engage_approvals where conversation_id=?", id);

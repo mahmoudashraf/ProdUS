@@ -22,7 +22,11 @@ final class ReviewAllowance {
     }
 
     static Capacity capacity(JdbcTemplate db, UUID owner, int minimumCost) {
-        return check(db, owner, minimumCost, LocalDateTime.now(UTC).truncatedTo(MILLIS));
+        return capacity(db, owner, minimumCost, null);
+    }
+
+    static Capacity capacity(JdbcTemplate db, UUID owner, int minimumCost, ReviewTracking tracking) {
+        return check(db, owner, minimumCost, LocalDateTime.now(UTC).truncatedTo(MILLIS), tracking);
     }
 
     static String note(JdbcTemplate db, UUID owner, int workerCostMicros) {
@@ -34,6 +38,11 @@ final class ReviewAllowance {
     }
 
     static void admit(JdbcTemplate db, UUID owner, String requestId, int workerCostMicros, Clock clock) {
+        admit(db, owner, requestId, workerCostMicros, clock, null);
+    }
+
+    static void admit(JdbcTemplate db, UUID owner, String requestId, int workerCostMicros, Clock clock,
+                      ReviewTracking tracking) {
         if (!TransactionSynchronizationManager.isActualTransactionActive()
                 || TransactionSynchronizationManager.isCurrentTransactionReadOnly())
             throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Review approval requires a transaction.");
@@ -49,11 +58,15 @@ final class ReviewAllowance {
         if (db.queryForList("select id from users where id=? for update", UUID.class, owner).isEmpty())
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Review account unavailable.");
         var now = LocalDateTime.ofInstant(clock.instant(), UTC).truncatedTo(MILLIS);
-        var capacity = check(db, owner, workerCostMicros, now);
+        var capacity = check(db, owner, workerCostMicros, now, tracking);
         if (capacity.status() != null) throw new ResponseStatusException(capacity.status(), capacity.reason());
 
         try {
-            db.update("""
+            if (tracking != null) db.update("""
+                    insert into review_allowance_starts(owner_id, request_id, month_start, started_at_utc,
+                        worker_micros, tracking_session) values (?, ?, ?, ?, 0, ?)
+                    """, owner, request, now.toLocalDate().withDayOfMonth(1), now, tracking.sessionDigest());
+            else db.update("""
                     insert into review_allowance_starts(owner_id, request_id, month_start, started_at_utc, worker_micros)
                     values (?, ?, ?, ?, ?)
                     """, owner, request, now.toLocalDate().withDayOfMonth(1), now, workerCostMicros);
@@ -63,8 +76,10 @@ final class ReviewAllowance {
         }
     }
 
-    private static Capacity check(JdbcTemplate db, UUID owner, int cost, LocalDateTime now) {
-        if (cost <= 0) return new Capacity(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
+    private static Capacity check(JdbcTemplate db, UUID owner, int cost, LocalDateTime now, ReviewTracking tracking) {
+        if (tracking == null ? cost <= 0 : cost != 0 || tracking.revoked()
+                || tracking.expiresAt() <= now.toInstant(UTC).toEpochMilli())
+            return new Capacity(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
         var day = now.toLocalDate();
         var month = day.withDayOfMonth(1);
         Capacity limit = db.query("""
@@ -88,10 +103,11 @@ final class ReviewAllowance {
                 return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has expired. Contact support.");
             if (rs.getLong("month_starts") <= 0)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for this month.");
-            if (rs.getLong("month_micros") < cost)
+            if (tracking == null && rs.getLong("month_micros") < cost)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough monthly allowance for this review.");
             if (rs.getLong("day_starts") <= 0)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for today (UTC).");
+            if (tracking != null) return new Capacity(0, null, null);
             if (rs.getLong("day_micros") < cost)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough daily allowance for this review today (UTC).");
             return new Capacity(Math.min(rs.getInt("month_micros"), rs.getInt("day_micros")), null, null);

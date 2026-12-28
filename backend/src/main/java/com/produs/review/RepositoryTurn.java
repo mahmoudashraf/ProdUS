@@ -12,7 +12,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 /**
  * Model connection only. Codex owns the transcript, reasoning, tools and checkout.
- * The worker holds the OpenAI key and charges every request to the active grant.
+ * The worker holds the OpenAI key and accounts for each response against the active grant.
  */
 final class RepositoryTurn {
     private static final int NORMAL_OUTPUT = 4096;
@@ -29,6 +29,12 @@ final class RepositoryTurn {
     private final int reservation;
     private final boolean overview;
     private final boolean extendedOutput;
+    record Usage(int ordinal, String model, int input, int output, Integer cached, Integer reasoning,
+                 boolean completed) {
+        // Same uncached estimate as funded reviews, never a reservation or an invoice.
+        long uncachedQuarterMicros() { return 3L * input + 18L * output; }
+    }
+    private final java.util.function.Consumer<Usage> recorder;
     private Rejection rejection;
     private int requestedLimit;
     private int responses;
@@ -53,6 +59,8 @@ final class RepositoryTurn {
         this.active = active;
         this.deadline = deadline;
         this.reservation = budget.micros;
+        this.recorder = budget.recorder;
+        if (recorder != null && !discovery) throw denied();
         this.overview = overview;
         this.extendedOutput = discovery && !overview && budget.micros == ReviewProperties.RepositoryBudget.EXTENDED.micros;
     }
@@ -125,14 +133,14 @@ final class RepositoryTurn {
         request.put("service_tier","default");
         // Quarter-microdollars for gpt-5.4-mini: 3 per input token and 18 per output.
         // Charge uncached rates; allow for protocol overhead before sending, then account actuals.
-        int remaining = reservation * 4 - inputTokens * 3 - outputTokens * 18;
+        int remaining = recorder == null ? reservation * 4 - inputTokens * 3 - outputTokens * 18 : 0;
         // The native thread grows across topics. Before another exploration call,
         // estimate three context replays (explore, answer, correct) with room
         // for new tool output. This is a scheduling hint, not the spend guard.
         long explorationHeadroom = 3L * 3 * (lastInputTokens + 8192) + 18L * (NORMAL_OUTPUT + 2048 + 1024);
         boolean finish = responses > 0 && (seconds <= 32
-                || remaining < explorationHeadroom
-                || remaining <= reservation * (overview ? 3 : 1.5));
+                || recorder == null && (remaining < explorationHeadroom
+                || remaining <= reservation * (overview ? 3 : 1.5)));
         if (finish) {
             request.put("tool_choice", "none");
             addGuidance(request, "Return the structured result now from inspected evidence only. "
@@ -143,6 +151,23 @@ final class RepositoryTurn {
                     : "Prioritize the most relevant evidence for this objective. ")
                     + "Use focused command output, group related reads, and finish as soon as evidence suffices.");
         }
+        if (recorder == null) {
+            requestedLimit = fundedLimit(request, remaining, seconds);
+            request.put("max_output_tokens",requestedLimit);
+        } else {
+            // Let the provider apply its native context/output limits, not a client or proxy reservation.
+            request.remove("max_output_tokens");
+            request.remove("max_tokens");
+            request.remove("max_completion_tokens");
+        }
+        seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
+        if (seconds < 2 || !active.getAsBoolean()) throw denied();
+        var reply = object(provider.nativeResponse(json(request).getBytes(UTF_8),Math.min(45,seconds)).orElseThrow());
+        if (recorder != null) recordUsage(reply);
+        return validate(reply, remaining);
+    }
+
+    private int fundedLimit(Map<String,Object> request, int remaining, int seconds) {
         int estimate = json(request).getBytes(UTF_8).length + 1024;
         // Native history contains encrypted reasoning. Bytes become a poor upper bound as
         // a thread grows; count the actual input before denying an otherwise funded call.
@@ -157,8 +182,6 @@ final class RepositoryTurn {
                         || tokens <= 0 || tokens > 2 * 1024 * 1024) throw denied();
                 estimate = tokens + 128;
             }
-            seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
-            if (seconds < 2 || !active.getAsBoolean()) throw denied();
         }
         // Only spend surplus on longer native reasoning. Leave two context replays,
         // a normal answer and a citation correction before raising the output ceiling.
@@ -166,10 +189,32 @@ final class RepositoryTurn {
         int available = remaining - 3 * estimate;
         int limit = extendedOutput && available >= reserve + 18L * DISCOVERY_OUTPUT
                 ? DISCOVERY_OUTPUT : Math.min(NORMAL_OUTPUT, available / 18);
-        if (limit < 512 || !active.getAsBoolean() || System.nanoTime() >= deadline) throw denied();
-        requestedLimit = limit;
-        request.put("max_output_tokens",limit);
-        var reply = object(provider.nativeResponse(json(request).getBytes(UTF_8),Math.min(45,seconds)).orElseThrow());
+        if (limit < 512) throw denied();
+        return limit;
+    }
+
+    private Integer subset(Object details, String key, int total, Rejection reason) {
+        if (details == null) return null;
+        if (!(details instanceof Map<?,?> map)) throw reject(reason);
+        if (map.get(key)==null) return null;
+        if (!(map.get(key) instanceof Integer n) || n < 0 || n > total) throw reject(reason);
+        return n;
+    }
+
+    private void recordUsage(Map<String,Object> reply) {
+        if (reply.get("usage") == null) return;
+        if (!(reply.get("model") instanceof String model) || !List.of(MODEL, MODEL+"-2026-03-17").contains(model))
+            throw reject(Rejection.MODEL);
+        if (!(reply.get("usage") instanceof Map<?,?> usage)
+                || !(usage.get("input_tokens") instanceof Integer in) || in < 0) throw reject(Rejection.INPUT_USAGE);
+        if (!(usage.get("output_tokens") instanceof Integer out) || out < 0) throw reject(Rejection.OUTPUT_USAGE);
+        recorder.accept(new Usage(responses+1, model, in, out,
+                subset(usage.get("input_tokens_details"), "cached_tokens", in, Rejection.INPUT_USAGE),
+                subset(usage.get("output_tokens_details"), "reasoning_tokens", out, Rejection.OUTPUT_USAGE),
+                "completed".equals(reply.get("status")) && reply.get("error")==null && reply.get("incomplete_details")==null));
+    }
+
+    private byte[] validate(Map<String,Object> reply, int remaining) {
         if (reply.get("error") != null) throw reject(Rejection.PROVIDER_ERROR);
         if ("incomplete".equals(reply.get("status")) || reply.get("incomplete_details") != null) {
             boolean capped = reply.get("incomplete_details") instanceof Map<?,?> details
@@ -182,14 +227,14 @@ final class RepositoryTurn {
         if (!(reply.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer in) || in <= 0) throw reject(Rejection.INPUT_USAGE);
         if (!(usage.get("output_tokens") instanceof Integer out) || out <= 0) throw reject(Rejection.OUTPUT_USAGE);
-        if (out > limit) throw reject(Rejection.EXCESS_OUTPUT);
-        if (3L*in + 18L*out > remaining) throw reject(Rejection.RESERVATION);
+        if (recorder == null && out > requestedLimit) throw reject(Rejection.EXCESS_OUTPUT);
+        if (recorder == null && 3L*in + 18L*out > remaining) throw reject(Rejection.RESERVATION);
         if (!active.getAsBoolean()) throw reject(Rejection.INACTIVE);
         if (!(reply.get("output") instanceof List<?> items) || items.isEmpty()) throw reject(Rejection.EMPTY_OUTPUT);
         responses++;
         lastInputTokens = in;
-        inputTokens += in;
-        outputTokens += out;
+        inputTokens = Math.addExact(inputTokens, in);
+        outputTokens = Math.addExact(outputTokens, out);
         finalText = null;
         for (var raw : items) {
             if (!(raw instanceof Map<?,?> item) || item.get("status")!=null && !"completed".equals(item.get("status")))

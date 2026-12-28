@@ -84,6 +84,7 @@ class EngageApprovals {
     @Transactional
     public Map<String,Object> request(String id, String query) {
         var room = lock(id);
+        if (review.isTrackOnlyChat()) ReviewTracking.available(db, review, id);
         if (room.workId() != null || room.pendingKey() != null || !review.isStartsEnabled()) throw conflict();
         var target = target(null);
         String handle = UUID.randomUUID().toString();
@@ -110,12 +111,14 @@ class EngageApprovals {
         var intent = intent(id);
         if (!"PENDING".equals(intent.state())) throw conflict();
         var target = target(intent).repository();
-        var options = store.options(user, settings.getProductId(), settings.getSourceId());
+        var tracking = review.isTrackOnlyChat() ? ReviewTracking.available(db, review, id) : null;
+        var options = store.options(user, settings.getProductId(), settings.getSourceId(), tracking);
         if (!options.sourceAvailable() || options.maxAreas() < 1 || options.skills() == null) throw conflict();
         var preview = new LinkedHashMap<String,Object>(Map.of("decisionId",intent.decisionId(),"query",intent.question(),"expiresAt",intent.expiresAt(),
                 "repository", target.name(), "revision",target.revision(), "specialist",review.getSpecialistId(),
                 "skills",options.skills(),"maxAreas",options.maxAreas(),"perTurn",options.reservationMicrosPerTurn()));
         if (target.privateRepositoryId() != null) preview.put("privateRepository",true);
+        if (tracking != null) preview.put("trackingConsent", tracking.consent());
         if (options.decisionProfile()!=null) preview.put("decisionProfile",options.decisionProfile());
         return preview;
     }
@@ -133,13 +136,14 @@ class EngageApprovals {
         var fields = new HashSet<>(Set.of("decisionId","approve","repository","revision","specialist","areas","digests","reservationMicros"));
         if (Boolean.TRUE.equals(body.get("retainFindings"))) fields.add("retainFindings");
         if (review.adaptive()) fields.add("approvedDecisionProfile");
+        if (review.isTrackOnlyChat()) fields.add("trackingConsent");
         var target = target(intent);
         if (target.link() != null) fields.add("approvePrivateRepository");
         if (!Boolean.TRUE.equals(body.get("approve")) || !body.keySet().equals(fields))
             throw invalid();
-        var choice = selection(body,target.repository());
+        var choice = selection(id,body,target.repository());
         var approved = StudioCatalog.bind(db,review,new ReviewPlan(choice.reviewAreas(),true),choice.approvedSkillDigests());
-        grants.requireAdmission(ReviewProperties.Mode.SOURCE,approved);
+        grants.requireAdmission(ReviewProperties.Mode.SOURCE,approved,review.isTrackOnlyChat());
         var selected = new HashMap<>(body);
         if (target.link() != null) selected.put("privateBinding",target.binding());
         db.update("update engage_approvals set decision='APPROVED',selection=?,question=null where conversation_id=?",
@@ -147,7 +151,7 @@ class EngageApprovals {
         return Map.of("state","APPROVED");
     }
 
-    private OwnerReviewStore.Selection selection(Map<String,Object> body, ReviewRepository target) {
+    private OwnerReviewStore.Selection selection(String conversation, Map<String,Object> body, ReviewRepository target) {
         if (target.privateRepositoryId() != null && (!Boolean.TRUE.equals(body.get("approvePrivateRepository"))
                 || !Boolean.TRUE.equals(body.get("retainFindings")))) throw invalid();
         if (!target.name().equals(body.get("repository")) || !target.revision().equals(body.get("revision"))
@@ -165,6 +169,13 @@ class EngageApprovals {
         String profile = body.containsKey("approvedDecisionProfile") ? id(body,"approvedDecisionProfile") : null;
         AdaptivePolicy.approve(review,plan,profile,Boolean.TRUE.equals(body.get("retainFindings")),false);
         int quote = review.admissionReservation(ReviewProperties.Mode.SOURCE, plan);
+        if (review.isTrackOnlyChat()) {
+            var pin = ReviewTracking.available(db, review, conversation);
+            if (!pin.consent().equals(body.get("trackingConsent"))) throw denied();
+            pin.require(review, settings.getOwnerId(), settings.getProductId(), target,
+                    StudioCatalog.bind(db, review, plan, digests));
+            quote = 0;
+        } else if (body.containsKey("trackingConsent")) throw denied();
         if (!Integer.valueOf(quote).equals(body.get("reservationMicros"))) throw conflict();
         return new OwnerReviewStore.Selection(settings.getProductId(), null, List.of(target.source().repositoryId()),
                 true, UUID.randomUUID(), false, target.digest(), target.revision(), false, true, false,
@@ -185,7 +196,7 @@ class EngageApprovals {
         if (settings.getPrivateRepositoryId() == null) return null;
         var intent = approved(id,query,handle,null);
         var target = target(intent);
-        selection(object(intent.selection()),target.repository());
+        selection(id,object(intent.selection()),target.repository());
         db.update("update engage_approvals set bound_key=? where conversation_id=?",key,id);
         return target;
     }
@@ -199,7 +210,7 @@ class EngageApprovals {
         var intent = approved(id,query,handle,prepared == null ? null : key);
         var target = target(intent);
         if (target.link() != null && !target.equals(prepared)) throw denied();
-        var grant = store.approve(user, selection(object(intent.selection()),target.repository()), id, key);
+        var grant = store.approve(user, selection(id,object(intent.selection()),target.repository()), id, key);
         // approve holds the product lock also used by disconnect and relink.
         if (prepared != null && !prepared.equals(target(intent))) throw denied();
         if (!review.matches(grant) || !grant.source()) throw denied();
@@ -224,6 +235,7 @@ class EngageApprovals {
                 select conversation_id from engage_conversations where work_grant=? and owner_id=? and target_hash=?
                 """,String.class,grant.grantRef(),grant.ownerId(),settings.target(review));
         if (rooms.size()!=1) throw denied();
+        if (grant.trackingSession()!=null && !hash(rooms.getFirst()).equals(grant.trackingSession())) throw denied();
         checkPrivateLink(rooms.getFirst(),pin);
     }
 

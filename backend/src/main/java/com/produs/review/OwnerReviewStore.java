@@ -71,6 +71,10 @@ class OwnerReviewStore {
 
     @Transactional(readOnly = true)
     public Options options(User owner, UUID product, UUID repositoryId) {
+        return options(owner, product, repositoryId, null);
+    }
+
+    Options options(User owner, UUID product, UUID repositoryId, ReviewTracking tracking) {
         check(owner);
         if (db.queryForObject("select count(*) from product_profiles where id=? and owner_id=?",
                 Integer.class, product, owner.getId()) != 1) throw denied();
@@ -119,20 +123,28 @@ class OwnerReviewStore {
         var skills = repository ? StudioCatalog.offers(db, config) : List.<StudioSkill.Card>of();
         if (config.adaptive()) skills=skills.stream()
                 .filter(skill -> StudioSkill.topic(skill.area()) && !ReviewPlan.inventory(skill.area())).toList();
+        if (tracking != null) {
+            String repositoryDigest = digest;
+            skills = skills.stream().filter(skill ->
+                    tracking.matches(config, owner.getId(), product, repositoryDigest, skill)).toList();
+        }
         var areas = repository && !config.isConnectedRepositories() ? ReviewPlan.ORIGINAL
                 : skills.stream().map(StudioSkill.Card::area).toList();
-        int workerMicros = source == null ? 0 : grants.availableMicros(Mode.SOURCE);
+        int workerMicros = source == null || tracking != null ? 0 : grants.availableMicros(Mode.SOURCE);
         String codeNote = null;
         if (config.isConnectedRepositories() && source != null) {
             var allowance = ReviewAllowance.capacity(db, owner.getId(),
-                    (config.adaptive() ? 3 : 2) * config.reservation(Mode.SOURCE));
+                    tracking == null ? (config.adaptive() ? 3 : 2) * config.reservation(Mode.SOURCE) : 0, tracking);
             workerMicros = Math.min(workerMicros, allowance.micros());
             codeNote = allowance.reason();
         }
         // All choices have the same cost. Reserve one turn for the overview, not an area.
         int perJob = Math.min(ReviewPlan.MAX_AREAS, areas.size());
-        int maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, perJob);
-        if (config.adaptive()) maxAreas = AdaptivePolicy.maxAreas(config, perJob, workerMicros);
+        int maxAreas;
+        if (tracking != null) maxAreas = codeNote == null && config.isStartsEnabled() && config.isDeliveryEnabled()
+                && perJob == 1 && AdaptivePolicy.fits(config, 1) ? 1 : 0;
+        else if (config.adaptive()) maxAreas = AdaptivePolicy.maxAreas(config, perJob, workerMicros);
+        else maxAreas = Math.clamp(workerMicros / config.reservation(Mode.SOURCE) - 1, 0, perJob);
         boolean canReadCode = source != null && (source.repositoryId() == null
                 ? workerMicros >= config.admissionReservation(Mode.SOURCE) : maxAreas > 0);
         boolean canReadEvidence = grants.available(config.isOwnerEvidenceEnabled() ? Mode.EVIDENCE : Mode.LEGACY);
@@ -157,7 +169,7 @@ class OwnerReviewStore {
         return new Options(canReadCode || canReadEvidence, config.adaptive()?List.of():choices, recent, config.synthetic(),
                 source != null || config.synthetic() ? digest : null, source,
                 source == null ? null : config.getSourceScanId(), config.isOwnerEvidenceEnabled() && !config.adaptive(), canReadCode,
-                canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : config.repositoryBudget().micros,
+                canReadEvidence, note, maxAreas, areas, areas.isEmpty() ? null : tracking == null ? config.repositoryBudget().micros : 0,
                 areas.isEmpty() ? null : 1, areas.isEmpty() ? null : config.adaptive()
                         ? config.getAdaptiveDeadlineSeconds() : ReviewRuntimeClient.START_ASSERTION_SECONDS,
                 config.isConnectedRepositories() ? skills : null,
@@ -174,6 +186,8 @@ class OwnerReviewStore {
     Grant approve(User owner, Selection selection, String conversation, String requestKey) {
         if ((conversation==null)!=(requestKey==null)) throw invalid();
         check(owner);
+        var tracking = config.isTrackOnlyChat() && conversation != null
+                ? ReviewTracking.available(db, config, conversation) : null;
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;
@@ -225,16 +239,22 @@ class OwnerReviewStore {
             return grant;
         }
         plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests());
+        if (tracking != null) {
+            if (!connected || !selection.retainFindings() || verifying) throw denied();
+            tracking.require(config, owner.getId(), selection.productId(),
+                    grants.connectedSource(owner.getId(), selection.productId(), selection.scanId(), ids), plan);
+        }
         if (config.isConnectedRepositories()) {
-            int reservation = config.admissionReservation(mode, plan);
+            int reservation = tracking == null ? config.admissionReservation(mode, plan) : 0;
             if (connected && !selection.approves(reservation))
                 throw new ResponseStatusException(HttpStatus.PRECONDITION_FAILED,
                         "Review the current budget reservation and approve it again. No new review started.");
-            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), reservation);
+            ReviewAllowance.admit(db, owner.getId(), selection.requestId().toString(), reservation,
+                    java.time.Clock.systemUTC(), tracking);
         }
         var issued = grants.issue(owner, new ReviewGrants.Approval(selection.productId(), selection.scanId(), ids, true),
                 selection.approveSyntheticReview(), selection.approvedSourceRevision(), selection.approveOwnerEvidence(),
-                selection.approveSecurityGuidance(), plan, verification);
+                selection.approveSecurityGuidance(), plan, verification, tracking);
         String ref = id(issued, "reviewGrantRef");
         db.update("update review_grants set owner_request_id=?,owner_target=? where grant_ref=?",
                 selection.requestId(), runtime.target(), ref);

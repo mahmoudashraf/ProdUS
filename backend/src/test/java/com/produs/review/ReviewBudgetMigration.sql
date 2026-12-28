@@ -157,4 +157,40 @@ BEGIN
     END LOOP;
 END
 $test$;
+CREATE TABLE scan_sources(id UUID PRIMARY KEY);
+\ir ../../../../../main/resources/db/changelog/V060__product_review_findings.sql
+\ir ../../../../../main/resources/db/changelog/V064__review_decisions.sql
+\ir ../../../../../main/resources/db/changelog/V065__review_discovery.sql
+\ir ../../../../../main/resources/db/changelog/V072__review_tracking.sql
+DO $test$
+DECLARE account UUID := '00000000-0000-0000-0000-000000000001';
+BEGIN
+    IF NOT EXISTS (SELECT FROM review_grants WHERE tracking_session IS NULL AND source_budget_micros=300000)
+        OR NOT EXISTS (SELECT FROM review_pilot_budget WHERE reserved_micros=2300000)
+    THEN RAISE EXCEPTION 'Tracking migration changed prior usage'; END IF;
+    BEGIN
+        UPDATE review_grants SET source_budget_micros=0;
+        RAISE EXCEPTION 'Zero ordinary reservation';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    INSERT INTO review_allowances(owner_id,month_start,valid_from_utc,expires_at_utc,
+        monthly_starts,daily_starts,monthly_worker_micros,daily_worker_micros,approval_ref)
+        VALUES(account,'2026-10-01','2026-10-01','2026-10-02',2,2,1,1,'test');
+    INSERT INTO review_tracking_sessions(session_digest,scope_digest,expires_at,approval_ref)
+        VALUES(repeat('a',64),repeat('b',64),1,'test');
+    INSERT INTO review_allowance_starts(owner_id,request_id,month_start,started_at_utc,worker_micros,tracking_session)
+        VALUES(account,gen_random_uuid(),'2026-10-01','2026-10-01',0,repeat('a',64));
+    BEGIN
+        INSERT INTO review_allowance_starts(owner_id,request_id,month_start,started_at_utc,worker_micros,tracking_session)
+            VALUES(account,gen_random_uuid(),'2026-10-01','2026-10-01',0,repeat('a',64));
+        RAISE EXCEPTION 'Reused tracking session';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+    BEGIN
+        UPDATE review_allowance_starts SET worker_micros=1;
+        RAISE EXCEPTION 'Charged a tracking start';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END
+$test$;
 ROLLBACK;
