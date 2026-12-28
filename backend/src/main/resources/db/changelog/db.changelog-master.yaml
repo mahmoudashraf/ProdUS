@@ -145,3 +145,5 @@ databaseChangeLog:
       file: db/changelog/V071__team_coverage.sql
   - include:
       file: db/changelog/V072__review_tracking.sql
+  - include:
+      file: db/changelog/V073__review_tracking_window.sql

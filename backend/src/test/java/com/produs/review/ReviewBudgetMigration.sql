@@ -193,4 +193,41 @@ BEGIN
     END;
 END
 $test$;
+\ir ../../../../../main/resources/db/changelog/V073__review_tracking_window.sql
+DO $test$
+DECLARE account UUID := '00000000-0000-0000-0000-000000000001';
+BEGIN
+    IF NOT EXISTS (SELECT FROM review_allowance_starts WHERE owner_id=account
+        AND tracking_session=repeat('a',64) AND month_start='2026-10-01' AND worker_micros=0)
+    THEN RAISE EXCEPTION 'Lost prior tracked start'; END IF;
+    INSERT INTO review_tracking_sessions(session_digest,scope_digest,expires_at,approval_ref)
+        VALUES(repeat('c',64),repeat('d',64),1,'next');
+    BEGIN
+        INSERT INTO review_allowance_starts(owner_id,request_id,started_at_utc,worker_micros,tracking_session)
+            VALUES(gen_random_uuid(),gen_random_uuid(),'2026-11-01',0,repeat('c',64));
+        RAISE EXCEPTION 'Missing owner accepted';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    INSERT INTO review_allowance_starts(owner_id,request_id,started_at_utc,worker_micros,tracking_session)
+        VALUES(account,gen_random_uuid(),'2026-11-01',0,repeat('c',64));
+    BEGIN
+        INSERT INTO review_allowance_starts(owner_id,request_id,started_at_utc,worker_micros)
+            VALUES(account,gen_random_uuid(),'2026-11-01',1);
+        RAISE EXCEPTION 'Ordinary start accepted without billing month';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO review_allowance_starts(owner_id,request_id,month_start,started_at_utc,worker_micros)
+            VALUES(account,gen_random_uuid(),'2026-11-01','2026-11-01',1);
+        RAISE EXCEPTION 'Ordinary start accepted without an allowance';
+    EXCEPTION WHEN foreign_key_violation THEN NULL;
+    END;
+    BEGIN
+        INSERT INTO review_allowance_starts(owner_id,request_id,started_at_utc,worker_micros,tracking_session)
+            VALUES(account,gen_random_uuid(),'2026-11-02',0,repeat('c',64));
+        RAISE EXCEPTION 'Reused tracking session without an allowance';
+    EXCEPTION WHEN unique_violation THEN NULL;
+    END;
+END
+$test$;
 ROLLBACK;

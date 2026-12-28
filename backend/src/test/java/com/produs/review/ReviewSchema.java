@@ -42,7 +42,7 @@ final class ReviewSchema {
         for (String file : java.util.List.of("V055__product_improvement_reviews.sql", "V056__product_review_skills.sql",
                 "V057__skill_library.sql", "V057__skill_studio.sql", "V058__review_specialist.sql",
                 "V060__product_review_findings.sql", "V064__review_decisions.sql", "V065__review_discovery.sql",
-                "V072__review_tracking.sql")) {
+                "V072__review_tracking.sql", "V073__review_tracking_window.sql")) {
             if (file.startsWith("V072")) {
                 rename(db,"review_grants","review_grants_check1","%SOURCE_BUDGET_MICROS%");
                 rename(db,"product_review_admissions","product_review_admissions_reserved_micros_check","%RESERVED_MICROS%");

@@ -153,17 +153,15 @@ class ReviewAllowanceTest {
     }
 
     @Test
-    void trackedApprovalStillRequiresAnActiveWindowAndAnIdleOwner() {
+    void trackedApprovalStillRequiresAnActivePinAndAnIdleOwner() {
         var start = FEB.atTime(12, 0);
         var pin = new ReviewTracking("a".repeat(64), "b".repeat(64),
                 start.plusHours(3).toInstant(UTC).toEpochMilli(), false);
         java.util.function.Consumer<LocalDateTime> tracked = at -> tx.executeWithoutResult(s ->
                 ReviewAllowance.admit(db, owner, UUID.randomUUID().toString(), 0,
                         Clock.fixed(at.toInstant(UTC), UTC), pin));
-        assertThatThrownBy(() -> tracked.accept(start)).hasMessageContaining("No review allowance");
+        assertThatThrownBy(() -> tracked.accept(start.plusHours(3))).hasMessageContaining("cost unavailable");
         provision(FEB, start, start.plusHours(2), 1, 1, COST, COST);
-        assertThatThrownBy(() -> tracked.accept(start.minusSeconds(1))).hasMessageContaining("not started");
-        assertThatThrownBy(() -> tracked.accept(start.plusHours(2))).hasMessageContaining("expired");
         admit(UUID.randomUUID(), start, COST);
         assertThatThrownBy(() -> tracked.accept(start.plusMinutes(1))).hasMessageContaining("in progress");
         assertThat(db.queryForObject("select count(*) from review_allowance_starts", Integer.class)).isOne();

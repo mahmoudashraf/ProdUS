@@ -63,9 +63,9 @@ final class ReviewAllowance {
 
         try {
             if (tracking != null) db.update("""
-                    insert into review_allowance_starts(owner_id, request_id, month_start, started_at_utc,
-                        worker_micros, tracking_session) values (?, ?, ?, ?, 0, ?)
-                    """, owner, request, now.toLocalDate().withDayOfMonth(1), now, tracking.sessionDigest());
+                    insert into review_allowance_starts(owner_id, request_id, started_at_utc,
+                        worker_micros, tracking_session) values (?, ?, ?, 0, ?)
+                    """, owner, request, now, tracking.sessionDigest());
             else db.update("""
                     insert into review_allowance_starts(owner_id, request_id, month_start, started_at_utc, worker_micros)
                     values (?, ?, ?, ?, ?)
@@ -80,11 +80,19 @@ final class ReviewAllowance {
         if (tracking == null ? cost <= 0 : cost != 0 || tracking.revoked()
                 || tracking.expiresAt() <= now.toInstant(UTC).toEpochMilli())
             return new Capacity(HttpStatus.SERVICE_UNAVAILABLE, "Review cost unavailable.");
+        // The authenticated tracking pin has its own expiry. A financial
+        // allowance is required only for ordinary starts, never for tracking.
+        Capacity limit = tracking == null ? enforced(db, owner, cost, now) : new Capacity(0, null, null);
+        if (limit.status() != null) return limit;
+        if (busy(db, owner, now))
+            return new Capacity(HttpStatus.CONFLICT, "A review is already in progress. Wait for it to finish or expire (up to one hour).");
+        return limit;
+    }
+
+    private static Capacity enforced(JdbcTemplate db, UUID owner, int cost, LocalDateTime now) {
         var day = now.toLocalDate();
         var month = day.withDayOfMonth(1);
-        // TRACK_ONLY starts are audit records, not ENFORCED quota debits.
-        // Both kinds still occupy the shared slot below.
-        Capacity limit = db.query("""
+        return db.query("""
                 select a.valid_from_utc, a.expires_at_utc,
                        a.monthly_starts - count(s.request_id) as month_starts,
                        a.monthly_worker_micros - coalesce(sum(s.worker_micros), 0) as month_micros,
@@ -104,7 +112,6 @@ final class ReviewAllowance {
                 return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has not started yet.");
             if (!now.isBefore(rs.getObject("expires_at_utc", LocalDateTime.class)))
                 return new Capacity(HttpStatus.FORBIDDEN, "Your review allowance has expired. Contact support.");
-            if (tracking != null) return new Capacity(0, null, null);
             if (rs.getLong("month_starts") <= 0)
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "You have used all review starts for this month.");
             if (rs.getLong("month_micros") < cost)
@@ -115,11 +122,12 @@ final class ReviewAllowance {
                 return new Capacity(HttpStatus.TOO_MANY_REQUESTS, "Not enough daily allowance for this review today (UTC).");
             return new Capacity(Math.min(rs.getInt("month_micros"), rs.getInt("day_micros")), null, null);
         }, day, day.plusDays(1), day, day.plusDays(1), month, month.plusMonths(1), owner, month);
-        if (limit.status() != null) return limit;
+    }
 
+    private static boolean busy(JdbcTemplate db, UUID owner, LocalDateTime now) {
         // Pending starts also occupy the slot. An unlinked allocation holds it for one grant lifetime.
         long millis = now.toInstant(UTC).toEpochMilli();
-        boolean busy = db.queryForObject("""
+        return db.queryForObject("""
                 select exists (
                     select 1 from review_grants g where owner_id=? and owner_request_id is not null
                     and not revoked and outcome is null and expires_at>? and (deadline is null or deadline>?)
@@ -135,7 +143,5 @@ final class ReviewAllowance {
                         where g.owner_id=s.owner_id and g.owner_request_id=s.request_id)
                 )
                 """, Boolean.class, owner, millis, millis, owner, now.minusHours(1));
-        return busy ? new Capacity(HttpStatus.CONFLICT,
-                "A review is already in progress. Wait for it to finish or expire (up to one hour).") : limit;
     }
 }

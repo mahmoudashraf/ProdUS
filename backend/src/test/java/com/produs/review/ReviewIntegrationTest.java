@@ -2087,6 +2087,7 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
             "direct-full","chat-private-discover","chat-private-relinked-discover","chat-private-tracking-discover",
+            "chat-private-tracking-no-budget-discover",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
             "direct-same-site-expand","chat-same-site-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
@@ -2095,6 +2096,7 @@ class ReviewIntegrationTest {
         boolean sameSite=scenario.contains("same-site");
         if (sameSite) Files.writeString(Files.createDirectory(root.resolve("api")).resolve("Inbox.java"),"read();");
         boolean tracking=scenario.contains("tracking");
+        boolean noBudget=scenario.contains("no-budget");
         config.setTrackOnlyChat(tracking);
         boolean empty=scenario.endsWith("discover");
         boolean full=scenario.endsWith("full");
@@ -2139,21 +2141,27 @@ class ReviewIntegrationTest {
                 assertThatThrownBy(() -> ReviewTracking.available(db,config,conversation)).isInstanceOf(ResponseStatusException.class);
                 db.update("update review_tracking_sessions set expires_at=? where session_digest=?",pin.expiresAt(),hash(conversation));
                 db.update("update review_pilot_budget set reserved_micros=ceiling_micros");
-                db.update("update review_allowances set monthly_worker_micros=1, daily_worker_micros=1 where owner_id=?",owner.getId());
-                // A settled ordinary review has consumed both quotas. Preview and
-                // Send must still work only for the independently pinned chat.
-                UUID previous = UUID.randomUUID();
-                db.update("update review_grants set owner_request_id=?, outcome='completed' where grant_ref=?",previous,ref);
-                db.update("""
-                        insert into review_allowance_starts(owner_id,request_id,month_start,started_at_utc,worker_micros)
-                        select owner_id,?,month_start,?,1 from review_allowances where owner_id=?
-                        """,previous,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC),owner.getId());
-                assertThat(ReviewAllowance.note(db,owner.getId(),1)).contains("starts for this month");
-                assertThat(ReviewAllowance.capacity(db,owner.getId(),0,pin).reason()).isNull();
-                db.update("update review_allowances set monthly_starts=2,monthly_worker_micros=2 where owner_id=?",owner.getId());
-                assertThat(ReviewAllowance.note(db,owner.getId(),1)).contains("starts for today");
-                assertThat(ReviewAllowance.capacity(db,owner.getId(),0,pin).reason()).isNull();
-                db.update("update review_allowances set monthly_starts=1,monthly_worker_micros=1 where owner_id=?",owner.getId());
+                if (noBudget) {
+                    db.update("delete from review_allowances where owner_id=?",owner.getId());
+                    assertThat(ReviewAllowance.note(db,owner.getId(),1)).contains("No review allowance");
+                    assertThat(ReviewAllowance.capacity(db,owner.getId(),0,pin).reason()).isNull();
+                } else {
+                    db.update("update review_allowances set monthly_worker_micros=1, daily_worker_micros=1 where owner_id=?",owner.getId());
+                    // A settled ordinary review has consumed both quotas. Preview and
+                    // Send must still work only for the independently pinned chat.
+                    UUID previous = UUID.randomUUID();
+                    db.update("update review_grants set owner_request_id=?, outcome='completed' where grant_ref=?",previous,ref);
+                    db.update("""
+                            insert into review_allowance_starts(owner_id,request_id,month_start,started_at_utc,worker_micros)
+                            select owner_id,?,month_start,?,1 from review_allowances where owner_id=?
+                            """,previous,java.time.LocalDateTime.now(java.time.ZoneOffset.UTC),owner.getId());
+                    assertThat(ReviewAllowance.note(db,owner.getId(),1)).contains("starts for this month");
+                    assertThat(ReviewAllowance.capacity(db,owner.getId(),0,pin).reason()).isNull();
+                    db.update("update review_allowances set monthly_starts=2,monthly_worker_micros=2 where owner_id=?",owner.getId());
+                    assertThat(ReviewAllowance.note(db,owner.getId(),1)).contains("starts for today");
+                    assertThat(ReviewAllowance.capacity(db,owner.getId(),0,pin).reason()).isNull();
+                    db.update("update review_allowances set monthly_starts=1,monthly_worker_micros=1 where owner_id=?",owner.getId());
+                }
             }
             ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
                     .header("Idempotency-Key","only-send"));
@@ -2164,8 +2172,11 @@ class ReviewIntegrationTest {
                         .isInstanceOf(ResponseStatusException.class);
                 assertThat(grants.lock(ref).trackingSession()).isEqualTo(hash(conversation));
                 assertThat(grants.lock(ref).sourceBudgetMicros()).isZero();
-                assertThat(db.queryForList("select worker_micros from review_allowance_starts where owner_id=?",
-                        Integer.class,owner.getId())).containsExactlyInAnyOrder(1,0);
+                assertThat(db.queryForObject("""
+                        select count(*) from review_allowance_starts where owner_id=? and tracking_session=?
+                            and month_start is null and worker_micros=0
+                        """,Integer.class,owner.getId(),hash(conversation))).isOne();
+                if (noBudget) allowOneReview(owner.getId());
                 // Restoring normal mode cannot lose an ordinary slot to a tracked run.
                 db.update("""
                         update review_allowances set monthly_starts=2,daily_starts=2,
@@ -2449,8 +2460,9 @@ class ReviewIntegrationTest {
             assertThat(ok(chat(room+"/work/parent",null))).containsEntry("goal",complete);
             verify(runtime,times(1)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
             if (tracking) {
-                assertThat(ReviewAllowance.capacity(db, owner.getId(), 1).micros()).isOne();
-                assertThat(ReviewAllowance.note(db, owner.getId(), 2)).contains("monthly allowance");
+                int expected = noBudget ? 2 : 1;
+                assertThat(ReviewAllowance.capacity(db, owner.getId(), 1).micros()).isEqualTo(expected);
+                assertThat(ReviewAllowance.note(db, owner.getId(), expected + 1)).contains("monthly allowance");
             }
         }
         var completeReport=observations.saved(owner,saved.productId()).getFirst();

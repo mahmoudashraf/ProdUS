@@ -109,12 +109,14 @@ SELECT a.*, count(s.request_id) AS recorded_starts,
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date) AS starts_today,
        coalesce(sum(s.worker_micros) FILTER (WHERE s.started_at_utc::date =
            (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')::date), 0) AS micros_today
-FROM review_allowances a LEFT JOIN review_allowance_starts s USING (owner_id, month_start)
+FROM review_allowances a LEFT JOIN review_allowance_starts s
+  ON s.owner_id=a.owner_id AND s.started_at_utc >= a.month_start
+  AND s.started_at_utc < a.month_start + INTERVAL '1 month'
 WHERE a.owner_id = :'owner_id'::uuid AND a.month_start = DATE '2027-01-01'
 GROUP BY a.owner_id, a.month_start;
 ```
 
-An absent, future or expired row denies new approvals. Use the normal PostgreSQL
+An absent, future or expired row denies new ENFORCED approvals. Use the normal PostgreSQL
 `READ COMMITTED` approval transaction: replay first, then admit and issue the grant
 before committing. A committed start counts once even after cancellation, failure
 or grant cleanup. It occupies the account across products and month changes until
@@ -122,7 +124,7 @@ final outcome, revocation, deadline or grant expiry (one hour). An unlinked star
 blocks for one hour. UTC midnight rolls daily totals; the next month needs a new
 operator decision. These are local reservations, not provider invoices.
 
-## TRACK_ONLY for private specialist chat (V072)
+## TRACK_ONLY for private specialist chat (V072 and V073)
 
 Default: off. This is for an explicitly authorized private specialist chat
 exercise, not a free review. When matched, ProdUS removes worker spending and
@@ -130,13 +132,14 @@ output-token limits, skips token estimates and reserves no money. Tracked
 starts do not check or consume the daily or monthly review-count limits.
 Every start remains in the ledger, including failures. Only ordinary starts
 with a null tracking session count toward ENFORCED limits, even after
-switching back. Both modes require an active owner window and share the
-one-active-review check. Provider charges, provider limits, deadlines,
+switching back. A verified, unexpired tracking pin authorizes the scoped
+exercise independently of the financial allowance window. Both modes share
+the one-active-review check. Provider charges, provider limits, deadlines,
 read-only scope, privacy checks and separate approval and send still apply.
 A direct review never uses this exception. LoomAI needs its own matching policy.
 
 1. Keep starts closed. Verify idle state, backup, migrations, rollback and the
-   matching release. Apply V072 as migration owner. Only the operator may
+   matching release. Apply V072 and V073 as migration owner. Only the operator may
    provision the tracking row or set `revoked=true`. Give the receiver and
    SOURCE worker SELECT on `review_tracking_sessions` and only the worker INSERT
    on `review_response_usage`. Check column-specific grants on the new
@@ -164,6 +167,16 @@ A direct review never uses this exception. LoomAI needs its own matching policy.
    block further provider dispatch; keep valid callbacks and cancellation
    available. Close starts, reconcile both ledgers and verify signed delivery
    before reverting the paired setting behind holds.
+
+V073 preserves historic billing months; new tracked starts have no billing
+month. Read them by UTC start time even when no allowance row exists:
+
+```sql
+SELECT date_trunc('month', started_at_utc) AS recorded_month, count(*) AS tracked
+FROM review_allowance_starts
+WHERE owner_id = :'owner_id'::uuid AND tracking_session IS NOT NULL
+GROUP BY 1 ORDER BY 1;
+```
 
 Use this operator readback per job, separately from manager costs:
 
