@@ -1,5 +1,6 @@
 package com.produs.review;
 
+import com.produs.entity.User;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -12,7 +13,7 @@ import static com.produs.review.ReviewRuntimeClient.unavailable;
 
 @Service
 @RequiredArgsConstructor
-class EngageHistory {
+public class EngageHistory {
     private final JdbcTemplate db;
     private final EngageProperties settings;
     private final ReviewProperties review;
@@ -58,6 +59,22 @@ class EngageHistory {
 
     record Turn(String question, String answer, Instant askedAt, Instant answeredAt) {}
     private record Link(String work, String request, String digest) {}
+
+    public boolean available(User user, UUID product) {
+        if (!settings.isEnabled() || user == null || user.getRole()!=User.UserRole.PRODUCT_OWNER
+                || product==null || !product.equals(settings.getProductId())
+                || !user.getId().equals(settings.getOwnerId())) return false;
+        try {
+            settings.target(review);
+        } catch (org.springframework.web.server.ResponseStatusException disabled) {
+            return false;
+        }
+        return db.queryForObject("""
+                select exists(select 1 from engage_history h join product_profiles p
+                    on p.id=h.product_id and p.owner_id=h.owner_id
+                    where h.owner_id=? and h.product_id=? and h.brain_hash=?)
+                """, Boolean.class, user.getId(), product, brain());
+    }
 
     Map<String,Object> read(String session) {
         var owner = settings.getOwnerId();

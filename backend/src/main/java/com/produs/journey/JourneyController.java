@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.produs.entity.User;
 import com.produs.product.ProductProfile;
 import com.produs.product.ProductProfileController;
+import com.produs.review.EngageHistory;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -24,6 +25,7 @@ public class JourneyController {
     private final JourneyTasks tasks;
     private final ImprovementOverview improvement;
     private final JourneyRuntime runtime;
+    private final EngageHistory conversations;
     private final ProductProfileController products;
     private final EntityManager em;
     private final JdbcTemplate db;
@@ -42,6 +44,7 @@ public class JourneyController {
         var id=store.lookup(u,product,false);
         ObjectNode response=obj("id",id,"product",product,"flags",capabilities(u),"version",0,"entries",List.of());
         if(product!=null)response.put("name",db.queryForObject("select name from product_profiles where id=? and owner_id=?",String.class,product,u.getId()));
+        if(conversations.available(u,product))response.put("hasConversation",true);
         if(store.flags.isHelp())response.set("offers",JSON.valueToTree(help.offers(u)));
         var reports=product==null?List.<Map<String,Object>>of():work.productFindings(u,product,response);
         var j=id==null?new Journal(null,u.getId(),product,0,List.of()):store.lock(u,id);

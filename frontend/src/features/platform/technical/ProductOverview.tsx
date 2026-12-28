@@ -532,14 +532,11 @@ export default function ProductOverview({
         <Button aria-current={progress ? 'page' : undefined} onClick={() => setProgress(true)}>
           Progress
         </Button>
-        {privateEngageEnabled() &&
-          j.savedReviews?.some(
-            r => r.productId === product.id && r.origin === 'chat' && r.result === 'complete'
-          ) && (
-            <Button component={Link} href="/engage" prefetch={false}>
-              Chat
-            </Button>
-          )}
+        {privateEngageEnabled() && j.product === product.id && j.hasConversation && (
+          <Button component={Link} href="/engage" prefetch={false}>
+            Chat
+          </Button>
+        )}
       </Box>
       {partial && (
         <Alert severity="warning" action={<Button onClick={() => void reload()}>Retry</Button>}>

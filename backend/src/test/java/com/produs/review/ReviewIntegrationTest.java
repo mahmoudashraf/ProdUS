@@ -96,6 +96,7 @@ class ReviewIntegrationTest {
     @Autowired org.springframework.transaction.support.TransactionTemplate tx;
     @Autowired ReviewProperties config;
     @Autowired EngageProperties engage;
+    @Autowired EngageHistory history;
     @Autowired ConnectedRepositories repositories;
     @org.springframework.boot.test.mock.mockito.SpyBean ReviewGitHubLinks links;
     @Autowired ReviewOutcomeInbox inbox;
@@ -1754,6 +1755,7 @@ class ReviewIntegrationTest {
     @Test
     void historyReopensFromBrainAfterLogoutWithoutRestoringExecutionOrLeakingMetadata() throws Exception {
         openChat();
+        assertThat(history.available(owner,engage.getProductId())).isFalse();
         assertThat(ok(chat(CHAT+"/history",null))).containsEntry("turns",List.of());
         String id = room.substring(room.lastIndexOf('/')+1);
         ok(chat(room+"/messages",Map.of("query",question)).header("Idempotency-Key","original"));
@@ -1784,6 +1786,9 @@ class ReviewIntegrationTest {
             return Map.of("id",id,"participantMessages",messages,"authContext","hidden");
         }).when(runtime).exchange(eq(path),isNull(),isNull(),anyString(),eq(200));
         var saved = ok(chat(CHAT+"/history",null));
+        assertThat(history.available(owner,engage.getProductId())).isTrue();
+        assertThat(history.available(owner,UUID.randomUUID())).isFalse();
+        assertThat(history.available(null,engage.getProductId())).isFalse();
         assertThat(json(saved)).contains(question,"Checked.").doesNotContain("hidden","not reviewed",id,"parent");
         assertThat(ok(chat(CHAT+"/history",null))).isEqualTo(saved);
         verify(runtime,times(1)).exchange(endsWith("/messages"),anyString(),anyMap(),anyString(),eq(202));
@@ -1795,6 +1800,7 @@ class ReviewIntegrationTest {
         db.update("update engage_history set answer_hash=? where conversation_id=?",hash("wrong"),id);
         mvc.perform(chat(CHAT+"/history",null)).andExpect(status().isBadGateway());
         db.update("update engage_history set brain_hash=? where conversation_id=?",hash("different"),id);
+        assertThat(history.available(owner,engage.getProductId())).isFalse();
         assertThat(ok(chat(CHAT+"/history",null))).containsEntry("turns",List.of());
         mvc.perform(chat(CHAT+"/history",null).queryParam("conversationId",id)).andExpect(status().isForbidden());
     }

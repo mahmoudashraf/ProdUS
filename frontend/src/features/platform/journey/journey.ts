@@ -107,6 +107,7 @@ export type Journey = {
   flags: Flags;
   entries: Entry[];
   savedReviews?: SavedReview[];
+  hasConversation?: boolean;
   choices?: {
     risks: Option[];
     services: Option[];
