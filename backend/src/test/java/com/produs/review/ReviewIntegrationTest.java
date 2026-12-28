@@ -74,7 +74,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         "/db/changelog/V039__review_modes.sql", "/db/changelog/V040__review_evidence_reservation.sql",
         "/db/changelog/V041__connected_review_repositories.sql", "/db/changelog/V043__review_allowance.sql",
         "/db/changelog/V044__review_manager_instruction.sql", "/db/changelog/V045__review_areas.sql",
-        "/db/changelog/V046__review_github_links.sql","/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql"},
+        "/db/changelog/V046__review_github_links.sql","/db/changelog/V047__review_method.sql","/db/changelog/V059__private_engage.sql",
+        "/db/changelog/V074__engage_history.sql"},
         executionPhase = Sql.ExecutionPhase.BEFORE_TEST_CLASS)
 class ReviewIntegrationTest {
     static final String IDENTITY = "https://identity.invalid";
@@ -1727,6 +1728,10 @@ class ReviewIntegrationTest {
         }
         engage.setSourceId(source.sourceId());
         engage.setRevision(source.revision());
+        loginChat();
+    }
+
+    private void loginChat() throws Exception {
         cookie = mvc.perform(as(owner,post(CHAT+"/session")).contentType("application/json").content("{}")
                 .requestAttr("verifiedLogin",UUID.randomUUID().toString())
                 .requestAttr("verifiedExpiry",new Date(System.currentTimeMillis()+1200000)).header("Origin",ORIGIN))
@@ -1744,6 +1749,54 @@ class ReviewIntegrationTest {
                     return Map.of("type",type,"conversationId",room.substring(room.lastIndexOf('/')+1),
                             "success",true,"workId","parent","goal",Map.of("state","ACTIVE","answer","not reviewed"));
                 });
+    }
+
+    @Test
+    void historyReopensFromBrainAfterLogoutWithoutRestoringExecutionOrLeakingMetadata() throws Exception {
+        openChat();
+        assertThat(ok(chat(CHAT+"/history",null))).containsEntry("turns",List.of());
+        String id = room.substring(room.lastIndexOf('/')+1);
+        ok(chat(room+"/messages",Map.of("query",question)).header("Idempotency-Key","original"));
+        var goal = Map.of("state","COMPLETE","terminal",true,"reviewedByManager",true,"answer","Checked.");
+        doReturn(Map.of("success",true,"type","WORK_STATUS","workId","parent","goal",goal,"conversationId",id))
+                .when(runtime).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
+        ok(chat(room+"/work/parent",null));
+        assertThat(db.queryForObject("select answer_hash from engage_history where conversation_id=?",String.class,id))
+                .isEqualTo(hash("Checked."));
+        // A pre-upgrade conversation has only its original receipt.
+        db.update("delete from engage_history where conversation_id=?",id);
+        mvc.perform(chat(CHAT+"/logout",Map.of())).andExpect(status().isOk());
+        mvc.perform(chat(CHAT+"/history",null)).andExpect(status().isForbidden());
+        loginChat();
+        assertThat(room).doesNotEndWith(id);
+        assertThat(db.queryForObject("select count(*) from engage_requests where conversation_id=?",Integer.class,id)).isZero();
+        String path = "/api/chat/me/conversations/"+id;
+        var messages = List.of(
+                Map.of("sequence",1,"role","USER","clientMessageId","original","content",question,"createdAt","2026-01-02T01:02:03Z"),
+                Map.of("sequence",2,"role","AI","clientMessageId","goal-final:parent","content","Checked.",
+                        "createdAt","2026-01-02T01:02:04Z","metadata","hidden"),
+                Map.of("sequence",3,"role","AI","clientMessageId","other","content","not reviewed"));
+        doAnswer(call -> {
+            var token = call.<String>getArgument(3);
+            var claims = object(Base64.getUrlDecoder().decode(token.split("[.]")[1]));
+            assertThat(claims).containsEntry("sessionId",id).containsEntry("sub",owner.getId().toString())
+                    .containsEntry("scopes",List.of("chat:conversations"));
+            return Map.of("id",id,"participantMessages",messages,"authContext","hidden");
+        }).when(runtime).exchange(eq(path),isNull(),isNull(),anyString(),eq(200));
+        var saved = ok(chat(CHAT+"/history",null));
+        assertThat(json(saved)).contains(question,"Checked.").doesNotContain("hidden","not reviewed",id,"parent");
+        assertThat(ok(chat(CHAT+"/history",null))).isEqualTo(saved);
+        verify(runtime,times(1)).exchange(endsWith("/messages"),anyString(),anyMap(),anyString(),eq(202));
+        doReturn(Map.of("id","different","participantMessages",messages)).when(runtime)
+                .exchange(eq(path),isNull(),isNull(),anyString(),eq(200));
+        mvc.perform(chat(CHAT+"/history",null)).andExpect(status().isBadGateway());
+        doReturn(Map.of("id",id,"participantMessages",messages)).when(runtime)
+                .exchange(eq(path),isNull(),isNull(),anyString(),eq(200));
+        db.update("update engage_history set answer_hash=? where conversation_id=?",hash("wrong"),id);
+        mvc.perform(chat(CHAT+"/history",null)).andExpect(status().isBadGateway());
+        db.update("update engage_history set brain_hash=? where conversation_id=?",hash("different"),id);
+        assertThat(ok(chat(CHAT+"/history",null))).containsEntry("turns",List.of());
+        mvc.perform(chat(CHAT+"/history",null).queryParam("conversationId",id)).andExpect(status().isForbidden());
     }
 
     private String approveChat() throws Exception {

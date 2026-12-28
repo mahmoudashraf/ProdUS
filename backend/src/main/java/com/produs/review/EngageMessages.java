@@ -16,6 +16,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 class EngageMessages {
     private final EngageApprovals approvals;
     private final EngageRuntime runtime;
+    private final EngageHistory history;
     private final ReviewProperties review;
     private final TransactionTemplate tx;
     private final JdbcTemplate db;
@@ -130,6 +131,7 @@ class EngageMessages {
     }
 
     private void finish(String id, Map<String,Object> response) {
+        history.record(id,response);
         var goal = (Map<?,?>) response.get("goal");
         boolean complete = "COMPLETE".equals(goal.get("state")) && Boolean.TRUE.equals(goal.get("reviewedByManager"))
                 && goal.containsKey("answer") && goal.get("assignments") instanceof List<?> assignments

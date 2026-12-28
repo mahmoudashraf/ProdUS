@@ -26,6 +26,12 @@ class EngageController {
     private final EngageProperties settings;
     private final EngageApprovals approvals;
     private final EngageMessages messages;
+    private final EngageHistory history;
+
+    @GetMapping("/history")
+    Map<String,Object> history(@RequestAttribute("engageId") String id) {
+        return history.read(id);
+    }
 
     private Map<String,Object> body(HttpServletRequest request) throws IOException {
         byte[] bytes = request.getInputStream().readNBytes(MAX_BODY + 1);

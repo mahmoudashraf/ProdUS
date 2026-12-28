@@ -147,3 +147,5 @@ databaseChangeLog:
       file: db/changelog/V072__review_tracking.sql
   - include:
       file: db/changelog/V073__review_tracking_window.sql
+  - include:
+      file: db/changelog/V074__engage_history.sql

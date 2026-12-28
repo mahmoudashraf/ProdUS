@@ -14,17 +14,21 @@ import {
 import { useMutation } from '@tanstack/react-query';
 import Link from 'next/link';
 import { useState, type ReactNode } from 'react';
+
+import { privateEngageEnabled } from '@/config/demoCapabilities';
+
 import { postJson } from '../api';
 import { last, pathFor, type Journey } from '../journey/journey';
-import type { ProductProfile } from '../types';
-import { areaLabel } from '../review/reviewModel';
 import { reviewUrl } from '../review/githubAuthorization';
+import { areaLabel } from '../review/reviewModel';
 import { status, useTalent, type Work } from '../talent/model';
+import type { ProductProfile } from '../types';
+
+import { findingLabel, improvementPlan, requestPath, short } from './improvement';
+import OverviewHelp from './OverviewHelp';
 import { Row } from './ReviewLayout';
 import { citations, linked, noteHeading, taskSummary, verified, type Note } from './reviewNotes';
 import { reviewsFor } from './reviews';
-import { findingLabel, improvementPlan, requestPath, short } from './improvement';
-import OverviewHelp from './OverviewHelp';
 import useCodeAccess from './useCodeAccess';
 
 const linkTo = (product: string, n: Note) => reviewsFor(product).note(n.id) + '&origin=product';
@@ -231,7 +235,7 @@ function Priority({
   const [why, toggle] = useState(false);
   const advice = recommended ? j.improvement?.advice : undefined;
   const refs = citations(n);
-  const source = n.source;
+  const { source } = n;
   const assigned = !!n.tasks.length;
   const task = n.tasks.length === 1 ? n.tasks[0] : undefined;
   const failed = ['Still open', 'Reopened', 'Check changed code'].includes(findingLabel(n));
@@ -528,6 +532,14 @@ export default function ProductOverview({
         <Button aria-current={progress ? 'page' : undefined} onClick={() => setProgress(true)}>
           Progress
         </Button>
+        {privateEngageEnabled() &&
+          j.savedReviews?.some(
+            r => r.productId === product.id && r.origin === 'chat' && r.result === 'complete'
+          ) && (
+            <Button component={Link} href="/engage" prefetch={false}>
+              Chat
+            </Button>
+          )}
       </Box>
       {partial && (
         <Alert severity="warning" action={<Button onClick={() => void reload()}>Retry</Button>}>

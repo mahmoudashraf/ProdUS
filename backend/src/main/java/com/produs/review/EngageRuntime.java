@@ -65,18 +65,31 @@ class EngageRuntime {
         }
         scopes.add(assignment(call));
         scopes.addAll(settings.getManagerScopes());
+        var response = client.exchange(path, call.key(), body, assertion(call.conversation(), scopes,
+                body == null ? 90 : ReviewRuntimeClient.START_ASSERTION_SECONDS), message ? 202 : 200);
+        return project(call, response);
+    }
+
+    List<?> history(String conversation) {
+        settings.target(config);
+        if (!UUID.fromString(conversation).toString().equals(conversation)) throw denied();
+        var response = client.exchange("/api/chat/me/conversations/" + conversation, null, null,
+                assertion(conversation, Set.of("chat:conversations"), 90), 200);
+        if (!conversation.equals(response.get("id")) || !(response.get("participantMessages") instanceof List<?> messages))
+            throw unavailable();
+        return messages;
+    }
+
+    private String assertion(String conversation, Set<String> scopes, int seconds) {
         String claims = json(Map.ofEntries(
-                Map.entry("sub", settings.getOwnerId().toString()), Map.entry("sessionId", call.conversation()),
+                Map.entry("sub", settings.getOwnerId().toString()), Map.entry("sessionId", conversation),
                 Map.entry("subjectType", "END_USER"), Map.entry("callerType", "TRUSTED_BACKEND"),
                 Map.entry("authMode", "PRIVATE_RUNTIME_BACKEND_MEDIATED"), Map.entry("scopes", scopes),
                 Map.entry("tenantId", config.getTenantId()), Map.entry("deploymentId", config.getDeploymentId()),
                 Map.entry("customerId", config.getCustomerId()), Map.entry("iss", config.getIssuer()),
-                Map.entry("aud", config.getAudience()), Map.entry("exp", Instant.now()
-                        .plusSeconds(body == null ? 90 : ReviewRuntimeClient.START_ASSERTION_SECONDS).toString())));
+                Map.entry("aud", config.getAudience()), Map.entry("exp", Instant.now().plusSeconds(seconds).toString())));
         String segment = Base64.getUrlEncoder().withoutPadding().encodeToString(claims.getBytes(UTF_8));
-        String signed = "Bearer rpa1." + segment + "." + ReviewSignatures.hmac(config.getAssertionSigningKey(), segment);
-        var response = client.exchange(path, call.key(), body, signed, message ? 202 : 200);
-        return project(call, response);
+        return "Bearer rpa1." + segment + "." + ReviewSignatures.hmac(config.getAssertionSigningKey(), segment);
     }
 
     private static String symbol(Object value) {

@@ -31,6 +31,7 @@ public class EngageSessions {
     private final EngageProperties settings;
     private final ReviewProperties review;
     private final UserRepository users;
+    private final EngageHistory history;
 
     private void owner(User user) {
         if (user == null || user.getRole() != User.UserRole.PRODUCT_OWNER || !settings.getOwnerId().equals(user.getId()))
@@ -51,6 +52,7 @@ public class EngageSessions {
         long end = Math.min(now + 1800000, expiry.getTime());
         String loginHash = hash(json(List.of(user.getId(), login, target)));
         db.queryForObject("select id from users where id=? for update", UUID.class, user.getId());
+        history.indexPrevious(target);
         if (req.getCookies() != null) {
             for (var previous : req.getCookies()) {
                 if (COOKIE.equals(previous.getName())) db.update("""
