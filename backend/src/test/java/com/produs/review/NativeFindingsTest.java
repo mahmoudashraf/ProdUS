@@ -44,7 +44,7 @@ class NativeFindingsTest {
         var state=new AdaptiveSteering.State(List.of("OVERVIEW","PERFORMANCE"),1,0,false);
         var turn=new AdaptiveTurn("pin",state,List.of(),true,false,12);
         var task=new CodexReadiness.Task(UUID.randomUUID(),null,"PERFORMANCE",List.of(),List.of(),List.of(),
-                "Inspect",ReviewPlan.LEGACY,null,null,turn);
+                "Inspect",ReviewPlan.LEGACY,null,null,turn,true);
         var issues=java.util.stream.IntStream.rangeClosed(1,12).mapToObj(i->issue("list.ts",i)).toList();
         String raw=NativeFindings.validateTurn(workspace,target,task,json(Map.of("findings",issues)),false);
         var data=object(raw);
@@ -60,7 +60,7 @@ class NativeFindingsTest {
         var follow=new AdaptiveTurn("pin",state,List.of(),true,true,11);
         var next=new CodexReadiness.Task(task.job(),UUID.randomUUID(),task.phase(),
                 List.of(new CodexReadiness.Turn(task.phase(),first)),List.of(),List.of(),
-                "Explore",ReviewPlan.LEGACY,null,null,follow);
+                "Explore",ReviewPlan.LEGACY,null,null,follow,true);
         var valid=json(Map.of("revisions",List.of(),"findings",issues.subList(1,4)));
         var discovered=object(NativeFindings.validateTurn(workspace,target,next,valid,false));
         assertThat(follow.results("job",3,discovered)).hasSize(3);
@@ -69,6 +69,51 @@ class NativeFindingsTest {
             assertThatThrownBy(()->NativeFindings.validateTurn(workspace,target,next,bad,false))
                     .isInstanceOf(ResponseStatusException.class);
         }
+    }
+
+    @Test
+    void validationOffKeepsTheBatchWithoutSendingSensitiveProseOrReadingOutsideTheCheckout() throws IOException {
+        String copied = "return orders.get(\"latest\");";
+        Files.writeString(workspace.resolve("list.ts"), copied+"\n\n");
+        var task = new CodexReadiness.Task(UUID.randomUUID(),null,"PERFORMANCE",List.of(),List.of(),List.of(),
+                "Inspect",ReviewPlan.LEGACY,null,null,null,false);
+        var first = issue("list.ts",1);
+        first.put("reason","Bearer sample");
+        first.put("impact","Quote: "+copied);
+        var other = issue("list.ts",2);
+        other.put("reason","No punctuation");
+        var input = answer(first,other,other,issue("list.ts",100));
+        var output = NativeFindings.validateTurn(workspace,target,task,input,false);
+        assertThat(output).doesNotContain("Bearer", "orders.get");
+        var rows = (List<?>) object(output).get("findings");
+        assertThat(rows).hasSize(4);
+        assertThat(object(json(rows.getFirst()))).containsEntry("reason","[redacted]")
+                .containsEntry("impact","[redacted]").containsEntry("title",first.get("title"));
+        assertThat(object(json(rows.getLast()))).containsEntry("line",100);
+        assertThat(json(RepositorySession.prompt(task,target).schema())).doesNotContain("\"pattern\"");
+        assertThat(json(NativeFindings.schema())).contains("\"pattern\"");
+        for (String bad : List.of(answer(issue("../list.ts",1)),answer(issue("list.ts",0)), "not JSON")) {
+            assertThatThrownBy(() -> NativeFindings.validateTurn(workspace,target,task,bad,false))
+                    .isInstanceOf(ResponseStatusException.class);
+        }
+    }
+
+    @Test
+    void relaxedRecheckProtectsReasonButStillRequiresTheRequestedReference() throws IOException {
+        Files.writeString(workspace.resolve("list.ts"),"load();\n");
+        var state = new AdaptiveSteering.State(List.of("OVERVIEW","PERFORMANCE","PERFORMANCE"),1,1,false);
+        var turn = new AdaptiveTurn("pin",state,List.of(Map.of("ref","item","revision",1)),true,true,11);
+        var task = new CodexReadiness.Task(UUID.randomUUID(),UUID.randomUUID(),"PERFORMANCE",List.of(),
+                List.of(),List.of(),"Recheck",ReviewPlan.LEGACY,null,null,turn,false);
+        var detail = Map.of("ref","item","revision",1,"relation","supports","reason","x".repeat(48),
+                "path","list.ts","line",5);
+        String input = json(Map.of("revisions",List.of(detail),"findings",List.of()));
+        var output = NativeFindings.validateTurn(workspace,target,task,input,false);
+        assertThat(output).contains("[redacted]").doesNotContain("x".repeat(48));
+        assertThat(turn.results("job",3,object(output)).getFirst()).containsEntry("revision",2)
+                .containsEntry("summary","supports: [redacted]");
+        assertThatThrownBy(() -> NativeFindings.validateTurn(workspace,target,task,input.replace("item","unknown"),false))
+                .isInstanceOf(ResponseStatusException.class);
     }
 
     @Test

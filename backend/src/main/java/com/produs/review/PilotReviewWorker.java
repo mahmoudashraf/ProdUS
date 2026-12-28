@@ -307,7 +307,8 @@ class PilotReviewWorker {
             task = new CodexReadiness.Task(UUID.fromString(grant.jobId()),thread,phase,previous,
                     grant.scope().stream().map(snapshot.ids()::get).toList(), keys.stream().map(snapshot.ids()::get).toList(),
                     instruction, grant.plan(), grant.methodDigest(),
-                    grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()),adaptive);
+                    grant.verificationContext()==null ? null : ReviewJson.object(grant.verificationContext()),adaptive,
+                    config.isFindingValidationEnabled());
         }
         int reserve = grant.trackingSession()==null ? config.reservation(grant.mode()) : 0;
         if (grant.mode() == ReviewProperties.Mode.LEGACY && db.update("""

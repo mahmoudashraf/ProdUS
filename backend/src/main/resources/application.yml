@@ -128,6 +128,9 @@ app:
         base-url: ${APP_SCANNER_GITLAB_BASE_URL:https://gitlab.com}
 
 produs:
+  review:
+    # Both the repository worker and receiver use this setting. Keep the signed format and privacy checks.
+    finding-validation-enabled: ${PRODUS_REVIEW_FINDING_VALIDATION_ENABLED:false}
   mcp:
     tool-profile: ${PRODUS_MCP_TOOL_PROFILE:loomai-productization}
     require-auth: ${PRODUS_MCP_REQUIRE_AUTH:false}

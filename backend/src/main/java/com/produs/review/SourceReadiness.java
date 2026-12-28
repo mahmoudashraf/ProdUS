@@ -138,11 +138,11 @@ final class SourceReadiness {
     }
 
     static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus) {
-        return parse(answer,phase,revision,files,focus,false);
+        return parse(answer,phase,revision,files,focus,false,true);
     }
 
     static Answer parse(Answer answer, String phase, String revision, List<File> files, List<Integer> focus,
-                        boolean compactProjection) {
+                        boolean compactProjection, boolean validateFindings) {
         var data = object(answer.finding());
         if (data.size()!=1 || !(data.get("findings") instanceof List<?> rows)
                 || rows.size()>(ReviewPlan.inventory(phase)?AdaptivePolicy.LEGACY_RESULTS:AdaptivePolicy.MAX_RESULTS)) throw invalid();
@@ -173,10 +173,10 @@ final class SourceReadiness {
                         || value.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
             });
             fields.put("path",file.path());
-            if (findings.contains(fields)) throw invalid();
+            if (validateFindings && findings.contains(fields)) throw invalid();
             findings.add(fields);
         }
-        if (unusableCitation) throw new UnusableCitation();
+        if (validateFindings && unusableCitation) throw new UnusableCitation();
         var update = new TreeMap<String,Object>();
         update.put("revision", revision);
         update.put("topic", phase);

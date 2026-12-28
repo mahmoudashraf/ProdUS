@@ -45,6 +45,7 @@ public class ReviewProperties {
     private boolean skillStudioEnabled;
     private boolean adaptiveFollowUps;
     private boolean adaptiveDiscovery;
+    private boolean findingValidationEnabled = true;
     private boolean trackOnlyChat;
     private String managerProjection = "off";
     private int adaptiveTurnSeconds;

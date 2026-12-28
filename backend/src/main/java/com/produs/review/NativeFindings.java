@@ -11,7 +11,7 @@ import static com.produs.review.ReviewJson.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.nio.file.LinkOption.NOFOLLOW_LINKS;
 
-/** Verify final citations against the pinned checkout, without claiming which files Codex read. */
+/** Prepare findings against the pinned checkout, without claiming which files Codex read. */
 final class NativeFindings {
     // Keep space for all six remaining topics and the signed command receipt.
     private static final int MAX_OBSERVATION = 4096 - 288;
@@ -28,20 +28,21 @@ final class NativeFindings {
     private NativeFindings() {}
 
     static Map<String,Object> schema() {
-        return schema(AdaptivePolicy.MAX_RESULTS);
+        return schema(AdaptivePolicy.MAX_RESULTS, true);
     }
 
-    static Map<String,Object> schema(int limit) {
-        return closed(Map.of("findings",findingArray(limit)));
+    static Map<String,Object> schema(int limit, boolean validate) {
+        return closed(Map.of("findings",findingArray(limit,validate)));
     }
 
-    private static Map<String,Object> findingArray(int limit) {
+    private static Map<String,Object> findingArray(int limit, boolean validate) {
         var level = Map.of("type", "string", "enum", List.of("high", "medium", "low"));
+        var explanation = sentence(200, validate);
         var fields = Map.of(
                 "path", PATH, "line", LINE,
                 "priority", level, "confidence", level,
-                "title", prose(100), "impact", sentence(200), "reason", sentence(200),
-                "recommendation", sentence(200), "verify", sentence(160), "service", prose(80));
+                "title", prose(100), "impact", explanation, "reason", explanation,
+                "recommendation", explanation, "verify", sentence(160, validate), "service", prose(80));
         return Map.of("type","array","maxItems",limit,"items",closed(fields));
     }
 
@@ -62,71 +63,74 @@ final class NativeFindings {
         return closed(Map.of("findings",Map.of("type","array","maxItems",AdaptivePolicy.LEGACY_RESULTS,"items",closed(fields))));
     }
 
-    static Map<String,Object> followUpSchema() {
-        return closed(Map.of("revisions",revisionArray(1,AdaptivePolicy.MAX_RECHECKS)));
-    }
-
-    static Map<String,Object> discoverySchema(AdaptiveTurn turn) {
+    static Map<String,Object> followUpSchema(AdaptiveTurn turn, boolean validate) {
+        if (!turn.discovery())
+            return closed(Map.of("revisions",revisionArray(1,AdaptivePolicy.MAX_RECHECKS,validate)));
         int count=turn.targets().size();
-        return closed(Map.of("revisions",revisionArray(count,count),"findings",findingArray(turn.remaining())));
+        return closed(Map.of("revisions",revisionArray(count,count,validate),"findings",findingArray(turn.remaining(),validate)));
     }
 
-    private static Map<String,Object> revisionArray(int min,int max) {
+    private static Map<String,Object> revisionArray(int min,int max,boolean validate) {
         return Map.of("type","array","minItems",min,"maxItems",max,
                 "items",closed(Map.of("ref",prose(128),"revision",LINE,
                         "relation",Map.of("type","string","enum",RELATIONS),
-                        "reason",sentence(200),"path",Map.of("type","string","maxLength",PROOF_PATH_LIMIT),
+                        "reason",sentence(200,validate),"path",Map.of("type","string","maxLength",PROOF_PATH_LIMIT),
                         "line",Map.of("type","integer","minimum",0))));
     }
 
     static String validateTurn(Path workspace, ReviewRepository target, CodexReadiness.Task task, String answer,
                                boolean verification) throws IOException {
         var turn=task.adaptive();
+        boolean strict=verification || ReviewPlan.inventory(task.phase()) || task.validateFindings();
         if (turn==null || !turn.followUp())
-            return validate(workspace,target,task.phase(),answer,verification,turn);
+            return validate(workspace,target,task.phase(),answer,verification,turn,strict);
         if (verification || answer==null || !Files.isDirectory(workspace,NOFOLLOW_LINKS)) throw invalid();
         var data=object(answer);
         var targets=task.adaptive().targets();
         if (!data.keySet().equals(turn.discovery()?Set.of("revisions","findings"):Set.of("revisions"))
                 || !(data.get("revisions") instanceof List<?> revisions)
                 || revisions.size()!=targets.size()) throw invalid();
+        var checkedRevisions = new ArrayList<Map<String,Object>>();
         for (int i=0;i<targets.size();i++) {
             var row=object(json(revisions.get(i)));
             if (!row.keySet().equals(Set.of("ref","revision","relation","reason","path","line"))
                     || !id(row,"ref").equals(targets.get(i).get("ref"))
                     || !Integer.valueOf(positive(row,"revision")).equals(targets.get(i).get("revision"))
                     || !RELATIONS.contains(row.get("relation"))) throw invalid();
-            String reason=text(row,"reason",MAX_REASON);
-            if (reason.chars().anyMatch(Character::isISOControl) || RepositoryCheckout.sensitive(reason)) throw invalid();
+            text(row,"reason",MAX_REASON);
+            var prose = row.entrySet().stream().filter(field -> field.getKey().equals("reason")).toList();
+            protectProse(prose, strict);
             if ("insufficient".equals(row.get("relation"))) {
                 if (!"".equals(row.get("path")) || !Integer.valueOf(0).equals(row.get("line"))) throw invalid();
             } else {
                 int line=positive(row,"line");
-                var source=lines(workspace,verificationPath(row),List.of(line),List.of(reason));
-                if (line>source.size() || source.get(line-1).isBlank()) throw new SourceReadiness.UnusableCitation();
+                var source=lines(workspace,verificationPath(row),List.of(line),prose,strict);
+                if (strict && (line>source.size() || source.get(line-1).isBlank())) throw new SourceReadiness.UnusableCitation();
             }
+            checkedRevisions.add(row);
         }
         if (turn.discovery()) {
             if (!(data.get("findings") instanceof List<?> findings)) throw invalid();
-            var checked=object(validate(workspace,target,task.phase(),json(Map.of("findings",findings)),false,turn));
+            var checked=object(validate(workspace,target,task.phase(),json(Map.of("findings",findings)),false,turn,strict));
             var sites=new HashSet<List<Object>>();
             for (var prior:task.previous()) {
-                if (prior.phase().equals(task.phase())) addSites(sites,object(prior.finding()));
+                if (prior.phase().equals(task.phase())) addSites(sites,object(prior.finding()),strict);
             }
-            addSites(sites,checked);
-            checked.put("revisions",revisions);
+            addSites(sites,checked,strict);
+            checked.put("revisions",checkedRevisions);
             return bounded(checked,MAX_BODY);
         }
         return bounded(Map.of("topic",task.phase(),"revision",target.revision(),"findings",List.of(),
-                "focus",List.of(),"paths",List.of(),"revisions",revisions));
+                "focus",List.of(),"paths",List.of(),"revisions",checkedRevisions));
     }
 
-    static void addSites(Set<List<Object>> sites,Map<String,Object> data) {
+    static int addSites(Set<List<Object>> sites,Map<String,Object> data,boolean strict) {
         if (!(data.get("findings") instanceof List<?> findings)) throw invalid();
         for (var row:findings) {
             var finding=object(json(row));
-            if (!sites.add(List.of(text(finding,"path",MAX_OBSERVATION),positive(finding,"line")))) throw invalid();
+            if (!sites.add(List.of(text(finding,"path",MAX_OBSERVATION),positive(finding,"line"))) && strict) throw invalid();
         }
+        return findings.size();
     }
 
     static Map<String,Object> verificationSchema(String phase) {
@@ -145,7 +149,8 @@ final class NativeFindings {
                 "properties", fields, "required", List.copyOf(fields.keySet()));
     }
 
-    private static Map<String,Object> sentence(int limit) {
+    private static Map<String,Object> sentence(int limit, boolean validate) {
+        if (!validate) return prose(limit);
         return Map.of("type","string","minLength",1,"maxLength",limit,
                 "description","One complete sentence in plain language, preferably under 120 characters.",
                 "pattern","^.*[^.?! ][.!?]$");
@@ -161,11 +166,11 @@ final class NativeFindings {
 
     static String validate(Path workspace, ReviewRepository target, String phase, String answer,
                            boolean verification) throws IOException {
-        return validate(workspace,target,phase,answer,verification,null);
+        return validate(workspace,target,phase,answer,verification,null,true);
     }
 
     private static String validate(Path workspace, ReviewRepository target, String phase, String answer,
-                                   boolean verification, AdaptiveTurn turn) throws IOException {
+                                   boolean verification, AdaptiveTurn turn, boolean strict) throws IOException {
         if (answer == null || !Files.isDirectory(workspace, NOFOLLOW_LINKS)) throw invalid();
         var data = object(answer);
         if (verification && !"OVERVIEW".equals(phase)) return verdict(workspace, target, phase, data);
@@ -174,35 +179,31 @@ final class NativeFindings {
 
         var numbers = new LinkedHashMap<String,Integer>();
         var findings = new ArrayList<Map<String,Object>>();
-        var prose = new ArrayList<String>();
+        var prose = new ArrayList<Map.Entry<String,Object>>();
         for (var row : rows) {
             var fields = object(json(row));
             if (fields.containsKey("file")) throw invalid();
             String path = text(fields, "path", MAX_OBSERVATION);
             fields.remove("path");
-            for (var value : fields.values()) {
-                if (value instanceof String text) {
-                    if (RepositoryCheckout.sensitive(text)) throw invalid();
-                    prose.add(text);
-                }
-            }
             fields.put("file", numbers.computeIfAbsent(path, ignored -> numbers.size() + 1));
+            for (var field : fields.entrySet()) if (field.getValue() instanceof String) prose.add(field);
             findings.add(fields);
         }
 
+        protectProse(prose,strict);
         var files = new ArrayList<SourceReadiness.File>();
         for (var entry : numbers.entrySet()) {
             String path = entry.getKey();
             var cited = findings.stream().filter(row -> entry.getValue().equals(row.get("file")))
                     .map(row -> positive(row, "line")).toList();
-            files.add(new SourceReadiness.File(entry.getValue(), path, lines(workspace, path, cited, prose)));
+            files.add(new SourceReadiness.File(entry.getValue(), path, lines(workspace, path, cited, prose, strict)));
         }
         var indexed = new CodexReadiness.Answer(json(Map.of("findings", findings)), 0, 0);
         boolean discovery=turn!=null && turn.discovery();
-        var checked = SourceReadiness.parse(indexed, phase, target.revision(), files, List.copyOf(numbers.values()),discovery);
+        var checked = SourceReadiness.parse(indexed, phase, target.revision(), files, List.copyOf(numbers.values()),discovery,strict);
         var observation = object(checked.finding());
         observation.put("paths", List.copyOf(numbers.keySet()));
-        if (discovery) addSites(new HashSet<>(),observation);
+        if (discovery) addSites(new HashSet<>(),observation,strict);
         return bounded(observation,discovery ? MAX_BODY : MAX_OBSERVATION);
     }
 
@@ -220,7 +221,7 @@ final class NativeFindings {
         if (reason.strip().length() < MIN_REASON || reason.chars().anyMatch(Character::isISOControl)
                 || RepositoryCheckout.sensitive(reason)
                 || reason.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) throw invalid();
-        var source = lines(workspace, path, List.of(line), List.of(reason));
+        var source = lines(workspace, path, List.of(line), List.of(Map.entry("reason",reason)), true);
         if (line > source.size() || source.get(line - 1).isBlank()) throw new SourceReadiness.UnusableCitation();
         return bounded(Map.of("topic", phase, "revision", target.revision(), "findings", List.of(),
                 "paths", List.of(path), "focus", List.of(1), "verification", fields));
@@ -256,7 +257,20 @@ final class NativeFindings {
         return parts;
     }
 
-    private static List<String> lines(Path workspace, String path, List<Integer> cited, List<String> prose) throws IOException {
+    // Protect the observation before hashing or sending it. Never put rejected text in logs or receipts.
+    private static void protectProse(List<Map.Entry<String,Object>> prose, boolean strict) {
+        for (var field : prose) {
+            String value = (String) field.getValue();
+            if (RepositoryCheckout.sensitive(value) || value.chars().anyMatch(Character::isISOControl)
+                    || value.matches(".*(sk-proj-|ghp_|AKIA)[a-zA-Z0-9_-]{12,}.*")) {
+                if (strict) throw invalid();
+                field.setValue("[redacted]");
+            }
+        }
+    }
+
+    private static List<String> lines(Path workspace, String path, List<Integer> cited,
+                                       List<Map.Entry<String,Object>> prose, boolean strict) throws IOException {
         Path file = workspace;
         for (String part : parts(path)) {
             file = file.resolve(part);
@@ -272,12 +286,18 @@ final class NativeFindings {
                 // Check all decoded prose, even when the quote comes from another finding's file.
                 String stripped = line.strip();
                 if (stripped.length() >= 16) {
-                    for (String value : prose) if (value.contains(stripped)) throw invalid();
+                    for (var field : prose) {
+                        if (((String) field.getValue()).contains(stripped)) {
+                            if (strict) throw invalid();
+                            field.setValue("[redacted]");
+                        }
+                    }
                 }
                 count++;
                 if (cited.contains(count)) {
-                    if (RepositoryCheckout.sensitive(line)) throw invalid();
-                    selected.put(count - 1, line);
+                    if (RepositoryCheckout.sensitive(line)) {
+                        if (strict) throw invalid();
+                    } else selected.put(count - 1, line);
                 }
             }
         }

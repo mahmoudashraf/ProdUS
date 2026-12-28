@@ -2084,10 +2084,13 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
             "direct-full","chat-private-discover","chat-private-relinked-discover","chat-private-tracking-discover",
-            "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand"})
+            "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
+            "direct-same-site-expand","chat-same-site-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
             @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         boolean chat=scenario.startsWith("chat");
+        boolean sameSite=scenario.contains("same-site");
+        if (sameSite) Files.writeString(Files.createDirectory(root.resolve("api")).resolve("Inbox.java"),"read();");
         boolean tracking=scenario.contains("tracking");
         config.setTrackOnlyChat(tracking);
         boolean empty=scenario.endsWith("discover");
@@ -2167,6 +2170,7 @@ class ReviewIntegrationTest {
             when(reviewer.review(any(),any())).thenAnswer(invocation->{
                 CodexReadiness.Task task=invocation.getArgument(0);
                 task.adaptive().check(task);
+                if (sameSite) assertThat(task.validateFindings()).isFalse();
                 if (tracking) {
                     var budget=(ReviewProperties.RepositoryBudget)context.arguments().getLast();
                     assertThat(budget.micros).isZero();
@@ -2192,9 +2196,20 @@ class ReviewIntegrationTest {
                         var issue=ReviewSourceTest.issue();
                         if (full) issue.put("verify","Compare results and query counts before and after changing the query.");
                         issue.put("path",citations?ReviewOutcomeInboxTest.PATH:"api/Inbox.java");
-                        issue.put("line",i+1+(task.adaptive().followUp()?10:0));
+                        issue.put("line",sameSite?1:i+1+(task.adaptive().followUp()?10:0));
+                        if (sameSite) {
+                            issue.remove("file");
+                            issue.put("title",task.adaptive().followUp()?"Further finding":"Finding "+i);
+                            if (i==0) issue.put("impact","Bearer sample");
+                        }
                         return issue;
                     }).toList());
+                    if (sameSite) {
+                        result.remove("revision");
+                        result.remove("topic");
+                        var observation=NativeFindings.validateTurn(root,pin,task,json(result),false);
+                        return Optional.of(new CodexReadiness.Result(thread,observation,500,50));
+                    }
                 }
                 return Optional.of(new CodexReadiness.Result(thread,json(result),500,50));
             });
@@ -2330,6 +2345,13 @@ class ReviewIntegrationTest {
         var reopened=observations.saved(owner,saved.productId()).getFirst();
         var turn=(Map<?,?>)((List<?>)reopened.get("sourceUpdates")).getLast();
         assertThat((List<?>)turn.get("findings")).hasSize(records.size());
+        if (sameSite) {
+            var findings=(List<?>)turn.get("findings");
+            assertThat(object(json(findings.getFirst()))).containsEntry("impact","[redacted]");
+            assertThat(object(json(findings.getLast()))).containsEntry("title","Further finding")
+                    .containsEntry("impact","[redacted]");
+            assertThat(json(reopened)).doesNotContain("Bearer sample");
+        }
         assertThat(((List<?>)turn.get("identities")).stream().distinct().count()).isEqualTo(records.size());
         assertThat(result.get("eventSeq")).isEqualTo(follow&&!noAdditional?3:2);
         var payload=Map.of("kind","reviewed-outcome.v1","outcomeRevision",1,"committedAt",Instant.now().toString(),
@@ -3191,7 +3213,8 @@ class ReviewIntegrationTest {
                 var job = UUID.fromString(id(receipt, "jobId"));
                 var files = List.of(target.source().repositoryId());
                 var expected = new CodexReadiness.Task(job, thread, phase, List.copyOf(history), files, files,
-                        instruction, grants.lock(ref).plan(), grants.lock(ref).methodDigest());
+                        instruction, grants.lock(ref).plan(), grants.lock(ref).methodDigest(),null,null,
+                        config.isFindingValidationEnabled());
                 var result = stagingPoll(session, pilot, target, expected);
                 if (thread != null) assertThat(result.thread()).isEqualTo(thread);
                 thread = result.thread();

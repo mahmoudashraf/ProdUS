@@ -193,10 +193,10 @@ class ProductReviewFindings {
                 var original=object(db.queryForObject("""
                         select findings from product_review_observations where review_id=? and step=?
                         """,String.class,review,base));
-                NativeFindings.addSites(sites,original);
-                originalCount=sites.size();
+                // Follow-up indices follow the saved rows, not the number of distinct locations.
+                originalCount=NativeFindings.addSites(sites,original,config.isFindingValidationEnabled());
             }
-            NativeFindings.addSites(sites,result);
+            NativeFindings.addSites(sites,result,config.isFindingValidationEnabled());
             int prior=db.queryForObject("""
                     select count(*) from product_review_revisions where review_id=? and revision=1 and event_seq<?
                     """,Integer.class,review,row.get("event_seq"));
