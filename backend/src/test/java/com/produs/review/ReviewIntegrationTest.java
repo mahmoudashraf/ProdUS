@@ -2234,6 +2234,8 @@ class ReviewIntegrationTest {
             "chat-private-linked-catalog-tracking-discover","chat-private-linked-catalog-full",
             "chat-private-linked-catalog-published-tracking-discover","chat-private-linked-catalog-rejected-tracking-discover",
             "chat-private-linked-catalog-published-astra-tracking-discover",
+            "chat-private-linked-catalog-published-astra-tracking-echo-discover",
+            "chat-private-linked-catalog-published-astra-tracking-echo-expand",
             "chat-private-linked-catalog-reselect-tracking-discover",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
             "direct-same-site-expand","chat-same-site-expand"})
@@ -2245,6 +2247,7 @@ class ReviewIntegrationTest {
         boolean tracking=scenario.contains("tracking");
         boolean linked=scenario.contains("-linked-");
         boolean selecting = scenario.contains("-catalog-");
+        boolean echo = scenario.contains("-echo-");
         boolean dynamic = scenario.contains("-published-") || scenario.contains("-rejected-");
         if (dynamic) config.setRepositoryChatPublished(true);
         else if (selecting) config.setRepositoryChatCatalog(List.of("SK_LIB_RELIABILITY","SK_LIB_PERFORMANCE","SK_LIB_SQL_QUERIES"));
@@ -2370,6 +2373,10 @@ class ReviewIntegrationTest {
                 task.adaptive().check(task);
                 if (selecting) {
                     var prompt=RepositorySession.prompt(task,pin).text();
+                    if (echo && task.adaptive().followUp()) {
+                        assertThat(task.instruction()).isEqualTo("Check another path.");
+                        assertThat(prompt).contains("Check another path.");
+                    }
                     assertThat(prompt).doesNotContain("SKILLS=","SK_LIB_RELIABILITY","reviewMethod\"");
                     if (task.phase().equals("OVERVIEW")) assertThat(prompt).doesNotContain("reviewMethods");
                     else {
@@ -2523,6 +2530,7 @@ class ReviewIntegrationTest {
             assertThat(commands.execute(ReviewTool.STEER,next)).isEqualTo(ack);
             instance.poll();
             var decision=adaptiveChoice(receipt,2,follow?"FOLLOW_UP":"FINISH");
+            if (echo) decision.put("instruction","SKILLS=SK_LIB_SQL_QUERIES,SK_LIB_PERFORMANCE; Check another path.");
             if (selecting && follow) {
                 var changed=new HashMap<>(decision);
                 changed.put("instruction","SKILLS=SK_LIB_RELIABILITY; Change the method.");
@@ -2570,6 +2578,12 @@ class ReviewIntegrationTest {
             assertThatThrownBy(()->commands.execute(ReviewTool.STEER,bad)).isInstanceOf(ResponseStatusException.class);
             var applied=commands.execute(ReviewTool.STEER,decision);
             assertThat(commands.execute(ReviewTool.STEER,decision)).isEqualTo(applied);
+            if (echo) {
+                assertThat(applied).containsEntry("status","applied").containsEntry("jobRevision",3);
+                var differentWire = new HashMap<>(decision);
+                differentWire.put("instruction","Check another path.");
+                assertThatThrownBy(() -> commands.execute(ReviewTool.STEER,differentWire)).hasMessageContaining("409");
+            }
             instance.poll();
             assertThat(grants.lock(ref).jobState()).as(scenario).isEqualTo("completed");
             instance.reapSettled();

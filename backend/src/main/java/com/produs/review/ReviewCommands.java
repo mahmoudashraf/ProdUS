@@ -130,12 +130,14 @@ public class ReviewCommands {
                 else if (expected != revision) status = "stale";
                 else if (adaptive) {
                     choice=AdaptiveSteering.check(db,config,grants,grant,args);
+                    String directive = choice.instruction();
                     if (grant.plan().catalog() && !choice.finish()) {
                         approvals.checkPrivateCommand(grant,grants.connectedSource(grant));
                         var plan = grant.plan();
+                        var original = choice.operation().equals("FOLLOW_UP") ? grants.selection(grant) : null;
                         try {
-                            if ("ADVANCE".equals(choice.operation())) ChatSkills.select(plan,choice.instruction());
-                            else ChatSkills.checkDirective(choice.instruction());
+                            if (original == null) ChatSkills.select(plan,directive);
+                            else directive = ChatSkills.followUp(plan,original,directive);
                         } catch (ResponseStatusException invalidSelection) {
                             // Only a fully correlated, authorized decision can be definitively rejected.
                             // Commit the receipt and terminal event together, with no applied steer.
@@ -151,7 +153,7 @@ public class ReviewCommands {
                     status="applied";
                     if (!choice.finish()) {
                         phase=choice.phase();
-                        brief=choice.instruction();
+                        brief=directive;
                         pendingRefs=json(requested);
                     }
                     // A delayed scheduler cannot extend the manager's decision window.

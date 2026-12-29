@@ -80,6 +80,23 @@ class ReviewChatSkillsTest {
         assertThat(compact.getFirst().get(2)).endsWith("...");
     }
 
+    @Test void followUpAllowsOnlyAnExactEchoOfTheFrozenBundle() {
+        var initial = ChatSkills.select(plan,"SKILLS=SK_LISTS,SK_DATABASE,SK_LATENCY; Inspect.");
+        String directive = "Check the second path; cite evidence.";
+        assertThat(ChatSkills.followUp(plan,initial,directive)).isEqualTo(directive);
+        String header = "SKILLS=SK_LISTS, SK_DATABASE , SK_LATENCY;";
+        assertThat(ChatSkills.followUp(plan,initial,header + " " + directive)).isEqualTo(directive);
+        for (String bad : List.of("SKILLS=SK_LISTS; Narrow.", "SKILLS=SK_DATABASE,SK_LISTS,SK_LATENCY; Reorder.",
+                "SKILLS=SK_LISTS,SK_DATABASE,SK_CACHE; Switch.", "SKILLS=SK_OTHER; Unknown.",
+                "SKILLS=SK_LISTS,SK_LISTS; Duplicate.", header + " ", header + header + directive,
+                "Check. " + header + directive, "skills=SK_LISTS; Change.", header + "a".repeat(2048))) {
+            assertThatThrownBy(() -> ChatSkills.followUp(plan,initial,bad)).isInstanceOf(ResponseStatusException.class);
+        }
+        var changed = ReviewPlan.restore(ChatSkills.TOPIC,plan.snapshot().replace("Trace the request.","Other."));
+        assertThatThrownBy(() -> ChatSkills.followUp(changed,initial,header + directive))
+                .isInstanceOf(ResponseStatusException.class);
+    }
+
     @Test void acceptsOnlySpacingVariationsAndPinsTheSameOrderedSelection() {
         var canonical=ChatSkills.select(plan,"SKILLS=SK_LISTS,SK_LATENCY; Inspect.");
         assertThat(ChatSkills.select(plan,"SKILLS=SK_LISTS ,  SK_LATENCY ;Inspect.")).isEqualTo(canonical);

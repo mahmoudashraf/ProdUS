@@ -89,6 +89,18 @@ final class ChatSkills {
         return new Selection(selected,directive);
     }
 
+    // A follow-up can echo the original header, never select a different bundle.
+    // Keep the original wire bytes for idempotency; persist only the directive for Codex.
+    static String followUp(ReviewPlan plan, Selection original, String instruction) {
+        if (!instruction.startsWith(HEADER)) {
+            checkDirective(instruction);
+            return instruction;
+        }
+        var echoed = select(plan,instruction);
+        if (!original.pin().equals(echoed.pin())) throw denied();
+        return echoed.directive();
+    }
+
     static void checkDirective(String text) {
         if (text.isBlank() || EXTRA_HEADER.matcher(text).find()) throw invalid();
     }
