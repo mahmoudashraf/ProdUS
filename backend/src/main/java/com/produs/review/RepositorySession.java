@@ -34,6 +34,7 @@ final class RepositorySession {
         if (!Files.isDirectory(home,LinkOption.NOFOLLOW_LINKS)) throw denied();
         Path checkout = workspace.toRealPath();
         String binding = binding(task, target, checkout);
+        if (!MODEL.equals(turn.model)) binding = hash(binding + ":" + turn.model);
         Path identity = home.resolve("review-session");
         if (!fresh && (!Files.isRegularFile(identity, LinkOption.NOFOLLOW_LINKS)
                 || !Files.readString(identity).equals(binding + ":" + task.thread()))) throw denied();
@@ -220,7 +221,7 @@ final class RepositorySession {
         var params = new HashMap<String,Object>();
         params.put("cwd",workspace.toString());
         params.put("modelProvider","localrelay");
-        params.put("model",MODEL);
+        params.put("model",turn.model);
         params.put("approvalPolicy","never");
         if (task.thread()!=null) params.put("threadId", task.thread().toString());
         var result = request(2,task.thread()==null ? "thread/start" : "thread/resume",params);

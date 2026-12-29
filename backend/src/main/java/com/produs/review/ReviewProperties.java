@@ -47,6 +47,7 @@ public class ReviewProperties {
     private boolean adaptiveDiscovery;
     private boolean findingValidationEnabled = true;
     private boolean trackOnlyChat;
+    private String trackedChatModel = CodexReadiness.MODEL;
     private String repositoryChatSkill;
     private List<String> repositoryChatCatalog = List.of();
     private boolean repositoryChatPublished;
@@ -77,6 +78,8 @@ public class ReviewProperties {
     private long archivedFixedRevision;
 
     boolean adaptive() {
+        if (!CodexReadiness.MODEL.equals(trackedChatModel)
+                && (!trackOnlyChat || !RepositoryTurn.ASTRA.equals(trackedChatModel))) throw ReviewJson.denied();
         if (trackOnlyChat && !adaptiveDiscovery) throw ReviewJson.denied();
         if (!adaptiveFollowUps) {
             if (adaptiveDiscovery) throw ReviewJson.denied();
@@ -104,20 +107,23 @@ public class ReviewProperties {
 
         final int micros;
         final int seconds;
+        final String model;
         final java.util.function.Consumer<RepositoryTurn.Usage> recorder;
 
         private RepositoryBudget(int micros, int seconds) {
-            this(micros, seconds, null);
+            this(micros, seconds, CodexReadiness.MODEL, null);
         }
 
-        private RepositoryBudget(int micros, int seconds, java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
+        private RepositoryBudget(int micros, int seconds, String model, java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
             this.micros = micros;
             this.seconds = seconds;
+            this.model = model;
             this.recorder = recorder;
         }
 
-        RepositoryBudget track(java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
-            return new RepositoryBudget(0, seconds, java.util.Objects.requireNonNull(recorder));
+        RepositoryBudget track(String model, java.util.function.Consumer<RepositoryTurn.Usage> recorder) {
+            if (!CodexReadiness.MODEL.equals(model) && !RepositoryTurn.ASTRA.equals(model)) throw ReviewJson.denied();
+            return new RepositoryBudget(0, seconds, model, java.util.Objects.requireNonNull(recorder));
         }
 
         int windowMillis() { return (seconds + OVERHEAD_SECONDS) * 1000; }
@@ -126,7 +132,7 @@ public class ReviewProperties {
             int available = (int) (windowMillis / 1000) - OVERHEAD_SECONDS;
             // RepositoryTurn needs at least two whole seconds left after setup.
             if (available < 3) return null;
-            return available >= seconds ? this : new RepositoryBudget(micros, available, recorder);
+            return available >= seconds ? this : new RepositoryBudget(micros, available, model, recorder);
         }
     }
 
@@ -137,7 +143,8 @@ public class ReviewProperties {
 
     String admissionScope(Mode mode) {
         String scope = ReviewJson.hash(ReviewJson.json(List.of(authority(), mode.name(), pilotScope(mode))));
-        if (mode == Mode.SOURCE && trackOnlyChat) scope = ReviewJson.hash(scope + ":chat-usage-v1");
+        if (mode == Mode.SOURCE && trackOnlyChat)
+            scope = ReviewJson.hash(scope + ":chat-usage-v1" + trackedModelSuffix());
         if (mode == Mode.SOURCE && repositoryChat())
             scope = ReviewJson.hash(scope + (repositoryChatPublished ? ":repository-chat-published-v1" : repositoryChatCatalog.isEmpty()
                     ? ":repository-chat-v1:" + repositoryChatSkill
@@ -151,6 +158,11 @@ public class ReviewProperties {
             return ReviewJson.hash(scope + ":" + budget.micros + ":" + budget.seconds);
         }
         return scope;
+    }
+
+    // Keep existing Mini admissions stable; alternate models must match on both services.
+    String trackedModelSuffix() {
+        return CodexReadiness.MODEL.equals(trackedChatModel) ? "" : ":" + trackedChatModel;
     }
     private String codexSnapshot;
     private ReviewRepository repository;

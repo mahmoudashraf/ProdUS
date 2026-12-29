@@ -291,6 +291,43 @@ class ReviewRepositorySessionTest {
     }
     @Test
     @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
+    void trackedAstraStartsAndResumesTheSameNativeSession(@TempDir Path root) throws Exception {
+        var repo = RepositoryFixture.create(root,"orders");
+        var target = repo.target(UUID.randomUUID());
+        var homes = Files.createDirectory(root.resolve("homes"));
+        var provider = mock(OpenAiEvidenceClient.class);
+        var rows = new ArrayList<RepositoryTurn.Usage>();
+        when(provider.nativeResponse(any(),anyInt())).thenAnswer(invocation -> {
+            byte[] request = invocation.getArgument(0);
+            assertThat(object(request)).containsEntry("model","gpt-6.3-astra").doesNotContainKey("max_output_tokens");
+            var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+            answer.put("model","gpt-6.3-astra");
+            return Optional.of(json(answer).getBytes(UTF_8));
+        });
+        var scope = List.of(target.source().repositoryId());
+        var session = new CodexSession(Path.of(System.getenv("PRODUS_TEST_CODEX_BIN")),homes);
+        var checkout = new RepositoryCheckout(target,homes,null,repo.path());
+        var runner = new RepositoryReadiness(target,session,provider,checkout,
+                ReviewProperties.RepositoryBudget.EXTENDED.track(RepositoryTurn.ASTRA,rows::add));
+        var phases = new ArrayList<String>();
+        var history = new ArrayList<Turn>();
+        UUID thread = null;
+        for (String phase : List.of("OVERVIEW",plan.areas().getFirst())) {
+            phases.add(phase);
+            var state = new AdaptiveSteering.State(List.copyOf(phases),history.size(),0,false);
+            var adaptive = new AdaptiveTurn("test-pin",state,List.of(),true,false,12);
+            var task = new Task(job,thread,phase,List.copyOf(history),scope,scope,"Review performance",plan,
+                    plan.selectionDigest(),null,adaptive,true);
+            var result = runner.review(task,()->true).orElseThrow();
+            if (thread != null) assertThat(result.thread()).isEqualTo(thread);
+            thread = result.thread();
+            history.add(new Turn(phase,result.finding(),task.instruction()));
+        }
+        assertThat(rows).extracting(RepositoryTurn.Usage::model).containsExactly("gpt-6.3-astra","gpt-6.3-astra");
+    }
+
+    @Test
+    @EnabledIfEnvironmentVariable(named="PRODUS_TEST_CODEX_BIN",matches=".+")
     void nativeToolsReadBeyondOldLimitsWithoutHostOrWriteAccess(@TempDir Path root) throws Exception {
         var repo = RepositoryFixture.create(root,"orders");
         var target = repo.target(UUID.randomUUID());

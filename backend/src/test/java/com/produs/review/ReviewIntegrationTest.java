@@ -144,6 +144,7 @@ class ReviewIntegrationTest {
         config.setAdaptiveFollowUps(false);
         config.setAdaptiveDiscovery(false);
         config.setTrackOnlyChat(false);
+        config.setTrackedChatModel(CodexReadiness.MODEL);
         config.setSkillStudioEnabled(false);
         db.update("delete from review_skill_studio");
         config.setOwnerEvidenceEnabled(false);
@@ -2232,6 +2233,7 @@ class ReviewIntegrationTest {
             "chat-private-tracking-no-budget-discover","chat-private-linked-tracking-discover","chat-private-linked-discover",
             "chat-private-linked-catalog-tracking-discover","chat-private-linked-catalog-full",
             "chat-private-linked-catalog-published-tracking-discover","chat-private-linked-catalog-rejected-tracking-discover",
+            "chat-private-linked-catalog-published-astra-tracking-discover",
             "chat-private-linked-catalog-reselect-tracking-discover",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
             "direct-same-site-expand","chat-same-site-expand"})
@@ -2249,6 +2251,8 @@ class ReviewIntegrationTest {
         else if (linked) config.setRepositoryChatSkill("SK_LIB_PERFORMANCE");
         boolean noBudget=scenario.contains("no-budget");
         config.setTrackOnlyChat(tracking);
+        boolean astra = scenario.contains("-astra-");
+        if (astra) config.setTrackedChatModel("gpt-6.3-astra");
         boolean empty=scenario.endsWith("discover");
         boolean full=scenario.endsWith("full");
         boolean citations=scenario.contains("citations");
@@ -2380,7 +2384,8 @@ class ReviewIntegrationTest {
                 if (tracking) {
                     var budget=(ReviewProperties.RepositoryBudget)context.arguments().getLast();
                     assertThat(budget.micros).isZero();
-                    budget.recorder.accept(new RepositoryTurn.Usage(1,CodexReadiness.MODEL,500,50,10,5,true));
+                    assertThat(budget.model).isEqualTo(astra ? "gpt-6.3-astra" : CodexReadiness.MODEL);
+                    budget.recorder.accept(new RepositoryTurn.Usage(1,budget.model,500,50,10,5,true));
                 }
                 assertThat(task.thread()).isEqualTo(calls.getAndIncrement()==0?null:thread);
                 var result=new HashMap<String,Object>();
@@ -2582,7 +2587,7 @@ class ReviewIntegrationTest {
             assertThat(db.queryForObject("select sum(reserved_micros) from review_pilot_calls",Integer.class)).isZero();
             assertThat(db.queryForObject("select sum(input_tokens) from review_response_usage",Integer.class)).isEqualTo(1500);
             assertThat(db.queryForObject("select sum(uncached_quarter_micros) from review_response_usage",Long.class))
-                    .isEqualTo(3L * (500 * 3 + 50 * 18));
+                    .isEqualTo(3L * (astra ? 500 * 32 + 50 * 160 : 500 * 3 + 50 * 18));
         }
         // Only the legacy one-shot tracking fixtures pre-fill the ordinary ledger.
         assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))

@@ -240,7 +240,7 @@ class PilotReviewWorker {
             }
             budget=config.repositoryBudget();
             if (grant.trackingSession()!=null)
-                budget=budget.track(usage -> recordUsage(grant.jobId(), step, usage));
+                budget=budget.track(config.getTrackedChatModel(), usage -> recordUsage(grant.jobId(), step, usage));
         }
         int requiredMillis = budget != null ? budget.windowMillis() :
                 codex == null && category == null ? 16_000 : 24_000;

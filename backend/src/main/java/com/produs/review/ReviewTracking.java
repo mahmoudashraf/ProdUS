@@ -29,13 +29,13 @@ record ReviewTracking(String sessionDigest, String scopeDigest, long expiresAt, 
         return find(db,config,digest);
     }
     static String scope(ReviewProperties config, UUID owner, UUID product, String repository, StudioSkill.Card skill) {
-        return hash(json(List.of("chat-usage-v1", AdaptivePolicy.pin(config), owner, product,
+        return hash(json(List.of("chat-usage-v1" + config.trackedModelSuffix(), AdaptivePolicy.pin(config), owner, product,
                 repository, skill.area(), skill.digest())));
     }
 
     static String catalogScope(ReviewProperties config, UUID owner, UUID product, String repository,
                                List<StudioSkill.Card> cards) {
-        return hash(json(List.of(ChatSkills.MARKER,AdaptivePolicy.pin(config),owner,product,repository,
+        return hash(json(List.of(ChatSkills.MARKER + config.trackedModelSuffix(),AdaptivePolicy.pin(config),owner,product,repository,
                 cards.stream().map(c -> List.of(c.area(),c.digest())).toList())));
     }
 

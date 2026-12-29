@@ -15,6 +15,8 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * The worker holds the OpenAI key and accounts for each response against the active grant.
  */
 final class RepositoryTurn {
+    static final String ASTRA = "gpt-6.3-astra";
+    final String model;
     private static final int NORMAL_OUTPUT = 4096;
     private static final int DISCOVERY_OUTPUT = 8192;
     enum Rejection {
@@ -31,8 +33,12 @@ final class RepositoryTurn {
     private final boolean extendedOutput;
     record Usage(int ordinal, String model, int input, int output, Integer cached, Integer reasoning,
                  boolean completed) {
-        // Same uncached estimate as funded reviews, never a reservation or an invoice.
-        long uncachedQuarterMicros() { return 3L * input + 18L * output; }
+        // Standard uncached text rates per response, not billed usage or a reservation.
+        long uncachedQuarterMicros() {
+            if (ASTRA.equals(model)) return input > 272_000
+                    ? 64L * input + 240L * output : 32L * input + 160L * output;
+            return 3L * input + 18L * output;
+        }
     }
     private final java.util.function.Consumer<Usage> recorder;
     private Rejection rejection;
@@ -59,6 +65,7 @@ final class RepositoryTurn {
         this.active = active;
         this.deadline = deadline;
         this.reservation = budget.micros;
+        this.model = budget.model;
         this.recorder = budget.recorder;
         if (recorder != null && !discovery) throw denied();
         this.overview = overview;
@@ -120,7 +127,7 @@ final class RepositoryTurn {
     }
 
     private byte[] forward(Map<String,Object> request) {
-        if (!MODEL.equals(request.get("model")) || !Boolean.FALSE.equals(request.get("store"))
+        if (!model.equals(request.get("model")) || !Boolean.FALSE.equals(request.get("store"))
                 || !(request.get("input") instanceof List<?> inputs) || inputs.isEmpty()
                 || !(request.get("tools") instanceof List<?> tools)
                 || tools.stream().anyMatch(t -> !(t instanceof Map<?,?> tool)
@@ -201,10 +208,16 @@ final class RepositoryTurn {
         return n;
     }
 
+    private String responseModel(Map<String,Object> reply) {
+        Object actual = reply.get("model");
+        if (model.equals(actual) || MODEL.equals(model) && (MODEL+"-2026-03-17").equals(actual))
+            return (String)actual;
+        throw reject(Rejection.MODEL);
+    }
+
     private void recordUsage(Map<String,Object> reply) {
         if (reply.get("usage") == null) return;
-        if (!(reply.get("model") instanceof String model) || !List.of(MODEL, MODEL+"-2026-03-17").contains(model))
-            throw reject(Rejection.MODEL);
+        String model = responseModel(reply);
         if (!(reply.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer in) || in < 0) throw reject(Rejection.INPUT_USAGE);
         if (!(usage.get("output_tokens") instanceof Integer out) || out < 0) throw reject(Rejection.OUTPUT_USAGE);
@@ -222,8 +235,7 @@ final class RepositoryTurn {
             throw reject(capped ? Rejection.OUTPUT_LIMIT : Rejection.INCOMPLETE);
         }
         if (!"completed".equals(reply.get("status"))) throw reject(Rejection.STATUS);
-        if (!(reply.get("model") instanceof String model) || !List.of(MODEL, MODEL+"-2026-03-17").contains(model))
-            throw reject(Rejection.MODEL);
+        responseModel(reply);
         if (!(reply.get("usage") instanceof Map<?,?> usage)
                 || !(usage.get("input_tokens") instanceof Integer in) || in <= 0) throw reject(Rejection.INPUT_USAGE);
         if (!(usage.get("output_tokens") instanceof Integer out) || out <= 0) throw reject(Rejection.OUTPUT_USAGE);

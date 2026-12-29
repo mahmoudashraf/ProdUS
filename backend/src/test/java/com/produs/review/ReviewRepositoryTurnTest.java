@@ -124,9 +124,39 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void trackedAstraUsesOnlyItsOwnModelAndRates() throws Exception {
+        var rows = new ArrayList<RepositoryTurn.Usage>();
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(RepositoryTurn.ASTRA,rows::add).within(65_000);
+        long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+        assertThat(budget.model).isEqualTo("gpt-6.3-astra");
+        assertThatThrownBy(() -> budget.track("unapproved",rows::add)).isInstanceOf(RuntimeException.class);
+        var request = nativeRequest();
+        request.put("model","gpt-6.3-astra");
+        exchange(request,400);
+        turn = new RepositoryTurn(provider, () -> active, until, budget, true, true);
+        exchange(nativeRequest(),400);
+        verifyNoInteractions(provider);
+
+        var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
+        answer.put("model","gpt-6.3-astra");
+        answer.put("usage",Map.of("input_tokens",272000,"output_tokens",10));
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)),
+                RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())));
+        turn = new RepositoryTurn(provider, () -> active, until, budget, false, true);
+        exchange(request,200);
+        verify(provider).nativeResponse(argThat(bytes -> "gpt-6.3-astra".equals(object(bytes).get("model"))),anyInt());
+        assertThat(rows.getFirst().uncachedQuarterMicros()).isEqualTo(32L*272000+160L*10);
+        assertThat(new RepositoryTurn.Usage(1,"gpt-6.3-astra",272001,10,null,null,true).uncachedQuarterMicros())
+                .isEqualTo(64L*272001+240L*10);
+        exchange(request,400);
+        assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.MODEL);
+        assertThat(rows).hasSize(1);
+    }
+
+    @Test
     void trackingDoesNotChargeOrCapEvenLongNativeResponses() throws Exception {
         var rows = new ArrayList<RepositoryTurn.Usage>();
-        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(CodexReadiness.MODEL,rows::add);
         turn = new RepositoryTurn(provider, () -> active, System.nanoTime()+TimeUnit.MINUTES.toNanos(2),
                 budget, false, true);
         var request = nativeRequest();
@@ -155,7 +185,7 @@ class ReviewRepositoryTurnTest {
     @Test
     void trackingRecordsIncompleteUsageButRejectsReplayRevocationAndExpiredTurns() throws Exception {
         var rows = new ArrayList<RepositoryTurn.Usage>();
-        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(CodexReadiness.MODEL,rows::add);
         long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
         assertThatThrownBy(() -> new RepositoryTurn(provider, () -> true, until, budget, false, false))
                 .isInstanceOf(RuntimeException.class);
@@ -181,7 +211,7 @@ class ReviewRepositoryTurnTest {
     void trackingRejectsMalformedAccountingAndFailsClosedOnWriteFailure() throws Exception {
         var answer = object(RepositoryFixture.response(RepositoryFixture.finalMessage(List.of())).orElseThrow());
         var rows = new ArrayList<RepositoryTurn.Usage>();
-        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(rows::add);
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(CodexReadiness.MODEL,rows::add);
         long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
         turn = new RepositoryTurn(provider, () -> true, until, budget, false, true);
         answer.put("usage",Map.of("input_tokens",100,"output_tokens",50,
@@ -192,7 +222,7 @@ class ReviewRepositoryTurnTest {
         assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.INPUT_USAGE);
         assertThat(rows).isEmpty();
         turn = new RepositoryTurn(provider, () -> true, until,
-                budget.track(usage -> { throw conflict(); }), false, true);
+                budget.track(CodexReadiness.MODEL,usage -> { throw conflict(); }), false, true);
         exchange(nativeRequest(),400);
         exchange(nativeRequest(),400);
         verify(provider,times(2)).nativeResponse(any(),anyInt());
