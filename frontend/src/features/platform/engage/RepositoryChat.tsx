@@ -10,6 +10,7 @@ type Room = { conversationId: string; workId?: string };
 type Work = {
   conversationId: string;
   workId: string;
+  reviewStopped?: boolean;
   goal: {
     state: string;
     terminal?: boolean;
@@ -99,9 +100,11 @@ export default function RepositoryChat({ headers, canStart, active, refreshHisto
       setNotice(
         next.state === 'CANCELLED'
           ? 'Request cancelled.'
-          : next.state === 'EXPIRED'
-            ? 'The request timed out.'
-            : 'No completed answer was received.'
+          : result.reviewStopped
+            ? 'The repository review stopped before it could finish.'
+            : next.state === 'EXPIRED'
+              ? 'The request timed out.'
+              : 'No completed answer was received.'
       );
     }
   }
@@ -197,9 +200,11 @@ export default function RepositoryChat({ headers, canStart, active, refreshHisto
               <Typography color="text.secondary">
                 {paused
                   ? 'Conversation paused.'
-                  : goal?.assignments?.some(a => a.execution === 'EXTERNAL' && a.state === 'ACTIVE')
-                    ? 'Reviewing the repository...'
-                    : 'Working on your question...'}
+                  : work?.reviewStopped
+                    ? 'The repository review stopped. Waiting for the chat to close.'
+                    : goal?.assignments?.some(a => a.execution === 'EXTERNAL' && a.state === 'ACTIVE')
+                      ? 'Reviewing the repository...'
+                      : 'Working on your question...'}
               </Typography>
             )}
             {goal?.requestRevision && (

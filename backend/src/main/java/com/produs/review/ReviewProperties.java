@@ -49,11 +49,17 @@ public class ReviewProperties {
     private boolean trackOnlyChat;
     private String repositoryChatSkill;
     private List<String> repositoryChatCatalog = List.of();
+    private boolean repositoryChatPublished;
+
+    boolean catalogChat() {
+        return repositoryChatPublished || !repositoryChatCatalog.isEmpty();
+    }
 
     boolean repositoryChat() {
-        if (!repositoryChatCatalog.isEmpty()) {
+        if (catalogChat()) {
             if (repositoryChatSkill!=null || !adaptive() || !adaptiveDiscovery) throw ReviewJson.denied();
-            ChatSkills.validate(repositoryChatCatalog);
+            if (repositoryChatPublished && !repositoryChatCatalog.isEmpty()) throw ReviewJson.denied();
+            if (!repositoryChatPublished) ChatSkills.validate(repositoryChatCatalog);
             return true;
         }
         if (repositoryChatSkill == null) return false;
@@ -133,10 +139,10 @@ public class ReviewProperties {
         String scope = ReviewJson.hash(ReviewJson.json(List.of(authority(), mode.name(), pilotScope(mode))));
         if (mode == Mode.SOURCE && trackOnlyChat) scope = ReviewJson.hash(scope + ":chat-usage-v1");
         if (mode == Mode.SOURCE && repositoryChat())
-            scope = ReviewJson.hash(scope + (repositoryChatCatalog.isEmpty()
+            scope = ReviewJson.hash(scope + (repositoryChatPublished ? ":repository-chat-published-v1" : repositoryChatCatalog.isEmpty()
                     ? ":repository-chat-v1:" + repositoryChatSkill
                     : ":repository-chat-catalog-v1:" + ReviewJson.json(repositoryChatCatalog)));
-        // The policy pins the eligible IDs. Each job binds its own published content.
+        // The worker pins the selection policy. Each grant freezes its own ordered IDs and content.
         if (mode == Mode.SOURCE && connectedRepositories)
             scope = ReviewJson.hash(scope + ":studio-only");
         // A receiver must never admit a cheaper review against a more expensive worker.

@@ -223,12 +223,8 @@ class EngageApprovals {
             throw denied();
         var current = target(null);
         if (binding!=null && !binding.equals(current.binding())) throw denied();
-        var ids = review.getRepositoryChatCatalog();
-        var published = StudioCatalog.offers(db,review);
-        var skills = (ids.isEmpty() ? List.of(review.getRepositoryChatSkill()) : ids).stream()
-                .map(id -> published.stream().filter(card -> card.area().equals(id))
-                        .findFirst().orElseThrow(ReviewJson::denied)).toList();
-        if (!ids.isEmpty()) ChatSkills.catalog(skills);
+        var skills = StudioCatalog.chatOffers(db,review);
+        if (review.catalogChat()) ChatSkills.catalog(skills);
         return new Access(current,skills);
     }
 
@@ -238,7 +234,7 @@ class EngageApprovals {
         var skills = prepared.skills();
         var digests = new LinkedHashMap<String,String>();
         skills.forEach(card -> digests.put(card.area(),card.digest()));
-        boolean catalog = !review.getRepositoryChatCatalog().isEmpty();
+        boolean catalog = review.catalogChat();
         String id = room.conversationId();
         var tracking = review.isTrackOnlyChat() ? ReviewTracking.recordSend(db,review,id,key,
                 catalog ? ReviewTracking.catalogScope(review,owner.getId(),settings.getProductId(),source.digest(),skills)

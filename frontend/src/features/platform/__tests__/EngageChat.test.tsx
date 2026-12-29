@@ -192,6 +192,22 @@ it('restores paused work and sends a clarification as a control, never a new rev
   expect(api).toHaveBeenCalledTimes(4);
 });
 
+it('distinguishes a stopped review from a running parent without another send', async () => {
+  const api = connected()
+    .mockResolvedValueOnce({ ...linked, active: true })
+    .mockResolvedValueOnce({ ...room, workId: 'work' })
+    .mockResolvedValueOnce({
+      ...accepted,
+      reviewStopped: true,
+      goal: { state: 'RUNNING', assignments: [{ execution: 'EXTERNAL', state: 'ACTIVE' }] },
+    });
+  render(<EngagePage />);
+  expect(await screen.findByText(/review stopped.*chat to close/i)).toBeVisible();
+  expect(screen.queryByText(/reviewing the repository/i)).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
+  expect(api).toHaveBeenCalledTimes(3);
+});
+
 it('does not retry a send with an unknown result', async () => {
   const api = connected()
     .mockResolvedValueOnce(linked)

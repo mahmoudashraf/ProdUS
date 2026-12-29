@@ -5,6 +5,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
@@ -129,6 +130,23 @@ public class ReviewCommands {
                 else if (expected != revision) status = "stale";
                 else if (adaptive) {
                     choice=AdaptiveSteering.check(db,config,grants,grant,args);
+                    if (grant.plan().catalog() && !choice.finish()) {
+                        approvals.checkPrivateCommand(grant,grants.connectedSource(grant));
+                        var plan = grant.plan();
+                        try {
+                            if ("ADVANCE".equals(choice.operation())) ChatSkills.select(plan,choice.instruction());
+                            else ChatSkills.checkDirective(choice.instruction());
+                        } catch (ResponseStatusException invalidSelection) {
+                            // Only a fully correlated, authorized decision can be definitively rejected.
+                            // Commit the receipt and terminal event together, with no applied steer.
+                            choice = null;
+                            status = "rejected";
+                            events.append(grant,"failed","The specialist selection did not match the approved review catalog.",
+                                    grant.scope());
+                            events.stop(ref,"failed");
+                            break;
+                        }
+                    }
                     revision++;
                     status="applied";
                     if (!choice.finish()) {
@@ -180,7 +198,8 @@ public class ReviewCommands {
             }
             default -> throw invalid();
         }
-        if (chat && tool == ReviewTool.STEER && pendingRefs != null && grant.source() && config.isConnectedRepositories())
+        if (chat && tool == ReviewTool.STEER && pendingRefs != null && grant.source() && config.isConnectedRepositories()
+                && !grant.plan().catalog())
             approvals.checkPrivateCommand(grant,grants.connectedSource(grant));
         result.put("jobId", jobId);
         result.put("jobRevision", revision);

@@ -18,9 +18,11 @@ record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills,
     boolean includesInventory() { return areas.stream().anyMatch(ReviewPlan::inventory); }
     boolean matchesChat(ReviewProperties config) {
         if (!config.repositoryChat()) return false;
-        if (!catalog) return config.getRepositoryChatCatalog().isEmpty()
+        if (!catalog) return !config.catalogChat()
                 && areas.equals(List.of(config.getRepositoryChatSkill()));
-        return skills.stream().map(s -> s.card().area()).toList().equals(config.getRepositoryChatCatalog());
+        var ids = skills.stream().map(s -> s.card().area()).toList();
+        return config.isRepositoryChatPublished() ? ids.equals(ids.stream().sorted().toList())
+                : ids.equals(config.getRepositoryChatCatalog());
     }
     static final List<String> ENGINEERING = List.of("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
             "DEVOPS", "ARCHITECTURE", "CONTROLS");

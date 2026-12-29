@@ -20,6 +20,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 @Component
 @RequiredArgsConstructor
+@lombok.extern.slf4j.Slf4j
 public class ReviewMcp {
     private static final List<String> STREAMABLE = List.of("2025-06-18", "2025-11-25");
     private final ReviewProperties config;
@@ -86,11 +87,14 @@ public class ReviewMcp {
         try {
             return tools.toMcpResult(commands.execute(tool, (Map<String, Object>) arguments));
         } catch (ResponseStatusException ex) {
+            if (tool == ReviewTool.STEER) log.warn("Review steer not accepted: status {}",ex.getStatusCode().value());
             return error(ex.getStatusCode().value());
         } catch (DuplicateKeyException collision) {
+            if (tool == ReviewTool.STEER) log.warn("Review steer not accepted: conflict");
             return error(409);
         } catch (RuntimeException unknown) {
             // Do not suggest a retry or reflect exception text after an uncertain write.
+            if (tool == ReviewTool.STEER) log.warn("Review steer delivery not confirmed");
             return error(503);
         }
     }

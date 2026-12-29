@@ -172,11 +172,26 @@ class EngageMessages {
             return new Pending(new EngageRuntime.Call(id,work,null,null,approvals.assignment(room.workGrant()),room.assignmentScope()),null);
         });
         if (pending.replay() != null) return pending.replay();
-        var response = runtime.invoke(pending.call());
+        var response = progress(pending.call(),runtime.invoke(pending.call()));
         if (terminal(response)) tx.executeWithoutResult(status -> {
             var room = approvals.lock(id);
             if (work.equals(room.workId()) && room.pendingKey() == null) finish(id,response);
         });
         return response;
+    }
+
+    // The parent can still be settling an unconfirmed command after the worker has stopped.
+    private Map<String,Object> progress(EngageRuntime.Call call, Map<String,Object> response) {
+        var approval = call.approval();
+        if (approval==null || !review.catalogChat()) return response;
+        boolean stopped = Boolean.TRUE.equals(db.queryForObject("""
+                select exists(select 1 from engage_conversations c join review_grants g on g.grant_ref=c.work_grant
+                    where c.conversation_id=? and c.work_id=? and c.work_grant=? and g.owner_id=c.owner_id
+                    and g.job_state='failed' and g.next_step is null)
+                """,Boolean.class,call.conversation(),call.work(),approval.reviewGrantRef()));
+        if (!stopped) return response;
+        var copy = new LinkedHashMap<>(response);
+        copy.put("reviewStopped",true);
+        return copy;
     }
 }

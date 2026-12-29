@@ -49,8 +49,8 @@ class ReviewChatSkillsTest {
     }
 
     @Test void rejectMalformedOrOutOfScopeChoicesRatherThanFallingBack() {
-        for (String input : List.of("SKILLS=; foo","SKILLS=SK_LISTS;  ","SKILLS=SK_LISTS;foo",
-                "SKILLS=SK_LISTS, SK_LATENCY; foo","SKILLS=SK_LISTS,; foo","SKILLS=SK_LISTS,SK_LISTS; foo",
+        for (String input : List.of("SKILLS=; foo","SKILLS=SK_LISTS;  ","SKILLS=SK_LISTS foo",
+                "SKILLS=SK_LISTS, SK_LISTS; foo","SKILLS=SK_LISTS,; foo","SKILLS=SK_LISTS,SK_LISTS; foo",
                 "SKILLS=SK_LISTS,SK_LATENCY,SK_DATABASE,SK_CACHE; foo","SKILLS=SK_OTHER; foo",
                 "SKILLS=SK_LISTS; foo\nskills=SK_CACHE; bar","SKILLS=SK_LISTS; "+"a".repeat(2048))) {
             assertThatThrownBy(() -> ChatSkills.select(plan,input)).isInstanceOf(ResponseStatusException.class);
@@ -74,6 +74,18 @@ class ReviewChatSkillsTest {
         var large = java.util.stream.IntStream.range(0,15).mapToObj(i ->
                 new StudioSkill.Card("SK_TEST_"+(char)('A'+i),"Test","category","\u20ac ".repeat(100),"service","digest"))
                 .toList();
-        assertThatThrownBy(() -> ChatSkills.catalog(large)).isInstanceOf(ResponseStatusException.class);
+        var compact=ChatSkills.catalog(large);
+        assertThat(compact).hasSize(large.size());
+        assertThat(json(json(compact)).getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isLessThanOrEqualTo(6000);
+        assertThat(compact.getFirst().get(2)).endsWith("...");
+    }
+
+    @Test void acceptsOnlySpacingVariationsAndPinsTheSameOrderedSelection() {
+        var canonical=ChatSkills.select(plan,"SKILLS=SK_LISTS,SK_LATENCY; Inspect.");
+        assertThat(ChatSkills.select(plan,"SKILLS=SK_LISTS ,  SK_LATENCY ;Inspect.")).isEqualTo(canonical);
+        assertThatThrownBy(()->ChatSkills.checkDirective("Review. SKILLS=SK_CACHE; reselect"))
+                .isInstanceOf(ResponseStatusException.class);
+        assertThatThrownBy(()->ChatSkills.select(plan,"SKILLS=SK_LISTS,\nSK_LATENCY; Inspect."))
+                .isInstanceOf(ResponseStatusException.class);
     }
 }

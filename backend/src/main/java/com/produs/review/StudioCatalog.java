@@ -35,6 +35,17 @@ final class StudioCatalog {
                 .equals(digests == null ? Map.of() : digests);
     }
 
+    static List<StudioSkill.Card> chatOffers(JdbcTemplate db, ReviewProperties config) {
+        if (!config.repositoryChat()) throw ReviewJson.denied();
+        var published = offers(db,config);
+        if (config.isRepositoryChatPublished())
+            return published.stream().filter(card -> ChatSkills.eligible(card.area()))
+                    .sorted(Comparator.comparing(StudioSkill.Card::area)).toList();
+        var ids = config.catalogChat() ? config.getRepositoryChatCatalog() : List.of(config.getRepositoryChatSkill());
+        return ids.stream().map(id -> published.stream().filter(card -> card.area().equals(id))
+                .findFirst().orElseThrow(ReviewJson::denied)).toList();
+    }
+
     // Called inside the owner approval transaction. Serialize with publish/disable,
     // not with worker execution; a job only reads its own immutable snapshot.
     static ReviewPlan bind(JdbcTemplate db, ReviewProperties config, ReviewPlan plan, Map<String,String> digests) {
@@ -46,7 +57,7 @@ final class StudioCatalog {
         var requested = plan.areas().stream().filter(StudioSkill::topic).toList();
         if (catalog) {
             if (!config.repositoryChat() || !plan.areas().equals(List.of(ChatSkills.TOPIC))) throw ReviewJson.denied();
-            requested = config.getRepositoryChatCatalog();
+            requested = chatOffers(db,config).stream().map(StudioSkill.Card::area).toList();
             ChatSkills.validate(requested);
         }
         if (!requested.isEmpty()) {
