@@ -302,10 +302,10 @@ class ReviewRepositorySessionTest {
             assertThat(object(request)).containsEntry("model","gpt-6.3-astra").doesNotContainKey("max_output_tokens");
             var input = json(object(request).get("input"));
             assertThat(input).contains("additional_tools").doesNotContain("\"name\":\"spawn_agent\"");
-            if (rows.size()==1) assertThat(input).contains("custom_tool_call_output","inspected-successfully");
+            if (rows.size()==1) assertThat(input).contains("custom_tool_call_output","hello-from-checkout");
             Map<String,Object> item = rows.isEmpty()
-                    ? Map.of("type","custom_tool_call","namespace","functions","name","exec",
-                        "input","text(await tools.exec_command({cmd:'echo inspected-successfully'}))",
+                    ? Map.of("type","custom_tool_call","name","exec",
+                        "input","text(await tools.exec_command({cmd:'echo hello-from-' + 'checkout'}))",
                         "call_id","call_1","status","completed")
                     : RepositoryFixture.finalMessage(List.of());
             var answer = object(RepositoryFixture.response(item).orElseThrow());

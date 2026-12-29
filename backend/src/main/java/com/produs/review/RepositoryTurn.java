@@ -296,7 +296,9 @@ final class RepositoryTurn {
                     case "function_call" -> "function";
                     default -> throw denied();
                 };
-                if (!"functions".equals(item.get("namespace")) || !executionTool(type,item.get("name"))) throw denied();
+                // Responses can omit the namespace for a bare tool name. We advertised only one namespace.
+                if (item.get("namespace") != null && !"functions".equals(item.get("namespace"))
+                        || !executionTool(type,item.get("name"))) throw denied();
             }
             if ("message".equals(item.get("type")) && !"commentary".equals(item.get("phase"))) {
                 if (finalText!=null) throw denied();

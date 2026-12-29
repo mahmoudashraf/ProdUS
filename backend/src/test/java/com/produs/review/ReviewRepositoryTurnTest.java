@@ -164,6 +164,25 @@ class ReviewRepositoryTurnTest {
     }
 
     @Test
+    void allowsOnlyKnownAstraToolCallsWithOptionalFunctionsNamespace() throws Exception {
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(RepositoryTurn.ASTRA,u -> {});
+        long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+        for (String namespace : List.of("functions","","other")) {
+            for (String name : List.of("exec","wait","spawn_agent")) {
+                var call = new HashMap<String,Object>();
+                call.put("type",name.equals("exec") ? "custom_tool_call" : "function_call");
+                call.put("name",name);
+                if (!namespace.isEmpty()) call.put("namespace",namespace);
+                var answer = object(RepositoryFixture.response(call).orElseThrow());
+                answer.put("model",RepositoryTurn.ASTRA);
+                when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+                turn = new RepositoryTurn(provider, () -> active, until, budget, false, true);
+                exchange(astraRequest(),name.equals("spawn_agent") || namespace.equals("other") ? 400 : 200);
+            }
+        }
+    }
+
+    @Test
     void trackedAstraUsesOnlyItsOwnModelAndRates() throws Exception {
         var rows = new ArrayList<RepositoryTurn.Usage>();
         var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(RepositoryTurn.ASTRA,rows::add).within(65_000);
