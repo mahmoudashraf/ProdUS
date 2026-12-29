@@ -22,7 +22,8 @@ class EngageApprovals {
     private final ReviewGrants grants;
     private final ReviewGitHubLinks links;
 
-    record Conversation(String conversationId, String workId, String pendingKey, String assignmentScope, String workGrant) {}
+    record Conversation(String conversationId, String workId, String pendingKey, String assignmentScope, String workGrant,
+                        String repositoryBinding, long expiresAt) {}
     record Intent(String decisionId, String handleHash, String question, String questionHash, long expiresAt,
                   String decision, String selection, String boundKey) {
         String state() {
@@ -32,7 +33,8 @@ class EngageApprovals {
 
     Conversation lock(String id) {
         return db.query("""
-                select conversation_id,work_id,pending_key,assignment_scope,work_grant from engage_conversations
+                select conversation_id,work_id,pending_key,assignment_scope,work_grant,repository_binding,expires_at
+                from engage_conversations
                 where conversation_id=? and target_hash=? and owner_id=? and expires_at>? for update
                 """, org.springframework.jdbc.core.DataClassRowMapper.newInstance(Conversation.class), id,
                 settings.target(review), settings.getOwnerId(), System.currentTimeMillis()).stream()
@@ -66,7 +68,7 @@ class EngageApprovals {
 
     record Target(ReviewRepository repository, UUID link) {
         String binding() {
-            return hash(json(List.of(repository.digest(),link)));
+            return link == null ? repository.digest() : hash(json(List.of(repository.digest(),link)));
         }
     }
 
@@ -83,6 +85,7 @@ class EngageApprovals {
 
     @Transactional
     public Map<String,Object> request(String id, String query) {
+        if (review.repositoryChat()) throw denied();
         var room = lock(id);
         if (review.isTrackOnlyChat()) ReviewTracking.available(db, review, id);
         if (room.workId() != null || room.pendingKey() != null || !review.isStartsEnabled()) throw conflict();
@@ -125,6 +128,7 @@ class EngageApprovals {
 
     @Transactional
     public Map<String,Object> decide(String id, Map<String,Object> body) {
+        if (review.repositoryChat()) throw denied();
         var room = lock(id);
         var intent = intent(id);
         if (!intent.decisionId().equals(body.get("decisionId")) || !"PENDING".equals(intent.state())
@@ -205,6 +209,49 @@ class EngageApprovals {
         links.preparePrivate(settings.getOwnerId(),settings.getProductId(),target.repository(),target.link());
     }
 
+    // No owner-decision row or browser-supplied scope. Capture the installed skill
+    // and the authorized source before GitHub I/O, then compare inside admission.
+    record Access(Target target, StudioSkill.Card skill) {}
+
+    Access access(Conversation room) {
+        return access(room.repositoryBinding(), room.expiresAt());
+    }
+
+    Access access(String binding, long expiresAt) {
+        if (!review.repositoryChat() || !review.isStartsEnabled() || !review.isDeliveryEnabled()
+                || expiresAt <= System.currentTimeMillis() + 1000L * review.getAdaptiveDeadlineSeconds())
+            throw denied();
+        var current = target(null);
+        if (binding!=null && !binding.equals(current.binding())) throw denied();
+        var skill = StudioCatalog.offers(db,review).stream()
+                .filter(card -> card.area().equals(review.getRepositoryChatSkill()))
+                .findFirst().orElseThrow(ReviewJson::denied);
+        return new Access(current,skill);
+    }
+
+    String authorizeMessage(User owner, Conversation room, String key, Access prepared) {
+        if (!settings.getOwnerId().equals(owner.getId()) || !prepared.equals(access(room))) throw denied();
+        var source = prepared.target().repository();
+        var skill = prepared.skill();
+        String id = room.conversationId();
+        var tracking = review.isTrackOnlyChat() ? ReviewTracking.recordSend(db,review,id,key,
+                ReviewTracking.scope(review,owner.getId(),settings.getProductId(),source.digest(),skill),
+                room.expiresAt()) : null;
+        var areas = List.of(skill.area());
+        int quote = tracking == null ? review.admissionReservation(ReviewProperties.Mode.SOURCE,
+                new ReviewPlan(areas,true)) : 0;
+        var choice = new OwnerReviewStore.Selection(settings.getProductId(),null,List.of(source.source().repositoryId()),
+                true,UUID.randomUUID(),false,source.digest(),source.revision(),false,true,false,areas,
+                IntNode.valueOf(quote),null,Map.of(skill.area(),skill.digest()),true,AdaptivePolicy.pin(review));
+        var grant = store.approve(owner,choice,id,key,tracking);
+        // The product lock held by the store now excludes disconnect and relink.
+        if (!prepared.target().equals(target(null)) || !review.matches(grant) || !grant.source()) throw denied();
+        db.update("update engage_conversations set repository_binding=? where conversation_id=?",
+                prepared.target().binding(),id);
+        db.update("update review_grants set owner_target='engage' where grant_ref=?",grant.grantRef());
+        return grant.grantRef();
+    }
+
     // The caller holds the conversation lock. Issue and debit only at explicit send.
     String redeem(User user, String id, String key, String query, String handle, Target prepared) {
         var intent = approved(id,query,handle,prepared == null ? null : key);
@@ -220,22 +267,32 @@ class EngageApprovals {
     }
 
     void checkResume(Conversation room) {
-        if (room.workGrant() == null || settings.getPrivateRepositoryId() == null) return;
+        if (room.workGrant() == null || settings.getPrivateRepositoryId() == null && !review.repositoryChat()) return;
         var grant = grants.lock(room.workGrant());
         grants.verify(grant);
-        checkPrivateLink(room.conversationId(),grants.connectedSource(grant));
+        checkPrivateCommand(grant,grants.connectedSource(grant));
     }
 
     // Manager-issued commands need the original link too, even if a fresh token for
     // the same repository now exists. Do not require it for status or cancellation.
     void checkPrivateCommand(ReviewGrants.Grant grant, ReviewRepository pin) {
-        if (pin.privateRepositoryId() == null) return;
+        if (pin.privateRepositoryId() == null && !review.repositoryChat()) return;
         if (!grant.ownerId().equals(settings.getOwnerId()) || !grant.productId().equals(settings.getProductId())) throw denied();
         var rooms = db.queryForList("""
                 select conversation_id from engage_conversations where work_grant=? and owner_id=? and target_hash=?
                 """,String.class,grant.grantRef(),grant.ownerId(),settings.target(review));
         if (rooms.size()!=1) throw denied();
-        if (grant.trackingSession()!=null && !hash(rooms.getFirst()).equals(grant.trackingSession())) throw denied();
+        if (grant.trackingSession()!=null &&
+                !ReviewTracking.find(db,review,grant.trackingSession()).belongsTo(rooms.getFirst())) throw denied();
+        if (review.repositoryChat()) {
+            var current = target(null);
+            if (!current.repository().equals(pin) || !grant.plan().areas().equals(List.of(review.getRepositoryChatSkill()))
+                    || !current.binding().equals(db.queryForObject(
+                    "select repository_binding from engage_conversations where conversation_id=?",
+                    String.class, rooms.getFirst()))) throw denied();
+            pin.access(review,settings.getOwnerId(),settings.getProductId());
+            return;
+        }
         checkPrivateLink(rooms.getFirst(),pin);
     }
 

@@ -184,10 +184,16 @@ class OwnerReviewStore {
     }
 
     Grant approve(User owner, Selection selection, String conversation, String requestKey) {
-        if ((conversation==null)!=(requestKey==null)) throw invalid();
-        check(owner);
         var tracking = config.isTrackOnlyChat() && conversation != null
                 ? ReviewTracking.available(db, config, conversation) : null;
+        return approve(owner,selection,conversation,requestKey,tracking);
+    }
+
+    Grant approve(User owner, Selection selection, String conversation, String requestKey, ReviewTracking tracking) {
+        if ((conversation==null)!=(requestKey==null)) throw invalid();
+        if ((tracking!=null)!=(config.isTrackOnlyChat() && conversation!=null)
+                || tracking!=null && !tracking.belongsTo(conversation)) throw denied();
+        check(owner);
         Mode mode = config.approvalMode(selection.approveOwnerEvidence(), selection.approveSyntheticReview(),
                 selection.approvedSourceRevision());
         boolean connected = config.isConnectedRepositories() && mode == Mode.SOURCE;

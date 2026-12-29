@@ -124,7 +124,43 @@ final outcome, revocation, deadline or grant expiry (one hour). An unlinked star
 blocks for one hour. UTC midnight rolls daily totals; the next month needs a new
 operator decision. These are local reservations, not provider invoices.
 
-## TRACK_ONLY for private specialist chat (V072 and V073)
+## Repository access in product chat (V075)
+
+For an owner who grants ProdUS read-only repository access including AI
+processing and saved findings, set `produs.review.repository-chat-skill`
+on **both** receiver and native SOURCE to the same published topic ID
+(for example `SK_TEAM_QUERY_LOAD`). Only enable this for the authorized
+owner/product/repository/revision in the existing Engage installation.
+One topic per installation; an absent setting preserves the legacy flow.
+This is an execution policy change: deploy the new Studio and paired
+services behind closed starts, verify the matching worker heartbeat,
+adaptive profile, current GitHub link and Brain accounting mode first.
+The new admission scope invalidates old chat cookies, not saved history.
+Leave the direct review flow and its separate scope selection unchanged.
+
+The owner sends a question, not a skill, consent token or grant. The
+server binds a fresh read-only offer to that question and its idempotency
+key. The manager may answer without invoking the worker. Each new message
+admits one offer, so in ENFORCED mode the normal review-start and
+reservation rules apply even if the manager does not use the offer.
+Refresh, status, cancellation and clarification never issue new offers.
+Access changes, unpublished topics, insufficient session time or an
+unavailable worker block admission. Do not replay uncertain sends.
+
+V075 needs receiver access to the new conversation binding column.
+In TRACK_ONLY, grant the **receiver only** column-level INSERT on
+`review_tracking_sessions(session_digest, scope_digest, expires_at, conversation_digest)`
+plus the existing SELECT. No privileges on approval_ref, revoked, or
+timestamps for inserts; no UPDATE, DELETE or table-wide INSERT. The
+default and check constraint distinguish the new, single-request rows
+from operator pins. Both receiver and SOURCE need SELECT on the added
+digest column. No per-conversation operator insert is needed. Each
+tracked message is recorded once, expires with its authenticated
+session and remains individually revocable. Preserve old rows on
+rollback; stop new work, settle it, then remove the paired setting
+and new INSERT privilege before restoring legacy clients.
+
+## Legacy TRACK_ONLY for private specialist chat (V072 and V073)
 
 Default: off. This is for an explicitly authorized private specialist chat
 exercise, not a free review. When matched, ProdUS removes worker spending and

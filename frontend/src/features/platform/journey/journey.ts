@@ -108,6 +108,7 @@ export type Journey = {
   entries: Entry[];
   savedReviews?: SavedReview[];
   hasConversation?: boolean;
+  repositoryChat?: boolean;
   choices?: {
     risks: Option[];
     services: Option[];

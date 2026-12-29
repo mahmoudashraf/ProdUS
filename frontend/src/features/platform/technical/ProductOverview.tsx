@@ -532,7 +532,7 @@ export default function ProductOverview({
         <Button aria-current={progress ? 'page' : undefined} onClick={() => setProgress(true)}>
           Progress
         </Button>
-        {privateEngageEnabled() && j.product === product.id && j.hasConversation && (
+        {privateEngageEnabled() && j.product === product.id && (j.hasConversation || j.repositoryChat) && (
           <Button component={Link} href="/engage" prefetch={false}>
             Chat
           </Button>

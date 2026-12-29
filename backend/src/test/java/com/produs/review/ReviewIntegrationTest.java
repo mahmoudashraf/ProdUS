@@ -128,11 +128,15 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.api.BeforeAll
     static void migrate(@Autowired JdbcTemplate db) {
         ReviewSchema.engineeringAreas(db);
+        new org.springframework.jdbc.datasource.init.ResourceDatabasePopulator(
+                new org.springframework.core.io.ClassPathResource("db/changelog/V075__repository_chat.sql"))
+                .execute(db.getDataSource());
     }
 
     @BeforeEach
     void createSnapshot() throws Exception {
         engage.setPrivateRepositoryId(null);
+        config.setRepositoryChatSkill(null);
         config.setGithubCredentialsFile(null);
         config.setGithubGrantDirectory(null);
         config.setAdaptiveFollowUps(false);
@@ -1853,6 +1857,83 @@ class ReviewIntegrationTest {
     }
 
     @Test
+    void connectedChatRejectsRelinkDuringRenewalBeforeUsageOrSend(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        linkedChat(root);
+        assertThat(history.repositoryChat(owner,engage.getProductId())).isTrue();
+        assertThat(history.repositoryChat(owner,UUID.randomUUID())).isFalse();
+        doAnswer(call -> {
+            db.update("update review_github_links set link_id=? where owner_id=?",UUID.randomUUID(),owner.getId());
+            return null;
+        }).when(links).preparePrivate(any(),any(),any(),any());
+        mvc.perform(chat(room+"/messages",Map.of("query",question)).header("Idempotency-Key","stale"))
+                .andExpect(status().isForbidden());
+        verify(runtime,never()).exchange(anyString(),any(),any(),anyString(),anyInt());
+        assertThat(db.queryForObject("select count(*) from review_allowance_starts where owner_id=?",
+                Integer.class,owner.getId())).isZero();
+        assertThat(db.queryForObject("select count(*) from review_tracking_sessions where conversation_digest=?",
+                Integer.class,hash(room.substring(room.lastIndexOf('/')+1)))).isZero();
+    }
+
+    private void linkedChat(Path root) throws Exception {
+        config.setAdaptiveDiscovery(true);
+        config.setAdaptiveRelease(config.getReleaseId());
+        config.setAdaptiveRevision(config.getBindingRevision());
+        config.setAdaptiveTurnSeconds(140);
+        config.setExtendedRepositoryReview(true);
+        config.setManagerProjection("shadow");
+        config.setAdaptiveFollowUps(true);
+        config.setTrackOnlyChat(true);
+        config.setRepositoryChatSkill("SK_LIB_PERFORMANCE");
+        openChat(root,27L);
+    }
+
+    @Test
+    void connectedChatReusesRepositoryAccessButNeverARequestOrAReplacedLink(
+            @org.junit.jupiter.api.io.TempDir Path root) throws Exception {
+        linkedChat(root);
+        String id = room.substring(room.lastIndexOf('/')+1);
+        String send = room+"/messages";
+        assertThat(ok(chat(CHAT+"/history",null))).containsEntry("repositoryChat",true).containsEntry("canStart",true);
+        verify(links,never()).preparePrivate(any(),any(),any(),any());
+        mvc.perform(chat(room+"/specialist-approvals",Map.of("query",question))).andExpect(status().isForbidden());
+        for (String field : List.of("specialistApprovalHandle","revision","skill","grant","trackingConsent"))
+            mvc.perform(chat(send,Map.of("query",question,field,"forged")).header("Idempotency-Key","first"))
+                    .andExpect(status().isBadRequest());
+        String work = "parent";
+        for (String key : List.of("first","second")) {
+            String msg = question + key;
+            var response = ok(chat(send,Map.of("query",msg)).header("Idempotency-Key",key));
+            assertThat(json(response)).doesNotContain("reviewGrantRef","snapshotRef","approvalHandle");
+            assertThat(ok(chat(send,Map.of("query",msg)).header("Idempotency-Key",key))).isEqualTo(response);
+            mvc.perform(chat(send,Map.of("query","changed")).header("Idempotency-Key",key)).andExpect(status().isConflict());
+            mvc.perform(chat(send,Map.of("query",msg)).header("Idempotency-Key","racing")).andExpect(status().isConflict());
+            doReturn(Map.of("success",true,"type","WORK_STATUS","workId",work,"conversationId",id,
+                    "goal",Map.of("state","CANCELLED","terminal",true))).when(runtime)
+                    .exchange(endsWith("/work/"+work),isNull(),isNull(),anyString(),eq(200));
+            ok(chat(room+"/work/"+work,null));
+            work = "parent2";
+            doReturn(Map.of("success",true,"type","WORK_ACCEPTED","workId",work,"conversationId",id,
+                    "goal",Map.of("state","ACTIVE"))).when(runtime)
+                    .exchange(endsWith("/messages"),anyString(),anyMap(),anyString(),eq(202));
+        }
+        assertThat(db.queryForObject("select count(*) from engage_approvals where conversation_id=?",Integer.class,id)).isZero();
+        assertThat(db.queryForObject("""
+                select count(distinct s.tracking_session) from review_allowance_starts s
+                join review_tracking_sessions t on s.tracking_session=t.session_digest
+                where s.owner_id=? and t.conversation_digest=? and worker_micros=0 and month_start is null
+                """,Integer.class,owner.getId(),hash(id))).isEqualTo(2);
+        db.update("update review_github_links set link_id=? where owner_id=?",UUID.randomUUID(),owner.getId());
+        assertThat(ok(chat(CHAT+"/history",null))).containsEntry("canStart",false);
+        mvc.perform(chat(send,Map.of("query",question)).header("Idempotency-Key","third")).andExpect(status().isForbidden());
+        db.update("delete from review_github_links where owner_id=?",owner.getId());
+        assertThat(ok(chat(CHAT+"/history",null))).containsEntry("canStart",false);
+        mvc.perform(chat(send,Map.of("query",question)).header("Idempotency-Key","fourth")).andExpect(status().isForbidden());
+        verify(links,times(2)).preparePrivate(any(),any(),any(),any());
+        verify(runtime,times(2)).exchange(endsWith("/messages"),anyString(),anyMap(),anyString(),eq(202));
+    }
+
+    @Test
     void engagePrivateRenewsAtSendOnlyAndNeverResumesAfterDisconnect(@org.junit.jupiter.api.io.TempDir Path root) throws Exception {
         openChat(root,27L);
         var handle = approveChat();
@@ -2146,7 +2227,7 @@ class ReviewIntegrationTest {
     @org.junit.jupiter.params.provider.ValueSource(strings={"direct-finish","chat-finish","direct-follow","chat-follow",
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
             "direct-full","chat-private-discover","chat-private-relinked-discover","chat-private-tracking-discover",
-            "chat-private-tracking-no-budget-discover",
+            "chat-private-tracking-no-budget-discover","chat-private-linked-tracking-discover","chat-private-linked-discover",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
             "direct-same-site-expand","chat-same-site-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
@@ -2155,6 +2236,8 @@ class ReviewIntegrationTest {
         boolean sameSite=scenario.contains("same-site");
         if (sameSite) Files.writeString(Files.createDirectory(root.resolve("api")).resolve("Inbox.java"),"read();");
         boolean tracking=scenario.contains("tracking");
+        boolean linked=scenario.contains("-linked-");
+        if (linked) config.setRepositoryChatSkill("SK_LIB_PERFORMANCE");
         boolean noBudget=scenario.contains("no-budget");
         config.setTrackOnlyChat(tracking);
         boolean empty=scenario.endsWith("discover");
@@ -2175,7 +2258,7 @@ class ReviewIntegrationTest {
         if (chat) {
             if (scenario.startsWith("chat-private-")) openChat(Files.createDirectory(root.resolve("grants")),27L);
             else openChat();
-            if (tracking) {
+            if (tracking && !linked) {
                 String conversation = room.substring(room.lastIndexOf('/')+1);
                 var source = repositories.require(owner.getId(),engage.getProductId(),engage.getSourceId());
                 var skill = StudioCatalog.offers(db,config).stream()
@@ -2222,19 +2305,22 @@ class ReviewIntegrationTest {
                     db.update("update review_allowances set monthly_starts=1,monthly_worker_micros=1 where owner_id=?",owner.getId());
                 }
             }
-            ok(chat(room+"/messages",Map.of("query",question,"specialistApprovalHandle",approveChat()))
+            ok(chat(room+"/messages",linked ? Map.of("query",question) : Map.of("query",question,"specialistApprovalHandle",approveChat()))
                     .header("Idempotency-Key","only-send"));
             ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
             if (tracking) {
                 String conversation = room.substring(room.lastIndexOf('/')+1);
                 assertThatThrownBy(() -> ReviewTracking.available(db, config, conversation))
                         .isInstanceOf(ResponseStatusException.class);
-                assertThat(grants.lock(ref).trackingSession()).isEqualTo(hash(conversation));
+                String session = grants.lock(ref).trackingSession();
+                if (linked) assertThat(session).isNotEqualTo(hash(conversation));
+                else assertThat(session).isEqualTo(hash(conversation));
+                assertThat(ReviewTracking.find(db,config,session).belongsTo(conversation)).isTrue();
                 assertThat(grants.lock(ref).sourceBudgetMicros()).isZero();
                 assertThat(db.queryForObject("""
                         select count(*) from review_allowance_starts where owner_id=? and tracking_session=?
                             and month_start is null and worker_micros=0
-                        """,Integer.class,owner.getId(),hash(conversation))).isOne();
+                        """,Integer.class,owner.getId(),session)).isOne();
                 if (noBudget) allowOneReview(owner.getId());
                 // Restoring normal mode cannot lose an ordinary slot to a tracked run.
                 db.update("""
@@ -2409,7 +2495,9 @@ class ReviewIntegrationTest {
             assertThat(db.queryForObject("select sum(uncached_quarter_micros) from review_response_usage",Long.class))
                     .isEqualTo(3L * (500 * 3 + 50 * 18));
         }
-        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class)).isEqualTo(900000);
+        // Only the legacy one-shot tracking fixtures pre-fill the ordinary ledger.
+        assertThat(db.queryForObject("select reserved_micros from review_pilot_budget",Integer.class))
+                .isEqualTo(linked && tracking ? 0 : 900000);
         var status=commands.execute(ReviewTool.STATUS,args("read"));
         assertThat((List<?>)status.get("events")).isEmpty();
         assertThat((List<?>)status.get("eventBodies")).hasSize(3);
@@ -2519,7 +2607,7 @@ class ReviewIntegrationTest {
             assertThat(ok(chat(room+"/work/parent",null))).containsEntry("goal",complete);
             verify(runtime,times(1)).exchange(endsWith("/work/parent"),isNull(),isNull(),anyString(),eq(200));
             if (tracking) {
-                int expected = noBudget ? 2 : 1;
+                int expected = noBudget || linked ? 2 : 1;
                 assertThat(ReviewAllowance.capacity(db, owner.getId(), 1).micros()).isEqualTo(expected);
                 assertThat(ReviewAllowance.note(db, owner.getId(), expected + 1)).contains("monthly allowance");
             }

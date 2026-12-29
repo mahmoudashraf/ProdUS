@@ -124,7 +124,9 @@ class EngageRuntime {
             }
             safe.put("assignments", steps);
         }
-        if ("WAITING_FOR_INPUT".equals(state) && goal.get("questions") instanceof List<?> questions)
+        if (("WAITING_FOR_INPUT".equals(state) || "PAUSED".equals(state) &&
+                Boolean.TRUE.equals(safe.get("canResume")) && "ANSWER_AND_RESUME".equals(safe.get("nextAction")))
+                && goal.get("questions") instanceof List<?> questions)
             safe.put("questions", questions.stream().filter(String.class::isInstance).map(String.class::cast)
                     .filter(s -> !s.isBlank() && s.length() <= 2000).limit(10).toList());
         if ("COMPLETE".equals(state) && Boolean.TRUE.equals(safe.get("terminal")) && Boolean.TRUE.equals(safe.get("reviewedByManager"))

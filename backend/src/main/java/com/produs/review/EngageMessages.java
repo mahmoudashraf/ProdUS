@@ -21,7 +21,7 @@ class EngageMessages {
     private final TransactionTemplate tx;
     private final JdbcTemplate db;
 
-    record Pending(EngageRuntime.Call call, Map<String,Object> replay, EngageApprovals.Target renewal) {
+    record Pending(EngageRuntime.Call call, Map<String,Object> replay, EngageApprovals.Access renewal) {
         Pending(EngageRuntime.Call call, Map<String,Object> replay) { this(call,replay,null); }
     }
 
@@ -57,7 +57,7 @@ class EngageMessages {
     }
 
     private Pending claim(User owner, String id, String work, String key, Map<String,Object> body,
-                          EngageApprovals.Target prepared) {
+                          EngageApprovals.Access prepared) {
         var room = approvals.lock(id);
         String fingerprint = hash(json(List.of(work == null ? "messages" : "control:" + work, body)));
         var prior = db.queryForList("select body_hash,reply from engage_requests where conversation_id=? and request_key=?",id,key);
@@ -71,13 +71,18 @@ class EngageMessages {
         if (work == null) {
             if (!review.isStartsEnabled()) throw denied();
             String question = query(body);
-            if (body.keySet().equals(Set.of("query","specialistApprovalHandle"))) {
+            if (review.repositoryChat()) {
+                if (!body.keySet().equals(Set.of("query"))) throw invalid();
+                var access = prepared == null ? approvals.access(room) : prepared;
+                if (prepared == null && access.target().link() != null) return new Pending(null,null,access);
+                grant = approvals.authorizeMessage(owner,room,key,access);
+            } else if (body.keySet().equals(Set.of("query","specialistApprovalHandle"))) {
                 String handle = id(body,"specialistApprovalHandle");
                 if (prepared == null) {
                     var target = approvals.reservePrivate(id,key,question,handle);
-                    if (target != null) return new Pending(null,null,target);
+                    if (target != null) return new Pending(null,null,new EngageApprovals.Access(target,null));
                 }
-                grant = approvals.redeem(owner,id,key,question,handle,prepared);
+                grant = approvals.redeem(owner,id,key,question,handle,prepared == null ? null : prepared.target());
             } else {
                 if (review.isTrackOnlyChat()) throw denied();
                 if (!body.keySet().equals(Set.of("query"))) throw invalid();
@@ -105,7 +110,7 @@ class EngageMessages {
         var renewal = pending.renewal();
         if (renewal != null) {
             // Never hold the admission transaction across GitHub; recheck the full scope after renewal.
-            approvals.renew(renewal);
+            approvals.renew(renewal.target());
             pending = tx.execute(status -> claim(owner,id,work,key,body,renewal));
         }
         if (pending.replay() != null) return pending.replay();

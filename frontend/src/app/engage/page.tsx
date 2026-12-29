@@ -7,11 +7,13 @@ import Script from 'next/script';
 import { useEffect, useState } from 'react';
 
 import { engage, watchPrivateAdapter } from '@/features/platform/engage/privateAdapter';
+import RepositoryChat from '@/features/platform/engage/RepositoryChat';
 import { reviewsFor } from '@/features/platform/technical/reviews';
 
 type History = {
   active: boolean;
   canStart: boolean;
+  repositoryChat?: boolean;
   productName: string;
   turns: { question: string; answer: string; askedAt: string; answeredAt: string }[];
 };
@@ -93,7 +95,7 @@ export default function EngagePage() {
     };
   }, [headers, refresh]);
 
-  const allowWidget = history?.active || history?.canStart;
+  const allowWidget = !history?.repositoryChat && (history?.active || history?.canStart);
   const autoOpen = history?.active || history?.turns.length === 0;
   useEffect(() => {
     if (!headers || !loaded || !allowWidget) return;
@@ -181,6 +183,13 @@ export default function EngagePage() {
           </Alert>
         ) : !history ? (
           <Typography role="status">Loading conversation...</Typography>
+        ) : history.repositoryChat && headers ? (
+          <RepositoryChat
+            headers={headers}
+            canStart={history.canStart}
+            active={history.active}
+            refreshHistory={() => setRefresh(n => n + 1)}
+          />
         ) : !allowWidget && !history.turns.length ? (
           <Typography>No saved conversation yet.</Typography>
         ) : null}

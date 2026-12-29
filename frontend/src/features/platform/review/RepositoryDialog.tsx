@@ -201,6 +201,8 @@ export default function RepositoryDialog({
               <>
                 <Typography variant="body2" color="text.secondary">
                   ProdUS saves the latest GitHub commit. No scan or AI review starts here.
+                  Connecting includes read-only AI access. OpenAI and LoomAI may process code
+                  when you ask about this product. ProdUS saves findings and citations.
                 </Typography>
                 <FormControlLabel
                   control={

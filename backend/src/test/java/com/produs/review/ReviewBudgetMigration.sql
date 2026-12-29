@@ -230,4 +230,21 @@ BEGIN
     END;
 END
 $test$;
+\ir ../../../../../main/resources/db/changelog/V059__private_engage.sql
+\ir ../../../../../main/resources/db/changelog/V075__repository_chat.sql
+DO $test$
+BEGIN
+    IF (SELECT count(*) FROM review_tracking_sessions WHERE conversation_digest IS NULL) <> 2
+    THEN RAISE EXCEPTION 'Lost operator pins'; END IF;
+    INSERT INTO review_tracking_sessions(session_digest,scope_digest,expires_at,conversation_digest)
+        VALUES(repeat('1',64),repeat('2',64),1,repeat('3',64)),
+              (repeat('4',64),repeat('2',64),1,repeat('3',64));
+    BEGIN
+        INSERT INTO review_tracking_sessions(session_digest,scope_digest,expires_at)
+            VALUES(repeat('5',64),repeat('6',64),1);
+        RAISE EXCEPTION 'Missing conversation accepted';
+    EXCEPTION WHEN check_violation THEN NULL;
+    END;
+END
+$test$;
 ROLLBACK;

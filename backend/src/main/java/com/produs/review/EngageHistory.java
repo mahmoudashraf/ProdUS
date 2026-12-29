@@ -18,6 +18,7 @@ public class EngageHistory {
     private final EngageProperties settings;
     private final ReviewProperties review;
     private final EngageRuntime runtime;
+    private final EngageApprovals approvals;
 
     // A software release or a fresh login changes execution authority, not the history's owner.
     private String brain() {
@@ -60,15 +61,20 @@ public class EngageHistory {
     record Turn(String question, String answer, Instant askedAt, Instant answeredAt) {}
     private record Link(String work, String request, String digest) {}
 
-    public boolean available(User user, UUID product) {
+    private boolean installed(User user, UUID product) {
         if (!settings.isEnabled() || user == null || user.getRole()!=User.UserRole.PRODUCT_OWNER
                 || product==null || !product.equals(settings.getProductId())
                 || !user.getId().equals(settings.getOwnerId())) return false;
         try {
             settings.target(review);
+            return true;
         } catch (org.springframework.web.server.ResponseStatusException disabled) {
             return false;
         }
+    }
+
+    public boolean available(User user, UUID product) {
+        if (!installed(user,product)) return false;
         return db.queryForObject("""
                 select exists(select 1 from engage_history h join product_profiles p
                     on p.id=h.product_id and p.owner_id=h.owner_id
@@ -76,11 +82,16 @@ public class EngageHistory {
                 """, Boolean.class, user.getId(), product, brain());
     }
 
+    public boolean repositoryChat(User user, UUID product) {
+        return installed(user,product) && review.repositoryChat();
+    }
+
     Map<String,Object> read(String session) {
         var owner = settings.getOwnerId();
         var product = settings.getProductId();
         var rooms = db.queryForList("""
-                select p.name,c.work_id from product_profiles p join engage_conversations c on p.owner_id=c.owner_id
+                select p.name,c.work_id,c.pending_key,c.expires_at,c.repository_binding
+                from product_profiles p join engage_conversations c on p.owner_id=c.owner_id
                 where p.owner_id=? and p.id=? and c.conversation_id=? and c.target_hash=? and c.expires_at>?
                 """,owner,product,session,settings.target(review),System.currentTimeMillis());
         if (rooms.size()!=1) throw denied();
@@ -90,12 +101,22 @@ public class EngageHistory {
                 order by completed_at desc,conversation_id desc limit 1
                 """,String.class,owner,product,brain());
         var turns = history.isEmpty() ? List.of() : transcript(history.getFirst());
+        boolean connected = review.repositoryChat();
         return Map.of("productName",room.get("name"),"active",room.get("work_id")!=null,
-                "canStart",canStart(session),"turns",turns);
+                "repositoryChat",connected,"canStart",canStart(session,room),"turns",turns);
     }
 
-    private boolean canStart(String session) {
+    private boolean canStart(String session, Map<String,Object> room) {
         if (!review.isStartsEnabled()) return false;
+        if (review.repositoryChat()) {
+            try {
+                if (room.get("pending_key")!=null) return false;
+                approvals.access((String)room.get("repository_binding"),((Number)room.get("expires_at")).longValue());
+                return true;
+            } catch (org.springframework.web.server.ResponseStatusException unavailable) {
+                return false;
+            }
+        }
         if (!review.isTrackOnlyChat()) return true;
         try {
             ReviewTracking.available(db, review, session);

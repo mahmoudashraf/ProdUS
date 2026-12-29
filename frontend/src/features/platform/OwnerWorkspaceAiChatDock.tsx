@@ -1,17 +1,25 @@
 'use client';
 
-import { useSearchParams } from 'next/navigation';
+import { Button } from '@mui/material';
+import { IconMessageCircle } from '@tabler/icons-react';
 import { skipToken, useQuery } from '@tanstack/react-query';
+import { useSearchParams } from 'next/navigation';
+import { useContext, useMemo, useState } from 'react';
+
+import { privateEngageEnabled } from '@/config/demoCapabilities';
+import { SupabaseAuthContext } from '@/contexts/SupabaseAuthContext';
+
+import { getJson } from './api';
+import { apiFor, type Journey } from './journey/journey';
+import { LoomAIMaxModeAssistant } from './LoomAIMaxModeAssistant';
+import { openWidgetAssistant, type WidgetStatus } from './loomAIMaxModeWidgetRuntime';
 import { type Saved, savedItems, findItem } from './opportunities/model';
 import { useSupport } from './opportunities/Support';
-import { useMemo, useState } from 'react';
-import { LoomAIMaxModeAssistant } from './LoomAIMaxModeAssistant';
 import OwnerWorkspaceFixedChatDock from './OwnerWorkspaceFixedChatDock';
-import { openWidgetAssistant, type WidgetStatus } from './loomAIMaxModeWidgetRuntime';
 import type { WorkspaceTab } from './ownerWorkspaceModel';
 import type { ProductProfile } from './types';
 
-interface OwnerWorkspaceAiChatDockProps {
+type OwnerWorkspaceAiChatDockProps = {
   currentAreaLabel: string;
   currentDetailLabel: string;
   launchStatus: {
@@ -24,7 +32,7 @@ interface OwnerWorkspaceAiChatDockProps {
   totalChecks: number;
   completedChecks: number;
   workspaceTab: WorkspaceTab;
-}
+};
 
 const starterPrompts = [
   'What should I do next?',
@@ -40,11 +48,41 @@ const opportunityPrompts = [
 ];
 export default function OwnerWorkspaceAiChatDock(props: OwnerWorkspaceAiChatDockProps) {
   if (!props.product?.id) return null;
-  return props.workspaceTab === 'ai' ? (
-    <OpportunityChat {...props} id={props.product.id} />
-  ) : (
-    <Dock {...props} />
-  );
+  if (privateEngageEnabled()) return <ProductChat {...props} id={props.product.id} />;
+  return <WorkspaceChat {...props} id={props.product.id} />;
+}
+
+function ProductChat({ id, ...props }: OwnerWorkspaceAiChatDockProps & { id: string }) {
+  const user = useContext(SupabaseAuthContext)?.user;
+  const { data, isPending } = useQuery({
+    queryKey: ['journey', user?.id, id],
+    queryFn: () => getJson<Journey>(apiFor(id)),
+    enabled: user?.role === 'PRODUCT_OWNER',
+    retry: false,
+    staleTime: 30000,
+    gcTime: 0,
+  });
+  if (user?.role === 'PRODUCT_OWNER' && isPending) return null;
+  if (
+    user?.role === 'PRODUCT_OWNER' &&
+    data?.product === id &&
+    (data.repositoryChat || data.hasConversation)
+  )
+    return (
+      <Button
+        href="/engage"
+        variant="contained"
+        startIcon={<IconMessageCircle size={20} />}
+        sx={{ position: 'fixed', right: 16, bottom: 16, zIndex: t => t.zIndex.appBar }}
+      >
+        Ask LoomAI
+      </Button>
+    );
+  return <WorkspaceChat {...props} id={id} />;
+}
+
+function WorkspaceChat({ id, ...props }: OwnerWorkspaceAiChatDockProps & { id: string }) {
+  return props.workspaceTab === 'ai' ? <OpportunityChat {...props} id={id} /> : <Dock {...props} />;
 }
 function OpportunityChat({ id, ...props }: OwnerWorkspaceAiChatDockProps & { id: string }) {
   const support = useSupport(id);

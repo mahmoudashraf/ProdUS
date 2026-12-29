@@ -200,6 +200,10 @@ export default function ConnectRepository({
               />
             </Box>
           </details>
+          <Typography variant="body2" color="text.secondary">
+            Connecting includes read-only AI access. OpenAI and LoomAI may process code
+            when you ask about this product. ProdUS saves findings and citations.
+          </Typography>
           <FormControlLabel
             control={
               <Checkbox

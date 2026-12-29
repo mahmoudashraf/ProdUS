@@ -111,6 +111,13 @@ class EngageRuntimeTest {
         assertThat(json(EngageRuntime.project(call,reply))).contains("Visible");
         goal.put("state","PAUSED");
         assertThat(json(EngageRuntime.project(call,reply))).doesNotContain("Visible");
+        goal.put("terminal",false);
+        goal.put("questions",List.of("Which screen?"));
+        goal.put("canResume",true);
+        assertThat(json(EngageRuntime.project(call,reply))).doesNotContain("Which screen?");
+        goal.put("nextAction","ANSWER_AND_RESUME");
+        assertThat(json(EngageRuntime.project(call,reply))).contains("Which screen?").doesNotContain("Visible");
+        goal.put("terminal",true);
         goal.put("state","COMPLETE");
         goal.put("answer",approval.snapshotRef());
         assertThatThrownBy(() -> EngageRuntime.project(call,reply)).hasMessageContaining("502");

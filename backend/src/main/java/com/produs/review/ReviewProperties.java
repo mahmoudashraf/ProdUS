@@ -47,6 +47,14 @@ public class ReviewProperties {
     private boolean adaptiveDiscovery;
     private boolean findingValidationEnabled = true;
     private boolean trackOnlyChat;
+    private String repositoryChatSkill;
+
+    boolean repositoryChat() {
+        if (repositoryChatSkill == null) return false;
+        if (!adaptive() || !StudioSkill.topic(repositoryChatSkill) || ReviewPlan.inventory(repositoryChatSkill))
+            throw ReviewJson.denied();
+        return true;
+    }
     private String managerProjection = "off";
     private int adaptiveTurnSeconds;
     private int adaptiveDeadlineSeconds = 600;
@@ -118,6 +126,8 @@ public class ReviewProperties {
     String admissionScope(Mode mode) {
         String scope = ReviewJson.hash(ReviewJson.json(List.of(authority(), mode.name(), pilotScope(mode))));
         if (mode == Mode.SOURCE && trackOnlyChat) scope = ReviewJson.hash(scope + ":chat-usage-v1");
+        if (mode == Mode.SOURCE && repositoryChat())
+            scope = ReviewJson.hash(scope + ":repository-chat-v1:" + repositoryChatSkill);
         // Worker policy, never the list of published or selected skills.
         if (mode == Mode.SOURCE && connectedRepositories)
             scope = ReviewJson.hash(scope + ":studio-only");
