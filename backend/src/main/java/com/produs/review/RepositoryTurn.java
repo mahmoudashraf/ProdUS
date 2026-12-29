@@ -126,12 +126,51 @@ final class RepositoryTurn {
         }
     }
 
+    // Astra's native CLI embeds developer tool declarations in the conversation.
+    // Expose only its sandboxed command runner and wait, never the collaboration namespace.
+    private static boolean executionTool(Object type, Object name) {
+        return "custom".equals(type) && "exec".equals(name) || "function".equals(type) && "wait".equals(name);
+    }
+
+    private void checkTools(Map<String,Object> request, List<?> inputs) {
+        var inline = inputs.stream().filter(i -> i instanceof Map<?,?> m
+                && "additional_tools".equals(m.get("type"))).toList();
+        if (!ASTRA.equals(model)) {
+            if (!inline.isEmpty() || !(request.get("tools") instanceof List<?> tools)
+                    || tools.stream().anyMatch(t -> !(t instanceof Map<?,?> tool)
+                        || !Set.of("function","custom","namespace").contains(tool.get("type")))) throw denied();
+            return;
+        }
+        if (inline.isEmpty() || request.containsKey("tools")) throw denied();
+        var history = new ArrayList<Object>(inputs);
+        for (int i=0; i<history.size(); i++) {
+            if (!(history.get(i) instanceof Map<?,?> item) || !"additional_tools".equals(item.get("type"))) continue;
+            if (!"developer".equals(item.get("role"))
+                    || !(item.get("tools") instanceof List<?> groups)) throw denied();
+            var permitted = new ArrayList<Object>();
+            for (var group : groups) {
+                if (!(group instanceof Map<?,?> ns) || !"namespace".equals(ns.get("type"))
+                        || !(ns.get("tools") instanceof List<?> tools)) throw denied();
+                if (!"functions".equals(ns.get("name"))) continue;
+                var allowed = tools.stream().filter(t -> t instanceof Map<?,?> fn
+                        && executionTool(fn.get("type"),fn.get("name"))).toList();
+                if (allowed.stream().noneMatch(t -> "exec".equals(((Map<?,?>)t).get("name")))) throw denied();
+                var restricted = object(json(ns));
+                restricted.put("tools",allowed);
+                permitted.add(restricted);
+            }
+            if (permitted.size()!=1) throw denied();
+            var declaration = object(json(item));
+            declaration.put("tools",permitted);
+            history.set(i,declaration);
+        }
+        request.put("input",history);
+    }
+
     private byte[] forward(Map<String,Object> request) {
         if (!model.equals(request.get("model")) || !Boolean.FALSE.equals(request.get("store"))
-                || !(request.get("input") instanceof List<?> inputs) || inputs.isEmpty()
-                || !(request.get("tools") instanceof List<?> tools)
-                || tools.stream().anyMatch(t -> !(t instanceof Map<?,?> tool)
-                    || !Set.of("function","custom","namespace").contains(tool.get("type")))) throw denied();
+                || !(request.get("input") instanceof List<?> inputs) || inputs.isEmpty()) throw denied();
+        checkTools(request,inputs);
         int seconds = (int)TimeUnit.NANOSECONDS.toSeconds(deadline - System.nanoTime());
         if (seconds < 2 || !active.getAsBoolean()) throw denied();
         // CLI streaming and client telemetry are transport details, not model inputs.
@@ -251,6 +290,14 @@ final class RepositoryTurn {
         for (var raw : items) {
             if (!(raw instanceof Map<?,?> item) || item.get("status")!=null && !"completed".equals(item.get("status")))
                 throw denied();
+            if (ASTRA.equals(model) && !Set.of("message","reasoning").contains(item.get("type"))) {
+                String type = switch (String.valueOf(item.get("type"))) {
+                    case "custom_tool_call" -> "custom";
+                    case "function_call" -> "function";
+                    default -> throw denied();
+                };
+                if (!"functions".equals(item.get("namespace")) || !executionTool(type,item.get("name"))) throw denied();
+            }
             if ("message".equals(item.get("type")) && !"commentary".equals(item.get("phase"))) {
                 if (finalText!=null) throw denied();
                 finalText = OpenAiEvidenceClient.completedText(List.of(raw));

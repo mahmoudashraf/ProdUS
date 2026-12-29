@@ -123,6 +123,46 @@ class ReviewRepositoryTurnTest {
         } else assertThat(turn.rejection()).isEqualTo(RepositoryTurn.Rejection.EXCESS_OUTPUT);
     }
 
+    private Map<String,Object> astraRequest() {
+        var request = nativeRequest();
+        request.put("model",RepositoryTurn.ASTRA);
+        request.remove("tools");
+        request.put("input",List.of(Map.of("role","developer","type","additional_tools","tools",List.of(
+                Map.of("type","namespace","name","functions","tools",List.of(
+                        Map.of("type","custom","name","exec"),Map.of("type","function","name","wait"),
+                        Map.of("type","function","name","request_user_input_async"))),
+                Map.of("type","namespace","name","collaboration","tools",List.of(
+                        Map.of("type","function","name","spawn_agent"))))),Map.of("role","user","content","review")));
+        return request;
+    }
+
+    @Test
+    void inlineToolsRequireAstraDeveloperAndCannotDelegate() throws Exception {
+        var budget = ReviewProperties.RepositoryBudget.EXTENDED.track(RepositoryTurn.ASTRA,u -> {});
+        long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
+        var mini = astraRequest();
+        mini.put("model",CodexReadiness.MODEL);
+        mini.put("tools",List.of());
+        exchange(mini,400);
+        for (var invalid : List.of(json(astraRequest()).replace("developer","user"),
+                json(astraRequest()).replace("namespace","web_search"),json(astraRequest()).replace("exec","other"))) {
+            turn = new RepositoryTurn(provider, () -> active, until, budget, false, true);
+            exchange(object(invalid),400);
+        }
+        verifyNoInteractions(provider);
+        var answer = object(RepositoryFixture.response(Map.of("type","function_call",
+                "namespace","collaboration","name","spawn_agent")).orElseThrow());
+        answer.put("model",RepositoryTurn.ASTRA);
+        when(provider.nativeResponse(any(),anyInt())).thenReturn(Optional.of(json(answer).getBytes(UTF_8)));
+        turn = new RepositoryTurn(provider, () -> active, until, budget, false, true);
+        exchange(astraRequest(),400);
+        verify(provider).nativeResponse(argThat(bytes -> {
+            String input = json(object(bytes).get("input"));
+            return input.contains("exec") && input.contains("wait") && !input.contains("collaboration")
+                    && !input.contains("request_user_input");
+        }),anyInt());
+    }
+
     @Test
     void trackedAstraUsesOnlyItsOwnModelAndRates() throws Exception {
         var rows = new ArrayList<RepositoryTurn.Usage>();
@@ -130,8 +170,7 @@ class ReviewRepositoryTurnTest {
         long until = System.nanoTime()+TimeUnit.MINUTES.toNanos(2);
         assertThat(budget.model).isEqualTo("gpt-6.3-astra");
         assertThatThrownBy(() -> budget.track("unapproved",rows::add)).isInstanceOf(RuntimeException.class);
-        var request = nativeRequest();
-        request.put("model","gpt-6.3-astra");
+        var request = astraRequest();
         exchange(request,400);
         turn = new RepositoryTurn(provider, () -> active, until, budget, true, true);
         exchange(nativeRequest(),400);
