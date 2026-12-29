@@ -118,7 +118,15 @@ final class AdaptiveSteering {
         if (remaining>0 && left>AdaptivePolicy.needed(config,remaining,remaining-1)) allowed.add("ADVANCE");
         if (state.followed()==0 && AdaptivePolicy.optional(grant.plan().areas().size())>0
                 && left>AdaptivePolicy.needed(config,remaining+1,remaining)) allowed.add("FOLLOW_UP");
-        return select(args,data,allowed,grant.plan().areas(),state.advanced(),
+        var choice = select(args,data,allowed,grant.plan().areas(),state.advanced(),
                 config.isAdaptiveDiscovery() && AdaptiveTurn.remaining(db,grant)>0);
+        if (grant.plan().catalog() && !choice.finish()) {
+            if (choice.operation().equals("ADVANCE")) {
+                var catalog = ChatSkills.catalog(grant.plan().skills().stream().map(StudioSkill::card).toList());
+                if (!catalog.equals(object(text(data,"text",4096)).get("skillCatalog"))) throw denied();
+                ChatSkills.select(grant.plan(),choice.instruction());
+            } else ChatSkills.checkDirective(choice.instruction());
+        }
+        return choice;
     }
 }

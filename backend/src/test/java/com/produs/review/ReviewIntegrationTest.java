@@ -137,6 +137,7 @@ class ReviewIntegrationTest {
     void createSnapshot() throws Exception {
         engage.setPrivateRepositoryId(null);
         config.setRepositoryChatSkill(null);
+        config.setRepositoryChatCatalog(List.of());
         config.setGithubCredentialsFile(null);
         config.setGithubGrantDirectory(null);
         config.setAdaptiveFollowUps(false);
@@ -2228,6 +2229,7 @@ class ReviewIntegrationTest {
             "direct-late","direct-overflow","chat-oversize","direct-expand","chat-expand","direct-discover","chat-discover",
             "direct-full","chat-private-discover","chat-private-relinked-discover","chat-private-tracking-discover",
             "chat-private-tracking-no-budget-discover","chat-private-linked-tracking-discover","chat-private-linked-discover",
+            "chat-private-linked-catalog-tracking-discover","chat-private-linked-catalog-full",
             "direct-citations","chat-citations","direct-citations-expand","chat-citations-expand",
             "direct-same-site-expand","chat-same-site-expand"})
     void adaptiveReviewUsesOneGrantAndDurableSignedReceipt(String scenario,
@@ -2237,7 +2239,9 @@ class ReviewIntegrationTest {
         if (sameSite) Files.writeString(Files.createDirectory(root.resolve("api")).resolve("Inbox.java"),"read();");
         boolean tracking=scenario.contains("tracking");
         boolean linked=scenario.contains("-linked-");
-        if (linked) config.setRepositoryChatSkill("SK_LIB_PERFORMANCE");
+        boolean selecting = scenario.contains("-catalog-");
+        if (selecting) config.setRepositoryChatCatalog(List.of("SK_LIB_RELIABILITY","SK_LIB_PERFORMANCE","SK_LIB_SQL_QUERIES"));
+        else if (linked) config.setRepositoryChatSkill("SK_LIB_PERFORMANCE");
         boolean noBudget=scenario.contains("no-budget");
         config.setTrackOnlyChat(tracking);
         boolean empty=scenario.endsWith("discover");
@@ -2308,6 +2312,13 @@ class ReviewIntegrationTest {
             ok(chat(room+"/messages",linked ? Map.of("query",question) : Map.of("query",question,"specialistApprovalHandle",approveChat()))
                     .header("Idempotency-Key","only-send"));
             ref=db.queryForObject("select grant_ref from review_grants where owner_target='engage'",String.class);
+            if (selecting) {
+                assertThat(grants.lock(ref).plan().catalog()).isTrue();
+                verify(runtime).exchange(endsWith("/messages"),eq("only-send"),argThat(body ->
+                        json(body).contains(ChatSkills.objective(question).split("Owner intent")[0])
+                                && json(body).contains(json(ChatSkills.objective(question)))
+                                && !json(body).contains("SK_LIB_")),anyString(),eq(202));
+            }
             if (tracking) {
                 String conversation = room.substring(room.lastIndexOf('/')+1);
                 assertThatThrownBy(() -> ReviewTracking.available(db, config, conversation))
@@ -2348,6 +2359,18 @@ class ReviewIntegrationTest {
             when(reviewer.review(any(),any())).thenAnswer(invocation->{
                 CodexReadiness.Task task=invocation.getArgument(0);
                 task.adaptive().check(task);
+                if (selecting) {
+                    var prompt=RepositorySession.prompt(task,pin).text();
+                    assertThat(prompt).doesNotContain("SKILLS=","SK_LIB_RELIABILITY","reviewMethod\"");
+                    if (task.phase().equals("OVERVIEW")) assertThat(prompt).doesNotContain("reviewMethods");
+                    else {
+                        assertThat(prompt).contains("reviewMethods","SK_CHAT_REVIEW")
+                                .doesNotContain("altered after admission","id: LIB_RELIABILITY");
+                        assertThat(task.chatSelection().skills().stream().map(s->s.card().area()).toList())
+                                .isEqualTo(full?List.of("SK_LIB_SQL_QUERIES"):List.of("SK_LIB_SQL_QUERIES","SK_LIB_PERFORMANCE"));
+                        for (var skill:task.chatSelection().skills()) assertThat(prompt).contains(json(skill.markdown()));
+                    }
+                }
                 if (sameSite) assertThat(task.validateFindings()).isFalse();
                 if (tracking) {
                     var budget=(ReviewProperties.RepositoryBudget)context.arguments().getLast();
@@ -2424,6 +2447,22 @@ class ReviewIntegrationTest {
                 return;
             }
             var next=adaptiveChoice(receipt,1,"ADVANCE");
+            if (selecting) {
+                var sent=db.queryForObject("select payload from review_events where grant_ref=? and seq=1",String.class,ref);
+                var overview=object((String)object(json(object(sent).get("data"))).get("text"));
+                assertThat(overview).containsEntry("skillCatalog",ChatSkills.catalog(grants.lock(ref).plan().skills()
+                        .stream().map(StudioSkill::card).toList()));
+                assertThat(sent).doesNotContain("## Instructions","SK_LIB_ARCHITECTURE");
+                db.update("update review_skill_studio set published=concat(published,'altered after admission') where area='SK_LIB_SQL_QUERIES'");
+                for (String badSelection:List.of("no selection","SKILLS=SK_LIB_ARCHITECTURE; check",
+                        "SKILLS=SK_LIB_SQL_QUERIES,SK_LIB_SQL_QUERIES; check","SKILLS=SK_LIB_CONTROLS; check")) {
+                    next.put("instruction",badSelection);
+                    assertThatThrownBy(()->commands.execute(ReviewTool.STEER,next)).isInstanceOf(ResponseStatusException.class);
+                }
+                assertThat(grants.lock(ref).revision()).isOne();
+                next.put("instruction",full?"SKILLS=SK_LIB_SQL_QUERIES; Inspect list reads."
+                        :"SKILLS=SK_LIB_SQL_QUERIES,SK_LIB_PERFORMANCE; Inspect list reads.");
+            }
             assertThatThrownBy(()->commands.execute(ReviewTool.STEER,adaptiveChoice(receipt,1,"FOLLOW_UP")))
                     .isInstanceOf(ResponseStatusException.class);
             if (scenario.endsWith("late")) {
@@ -2444,6 +2483,11 @@ class ReviewIntegrationTest {
             assertThat(commands.execute(ReviewTool.STEER,next)).isEqualTo(ack);
             instance.poll();
             var decision=adaptiveChoice(receipt,2,follow?"FOLLOW_UP":"FINISH");
+            if (selecting && follow) {
+                var changed=new HashMap<>(decision);
+                changed.put("instruction","SKILLS=SK_LIB_RELIABILITY; Change the method.");
+                assertThatThrownBy(()->commands.execute(ReviewTool.STEER,changed)).isInstanceOf(ResponseStatusException.class);
+            }
             if (noAdditional) decision.put("resultRefs",List.of());
             if (scenario.equals("chat-private-relinked-discover")) {
                 db.update("update review_github_links set link_id=? where owner_id=?",UUID.randomUUID(),owner.getId());
@@ -2524,6 +2568,13 @@ class ReviewIntegrationTest {
         assertThat(result.get("revision")).isEqualTo(follow&&!empty&&!noAdditional?2:1);
         var reopened=observations.saved(owner,saved.productId()).getFirst();
         var turn=(Map<?,?>)((List<?>)reopened.get("sourceUpdates")).getLast();
+        if (selecting) {
+            assertThat(turn.get("topic")).isEqualTo("SK_LIB_SQL_QUERIES");
+            assertThat((List<?>)reopened.get("selectedSkills")).hasSize(full?1:2);
+            assertThat(json(reopened.get("skills"))).doesNotContain("SK_LIB_RELIABILITY");
+            assertThat(db.queryForList("select distinct delivered_method from review_pilot_calls where step>1",String.class))
+                    .containsExactly(grants.selection(saved).pin());
+        }
         assertThat((List<?>)turn.get("findings")).hasSize(records.size());
         if (sameSite) {
             var findings=(List<?>)turn.get("findings");

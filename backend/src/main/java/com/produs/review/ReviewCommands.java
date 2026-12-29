@@ -60,6 +60,7 @@ public class ReviewCommands {
         if (!prior.isEmpty()) return prior.getFirst();
         boolean tracking = grant.trackingSession() != null;
         boolean chat = (tool == ReviewTool.START || tool == ReviewTool.STEER) && grants.checkCommand(grant,deadline);
+        if (grant.plan().catalog() && (tool == ReviewTool.START || tool == ReviewTool.STEER) && !chat) throw denied();
         if (deadline <= System.currentTimeMillis()) throw denied();
         if (grant.jobId() == null && tool != ReviewTool.START) throw conflict();
 

@@ -33,6 +33,12 @@ record ReviewTracking(String sessionDigest, String scopeDigest, long expiresAt, 
                 repository, skill.area(), skill.digest())));
     }
 
+    static String catalogScope(ReviewProperties config, UUID owner, UUID product, String repository,
+                               List<StudioSkill.Card> cards) {
+        return hash(json(List.of(ChatSkills.MARKER,AdaptivePolicy.pin(config),owner,product,repository,
+                cards.stream().map(c -> List.of(c.area(),c.digest())).toList())));
+    }
+
     static ReviewTracking find(JdbcTemplate db, ReviewProperties config, String session) {
         if (!config.isTrackOnlyChat() || !config.adaptive() || session == null) throw denied();
         var rows = db.query("""
@@ -66,9 +72,15 @@ record ReviewTracking(String sessionDigest, String scopeDigest, long expiresAt, 
     }
 
     void require(ReviewProperties config, UUID owner, UUID product, ReviewRepository target, ReviewPlan plan) {
+        if (plan.catalog()) {
+            if (target==null || conversationDigest==null || !plan.matchesChat(config)
+                    || !scopeDigest.equals(catalogScope(config,owner,product,target.digest(),
+                            plan.skills().stream().map(StudioSkill::card).toList()))) throw denied();
+            return;
+        }
         if (target == null || plan.skills().size()!=1 || plan.areas().size()!=1
                 || (conversationDigest == null ? target.privateRepositoryId()==null :
-                    !config.repositoryChat() || !config.getRepositoryChatSkill().equals(plan.areas().getFirst()))
+                    !plan.matchesChat(config))
                 || !matches(config, owner, product, target.digest(), plan.skills().getFirst().card())) throw denied();
     }
 }

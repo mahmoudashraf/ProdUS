@@ -160,6 +160,32 @@ session and remains individually revocable. Preserve old rows on
 rollback; stop new work, settle it, then remove the paired setting
 and new INSERT privilege before restoring legacy clients.
 
+### Specialist selection for linked chat (adaptive.v2)
+
+Instead of the single fixed skill, set `produs.review.repository-chat-catalog`
+to the same ordered list of eligible published IDs on the receiver and
+SOURCE worker. Do not set both properties. Enable only with matching
+specialist guidance and a scoped catalog; the catalog is not a permission
+to inspect other repositories. Direct review selection is unchanged.
+
+The signed approval objective starts with `CHAT_CATALOG_V1` and includes
+the JSON-quoted question as untrusted context (2,048 characters total).
+The grant freezes the published files and their order. START returns the
+IDs, names and descriptions as `skillCatalog` tuples in the signed overview,
+not the files. The specialist chooses one to three distinct entries for
+one topic by prefixing ADVANCE's existing instruction, for example
+`SKILLS=SK_LIB_SQL_QUERIES,SK_LIB_PERFORMANCE; Trace the slow query.`
+There is no separate MCP field. Unknown, duplicate, missing or malformed
+choices are rejected. The worker strips the prefix and supplies only the
+chosen files to Codex. FOLLOW_UP keeps that selection without a prefix.
+The retained observation records the primary topic and ordered
+`selectedSkills` metadata, not the whole offer.
+
+Roll out behind closed starts. Verify both service scopes, published
+metadata, assignment, and fresh session after switching. Allow in-flight
+work to settle before reverting to fixed-skill configuration. Never
+replay old offers or reinterpret a catalog grant as an older grant.
+
 ## Legacy TRACK_ONLY for private specialist chat (V072 and V073)
 
 Default: off. This is for an explicitly authorized private specialist chat

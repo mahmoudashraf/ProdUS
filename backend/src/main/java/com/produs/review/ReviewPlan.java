@@ -3,7 +3,10 @@ package com.produs.review;
 import java.util.List;
 
 /** Overview always comes first. Only older approvals leave the order to the manager. */
-record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills) {
+record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills, boolean catalog) {
+    ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills) {
+        this(areas, ordered, skills, false);
+    }
     ReviewPlan(List<String> areas, boolean ordered) {
         this(areas, ordered, List.of());
     }
@@ -13,6 +16,12 @@ record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills)
     }
 
     boolean includesInventory() { return areas.stream().anyMatch(ReviewPlan::inventory); }
+    boolean matchesChat(ReviewProperties config) {
+        if (!config.repositoryChat()) return false;
+        if (!catalog) return config.getRepositoryChatCatalog().isEmpty()
+                && areas.equals(List.of(config.getRepositoryChatSkill()));
+        return skills.stream().map(s -> s.card().area()).toList().equals(config.getRepositoryChatCatalog());
+    }
     static final List<String> ENGINEERING = List.of("PERFORMANCE", "RELIABILITY", "MAINTAINABILITY",
             "DEVOPS", "ARCHITECTURE", "CONTROLS");
     static final List<String> IMPROVEMENTS = List.of("SQL_QUERIES", "REQUEST_LATENCY", "CODE_SIZE",
@@ -35,7 +44,10 @@ record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills)
                 || areas.stream().distinct().count() != areas.size()) throw ReviewJson.invalid();
         areas = List.copyOf(areas);
         skills = List.copyOf(skills);
-        if (!skills.isEmpty() && !skills.stream().map(s -> s.card().area()).toList()
+        if (catalog) {
+            if (!areas.equals(List.of(ChatSkills.TOPIC)) || !ordered) throw ReviewJson.denied();
+            ChatSkills.catalog(skills.stream().map(StudioSkill::card).toList());
+        } else if (!skills.isEmpty() && !skills.stream().map(s -> s.card().area()).toList()
                 .equals(areas.stream().filter(StudioSkill::topic).toList())) throw ReviewJson.denied();
     }
 
@@ -55,31 +67,37 @@ record ReviewPlan(List<String> areas, boolean ordered, List<StudioSkill> skills)
             if (plan.areas.stream().anyMatch(StudioSkill::topic)) throw ReviewJson.denied();
             return plan;
         }
+        boolean catalog = snapshot.startsWith("{");
+        var files = catalog ? ReviewJson.json(ReviewJson.object(snapshot).get(ChatSkills.MARKER)) : snapshot;
+        if ("null".equals(files)) throw ReviewJson.denied();
         var result = new ReviewPlan(plan.areas, plan.ordered,
-                ReviewJson.refs(snapshot).stream().map(StudioSkill::parse).toList());
+                ReviewJson.refs(files).stream().map(StudioSkill::parse).toList(),catalog);
         if (!snapshot.equals(result.snapshot())) throw ReviewJson.denied();
         return result;
     }
 
     String snapshot() {
-        return skills.isEmpty() ? null : ReviewJson.json(skills.stream().map(StudioSkill::markdown).toList());
+        if (skills.isEmpty()) return null;
+        var files = skills.stream().map(StudioSkill::markdown).toList();
+        return ReviewJson.json(catalog ? java.util.Map.of(ChatSkills.MARKER,files) : files);
     }
 
     // Identifies only this selection, including order and full frozen Markdown.
     String selectionDigest() {
         if (skills.isEmpty()) return null;
-        if (!ordered || skills.size() != areas.size()) throw ReviewJson.denied();
+        if (!ordered || !catalog && skills.size() != areas.size()) throw ReviewJson.denied();
         return ReviewJson.hash(snapshot());
     }
 
     boolean supportedBy(String digest) {
         if (skills.isEmpty()) return digest == null && ORIGINAL.containsAll(areas);
-        return ordered && skills.size() == areas.size() && selectionDigest().equals(digest);
+        return ordered && (catalog || skills.size() == areas.size()) && selectionDigest().equals(digest);
     }
 
     PhaseMethod method(String digest, String phase) {
         if (!supportedBy(digest)) throw ReviewJson.denied();
         if ("OVERVIEW".equals(phase)) return null;
+        if (catalog) throw ReviewJson.denied();
         if (skills.isEmpty() && areas.contains(phase)) return null;
         return skills.stream().filter(s -> s.card().area().equals(phase)).findFirst()
                 .orElseThrow(ReviewJson::denied).method();

@@ -131,8 +131,13 @@ final class RepositorySession {
         scope.put("revision", target.revision());
         scope.put("topic", task.phase());
         scope.put("approvedAreas", task.plan().areas());
-        var method = task.method();
-        if (method != null) scope.put("reviewMethod",method.instructions());
+        var selection = task.chatSelection();
+        if (selection!=null) {
+            scope.put("reviewMethods",selection.skills().stream().map(s -> s.method().instructions()).toList());
+        } else {
+            var method = task.method();
+            if (method != null) scope.put("reviewMethod",method.instructions());
+        }
         boolean overview = "OVERVIEW".equals(task.phase());
         if (task.verification() != null) {
             // Do not forward journal identifiers, arbitrary fields or free-form steering.
@@ -143,7 +148,13 @@ final class RepositorySession {
             return new Prompt(BRIEF + VERIFICATION + (overview ? ORIENT : VERIFY) + json(scope),
                     NativeFindings.verificationSchema(task.phase()));
         }
-        scope.put("instruction", task.instruction());
+        if (task.plan().catalog() && overview) {
+            // The signed START carries a quoted user question, not a Codex directive.
+            scope.put("instruction","Orient only. The next turn supplies the selected review methods.");
+        } else {
+            scope.put("instruction", selection!=null && !task.adaptive().followUp()
+                    ? selection.directive() : task.instruction());
+        }
         if (task.adaptive()!=null && task.adaptive().followUp()) {
             scope.put("priorResults",task.adaptive().targets());
             var schema = NativeFindings.followUpSchema(task.adaptive(),task.validateFindings());

@@ -382,11 +382,11 @@ class PilotReviewWorker {
             if (decision.advice() != null) saved.put("advice",decision.advice());
             finding = ReviewJson.json(saved);
         }
-        var method = result == null || grant == null || !grant.source() ? null : call.task().method();
+        var method = result == null || grant == null || !grant.source() ? null : call.task().deliveredMethod();
         int updated = db.update("""
                 update review_pilot_calls set state=?,input_tokens=?,output_tokens=?,finding=?,delivered_method=?
                 where job_id=? and step=? and state='reserved'
-                """, state, input, output, grant == null ? null : finding, method==null?null:method.pin(), call.job(), call.step());
+                """, state, input, output, grant == null ? null : finding, method, call.job(), call.step());
         if (grant == null || updated != 1) return;
         if (failed) {
             fail(grant, call.securityCategory() == null
@@ -476,6 +476,10 @@ class PilotReviewWorker {
             data.put("findingsExpected", false);
             data.put("completedTopics", List.of());
             data.put("nextOperation", "STEER");
+            if (call.task().plan().catalog()) {
+                data.put("skillCatalog", ChatSkills.catalog(call.task().plan().skills().stream()
+                        .map(StudioSkill::card).toList()));
+            }
         }
         data.put("remainingTopics", remaining);
         data.put("lastReceipt", Map.of("status", receipt.status(), "jobRevision", receipt.revision()));

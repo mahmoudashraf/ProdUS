@@ -211,7 +211,7 @@ class EngageApprovals {
 
     // No owner-decision row or browser-supplied scope. Capture the installed skill
     // and the authorized source before GitHub I/O, then compare inside admission.
-    record Access(Target target, StudioSkill.Card skill) {}
+    record Access(Target target, List<StudioSkill.Card> skills) {}
 
     Access access(Conversation room) {
         return access(room.repositoryBinding(), room.expiresAt());
@@ -223,26 +223,33 @@ class EngageApprovals {
             throw denied();
         var current = target(null);
         if (binding!=null && !binding.equals(current.binding())) throw denied();
-        var skill = StudioCatalog.offers(db,review).stream()
-                .filter(card -> card.area().equals(review.getRepositoryChatSkill()))
-                .findFirst().orElseThrow(ReviewJson::denied);
-        return new Access(current,skill);
+        var ids = review.getRepositoryChatCatalog();
+        var published = StudioCatalog.offers(db,review);
+        var skills = (ids.isEmpty() ? List.of(review.getRepositoryChatSkill()) : ids).stream()
+                .map(id -> published.stream().filter(card -> card.area().equals(id))
+                        .findFirst().orElseThrow(ReviewJson::denied)).toList();
+        if (!ids.isEmpty()) ChatSkills.catalog(skills);
+        return new Access(current,skills);
     }
 
     String authorizeMessage(User owner, Conversation room, String key, Access prepared) {
         if (!settings.getOwnerId().equals(owner.getId()) || !prepared.equals(access(room))) throw denied();
         var source = prepared.target().repository();
-        var skill = prepared.skill();
+        var skills = prepared.skills();
+        var digests = new LinkedHashMap<String,String>();
+        skills.forEach(card -> digests.put(card.area(),card.digest()));
+        boolean catalog = !review.getRepositoryChatCatalog().isEmpty();
         String id = room.conversationId();
         var tracking = review.isTrackOnlyChat() ? ReviewTracking.recordSend(db,review,id,key,
-                ReviewTracking.scope(review,owner.getId(),settings.getProductId(),source.digest(),skill),
+                catalog ? ReviewTracking.catalogScope(review,owner.getId(),settings.getProductId(),source.digest(),skills)
+                        : ReviewTracking.scope(review,owner.getId(),settings.getProductId(),source.digest(),skills.getFirst()),
                 room.expiresAt()) : null;
-        var areas = List.of(skill.area());
+        var areas = List.of(catalog ? ChatSkills.TOPIC : skills.getFirst().area());
         int quote = tracking == null ? review.admissionReservation(ReviewProperties.Mode.SOURCE,
                 new ReviewPlan(areas,true)) : 0;
         var choice = new OwnerReviewStore.Selection(settings.getProductId(),null,List.of(source.source().repositoryId()),
                 true,UUID.randomUUID(),false,source.digest(),source.revision(),false,true,false,areas,
-                IntNode.valueOf(quote),null,Map.of(skill.area(),skill.digest()),true,AdaptivePolicy.pin(review));
+                IntNode.valueOf(quote),null,digests,true,AdaptivePolicy.pin(review));
         var grant = store.approve(owner,choice,id,key,tracking);
         // The product lock held by the store now excludes disconnect and relink.
         if (!prepared.target().equals(target(null)) || !review.matches(grant) || !grant.source()) throw denied();
@@ -286,7 +293,7 @@ class EngageApprovals {
                 !ReviewTracking.find(db,review,grant.trackingSession()).belongsTo(rooms.getFirst())) throw denied();
         if (review.repositoryChat()) {
             var current = target(null);
-            if (!current.repository().equals(pin) || !grant.plan().areas().equals(List.of(review.getRepositoryChatSkill()))
+            if (!current.repository().equals(pin) || !grant.plan().matchesChat(review)
                     || !current.binding().equals(db.queryForObject(
                     "select repository_binding from engage_conversations where conversation_id=?",
                     String.class, rooms.getFirst()))) throw denied();
@@ -304,10 +311,16 @@ class EngageApprovals {
     }
 
     EngageRuntime.Approval assignment(String ref) {
+        return assignment(ref,null);
+    }
+
+    EngageRuntime.Approval assignment(String ref,String question) {
         if (ref == null) return null;
         var grant = grants.lock(ref);
         if (!settings.getOwnerId().equals(grant.ownerId()) || !review.matches(grant)
                 || !settings.getProductId().equals(grant.productId()) || !grant.source()) throw denied();
-        return new EngageRuntime.Approval(grant.specialistId(),ref,grant.snapshotRef(),worker.objective(grant));
+        String objective = grant.plan().catalog() && question!=null
+                ? ChatSkills.objective(question) : worker.objective(grant);
+        return new EngageRuntime.Approval(grant.specialistId(),ref,grant.snapshotRef(),objective);
     }
 }

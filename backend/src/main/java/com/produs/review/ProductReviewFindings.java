@@ -38,7 +38,8 @@ class ProductReviewFindings {
                 values(?,?,?,?,?,?,?,?,?,?,?,?,?,'pending',?,?)
                 """, reviewId, grant.grantRef(), grant.ownerId(), grant.productId(),
                 pin.sourceId(), pin.name(), pin.privateRepositoryId(), pin.revision(), scope(config),
-                hash(grant.snapshotRef()), grant.methodDigest(), json(Map.of("skills",grant.plan().skills().stream()
+                hash(grant.snapshotRef()), grant.methodDigest(), grant.plan().catalog() ? json(Map.of("skills",List.of()))
+                        : json(Map.of("skills",grant.plan().skills().stream()
                         .map(StudioSkill::card).toList())), chat?"chat":"review", System.currentTimeMillis(), grant.expiresAt());
     }
 
@@ -112,7 +113,8 @@ class ProductReviewFindings {
                     || !(row.get("finding") instanceof String raw) || !hash(raw).equals(row.get("observation_digest"))
                     || !(row.get("receipt") instanceof String receipt) || !(row.get("payload") instanceof String payload))
                 throw denied();
-            String pinId = plan.method(grant.methodDigest(), phase).pin();
+            var selection = plan.catalog() ? grants.selection(grant) : null;
+            String pinId = selection == null ? plan.method(grant.methodDigest(), phase).pin() : selection.pin();
             var result = object(raw);
             var command = object(receipt);
             var event = object(payload);
@@ -165,6 +167,9 @@ class ProductReviewFindings {
                         || !hash(raw).equals(prior.getFirst().get("observation_digest"))) throw conflict();
                 continue;
             }
+            if (selection!=null && db.update("""
+                    update product_review_runs set skills=? where review_id=? and origin='chat' and skills=?
+                    """,selection.receipt(),review,json(Map.of("skills",List.of())))!=1) throw conflict();
             db.update("""
                     insert into product_review_observations(review_id,step,event_id,method_pin,observation_digest,observed_ms,findings)
                     values(?,?,?,?,?,?,?)
@@ -305,7 +310,8 @@ class ProductReviewFindings {
                         || !Objects.equals(current.privateRepositoryId(), header.get("private_id"))) continue;
                 current.access(config,owner.getId(),product);
             } catch (ResponseStatusException unavailable) { continue; }
-            var skills = (List<?>) object((String)header.get("skills")).get("skills");
+            var methods = object((String)header.get("skills"));
+            var skills = (List<?>) methods.get("skills");
             List<Object> turns = new ArrayList<>();
             turns.add(Map.of("topic","OVERVIEW","focus",List.of(),"findings",List.of()));
             for (int i=0;i<run.size();) {
@@ -326,12 +332,16 @@ class ProductReviewFindings {
                         "findings",findings,"identities",findings.stream().map(f -> identity(turn,f)).toList()));
             }
             String state = (String)header.get("result");
-            if ("complete".equals(state) && turns.size()!=skills.size()+1) state="pending";
+            if ("complete".equals(state) && (skills.isEmpty() || turns.size()!=skills.size()+1)) state="pending";
             if ("pending".equals(state) && (long)header.get("expires_ms")<=System.currentTimeMillis()) state="incomplete";
-            results.add(Map.of("ref",header.get("review_id"),"productId",product,"origin",header.get("origin"),
-                    "result",state,"skills",skills,"sourceUpdates",turns,"startedAt",header.get("started_ms"),
+            var saved = new LinkedHashMap<String,Object>(Map.of(
+                    "ref",header.get("review_id"),"productId",product,"origin",header.get("origin"),
+                    "result",state,"skills",skills,
+                    "sourceUpdates",turns,"startedAt",header.get("started_ms"),
                     "source",new ReviewSource("GITHUB",(String)header.get("repository"),
                         (String)header.get("revision"),List.of(),null)));
+            if (methods.containsKey("selectedSkills")) saved.put("selectedSkills",methods.get("selectedSkills"));
+            results.add(saved);
         }
         return results;
     }

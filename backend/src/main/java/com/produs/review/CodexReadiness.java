@@ -127,6 +127,21 @@ final class CodexReadiness {
             this(job, thread, phase, previous, files, focus, instruction, plan, null);
         }
         PhaseMethod method() { return plan.method(methodDigest, phase); }
+        ChatSkills.Selection chatSelection() {
+            if (!plan.catalog() || "OVERVIEW".equals(phase)) return null;
+            if (adaptive==null || !adaptive.discovery() || !ChatSkills.TOPIC.equals(phase)
+                    || !plan.supportedBy(methodDigest)) throw denied();
+            if (!adaptive.followUp()) return ChatSkills.select(plan,instruction);
+            ChatSkills.checkDirective(instruction);
+            return ChatSkills.select(plan,previous.getLast().instruction());
+        }
+
+        String deliveredMethod() {
+            var selected = chatSelection();
+            if (selected!=null) return selected.pin();
+            var method = method();
+            return method==null ? null : method.pin();
+        }
         Task(UUID job, UUID thread, String phase, List<Turn> previous, List<UUID> files, List<UUID> focus,
              String instruction) {
             this(job, thread, phase, previous, files, focus, instruction, ReviewPlan.LEGACY);

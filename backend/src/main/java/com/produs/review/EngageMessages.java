@@ -94,7 +94,8 @@ class EngageMessages {
             if (!review.isStartsEnabled() && !"CANCEL".equals(body.get("command"))) throw denied();
             if ("RESUME".equals(body.get("command"))) approvals.checkResume(room);
         }
-        var call = new EngageRuntime.Call(id,work,key,body,approvals.assignment(grant),room.assignmentScope());
+        var approval = work==null ? approvals.assignment(grant,query(body)) : approvals.assignment(grant);
+        var call = new EngageRuntime.Call(id,work,key,body,approval,room.assignmentScope());
         if (call.approval() != null && call.approval().objective().length() > 2048) throw invalid();
         db.update("insert into engage_requests(conversation_id,request_key,body_hash) values(?,?,?)",id,key,fingerprint);
         db.update("update engage_conversations set pending_key=?,work_grant=?,assignment_scope=? where conversation_id=?",

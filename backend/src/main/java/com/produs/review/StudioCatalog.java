@@ -38,7 +38,17 @@ final class StudioCatalog {
     // Called inside the owner approval transaction. Serialize with publish/disable,
     // not with worker execution; a job only reads its own immutable snapshot.
     static ReviewPlan bind(JdbcTemplate db, ReviewProperties config, ReviewPlan plan, Map<String,String> digests) {
+        return bind(db, config, plan, digests, false);
+    }
+
+    static ReviewPlan bind(JdbcTemplate db, ReviewProperties config, ReviewPlan plan, Map<String,String> digests,
+                           boolean catalog) {
         var requested = plan.areas().stream().filter(StudioSkill::topic).toList();
+        if (catalog) {
+            if (!config.repositoryChat() || !plan.areas().equals(List.of(ChatSkills.TOPIC))) throw ReviewJson.denied();
+            requested = config.getRepositoryChatCatalog();
+            ChatSkills.validate(requested);
+        }
         if (!requested.isEmpty()) {
             if (!ready(db, config)) throw stale();
             var locked = new HashMap<String,StudioSkill>();
@@ -49,7 +59,8 @@ final class StudioCatalog {
                 if (body.isEmpty()) throw stale();
                 locked.put(area, StudioSkill.parse(body.getFirst()));
             }
-            plan = new ReviewPlan(plan.areas(), true, requested.stream().map(locked::get).toList());
+            plan = new ReviewPlan(plan.areas(), true, requested.stream().map(locked::get).toList(),catalog);
+            if (catalog && plan.snapshot().length()>100000) throw ReviewJson.denied();
         }
         if (!matches(plan, digests)) throw stale();
         return plan;

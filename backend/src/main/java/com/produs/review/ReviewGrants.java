@@ -112,12 +112,12 @@ class ReviewGrants {
         if (config.adaptive() && (mode!=Mode.SOURCE || !plan.ordered() || plan.includesInventory()
                 || !AdaptivePolicy.fits(config,plan.areas().size()))) return false;
         if (mode == Mode.SOURCE && config.isConnectedRepositories()) {
-            if (!plan.ordered() || plan.skills().size() != plan.areas().size()
+            if (!plan.ordered() || (plan.catalog() ? !plan.matchesChat(config) : plan.skills().size() != plan.areas().size())
                     || !StudioCatalog.ready(db, config)) return false;
         } else if (plan.ordered() && (mode != Mode.SOURCE || !config.repositoryReview()
                 || !plan.supportedBy(null))) return false;
         if (tracking) return config.isTrackOnlyChat() && config.adaptive() && mode == Mode.SOURCE
-                && config.isDeliveryEnabled() && config.pilotConfigured() && plan.skills().size() == 1;
+                && config.isDeliveryEnabled() && config.pilotConfigured() && plan.areas().size() == 1;
         if (config.pilot()) return availableMicros(mode) >= config.admissionReservation(mode, plan);
         return config.isStartsEnabled() && config.isDeliveryEnabled() && db.queryForObject("""
                 select count(*) from review_workers where binding_id=? and application_subject=?
@@ -291,6 +291,7 @@ class ReviewGrants {
 
     boolean confirmedCalls(Grant grant, List<String> expected) {
         var plan = grant.plan();
+        String selected = plan.catalog() && grant.revision()>=2 ? selection(grant).pin() : null;
         var phases = db.query("""
                 select step,cli_phase,state,finding,delivered_method from review_pilot_calls where job_id=? order by step
                 """, (rs, i) -> {
@@ -298,11 +299,18 @@ class ReviewGrants {
             if (rs.getInt(1) != i + 1 || !(expected==null ? plan.permits(i + 1, phase)
                     : i<expected.size() && expected.get(i).equals(phase)) || !"received".equals(rs.getString(3))
                     || rs.getString(4) == null || !phase.equals(object(rs.getString(4)).get("topic"))) return null;
+            if (plan.catalog() && i>0) return selected!=null && selected.equals(rs.getString(5)) ? phase : null;
             var method = plan.method(grant.methodDigest(), phase);
             return java.util.Objects.equals(method == null ? null : method.pin(), rs.getString(5)) ? phase : null;
         }, grant.jobId());
         return expected!=null ? phases.equals(expected) :
                 phases.size() == plan.turns() && !phases.contains(null) && new HashSet<>(phases).size() == phases.size();
+    }
+
+    ChatSkills.Selection selection(Grant grant) {
+        var advance = managerTurn(grant,2).orElseThrow(ReviewJson::denied);
+        if (!ChatSkills.TOPIC.equals(advance.phase())) throw denied();
+        return ChatSkills.select(grant.plan(),advance.instruction());
     }
 
     Authorized authorized(Map<String, Object> payload) {
@@ -323,6 +331,7 @@ class ReviewGrants {
             return;
         }
         var plan = grant.plan();
+        if (plan.catalog() && !plan.matchesChat(config)) throw denied();
         if (config.isConnectedRepositories() && (!config.studioEnabled() || plan.skills().isEmpty()
                 || grant.sourceBudgetMicros() == null)) throw denied();
         int reservation = grant.trackingSession() == null ? config.admissionReservation(grant.mode(), plan) : 0;

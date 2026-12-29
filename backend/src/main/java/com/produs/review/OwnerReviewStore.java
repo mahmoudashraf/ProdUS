@@ -244,7 +244,8 @@ class OwnerReviewStore {
                 throw conflict();
             return grant;
         }
-        plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests());
+        plan = StudioCatalog.bind(db, config, plan, selection.approvedSkillDigests(),
+                conversation!=null && !config.getRepositoryChatCatalog().isEmpty());
         if (tracking != null) {
             if (!connected || !selection.retainFindings() || verifying) throw denied();
             tracking.require(config, owner.getId(), selection.productId(),
