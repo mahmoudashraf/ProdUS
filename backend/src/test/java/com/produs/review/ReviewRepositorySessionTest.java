@@ -295,6 +295,7 @@ class ReviewRepositorySessionTest {
         var repo = RepositoryFixture.create(root,"orders");
         var target = repo.target(UUID.randomUUID());
         var homes = Files.createDirectory(root.resolve("homes"));
+        Files.writeString(homes.resolve("adjacent-job"),"private-neighbor");
         var provider = mock(OpenAiEvidenceClient.class);
         var rows = new ArrayList<RepositoryTurn.Usage>();
         when(provider.nativeResponse(any(),anyInt())).thenAnswer(invocation -> {
@@ -302,10 +303,11 @@ class ReviewRepositorySessionTest {
             assertThat(object(request)).containsEntry("model","gpt-6.3-astra").doesNotContainKey("max_output_tokens");
             var input = json(object(request).get("input"));
             assertThat(input).contains("additional_tools").doesNotContain("\"name\":\"spawn_agent\"");
-            if (rows.size()==1) assertThat(input).contains("custom_tool_call_output","hello-from-checkout");
+            if (rows.size()==1) assertThat(input).contains("custom_tool_call_output","Documentation is not application code.")
+                    .doesNotContain("private-neighbor");
             Map<String,Object> item = rows.isEmpty()
                     ? Map.of("type","custom_tool_call","name","exec",
-                        "input","text(await tools.exec_command({cmd:'echo hello-from-' + 'checkout'}))",
+                        "input","text(await tools.exec_command({cmd:'if cat ../adjacent-job || touch unexpected; then exit 1; fi; cat README.md'}))",
                         "call_id","call_1","status","completed")
                     : RepositoryFixture.finalMessage(List.of());
             var answer = object(RepositoryFixture.response(item).orElseThrow());

@@ -46,6 +46,8 @@ FROM private-worker AS source-worker
 
 # Only repository reviewers need Git. The file-only worker image stays unchanged.
 FROM source-worker AS repository-worker
+COPY --from=cli --chmod=0555 /codex-code-mode-host /usr/local/bin/codex-code-mode-host
+RUN printf '%s  %s\n' f7d8d2508f4c757b712ba736579b95d3249b602245136760cd95770cd21d9fec /usr/local/bin/codex-code-mode-host | sha256sum -c -
 USER root
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep bubblewrap \
     && rm -rf /var/lib/apt/lists/*
