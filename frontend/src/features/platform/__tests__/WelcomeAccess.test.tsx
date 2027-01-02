@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 
+import ExpertLanding from '@/features/landing/ExpertLanding';
 import Welcome from '@/features/landing/Welcome';
 import useAuth from '@/hooks/useAuth';
 import { callbackChoice, entryPath, rememberStart, startDestination } from '@/utils/founderStart';
@@ -22,10 +23,60 @@ test('visitors get one sign-in link and distinct paths; the example can be revis
   expect(screen.getAllByRole('link', { name: /I have/ })[0]).toHaveTextContent('I have a product');
   expect(href('I have an idea')).toBe(entryPath + '?start=idea');
   expect(href('I have a product')).toBe(entryPath + '?start=product');
+  expect(href('For Experts')).toBe('/join-experts');
+  fireEvent.click(screen.getByRole('button', { name: 'Idea example' }));
   fireEvent.click(screen.getByRole('button', { name: 'See what changed' }));
   expect(screen.getByText(/Fix duplicate bookings/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'First decision' }));
   expect(screen.getByText(/chasing a separate invoice/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Product example' }));
+  expect(screen.getByText('property-booking-app')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'See scan results' }));
+  expect(screen.getByText('2 for 1 room')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Meet the experts' }));
+  expect(screen.getByText(/Lina · QA/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'See the retest' }));
+  expect(screen.getByText('Retest passed: blocker cleared')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Compare with the original' }));
+  expect(screen.getByText(/Hold launch/)).toBeVisible();
+});
+
+test('expert briefs and application guidance follow the specialty; only sign-in starts OAuth', () => {
+  const signInWithOAuth = jest.fn().mockResolvedValue(undefined);
+  account.mockReturnValue({ isLoggedIn: false, signInWithOAuth });
+  render(<ExpertLanding />);
+  expect(screen.getByRole('link', { name: 'For Owners' })).toHaveAttribute('href', '/');
+  for (const [area, project] of [
+    ['Product engineering', 'Booking app'],
+    ['Security', 'Client portal'],
+    ['Architecture', 'Online store'],
+    ['DevOps', 'Scheduling platform'],
+    ['Support', 'Subscription app'],
+  ]) {
+    const btn = screen.getByRole('button', { name: area });
+    fireEvent.click(btn);
+    expect(btn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(new RegExp(project + ' /'))).toBeVisible();
+    expect(screen.getByText(area + ' · What to bring')).toBeVisible();
+  }
+  expect(screen.getByRole('link', { name: 'Apply as an expert' })).toHaveAttribute(
+    'href',
+    '#apply'
+  );
+  expect(signInWithOAuth).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in with LinkedIn' }));
+  expect(signInWithOAuth).toHaveBeenCalledWith('linkedin_oidc');
+  expect(sessionStorage.getItem('provider-sign-in')).toBeTruthy();
+});
+
+test('signed-in experts continue directly to the existing application', () => {
+  account.mockReturnValue({ isLoggedIn: true });
+  render(<ExpertLanding />);
+  expect(screen.getByRole('link', { name: 'Continue to application' })).toHaveAttribute(
+    'href',
+    '/experts?view=apply'
+  );
+  expect(screen.queryByRole('button', { name: /LinkedIn/ })).toBeNull();
 });
 
 test.each([

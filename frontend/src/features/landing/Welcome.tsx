@@ -8,9 +8,9 @@ import { authConfig } from '@/config/authConfig';
 import useAuth from '@/hooks/useAuth';
 import { entryPath, inviteOnly, registrationOpen } from '@/utils/founderStart';
 
+import LandingHeader from './LandingHeader';
+import OwnerExamples from './OwnerExamples';
 import base from './public.module.css';
-import PublicHeader from './PublicHeader';
-import StudioStory from './StudioStory';
 import css from './welcome.module.css';
 
 const help = [
@@ -41,20 +41,7 @@ export default function Welcome() {
   };
   return (
     <div className={base.page}>
-      <PublicHeader>
-        <nav aria-label="Explore" className={css.nav}>
-          <a className={base.link} href="#story">
-            See an example
-          </a>
-          <a className={base.link} href="#help">
-            Find help
-          </a>
-        </nav>
-        <Link className={base.link} href={isLoggedIn ? '/dashboard' : '/login'}>
-          {isLoggedIn ? 'Home' : 'Sign in'}
-          <IconArrowRight size={19} />
-        </Link>
-      </PublicHeader>
+      <LandingHeader audience="owners" />
       <main>
         <section className={css.hero}>
           <Image
@@ -106,7 +93,7 @@ export default function Welcome() {
             </div>
           </div>
         </section>
-        <StudioStory />
+        <OwnerExamples />
         <section className={css.help} id="help" aria-labelledby="help-title">
           <div className={css.wrap}>
             <h2 id="help-title">Who can help with your next step?</h2>

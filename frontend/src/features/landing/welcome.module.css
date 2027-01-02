@@ -10,6 +10,61 @@
   padding-right: 26px;
   border-right: 1px solid #e2e2ed;
 }
+.audiences {
+  align-self: stretch;
+  display: flex;
+  gap: 26px;
+}
+.audiences a {
+  display: flex;
+  align-items: center;
+  border-block: 3px solid transparent;
+  font-size: 15px;
+}
+.audiences a[aria-current],
+.audiences a:hover {
+  border-bottom-color: var(--brand);
+  color: var(--rust);
+}
+@media (max-width: 980px) {
+  .nav {
+    display: none;
+  }
+  .audiences {
+    margin-right: auto;
+  }
+}
+@media (max-width: 560px) {
+  .audiences {
+    margin-inline: auto;
+    gap: 15px;
+  }
+  .audiences span,
+  .audiences ~ a svg {
+    display: none;
+  }
+  .audiences a,
+  .audiences ~ a:last-child {
+    font-size: 14px;
+  }
+}
+@media (max-width: 380px) {
+  .audiences {
+    gap: 10px;
+  }
+  header:has(.audiences) > div {
+    width: calc(100% - 24px);
+    gap: 7px;
+  }
+  header:has(.audiences) > div > a:first-child {
+    gap: 5px;
+    font-size: 17px;
+  }
+  .audiences a,
+  .audiences ~ a:last-child {
+    font-size: 13px;
+  }
+}
 .hero {
   position: relative;
   isolation: isolate;
